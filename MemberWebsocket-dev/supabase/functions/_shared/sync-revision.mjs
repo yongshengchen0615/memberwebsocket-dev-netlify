@@ -7,6 +7,12 @@ export async function syncRevision(db, surface, actor, createError) {
   if (access.error) throw createError(503, 'SYNC_UNAVAILABLE', '目前無法確認同步權限。');
   if (access.data?.status !== 'active' || (admin && access.data.role !== 'admin'))
     throw createError(403, admin ? 'ADMIN_REQUIRED' : 'MEMBER_DISABLED', '目前沒有同步資料的權限。');
+  return readScopedSyncRevision(db, surface, createError);
+}
+
+// Only for handlers that already verified the session and resolved the tenant.
+export async function readScopedSyncRevision(db, surface, createError) {
+  const admin = surface === 'admin';
   let latestQuery = db.from('realtime_events').select('id,created_at')
     .in('scope', surface === 'booking' ? ['booking','member','points','event','calendar','all'] : [surface, 'all']);
   // Admin presence is reconciled independently; presence-only events must not
@@ -21,5 +27,16 @@ export async function syncRevision(db, surface, actor, createError) {
   const grants = db.businessFeatures;
   const signature = grants ? ':g' + ['membership','points','events','calendar','integrations','booking','testing','usage']
     .map(feature => grants[feature] === true ? '1' : '0').join('') : '';
-  return {revision:revision + signature};
+  const entitlements = db.businessEntitlements;
+  const tierKeys = ['general','silver','gold','platinum'];
+  const quotas = ['pointCardLimit','eventTicketLimit','monthlyActivityLimit','technicianLimit'];
+  const quotaRevision = entitlements && typeof entitlements==='object'
+    ? ':q' + tierKeys.map(tier=>entitlements.membershipTiers?.includes(tier)?'1':'0').join('')
+      + (entitlements.pointLotteryEnabled===true?'1':'0')
+      + ':' + quotas.map(key=>entitlements[key]===null?'-':Number(entitlements[key]).toString(36)).join('.')
+    : '';
+  const disabledTypes = Array.isArray(entitlements?.disabledEventTicketTypes) ? entitlements.disabledEventTicketTypes : [];
+  const ticketTypes = ['lottery','referral','membership_join','fixed','birthday']
+    .map(kind=>disabledTypes.includes(kind)?'1':'0').join('');
+  return {revision:revision + signature + quotaRevision + (ticketTypes==='00000'?'':':e'+ticketTypes)};
 }

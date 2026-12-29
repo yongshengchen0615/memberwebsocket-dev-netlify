@@ -43,12 +43,13 @@ async function fixture(t, mutate = () => {}) {
   return { dist, calls, checks, options: { base, api, commit, dist, fetchImpl, attempts: 2, delayMs: 0, onCheck: check => checks.push(check) } };
 }
 
-test('verifies all ten pages, exact asset bytes, legacy redirect, preflight and authentication', async t => {
+test('verifies every published page, exact asset bytes, legacy redirect, preflight and authentication', async t => {
   const f = await fixture(t);
   const result = await verifyPlatformPreview(f.options);
   assert.equal(result.passedChecks, previewPages.length + previewAssets.length + 3);
   assert.equal(result.commit, commit);
   assert.ok(f.calls.some(x => x.url.endsWith('/booking/admin/')));
+  assert.ok(f.calls.some(x => x.url.endsWith('/technician/')));
   assert.ok(f.checks.every(x => x.ok));
   assert.ok(f.calls.some(x => x.url === api && x.method === 'POST'));
 });
@@ -64,7 +65,7 @@ test('the success summary preserves per-resource diagnostics when added to the s
 });
 
 test('each changed UI script must match exact artifact bytes', async t => {
-  for (const file of ['/admin/business-line-settings.js', '/admin/booking-risk.js', '/points/point-transfer.js', '/member/member-invitations.js', '/member/app.js']) {
+  for (const file of ['/technician/app.js', '/admin/technician-portal-admin.js', '/admin/business-line-settings.js', '/admin/booking-risk.js', '/points/point-transfer.js', '/member/member-invitations.js', '/member/app.js']) {
     const f = await fixture(t, ({ url }) => new URL(url).pathname === file ? new Response('stale UI script') : undefined);
     await assert.rejects(verifyPlatformPreview(f.options), /remote bytes do not match/);
   }
@@ -87,9 +88,15 @@ test('canonical member APIs must pass preflight and reject missing LINE identity
     }
     // Growth validates its action allowlist before authentication. A profile
     // write cannot prove that the growth endpoint rejects missing identity.
-    if (String(url).endsWith('/member-growth-api') && options.method === 'POST'
-      && JSON.parse(options.body).action !== 'member.friend.list') {
-      return Response.json({ error: { code: 'CLIENT_ACTION_MISMATCH' } }, { status: 403 });
+    if (String(url).endsWith('/member-growth-api') && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      if (body.action !== 'member.line.official-account' || body.clientType !== 'member') {
+        return Response.json({ error: { code: 'CLIENT_ACTION_MISMATCH' } }, { status: 403 });
+      }
+      assert.deepEqual(body, { action: 'member.line.official-account', clientType: 'member' });
+      const headers = new Headers(options.headers);
+      assert.equal(headers.has('authorization'), false);
+      assert.equal(headers.has('apikey'), false);
     }
     return options.method === 'OPTIONS'
       ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': base, 'access-control-allow-methods': 'POST,OPTIONS', 'access-control-allow-headers': 'content-type,apikey', vary:'Origin' } })
@@ -98,6 +105,13 @@ test('canonical member APIs must pass preflight and reject missing LINE identity
   const result = await verifyPlatformPreview({ ...f.options, memberApis: endpoints, fetchImpl });
   assert.equal(result.passedChecks, previewPages.length + previewAssets.length + 3 + 6);
   assert.equal(calls.length, 6);
+  const growth = endpoints.find(url => url.endsWith('/member-growth-api'));
+  await assert.rejects(verifyPlatformPreview({ ...f.options, memberApis: endpoints,
+    fetchImpl: (url, options) => String(url) === growth && options.method === 'POST'
+      ? Response.json({ error: { code: 'CLIENT_ACTION_MISMATCH' } }, {
+        status: 403, headers: { 'access-control-allow-origin': base, 'cache-control': 'no-store' },
+      }) : fetchImpl(url, options),
+  }), /must reject without identity/);
   await assert.rejects(verifyPlatformPreview({ ...f.options, memberApis: endpoints,
     fetchImpl: (url, options) => endpoints.includes(String(url)) && options.method === 'OPTIONS'
       ? new Response(null,{status:204,headers:{'access-control-allow-origin':base}}) : fetchImpl(url,options),

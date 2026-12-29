@@ -6,7 +6,8 @@ export function validateNotificationRoute(body) {
     || !['inherit','custom','disabled'].includes(body.mode))
     throw new PlatformError(400,'INVALID_NOTIFICATION_ROUTE','通知功能、用途或模式不正確。');
   if (body.mode === 'custom' && (!/^\d{5,30}$/.test(body.messagingChannelId || '')
-    || typeof body.channelAccessToken !== 'string' || body.channelAccessToken.length < 20
+    || typeof body.channelAccessToken !== 'string'
+    || (body.channelAccessToken.length > 0 && body.channelAccessToken.length < 20)
     || body.channelAccessToken.length > 4000 || /\s/.test(body.channelAccessToken)))
     throw new PlatformError(400,'INVALID_NOTIFICATION_CREDENTIALS','請輸入 Messaging API Channel ID 與 long-lived channel access token。');
 }
@@ -22,6 +23,7 @@ export async function verifyNotificationToken(token, channelId, fetchImpl = fetc
     throw new PlatformError(400,'LINE_NOTIFICATION_INVALID','Token 已失效或不屬於此 Messaging API Channel。請重新發行 long-lived token。');
 }
 export function notificationToken(context, purpose = 'member') {
+  if (purpose === 'frontdesk') return context.notificationCredentials?.frontdesk || '';
   if (Object.hasOwn(context.notificationCredentials || {}, purpose)) return context.notificationCredentials[purpose];
   return context.credentials?.channelAccessToken || '';
 }

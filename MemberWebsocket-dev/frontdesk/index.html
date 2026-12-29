@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data: https://profile.line-scdn.net; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
+ <title></title>
+ <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
+ <link rel="stylesheet" href="./styles.css?v=20261121-conflict-history1-vacation-technicians-20261124-1-modification-review-20261124-notification-control-20261126-pending-pages-20261204-1&booking-edit=20261205-1&mobile-flow=20261205-1&edit-form=20261205-4&technician-tabs=20261205-1&amp;account-collapse=20261210-1&amp;control-outline=20261225-1&amp;booking-tone=20261227-1">
+ <link rel="stylesheet" href="./workspace-polish.css?v=20261120-ux2&large-text=20261205-1">
+ <script src="../theme.js"></script>
+ <script src="./theme-toggle.js?v=20261120-1" defer></script>
+ <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+  <script src="../async-action-feedback.js?v=20261125-2&amp;plain-copy=20261225-1" defer></script>
+ <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261216-booking-views-1">
+ <script src="../frontdesk-technician-tabs.js?v=20261210-plain-names-1" defer></script>
+ <link rel="stylesheet" href="../frontdesk-edit-form.css?v=20261206-1&amp;member-edit-comparison=20261209-1&amp;required-guidance=20261217-1&amp;service-list-parity=20261220-4">
+ <link rel="stylesheet" href="../booking/service-category-picker.css?v=frontdesk-parity-20261223-2">
+ <script src="../booking/service-type-color.js?v=20261206-1" defer></script>
+ <script src="../booking/service-category-picker.js?v=frontdesk-parity-20261223-1" defer></script>
+ <script src="../frontdesk-member-edit-comparison.js?v=20261209-1" defer></script>
+ <script src="../booking/required-scroll.js?v=20261223-2" defer></script>
+ <script src="../booking/service-price-sort.js?v=member-service-price-asc-20261125-1&amp;type-order=20261201-1&amp;record-revalidation=20261204-1" defer></script>
+ <script src="../frontdesk-edit-form.js?v=20261206-parity-1-replace-type-20261212-1&amp;required-guidance=20261217-1&amp;solo-primary=20261217-1&amp;required-service-area=20261220-1&amp;service-list-parity=20261223-1&amp;service-order=20261223-1&amp;edit-availability=20261223-1&amp;companion-booking=20261224-1&amp;portal-idle=20261224-2&amp;activity-exclusive-edit=20261226-1" defer></script>
+  <script src="../frontdesk-conflict-cadence.js?v=20261206-1" defer></script>
+ <script src="../frontdesk-browser-idle.js?v=20261208-2&amp;portal-idle=20261224-2" defer></script>
+ <script src="../booking/contact-phone.js?v=tw-phone-display-20261210-1" defer></script>
+ <script src="../frontdesk/tab-alert.js?v=20261216-4" defer></script>
+ <script src="../frontdesk/tab-alert-connection.js?v=20261224-1" defer></script>
+ <script src="./app.js?v=20261122-frontdesk-reads1-loading-20261123-2-confirm-rejection-settings-20261124-1-vacation-technicians-20261124-2-applicant-chat-auto-v2-booked-only-vacation-simple-reasons-v1-member-datetime-v1-modification-review-20261124-1-notify-toggle-20261126-oa-reverify-20261201-1-live-line-name-20261204-1&frontdesk-default=20261204-1&frontdesk-share=20261204-1&pending-pages=20261204-1&booking-edit=20261205-1&mobile-flow=20261205-1&edit-form=20261205-4&technician-tabs=20261205-1&conflict-cadence=20261206-1&conflict-identity=20261206-1&amp;source-own-label=20261207-1&amp;status-tabs=20261207-2&amp;idle-login=20261208-2&amp;member-edit-comparison=20261209-1&amp;account-collapse=20261210-1&amp;account-collapse-save=20261210-2&amp;onsite-history=20261210-1&amp;tw-phone-display=20261210-1&amp;tab-alert=20261211-2&amp;pending-redirect=20261215-1&amp;booking-view-grants=20261215-1&amp;notification-save-lock=20261216-1&amp;blank-default-title=20261216-1&amp;required-guidance=20261217-1&amp;edit-availability=20261223-1&amp;companion-booking=20261224-1&amp;portal-idle=20261224-2&amp;idle-alert=20261224-1&amp;idle-input=20261224-1&amp;exclusive-labels=20261226-1&amp;plain-copy=20261225-3&amp;booking-tone=20261228-1" defer></script>
+</head>
+<body class="frontdesk-page">
+ <main class="frontdesk-shell">
+  <header class="frontdesk-header">
+   <div class="frontdesk-header-icon" aria-hidden="true">櫃</div>
+   <div class="frontdesk-header-content">
+    <p class="frontdesk-kicker">FRONT DESK · 櫃檯服務</p>
+    <h1 id="businessName">櫃檯預約工作台</h1>
+    <p class="frontdesk-intro">依照管理員授予的權限，查看預約資訊或處理待確認預約。</p>
+   </div>
+   <button id="themeToggleButton" class="frontdesk-theme-toggle" type="button" aria-label="切換為暗色調" aria-pressed="false">☾ 暗色</button>
+  </header>
+  <p id="status" class="frontdesk-status" role="status" aria-live="polite">正在確認商家入口…</p>
+  <p id="frontdeskTabAlert" class="frontdesk-status" role="status" aria-live="polite" hidden></p>
+  <ol id="progress" class="frontdesk-progress" aria-label="櫃檯人員申請與審核進度"></ol>
+  <section id="account" class="frontdesk-account" aria-label="櫃檯身分"></section>
+  <div class="frontdesk-toolbar">
+   <div class="frontdesk-toolbar-title">
+    <p class="frontdesk-kicker">BOOKINGS · 預約作業</p>
+    <h2>預約工作清單</h2>
+    <p id="bookingSummary" class="frontdesk-summary" aria-live="polite"></p>
+   </div>
+   <button id="refresh" class="frontdesk-refresh" type="button" aria-controls="bookings">重新整理</button>
+  </div>
+  <nav id="frontdeskMerchantTabs" class="frontdesk-technician-tabs" aria-label="依商家查看預約" hidden></nav>
+  <nav id="frontdeskTechnicianTabs" class="frontdesk-technician-tabs" aria-label="依技師查看預約" hidden></nav>
+  <nav id="frontdeskStatusTabs" class="frontdesk-status-tabs" aria-label="預約狀態" hidden>
+   <button type="button" data-view="new" aria-pressed="true" aria-label="待確認" aria-describedby="desk-new-help"><span class="frontdesk-status-label">待確認</span><small id="desk-new-help">核對與處理新預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="confirmed" aria-pressed="false" aria-label="已確認" aria-describedby="desk-confirmed-help"><span class="frontdesk-status-label">已確認</span><small id="desk-confirmed-help">查看已成立的預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="modification" aria-pressed="false" aria-label="待審核修改" aria-describedby="desk-modification-help"><span class="frontdesk-status-label">待審核修改</span><small id="desk-modification-help">審核用戶提出的改約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button>
+  </nav>
+  <select id="frontdeskBookingView" aria-label="預約清單狀態" hidden>
+   <option value="pending">待確認預約</option><option value="confirmed">已確認預約</option>
+  </select>
+  <dialog id="frontdeskEditBooking" class="frontdesk-edit-dialog" aria-labelledby="frontdeskEditBookingTitle"></dialog>
+  <section id="bookings" class="frontdesk-bookings" aria-label="預約清單"></section>
+  <nav id="frontdeskBookingPages" class="frontdesk-booking-pages" aria-label="待審核預約分頁" hidden>
+   <button id="frontdeskPreviousBookings" type="button" aria-controls="bookings">上一頁</button>
+   <span id="frontdeskBookingPageNumber" aria-live="polite"></span>
+   <button id="frontdeskNextBookings" type="button" aria-controls="bookings">載入更多</button>
+  </nav>
+  <section id="frontdeskConflictHistory" class="frontdesk-conflict-history" hidden aria-labelledby="frontdeskHistoryHeading">
+   <div class="frontdesk-conflict-heading">
+    <div><p class="frontdesk-kicker">BOOKING · 單筆預約</p><h2 id="frontdeskHistoryHeading">本筆預約處理紀錄</h2></div>
+    <button id="frontdeskHistoryRefresh" type="button">查看／更新紀錄</button>
+   </div>
+   <p data-frontdesk-history-status role="status" aria-live="polite">僅顯示這筆預約的原預約資料及對應的現場預約資料。</p>
+   <div data-frontdesk-history-items></div>
+  </section>
+  <p class="frontdesk-footer">預約資料僅供已獲授權的商家櫃檯人員作業使用。</p>
+ </main>
+</body>
+</html>

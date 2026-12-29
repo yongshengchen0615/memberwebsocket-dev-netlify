@@ -36,6 +36,8 @@
     list.addEventListener('click', (event) => {
       const fixed = event.target instanceof Element ? event.target.closest('[data-fixed-ticket-id]') : null;
       if (!fixed) return;
+      const modal=document.getElementById('eventTicketForm')?.closest('.editor-modal');
+      if(modal)modal.dataset.eventDefinitionDraft=String(window.BusinessWorkspace?.closedEventDefinitions?.()===true);
       window.setTimeout(openEventTicketEditor, 0);
     }, true);
 

@@ -1,5 +1,5 @@
 const { test, expect } = require('playwright/test');
-const { startFixture } = require('./admin-fixture.cjs');
+const { startFixture, fixture, version } = require('./admin-fixture.cjs');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -31,12 +31,20 @@ async function openForm(page,testId) {
   await page.locator('#eventTicketUsageMethod').fill('一般預約使用');
   await page.locator('#eventTicketUsageInstructions').fill('快照不受此金額限制');
   await page.locator('#eventTicketStatus').selectOption('active');
+  // Confirm and assert the new irreversible distribution boundary. The browser's
+  // default auto-dismissal must not accidentally turn a save test into a no-op.
+  const issuanceConfirmations = [];
+  page.on('dialog', dialog => {
+    issuanceConfirmations.push(dialog.message());
+    return dialog.accept();
+  });
+  return issuanceConfirmations;
 }
 
 for (const width of [390,1280]) {
   test('AC-007: admin setting survives save/reload at '+width+'px',async({page},info)=>{
     await page.setViewportSize({width,height:850});
-    await openForm(page,info.testId);
+    const issuanceConfirmations = await openForm(page,info.testId);
     const mode = page.locator('#eventTicketMinBookingAmountMode');
     await expect(mode).toHaveValue('none');
     await expect(page.locator('#eventTicketMinBookingAmountField')).toBeHidden();
@@ -45,6 +53,7 @@ for (const width of [390,1280]) {
     await expect(page.locator('#eventTicketMinBookingServicesField')).toBeVisible();
     await page.locator('#eventTicketMinBookingServiceIds input[value="service-2"]').check();
     await page.locator('#saveEventTicketButton').click();
+    expect(issuanceConfirmations).toEqual([expect.stringContaining('只有成功使用／核銷才計入上限')]);
     await expect.poll(()=>host.sessions.get(info.testId).eventTickets.length).toBe(1);
     const ticket=host.sessions.get(info.testId).eventTickets[0];
     expect(ticket.minBookingAmountMode).toBe('selected_services');
@@ -61,13 +70,14 @@ for (const width of [390,1280]) {
   });
 }
 test('AC-008: admin cannot silently lose minimum from stale server response',async({page},info)=>{
-  await openForm(page,info.testId);
+  const issuanceConfirmations = await openForm(page,info.testId);
   const session=host.sessions.get(info.testId);
   session.legacyTicketApiDropsAmount=true;
   await page.locator('#eventTicketMinBookingAmountMode').selectOption('total');
   await page.locator('#eventTicketMinBookingAmount').fill('800');
   await page.locator('#saveEventTicketButton').click();
-  await expect(page.locator('#eventTicketFormMessage')).toContainText('後端未保留最低預約金額');
+  expect(issuanceConfirmations).toEqual([expect.stringContaining('只有成功使用／核銷才計入上限')]);
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('未能完整儲存最低預約金額');
   await expect(page.locator('#eventTicketMinBookingAmount')).toHaveValue('800');
   expect(session.calls.filter(x=>x.action==='admin.event-tickets.save')).toHaveLength(1);
 });
@@ -90,22 +100,80 @@ for(const width of [390,1280]) {
     });
     const rows = page.locator('#bookingBenefitsList .booking-benefit');
     const names = rows.locator('.booking-benefit-name');
-    const checkboxes = rows.locator('input[type="checkbox"]');
-    await expect(rows).toHaveCount(0, 'neither total nor selected-service amount meets the minimum');
-    await page.evaluate(() => window.BookingBenefits.setServiceContext([{serviceId:'A',amount:100},{serviceId:'B',amount:199}]));
-    await expect(rows).toHaveCount(0, '299 total and 199 selected-service remain below both minimums');
-    await page.evaluate(() => window.BookingBenefits.setServiceContext([{serviceId:'A',amount:100},{serviceId:'B',amount:200}]));
+    await expect(rows).toHaveCount(0, 'below both configured minimums');
+    await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:100},{serviceId:'B',amount:199}]));
+    await expect(rows).toHaveCount(0);
+    await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:100},{serviceId:'B',amount:200}]));
     await expect(rows).toHaveCount(2);
-    await expect(names).toHaveText(['整筆滿300', '指定項目滿200']);
-    await expect(rows.locator('.booking-benefit-amount-condition')).toHaveCount(0, 'compact booking UI hides long condition descriptions');
-    await expect(rows.locator('input[type="checkbox"]:enabled')).toHaveCount(2, 'both amount-qualified offers are selectable');
+    await expect(names).toHaveText(['整筆滿300','指定項目滿200']);
+    await expect(rows.locator('.booking-benefit-amount-condition')).toHaveCount(0, 'long condition text stays out of compact modal');
+    await expect(rows.locator('input[type="checkbox"]:enabled')).toHaveCount(2);
     await rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]').check();
-    expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM-SERVICE'}]);
-    await page.evaluate(() => window.BookingBenefits.setServiceContext([{serviceId:'A',amount:300},{serviceId:'B',amount:199}]));
+    expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM-SERVICE'}]);
+    await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:300},{serviceId:'B',amount:199}]));
     await expect(rows).toHaveCount(1);
     await expect(names).toHaveText(['整筆滿300']);
     await expect(rows.locator('input[data-booking-benefit-id="CLAIM-TOTAL"]')).toBeEnabled();
-    await expect(rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]')).toHaveCount(0, 'below-minimum ticket is removed entirely');
-    expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([], 'a now-ineligible checked ticket is revoked');
+    await expect(rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]')).toHaveCount(0);
+    expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([]);
   });
 }
+
+test('AC-OPERATOR-LISTED-007: mobile ticket rule editor sends only the permitted minimum amount',async({page},info)=>{
+  const data=fixture();
+  data.features={membership:true,events:true,calendar:true,booking:false};
+  data.operatorCapabilities={memberRecords:false,offerRules:{events:{full:false,groups:['amount']},calendar:{full:false,groups:[]}}};
+  data.eventTickets.push({eventTicketId:'rule-ticket-1',title:'授權票券',ticketType:'coupon',description:'條件說明',
+    usageMethod:'一般預約',usageInstructions:'使用說明',status:'active',updatedAt:version,allowedTierKeys:['general'],
+    visibilityPolicy:'eligible_only',requiredServiceIds:[],requiredServiceGroups:[],requiredServiceMatchMode:'any',
+    minBookingAmountMode:'none',minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0,
+    validityMode:'fixed',validityDays:null,startsOn:'',endsOn:'',quota:100});
+  host.sessions.set(info.testId,data);
+  await page.route('https://**', route => route.abort());
+  await page.setViewportSize({width:390,height:850});
+  await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+  await expect(page.locator('#adminView')).toBeVisible();
+  await expect(page.locator('#memberUsageTab')).toBeHidden();
+  await expect(page.locator('#memberTableBody').getByRole('button',{name:'會員 360'})).toHaveCount(0);
+  await page.locator('#eventsTab').click();
+  await expect(page.locator('#newEventTicketButton')).toBeDisabled();
+  await page.locator('[data-event-ticket-id="rule-ticket-1"]').first().click();
+  await expect(page.locator('#eventTicketTitle')).toBeDisabled();
+  await expect(page.locator('#eventTicketStatus')).toBeDisabled();
+  await expect(page.locator('#eventTicketBookingPartyMode')).toBeDisabled();
+  await expect(page.locator('#deleteEventTicketButton')).toBeDisabled();
+  await page.locator('#eventTicketMinBookingAmountMode').selectOption('total');
+  await page.locator('#eventTicketMinBookingAmount').fill('600');
+  await page.locator('#saveEventTicketButton').click();
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('已儲存授權範圍內的條件');
+  expect(data.calls.filter(x=>x.action==='admin.event-tickets.rules.save').map(x=>x.payload)).toEqual([{
+    eventTicketId:'rule-ticket-1',expectedUpdatedAt:version,
+    rules:{minBookingAmountMode:'total',minBookingAmount:600,minBookingServiceIds:[]}}]);
+  expect(data.calls.filter(x=>x.action==='admin.event-tickets.save')).toHaveLength(0);
+  expect(data.eventTickets[0]).toMatchObject({title:'授權票券',status:'active',quota:100,minBookingAmount:600});
+});
+
+test('AC-OPERATOR-LISTED-011: scoped ticket service picker works without opening booking',async({page},info)=>{
+  const data=fixture();
+  data.features={membership:true,events:true,calendar:true,booking:false,points:false};
+  data.operatorCapabilities={memberRecords:false,offerRules:{events:{full:false,groups:['services']},calendar:{full:false,groups:[]}}};
+  data.eventTickets.push({eventTicketId:'rule-service-1',title:'授權服務票券',ticketType:'coupon',description:'條件說明',
+    usageMethod:'一般預約',usageInstructions:'使用說明',status:'active',updatedAt:version,allowedTierKeys:['general'],
+    visibilityPolicy:'eligible_only',requiredServiceIds:[],requiredServiceGroups:[],requiredServiceMatchMode:'any',
+    minBookingAmountMode:'none',minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0,
+    validityMode:'fixed',validityDays:null,startsOn:'',endsOn:'',quota:100});
+  host.sessions.set(info.testId,data);
+  await page.route('https://**',route=>route.abort());
+  await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+  await expect(page.locator('#bookingTab')).toBeHidden();
+  await page.locator('#eventsTab').click();
+  await page.locator('[data-event-ticket-id="rule-service-1"]').first().click();
+  await expect(page.locator('#eventTicketRequiredServiceIds').locator('xpath=ancestor::fieldset')).toHaveAttribute('data-business-allowed','true',{timeout:1200});
+  await page.locator('#eventTicketRequiredServiceIds input[value="service-2"]').check();
+  await expect(page.locator('#eventTicketMinBookingAmountMode')).toBeDisabled();
+  await page.locator('#saveEventTicketButton').click();
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('已儲存授權範圍內的條件');
+  expect(data.calls.filter(x=>x.action==='admin.event-tickets.rules.save').map(x=>x.payload.rules)).toEqual([
+    {requiredServiceIds:['service-2'],requiredServiceGroups:[],requiredServiceMatchMode:'any'}
+  ]);
+});

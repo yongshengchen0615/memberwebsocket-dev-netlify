@@ -19,7 +19,7 @@ async function fixture({url='https://preview.test/member/?business=shop-a',pendi
 }
 test('new invitations use issued URLs and summary without consuming legacy reward action',async()=>{
  const {dom,w,calls}=await fixture();try{
-  w.document.getElementById('openMemberReferral').click();await tick();
+  w.MemberReferral.openFromLink('BBBB');await new Promise(done=>w.requestAnimationFrame(done));await tick();
   assert.ok(w.document.getElementById('memberInvitationPanel'));
   assert.match(w.document.getElementById('memberInvitationSummary').textContent,/2.*1.*1/);
   let copied='';Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async value=>copied=value}});
@@ -69,5 +69,33 @@ test('transient claim failure can retry; expired token is explicit and never a c
   const outcome=await w.MemberInvitations.claimPending({config:session.config,idToken:session.idToken,profile});
   assert.equal(outcome.claimed,false);assert.equal(outcome.reason,'INVITATION_TOKEN_EXPIRED');assert.equal(attempts,2);
   await w.MemberInvitations.claimPending({config:session.config,idToken:session.idToken,profile});assert.equal(attempts,2);
+ }finally{dom.window.close();}
+});
+
+test('disabled referral hides both invite routes and retains copy member ID on same-account revoke',async()=>{
+ const {dom,w,calls,profile}=await fixture({url:'https://preview.test/member/?business=shop-a&invitation='+'c'.repeat(64),pending:true});try{
+  const active={...profile,membershipRequired:false,profileComplete:true};
+  w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:active}}));
+  assert.equal(w.document.getElementById('openMemberReferral'),null);
+  w.MemberReferral.openFromLink('BBBB');await new Promise(done=>w.requestAnimationFrame(done));await tick();
+  assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),false);
+  w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:{...active,referralRewardsEnabled:false}}}));
+  assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),true);
+  assert.equal(w.document.getElementById('copyMemberIdentityCode').disabled,false);
+  const previous=calls.length;
+  w.MemberReferral.openFromLink('BBBB');w.document.getElementById('copyMemberInvitation').click();await tick();
+  assert.equal(calls.length,previous);
+  w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:active}}));
+  w.MemberReferral.openFromLink('BBBB');
+  assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),false);
+ }finally{dom.window.close();}
+});
+
+test('new link does not attempt claim while referral rewards are disabled',async()=>{
+ const {dom,w,calls,profile,session}=await fixture({url:'https://preview.test/member/?business=shop-a&invitation='+'d'.repeat(64),pending:true});try{
+  const result=await w.MemberInvitations.claimPending({config:session.config,idToken:session.idToken,profile:{...profile,referralRewardsEnabled:false}});
+  assert.equal(result.reason,'REFERRAL_REWARD_UNAVAILABLE');
+  assert.equal(calls.some(x=>x.action==='user.member.invitation.claim'),false);
+  assert.equal(new URL(w.location.href).searchParams.has('invitation'),false);
  }finally{dom.window.close();}
 });

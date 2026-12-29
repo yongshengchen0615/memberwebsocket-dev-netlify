@@ -17,10 +17,22 @@
     options: new Map(),
     loaded: false,
     refreshPromise: null,
-    refreshQueued: false,
-    scanner: null
+    refreshQueued: false
   };
 
+  let practice=null;
+  const practiceScope=()=>JSON.stringify([session()?.idToken || '',session()?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,state.memberCode]);
+  const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.scopeValid()&&session()&&!state.pending&&!document.body.hasAttribute('data-member-idle-locked')&&practice.cardId===currentCardId()&&transferableBalance(practice.cardId)===practice.balance&&practice.balance>0);
+  function startPractice(scopeValid){
+    const cardId=currentCardId(),balance=transferableBalance(cardId);
+    if(practice||state.pending||state.busy||!session()||!state.memberCode||balance<=0||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked')||!document.getElementById('pointTransferModal')?.classList.contains('hidden'))return false;
+    practice={scope:practiceScope(),scopeValid,cardId,balance,completed:false};return true;
+  }
+  function stopPractice(){
+    if(!practice)return;
+    practice=null;state.friendGeneration++;closeModal();window.NativePagePractice?.refresh?.();
+  }
+  const invalidPractice=()=>{if(practice&&!practiceValid()){stopPractice();return true;}return false;};
   function newRequestId() {
     const value = window.crypto?.randomUUID?.() || String(Date.now()) + Math.random().toString(36).slice(2);
     return 'pt-' + value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 90);
@@ -57,7 +69,7 @@
   }
   function lockFields() {
     const pending = Boolean(state.pending);
-    for (const id of ['pointTransferMemberCode','pointTransferAmount','pointTransferLookup','pointTransferChooseFriend','pointTransferScanQr','pointTransferUseFriend','pointTransferFriendSelect']) {
+    for (const id of ['pointTransferMemberCode','pointTransferAmount','pointTransferLookup','pointTransferChooseFriend','pointTransferUseFriend','pointTransferFriendSelect']) {
       const element = document.getElementById(id);
       if (element) element.disabled = state.busy || pending;
     }
@@ -116,8 +128,7 @@
             <input id="pointTransferMemberCode" type="text" maxlength="40" autocomplete="off" placeholder="例如 MXXXXXXXXXX" required>
           </label>
           <div class="point-transfer-recipient-actions">
-            <button id="pointTransferChooseFriend" class="point-transfer-secondary-button" type="button">選擇好友</button>
-            <button id="pointTransferScanQr" class="point-transfer-secondary-button" type="button">掃描會員 QR Code</button>
+            <button id="pointTransferChooseFriend" class="point-transfer-secondary-button" type="button">從好友名單選擇會員編號</button>
           </div>
           <div id="pointTransferFriendPicker" class="point-transfer-friend-picker" hidden>
             <label for="pointTransferFriendSelect">已接受的好友</label>
@@ -126,13 +137,6 @@
             <p id="pointTransferFriendStatus" role="status" aria-live="polite"></p>
             <button id="pointTransferFriendCancel" class="point-transfer-secondary-button" type="button">取消</button>
           </div>
-          <section id="pointTransferQrPanel" hidden>
-            <video id="pointTransferQrVideo" autoplay muted playsinline aria-label="收件者 QR 掃描畫面"></video>
-            <p id="pointTransferQrStatus" role="status" aria-live="polite">掃描不會直接轉贈點數。</p>
-            <button id="pointTransferQrImageButton" class="point-transfer-secondary-button" type="button">選擇 QR 圖片</button>
-            <input id="pointTransferQrFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-            <button id="pointTransferQrClose" class="point-transfer-secondary-button" type="button">關閉相機</button>
-          </section>
           <button id="pointTransferLookup" class="point-transfer-secondary-button" type="button">確認收件會員</button>
           <p id="pointTransferReceiver" class="point-transfer-receiver hidden"></p>
           <label>
@@ -174,14 +178,6 @@
       window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
       void lookupReceiver();
     });
-    modal.querySelector('#pointTransferScanQr').addEventListener('click', openTransferScanner);
-    modal.querySelector('#pointTransferQrClose').addEventListener('click', stopTransferScanner);
-    modal.querySelector('#pointTransferQrImageButton').addEventListener('click', () => document.getElementById('pointTransferQrFile').click());
-    modal.querySelector('#pointTransferQrFile').addEventListener('change', event => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (file) void state.scanner?.readFile(file);
-    });
     modal.querySelector('#pointTransferForm').addEventListener('submit', submitTransfer);
     return modal;
   }
@@ -191,14 +187,14 @@
     const select = document.getElementById('pointTransferFriendSelect');
     const status = document.getElementById('pointTransferFriendStatus');
     const s = session();
-    if (!s || !picker || !select || !status || state.pending) return;
+    if (invalidPractice() || !s || !picker || !select || !status || state.pending) return;
     const currentMember = state.memberCode;
     const generation = ++state.friendGeneration;
     select.disabled = true;
     select.replaceChildren(new Option('請選擇好友', ''));
     status.textContent = '正在載入好友…';
     try {
-      const response = await window.MemberSystem.request(s.config, 'points', s.idToken, 'member.friend.list');
+      const response = practice ? {friends:[{memberCode:'PRACTICE-RECEIVER',displayName:'練習好友',status:'accepted'}]} : await window.MemberSystem.request(s.config, 'points', s.idToken, 'member.friend.list');
       if (generation !== state.friendGeneration || picker.hidden || state.memberCode !== currentMember || !session()) return;
       const friends = (Array.isArray(response?.friends) ? response.friends : []).filter(friend =>
         friend.status === 'accepted' && /^[A-Za-z0-9_-]{4,40}$/.test(String(friend.memberCode || '')) &&
@@ -211,62 +207,14 @@
     } finally { if (generation === state.friendGeneration) select.disabled = false; }
   }
 
-  function parseTransferQR(raw) {
-    const text = String(raw || '').trim();
-    let code = text;
-    if (text.startsWith('https://') || text.startsWith('http://')) {
-      const url = new URL(text);
-      const base = new URL('../member/', location.href);
-      if (url.origin !== base.origin || url.username || url.password ||
-          ![base.pathname, base.pathname + 'index.html'].includes(url.pathname)) {
-        throw new Error('不是本站的會員 QR Code。');
-      }
-      const hash = new URLSearchParams(url.hash.slice(1));
-      code = hash.get('friend') || hash.get('reward') || '';
-    }
-    if (!/^[A-Za-z0-9_-]{4,40}$/.test(code)) throw new Error('請掃描會員 QR Code 或輸入有效會員編號。');
-    return code.toUpperCase();
-  }
-
-  function stopTransferScanner() {
-    window.QRScanDialog?.close(document.getElementById('pointTransferQrPanel'));
-    state.scanner?.stop();
-  }
-
-  function openTransferScanner() {
-    if (state.busy || state.pending) return;
-    const panel = document.getElementById('pointTransferQrPanel');
-    if (!window.FriendQRScanner?.create || !window.QRScanDialog?.open || !panel) {
-      setMessage('無法啟動掃描，請輸入會員編號。', true); return;
-    }
-    if (!state.scanner) {
-      state.scanner = window.FriendQRScanner.create(panel.querySelector('video'), {
-        label: '會員', parseValue: parseTransferQR,
-        onStatus: message => {
-          const status = document.getElementById('pointTransferQrStatus');
-          if (status) status.textContent = message;
-        },
-        onResult: code => {
-          stopTransferScanner();
-          const input = document.getElementById('pointTransferMemberCode');
-          input.value = code;
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          setMessage('QR 已辨識，正在確認收件者…');
-          void lookupReceiver();
-        }
-      });
-    }
-    window.QRScanDialog.open(panel, {
-      title: '掃描轉贈收件者', opener: document.getElementById('pointTransferScanQr'),
-      start: () => state.scanner.start(), stop: () => state.scanner.stop()
-    });
-  }
-
   function updateOwnMemberCode() {
     const output = document.getElementById('pointTransferOwnMemberCode');
     if (output) output.textContent = state.memberCode || '尚未取得會員編號';
-    const qrButton = document.getElementById('pointTransferShowOwnQr');
-    if (qrButton) qrButton.disabled = !state.memberCode || !session();
+    const copyButton = document.getElementById('pointTransferCopyOwnCode');
+    if (copyButton) {
+      copyButton.disabled = !state.memberCode || !session();
+      copyButton.textContent = '複製會員編號';
+    }
   }
 
   function currentCardId() {
@@ -315,7 +263,7 @@
         pendingButton.className = 'point-transfer-open-button';
         pendingButton.textContent = '確認前次轉贈';
         pendingButton.addEventListener('click', openModal);
-        actions.insertBefore(pendingButton, document.getElementById('pointTransferShowOwnQr') || null);
+        actions.insertBefore(pendingButton, document.getElementById('pointTransferCopyOwnCode') || null);
       }
     }
     if (pendingButton) {
@@ -325,6 +273,7 @@
   }
 
   function updateModalBalance() {
+    if(invalidPractice())return;
     const cardId = document.getElementById('pointTransferCard')?.value;
     const option = state.options.get(cardId);
     const balance = transferableBalance(cardId);
@@ -332,7 +281,7 @@
     const previousMax = amount?.max || '';
     if (amount) amount.max = state.pending ? '' : String(balance);
     const submit = document.getElementById('pointTransferSubmit');
-    if (submit) submit.disabled = state.busy || (!state.pending && balance <= 0);
+    if (submit) submit.disabled = state.busy || Boolean(practice?.completed) || (!state.pending && balance <= 0);
     const modal = document.getElementById('pointTransferModal');
     if (modal && !modal.classList.contains('hidden') && !state.pending &&
         balance <= 0 && Number(previousMax) > 0) {
@@ -345,6 +294,7 @@
   }
 
   function openModal() {
+    if(invalidPractice()||practice?.completed)return;
     const modal = ensureModal();
     const cardId = state.pending?.cardId || currentCardId();
     const option = state.options.get(cardId);
@@ -381,14 +331,14 @@
     if (submit) submit.disabled = state.busy || (!state.pending && transferableBalance(cardId) <= 0);
     modal.classList.remove('hidden');
     document.body.classList.add('point-transfer-modal-open');
+    if(practice)setMessage('教學模式・可輸入練習會員編號 PRACTICE-RECEIVER 或選擇練習好友，不會扣除真實點數。');
     document.getElementById('pointTransferMemberCode')?.focus();
   }
 
   function closeModal() {
+    if(practice){stopPractice();return;}
     if (state.busy) return;
-    stopTransferScanner();
     window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
-    window.QRDisplayDialog?.close();
     document.getElementById('pointTransferModal')?.classList.add('hidden');
     document.body.classList.remove('point-transfer-modal-open');
     clearReceiver();
@@ -479,14 +429,23 @@
   }
 
   async function lookupReceiver() {
-    if (state.busy || state.pending) return;
+    if (invalidPractice()||practice?.completed||state.busy||state.pending||document.getElementById('pointTransferModal')?.classList.contains('hidden')) return;
     const s = session();
     if (!s) return;
-    const memberCode = String(document.getElementById('pointTransferMemberCode').value || '').trim();
+    const input = document.getElementById('pointTransferMemberCode');
+    const memberCode = String(input.value || '').trim().toUpperCase();
     if (!memberCode) return setMessage('請輸入收件會員編號。', true);
+    if (!/^[A-Z0-9_-]{4,40}$/.test(memberCode)) return setMessage('請輸入有效的收件會員編號。', true);
+    if (memberCode === state.memberCode.toUpperCase()) return setMessage('不可轉贈給自己。', true);
+    input.value = memberCode;
     clearReceiver();
+    if(practice){
+      if(memberCode!=='PRACTICE-RECEIVER')return setMessage('找不到練習會員，請輸入 PRACTICE-RECEIVER。',true);
+      state.receiver={memberCode,displayName:'練習好友'};renderReceiver();setMessage('已確認練習收件會員，請核對點數後送出。');return;
+    }
     const generation = state.receiverGeneration;
     setMessage('正在確認收件會員…');
+    const finishFeedback = window.AsyncActionFeedback?.begin('正在查詢點數轉贈收件人…');
     try {
       const receiver = await window.MemberSystem.request(
         s.config,
@@ -504,19 +463,19 @@
       state.receiver = null;
       renderReceiver();
       setMessage(error?.message || '目前無法確認收件會員。', true);
-    }
+    } finally { finishFeedback?.(); }
   }
 
   async function submitTransfer(event) {
     event.preventDefault();
-    if (state.busy) return;
+    if (invalidPractice()||practice?.completed||state.busy||document.getElementById('pointTransferModal')?.classList.contains('hidden')) return;
 
     const s = session();
     if (!s) return;
 
     const cardId = String(document.getElementById('pointTransferCard').value || '');
     const option = state.options.get(cardId);
-    const memberCode = String(document.getElementById('pointTransferMemberCode').value || '').trim();
+    const memberCode = String(document.getElementById('pointTransferMemberCode').value || '').trim().toUpperCase();
     const amount = Number(document.getElementById('pointTransferAmount').value);
 
     if (!option && !state.pending) return setMessage('這張集點卡目前無法轉贈。', true);
@@ -524,6 +483,13 @@
     if (!Number.isSafeInteger(amount) || amount <= 0) return setMessage('請輸入大於 0 的整數點數。', true);
     if (!state.pending && amount > transferableBalance(cardId)) return setMessage('轉贈點數不可超過目前可用點數。', true);
 
+    if(practice){
+      if(cardId!==practice.cardId||memberCode!=='PRACTICE-RECEIVER')return setMessage('請使用本次練習集點卡與收件好友。',true);
+      if(!window.confirm(`教學模式：確定模擬從「${option?.title||'集點卡'}」轉贈 ${amount} 點給 ${state.receiver.displayName} 嗎？`))return;
+      if(invalidPractice())return;
+      practice.completed=true;setMessage(`模擬轉贈完成。練習剩餘 ${practice.balance-amount} 點，沒有扣除真實點數。`);
+      document.getElementById('pointTransferSubmit').disabled=true;return;
+    }
     const fingerprint = JSON.stringify([cardId, memberCode, amount]);
     if (state.fingerprint !== fingerprint) {
       state.requestId = newRequestId();
@@ -539,9 +505,10 @@
     const close = document.getElementById('pointTransferClose');
     submit.disabled = true;
     close.disabled = true;
-    const fields = ['pointTransferMemberCode', 'pointTransferAmount', 'pointTransferLookup', 'pointTransferChooseFriend', 'pointTransferScanQr', 'pointTransferUseFriend'].map((id) => document.getElementById(id));
+    const fields = ['pointTransferMemberCode', 'pointTransferAmount', 'pointTransferLookup', 'pointTransferChooseFriend', 'pointTransferUseFriend'].map((id) => document.getElementById(id));
     fields.forEach((field) => { if (field) field.disabled = true; });
     setMessage('正在安全轉贈點數…');
+    const finishFeedback = window.AsyncActionFeedback?.begin('正在安全轉贈點數並更新餘額…');
 
     try {
       const result = await window.MemberSystem.request(
@@ -577,6 +544,7 @@
         true
       );
     } finally {
+      finishFeedback?.();
       state.busy = false;
       updateOpenButton();
       submit.disabled = !state.pending && transferableBalance(cardId) <= 0;
@@ -593,21 +561,36 @@
       openButton.dataset.bound = 'true';
       openButton.addEventListener('click', openModal);
     }
-    const qrButton = document.getElementById('pointTransferShowOwnQr');
-    if (qrButton && !qrButton.dataset.bound) {
-      qrButton.dataset.bound = 'true';
-      qrButton.addEventListener('click', event => {
+    const copyButton = document.getElementById('pointTransferCopyOwnCode');
+    if (copyButton && !copyButton.dataset.bound) {
+      copyButton.dataset.bound = 'true';
+      copyButton.addEventListener('click', async () => {
         if (!state.memberCode || !session()) return;
-        window.QRDisplayDialog?.show({ memberCode: state.memberCode, title: '我的會員 QR Code', opener: event.currentTarget });
+        if (practice) return;
+        let copied = false;
+        try {
+          if (typeof navigator.clipboard?.writeText === 'function') {
+            await navigator.clipboard.writeText(state.memberCode);
+            copied = true;
+          }
+        } catch (_) { /* Fall back to selectable text. */ }
+        if (!copied) {
+          const buffer = document.createElement('textarea');
+          buffer.value = state.memberCode;
+          buffer.className = 'friend-copy-buffer';
+          document.body.append(buffer); buffer.select();
+          try { copied = document.execCommand?.('copy') === true; } catch (_) { /* Report failure. */ }
+          buffer.remove();
+        }
+        copyButton.textContent = copied ? '會員編號已複製' : '複製失敗，請手動輸入';
       });
     }
     updateOpenButton();
     updateOwnMemberCode();
   }
 
-  window.addEventListener('member-system:session-revoked', stopTransferScanner);
   window.addEventListener('member:access-ended', (event) => {
-    stopTransferScanner();
+    stopPractice();
     state.receiverGeneration += 1;
     state.receiver = null;
     if (event.detail?.code === 'MEMBER_REMOVED') savePending(null);
@@ -615,12 +598,10 @@
     state.activeAvailableStamps = null;
     state.activeTransferEligible = false;
     updateOpenButton();
-    window.QRDisplayDialog?.close();
     updateOwnMemberCode();
     document.getElementById('pointTransferModal')?.classList.add('hidden');
     document.body.classList.remove('point-transfer-modal-open');
   });
-  window.addEventListener('pagehide', stopTransferScanner);
 
   window.addEventListener('pointcard:active-changed', (event) => {
     syncActiveCard(event?.detail);
@@ -630,10 +611,9 @@
     if (event?.detail?.surface !== 'points') return;
     const nextCode = String(event?.detail?.profile?.memberCode || '').trim();
     if (nextCode !== state.memberCode) {
-      stopTransferScanner();
-      window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
-      window.QRDisplayDialog?.close();
-      state.receiverGeneration++; state.receiver = null;
+      stopPractice();
+        window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
+        state.receiverGeneration++; state.receiver = null;
       state.memberCode = nextCode;
       restorePending();
     }
@@ -652,6 +632,10 @@
     if (!document.getElementById('pointsView')?.classList.contains('hidden')) void loadOptions();
   });
 
+  {
+     window.NativePointTransferPractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!state.pending&&!state.busy&&Boolean(document.getElementById('pointTransferModal')?.classList.contains('hidden'))});
+    for(const type of ['business:features-changed','pagehide'])window.addEventListener(type,stopPractice);
+  }
   window.addEventListener('online', () => {
     if (!document.getElementById('pointsView')?.classList.contains('hidden')) void loadOptions();
   });

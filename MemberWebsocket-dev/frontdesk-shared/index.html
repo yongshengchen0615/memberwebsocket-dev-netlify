@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="theme-color" content="#f9fbf9">
+ <meta name="robots" content="noindex,nofollow">
+ <meta name="referrer" content="no-referrer">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
+ <title>共用櫃檯｜商家預約工作台</title>
+ <link rel="stylesheet" href="../theme.css?v=theme-contrast-20261225-1&amp;booking-tone=20261228-1">
+ <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-technician-workspace-20261205-1&large-text=20261205-1&amp;account-collapse=20261210-1&amp;onsite-history=20261210-1&amp;booking-tone=20261227-1">
+ <script src="../theme.js"></script>
+ <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+ <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261216-booking-views-1">
+ <script src="../frontdesk-technician-tabs.js?v=20261210-plain-names-1" defer></script>
+ <link rel="stylesheet" href="../frontdesk-edit-form.css?v=20261206-1&amp;member-edit-comparison=20261209-1&amp;required-guidance=20261217-1&amp;service-list-parity=20261220-4">
+ <link rel="stylesheet" href="../booking/service-category-picker.css?v=frontdesk-parity-20261223-2">
+ <script src="../booking/service-type-color.js?v=20261206-1" defer></script>
+ <script src="../booking/service-category-picker.js?v=frontdesk-parity-20261223-1" defer></script>
+ <script src="../frontdesk-member-edit-comparison.js?v=20261209-1" defer></script>
+ <script src="../booking/required-scroll.js?v=20261223-2" defer></script>
+ <script src="../booking/service-price-sort.js?v=member-service-price-asc-20261125-1&amp;type-order=20261201-1&amp;record-revalidation=20261204-1" defer></script>
+ <script src="../frontdesk-edit-form.js?v=20261206-parity-1-replace-type-20261212-1&amp;required-guidance=20261217-1&amp;solo-primary=20261217-1&amp;required-service-area=20261220-1&amp;service-list-parity=20261223-1&amp;service-order=20261223-1&amp;edit-availability=20261223-1&amp;companion-booking=20261224-1&amp;activity-exclusive-edit=20261226-1" defer></script>
+  <script src="../frontdesk-conflict-cadence.js?v=20261206-1" defer></script>
+ <script src="../frontdesk-browser-idle.js?v=20261208-2&amp;portal-idle=20261224-3" defer></script>
+ <script src="../booking/contact-phone.js?v=tw-phone-display-20261210-1" defer></script>
+ <script src="../frontdesk/tab-alert.js?v=20261216-4" defer></script>
+ <script src="../frontdesk/tab-alert-connection.js?v=20261224-1" defer></script>
+ <script src="./app.js?v=shared-frontdesk-technician-workspace-20261205-1&conflict-cadence=20261206-1&draft-reconcile=20261207-2&status-tabs=20261207-2&amp;idle-login=20261208-1&amp;member-edit-comparison=20261209-1&amp;account-collapse=20261210-1&amp;onsite-history=20261210-1&amp;tw-phone-display=20261210-1&amp;tab-alert=20261211-2&amp;required-guidance=20261217-1&amp;auto-review=20261215-2&amp;edit-availability=20261223-1&amp;companion-booking=20261224-1&amp;cross-reentry=20261224-1&amp;portal-idle=20261224-3&amp;idle-input=20261224-1&amp;booking-tone=20261227-1" defer></script>
+</head>
+<body>
+ <main class="shared-shell">
+  <header class="shared-header">
+   <div><p class="eyebrow">櫃檯人員專用</p><h1>共用櫃檯</h1><p>一次處理一家商家的預約，各商家的資料與權限分開。</p></div>
+   <button id="themeToggleButton" class="secondary" type="button" aria-label="切換為暗色調" aria-pressed="false">☾ 暗色</button>
+  </header>
+  <div class="shared-status">
+   <p id="portalStatus" role="status" aria-live="polite">正在確認共用櫃檯入口…</p>
+   <p id="frontdeskTabAlert" role="status" aria-live="polite" hidden></p>
+   <button id="refreshPortal" class="secondary" type="button" hidden>重新整理權限</button>
+  </div>
+  <section id="staffPanel" class="shared-card" aria-labelledby="staffHeading" hidden>
+   <details id="staffDisclosure" class="shared-staff-disclosure" open>
+    <summary><span id="staffHeading">共用櫃檯資格</span> <span id="staffBadge" class="shared-badge"></span>
+     <span id="staffName" hidden></span>
+    </summary>
+    <p id="staffHelp" class="muted"></p>
+    <button id="applyButton" type="button" hidden>送出共用櫃檯申請</button>
+   </details>
+  </section>
+  <nav id="sharedMerchantTabs" class="frontdesk-technician-tabs" aria-label="依商家查看預約" hidden></nav>
+  <nav id="sharedTechnicianTabs" data-controls="bookingList" class="frontdesk-technician-tabs" aria-label="依技師查看預約" hidden></nav>
+  <section id="storesPanel" class="shared-card" aria-labelledby="storesHeading" hidden>
+   <h2 id="storesHeading">選擇要處理的商家</h2>
+   <p id="storeHelp" class="muted"></p>
+   <label id="storePickerLabel" for="storePicker"><span id="storePickerCaption">商家</span><select id="storePicker"></select></label>
+   <p id="storePermissions" class="muted" hidden></p>
+   <section id="notificationPanel" class="notification-panel" aria-labelledby="notificationHeading" hidden>
+    <h3 id="notificationHeading">此商家的 LINE 通知</h3>
+    <p class="muted">先加入此商家的通知官方帳號，再驗證接收身分。若官方帳號更換，請重新驗證。</p>
+    <a id="notificationOaLink" hidden>加入商家的 LINE 通知官方帳號</a>
+    <button id="verifyNotification" class="secondary" type="button">驗證通知</button>
+    <p id="notificationStatus" class="muted" role="status" aria-live="polite"></p>
+   </section>
+  </section>
+  <section id="bookingPanel" aria-labelledby="bookingHeading" hidden>
+   <div class="shared-card-heading">
+    <h2 id="bookingHeading">待處理預約</h2>
+    <button id="refreshBookings" class="secondary" type="button">更新預約</button>
+   </div>
+   <nav id="sharedStatusTabs" class="frontdesk-status-tabs" aria-label="預約狀態" hidden>
+    <button type="button" data-view="new" aria-pressed="true" aria-label="待確認" aria-describedby="shared-desk-new-help"><span class="frontdesk-status-label">待確認</span><small id="shared-desk-new-help">核對與處理新預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="confirmed" aria-pressed="false" aria-label="已確認" aria-describedby="shared-desk-confirmed-help"><span class="frontdesk-status-label">已確認</span><small id="shared-desk-confirmed-help">查看已成立的預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="modification" aria-pressed="false" aria-label="待審核修改" aria-describedby="shared-desk-modification-help"><span class="frontdesk-status-label">待審核修改</span><small id="shared-desk-modification-help">審核用戶提出的改約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button>
+   </nav>
+   <label id="sharedLegacyView">預約狀態 <select id="sharedBookingView"><option value="pending">待審核</option><option value="confirmed">已確認</option></select></label>
+   <p id="bookingStatus" class="muted" role="status" aria-live="polite"></p>
+   <div id="bookingList" class="booking-list"></div>
+   <div id="bookingPagination" class="booking-pagination" role="group" aria-label="待處理預約分頁" hidden>
+    <button id="previousBookings" class="secondary" type="button">上一頁</button>
+    <span id="bookingPageLabel" aria-live="polite"></span>
+    <button id="nextBookings" class="secondary" type="button">下一頁</button>
+   </div>
+  </section>
+ </main>
+ <dialog id="sharedBookingEditor" class="frontdesk-edit-dialog" aria-labelledby="sharedBookingEditorTitle"></dialog>
+ <dialog id="reviewDialog" aria-labelledby="reviewTitle"></dialog>
+</body>
+</html>

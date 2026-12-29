@@ -46,7 +46,9 @@ test('booking ticket rules belong to reward nodes and use concrete booking servi
   assert.match(adminApp, /bookingServiceRequirementLabel/);
   assert.match(adminApp, /需預約「\$\{fullTypes\[0\]\}」項目類型/);
 
-  assert.match(api, /requiredServiceIds: Array\.isArray\(reward\.required_service_ids\)/);
+  const projection = fs.readFileSync(path.join(root,'supabase/functions/_shared/admin-point-settings.mjs'),'utf8');
+  assert.match(api, /return adminPointSettingsClient\(/);
+  assert.match(projection, /requiredServiceIds: Array\.isArray\(reward\.required_service_ids\)/);
   assert.match(api, /normalizeRequiredServiceIds\(supabase,reward\.requiredServiceIds\)/);
   assert.match(api, /save_point_card_service_items/);
   assert.match(api, /requiredServiceMatchMode/);

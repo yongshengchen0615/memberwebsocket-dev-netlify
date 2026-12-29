@@ -1,4 +1,5 @@
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
+import { currentTaipeiMonth, monthlyTierBounds, buildMonthlyTierOverview, collectAllMonthlyRows } from '../_shared/monthly-tier-benefits.mjs';
 import { requireMemberOaBeforeActivation, memberOaGuidance, strictLineAccessToken } from '../_shared/member-oa-registration-gate.mjs';
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract } from "../_shared/auth-contract.ts";
@@ -8,7 +9,7 @@ import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { hashInvitationToken, invitationDatabaseError, InvitationError } from '../_shared/member-invitations.mjs';
 
 type Json = Record<string, unknown>;
-type Identity = { lineUserId: string; displayName: string };
+type Identity = { lineUserId: string; displayName: string; pictureUrl?: string };
 
 const MAX_REQUEST_BYTES = 20_000;
 const READ_LIMIT = 90;
@@ -46,7 +47,7 @@ function response(origin: string | null, payload: unknown, status = 200): Respon
 }
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL"); const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 async function sha256(value: string): Promise<string> {
@@ -71,7 +72,7 @@ async function ensureMember(supabase: SupabaseClient, identity: Identity): Promi
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法讀取。");
   let member = result.data;
   if (!member) {
-    const inserted = await supabase.from("members").insert({ line_user_id: identity.lineUserId, display_name: identity.displayName, member_code: "M" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase(), last_login_at: new Date().toISOString() }).select("*").single();
+    const inserted = await supabase.from("members").insert({ line_user_id: identity.lineUserId, display_name: identity.displayName, line_picture_url: identity.pictureUrl || null, member_code: "M" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase(), last_login_at: new Date().toISOString() }).select("*").single();
     if (inserted.error) {
       result = await supabase.from("members").select("*").eq("line_user_id", identity.lineUserId).single();
       if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法建立。");
@@ -79,12 +80,22 @@ async function ensureMember(supabase: SupabaseClient, identity: Identity): Promi
     } else member = inserted.data;
   } else {
     const patch: Json = { last_login_at: new Date().toISOString() };
-    if (identity.displayName && identity.displayName !== member.display_name) patch.display_name = identity.displayName;
+    if (identity.displayName && identity.displayName !== "LINE 使用者"
+      && identity.displayName !== member.display_name) patch.display_name = identity.displayName;
+    if (identity.pictureUrl && identity.pictureUrl !== member.line_picture_url) patch.line_picture_url = identity.pictureUrl;
     const updated = await supabase.from("members").update(patch).eq("id", member.id).select("*").single();
     if (!updated.error) member = updated.data;
   }
   return member;
 }
+// Catalogue reads must never auto-register members or touch last_login_at.
+async function existingMemberForCatalogue(supabase: SupabaseClient, identity: Identity): Promise<any> {
+  const result = await supabase.from("members").select("*").eq("line_user_id", identity.lineUserId).maybeSingle();
+  if (result.error) throw new ApiError(503, "MEMBER_READ_UNAVAILABLE", "會員資料暫時無法讀取。");
+  if (!result.data) throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先完成會員申請。");
+  return result.data;
+}
+
 async function tierSettings(supabase: SupabaseClient): Promise<any[]> {
   const result = await supabase.from("membership_tier_settings").select("*").order("required_service_minutes", { ascending: true });
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員階級資料暫時無法讀取。");
@@ -95,9 +106,51 @@ async function serviceMinutesTotal(supabase: SupabaseClient, memberId: string): 
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員服務時間暫時無法讀取。");
   return Number(result.data?.[0]?.total_minutes || 0);
 }
-async function profileFor(supabase: SupabaseClient, member: any): Promise<Json> {
+function tierPresentations(settings: any[]): Json[] {
+  return settings.map((row: any) => ({
+    tier_key: asText(row.tier_key, 20),
+    tier_label: asText(row.tier_label, 40),
+    style_key: asText(row.style_key, 24),
+    show_monthly_privileges: row.show_monthly_privileges !== false,
+    point_tickets_per_use: Number(row.point_tickets_per_use || 0),
+    event_tickets_per_day: Number(row.event_tickets_per_day || 0),
+    max_online_booking_days: Number(row.max_online_booking_days || 0),
+    min_online_booking_days: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
+    activity_bonus_percent: Number(row.activity_bonus_percent || 0),
+    friend_booking_bonus_percent: Number(row.friend_booking_bonus_percent || 0),
+    companion_booking_bonus_percent: Number(row.companion_booking_bonus_percent || 0),
+    activity_bonus_points: Number(row.activity_bonus_points || 0),
+  }));
+}
+function profileLastConfirmedAt(member: any): string | null {
+  return member.membership_status === "active"
+    ? String(member.profile_confirmed_at || member.joined_at || member.created_at || "") || null
+    : null;
+}
+
+function profileNextEditableAt(member: any): string | null {
+  const timestamp = profileLastConfirmedAt(member);
+  const ms = timestamp ? Date.parse(timestamp) : NaN;
+  return Number.isFinite(ms) ? new Date(ms + 14 * 24 * 60 * 60 * 1000).toISOString() : null;
+}
+
+function ensureProfileEditable(member: any): void {
+  const nextEditableAt = profileNextEditableAt(member);
+  if (member.membership_status === "active" && nextEditableAt && Date.now() < Date.parse(nextEditableAt)) {
+    throw new ApiError(409, "MEMBER_PROFILE_COOLDOWN",
+      "會員資料確認後 14 天內不可再次修改，請在期限結束後一次修改需要更新的資料。",
+      { nextEditableAt });
+  }
+}
+
+function memberProfileComplete(member: any): boolean {
+  return member.membership_status === "active" && Boolean(member.birthday
+    && isValidPhone(normalizePhone(member.phone)) && asText(member.surname,40)
+    && ["mr","ms"].includes(asText(member.salutation,10).toLowerCase()));
+}
+async function profileFor(supabase: SupabaseClient, member: any, includeTierPresentations = false): Promise<Json> {
   const [settings, total] = await Promise.all([tierSettings(supabase), serviceMinutesTotal(supabase, member.id)]);
-  let current = settings[0] || { tier_key: "general", tier_label: "一般會員", required_service_minutes: 0, style_key: "forest" };
+  let current = settings[0] || { tier_key: "general", tier_label: "銅級會員", required_service_minutes: 0, style_key: "forest" };
   for (const row of settings) if (Number(row.required_service_minutes || 0) <= total) current = row;
   const index = Math.max(0, settings.findIndex(row => row.tier_key === current.tier_key));
   const next = settings[index + 1] || null;
@@ -108,21 +161,27 @@ async function profileFor(supabase: SupabaseClient, member: any): Promise<Json> 
     displayName: member.display_name || "LINE 使用者",
     memberCode: member.member_code,
     inviteCode: member.invite_code || "",
+    referralRewardsEnabled: typeof businessContext !== "function" || !businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral"),
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
     birthday: member.birthday || "",
     phone: normalizePhone(member.phone) || member.phone || "",
     phoneVerified: Boolean(member.phone_verified_at && member.phone_verified_e164 === normalizePhone(member.phone)),
     phoneVerificationRequired: requirePhoneOtp(),
+    phoneVerificationCountryCodes: phoneVerificationCountryCodes(),
+    profileLastConfirmedAt: profileLastConfirmedAt(member),
+    profileNextEditableAt: profileNextEditableAt(member),
     surname,
     salutation,
     salutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    profileComplete: member.membership_status === "active" && Boolean(member.birthday && isValidPhone(normalizePhone(member.phone)) && surname && ["mr", "ms"].includes(salutation)),
+    profileComplete: memberProfileComplete(member),
     membershipRequired: member.membership_status !== "active",
     serviceMinutesTotal: total,
     tierKey: current.tier_key,
     tier: current.tier_label,
-    tierStyleKey: current.style_key || "forest",
+    membershipTierEnabled: (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false),
+    tierStyleKey: (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false) ? "platinum" : (current.style_key || "forest"),
+    ...(includeTierPresentations ? { tierPresentations: tierPresentations(settings) } : {}),
     tierProgress: {
       serviceMinutesTotal: total,
       currentRequiredServiceMinutes: Number(current.required_service_minutes || 0),
@@ -134,14 +193,17 @@ async function profileFor(supabase: SupabaseClient, member: any): Promise<Json> 
     },
   };
 }
-async function termsForMember(supabase: SupabaseClient, member: any): Promise<{ terms: any; consentRequired: boolean }> {
+async function termsForMember(supabase: SupabaseClient, member: any, includeContent = true): Promise<{ terms: any; consentRequired: boolean }> {
   const scopes = member?.is_test_account === true ? ["e2e", "production"] : ["production"];
   let terms: any = null;
   for (const scope of scopes) {
-    let query = supabase.from("membership_terms")
-      .select("id,scope,e2e_member_id,version,title,summary,body,required,effective_at,reconsent_existing,activated_at")
-      .eq("scope", scope)
-      .eq("status", "active");
+    // Preserve literal projections for the PostgREST type-level parser.
+    // A union inside select() parses shared prefixes instead of complete lists.
+    const table = supabase.from("membership_terms");
+    const projected = includeContent
+      ? table.select("id,scope,e2e_member_id,version,title,summary,body,required,effective_at,reconsent_existing,activated_at")
+      : table.select("id,scope,e2e_member_id,version,required,effective_at,reconsent_existing,activated_at");
+    let query = projected.eq("scope", scope).eq("status", "active");
     if (scope === "e2e") query = query.eq("e2e_member_id", member.id);
     const result = await query.maybeSingle();
     if (result.error) throw new ApiError(503, "TERMS_UNAVAILABLE", "暫時無法讀取會員條款。");
@@ -174,14 +236,37 @@ function isValidPhone(value: string): boolean {
 
 
 function requirePhoneOtp(): boolean { return (env("PHONE_VERIFY_REQUIRED") || env("TWILIO_VERIFY_REQUIRED")).toLowerCase() === "true"; }
+// Bird's six destinations were enabled by the owner; the explicit server
+// setting remains authoritative, including a restrictive rollback. Keep the
+// existing Twilio default and explicitly configured legacy selector regions.
+const BIRD_DEFAULT_SMS_CODES = ["+886", "+86", "+852", "+853", "+65", "+60"];
+const KNOWN_PHONE_COUNTRY_CODES = new Set([...BIRD_DEFAULT_SMS_CODES,
+  "+81", "+82", "+66", "+84", "+63", "+62", "+1", "+44", "+61", "+64", "+91", "+971", "+33", "+49"]);
+const SMS_MOBILE_FORMATS: Record<string, RegExp> = {
+  "+886": /^\+8869\d{8}$/,
+  "+86": /^\+861[3-9]\d{9}$/,
+  "+852": /^\+852[4-9]\d{7}$/,
+  "+853": /^\+8536\d{7}$/,
+  "+65": /^\+65[89]\d{7}$/,
+  "+60": /^\+60(?:11\d{8}|159\d{7}|1[02346789]\d{7})$/,
+};
+function phoneVerificationCountryCodes(): string[] {
+  const explicit = env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") || env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES");
+  // Preserve the existing production SMS scope. An explicit provider profile still takes precedence.
+  if (!explicit && /^https:\/\/dbuquirnaskrwcamdxki\.supabase\.co\/?$/i.test(env("SUPABASE_URL") || "")) return ["+886"];
+  if (!explicit) return (env("PHONE_VERIFY_PROVIDER") || "twilio").toLowerCase() === "bird"
+    ? [...BIRD_DEFAULT_SMS_CODES] : ["+886"];
+  return [...new Set(explicit.split(",").map(s => s.trim()).filter(code => KNOWN_PHONE_COUNTRY_CODES.has(code)))];
+}
 function checkSmsCountry(phone: string): void {
-  const countries = (env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") || env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES") || "+886").split(",").map(s => s.trim()).filter(Boolean);
-  if (!countries.some(code => /^\+[1-9]\d{0,3}$/.test(code) && phone.startsWith(code))) {
+  const country = [...KNOWN_PHONE_COUNTRY_CODES].sort((a, b) => b.length - a.length).find(code => phone.startsWith(code));
+  if (!country || !phoneVerificationCountryCodes().includes(country)) {
     throw new ApiError(400, "PHONE_COUNTRY_UNAVAILABLE", "目前尚未開放此國碼的手機簡訊驗證。");
   }
-  // Taiwan SMS verification is for mobile numbers, not landlines.
-  if (phone.startsWith("+886") && !/^\+8869\d{8}$/.test(phone)) {
-    throw new ApiError(400, "PHONE_MOBILE_REQUIRED", "請輸入可接收簡訊的台灣手機號碼。");
+  const format = SMS_MOBILE_FORMATS[country];
+  if (!isValidPhone(phone) || (format && !format.test(phone))) {
+    throw new ApiError(400, "PHONE_MOBILE_REQUIRED", country === "+886"
+      ? "請輸入可接收簡訊的台灣手機號碼。" : "請輸入此地區正確且可接收簡訊的手機號碼。");
   }
 }
 async function twilioVerify(endpoint: "Verifications" | "VerificationCheck", values: Record<string, string>): Promise<Record<string, unknown>> {
@@ -230,7 +315,7 @@ async function phoneVerification(endpoint: "Verifications" | "VerificationCheck"
     remote = await fetch(`https://${region}.platform.bird.com/v1/verify/verifications${checking ? "/check" : ""}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ to: { phone_number: values.To }, ...(checking ? { code: values.Code } : {}) }),
+      body: JSON.stringify({ to: { phone_number: values.To }, ...(checking ? { code: values.Code } : { options: { channels: ["sms"], code_length: 6 } }) }),
       signal: AbortSignal.timeout(12_000),
     });
   } catch {
@@ -250,9 +335,15 @@ async function phoneVerification(endpoint: "Verifications" | "VerificationCheck"
     }
     return { status: "approved" };
   }
+  // The create-only SMS channel option narrows the enabled destinations; it
+  // cannot activate a disabled channel. Still require the actual returned
+  // last_channel to be SMS and never resend on ambiguity.
+  if (data.last_channel !== "sms") {
+    throw new ApiError(503, "PHONE_VERIFY_UNAVAILABLE", "暫時無法確認簡訊已發送，請稍後再試或聯繫管理員。");
+  }
   return data as Record<string, unknown>;
 }
-async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member: any, phone: string): Promise<{ sent: boolean; alreadyVerified: boolean }> {
+async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member: any, phone: string): Promise<{ sent: boolean; alreadyVerified: boolean; retryAfterSeconds?: number }> {
   if (!requirePhoneOtp()) throw new ApiError(409, "PHONE_VERIFY_NOT_ENABLED", "目前未啟用手機簡訊驗證。");
   if (member.status !== "active" || member.is_test_account === true) {
     throw new ApiError(403, "PHONE_VERIFY_NOT_ALLOWED", "此會員目前無法進行手機驗證。");
@@ -273,17 +364,35 @@ async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member
     .eq("phone_verified_e164", phone).neq("id", member.id).maybeSingle();
   if (claimed.error) throw new ApiError(503, "PHONE_BINDING_UNAVAILABLE", "暫時無法確認此電話的綁定狀態。");
   if (claimed.data) throw new ApiError(409, "PHONE_ALREADY_USED", "此電話已完成其他會員綁定，請使用其他電話或聯繫管理員。");
-  for (const target of [`otp-member:${identity.lineUserId}`, `otp-destination:${phone}`]) {
+  const memberHash = await sha256(`otp-member:${identity.lineUserId}`);
+  const destinationHash = await sha256(`otp-destination:${phone}`);
+  for (const principalHash of [memberHash, destinationHash]) {
     const { data, error } = await supabase.rpc("consume_api_rate_limit", {
-      p_principal_hash: await sha256(target),
+      p_principal_hash: principalHash,
       p_is_write: true, p_cost: 1, p_read_limit: 90, p_write_limit: 3,
     });
     if (error) throw new ApiError(503, "RATE_LIMIT_UNAVAILABLE", "無法確認發送頻率限制。");
     if (!data) throw new ApiError(429, "PHONE_VERIFY_RATE_LIMITED", "驗證碼發送過於頻繁，請稍後再試。");
   }
+  // Use the shared public reservation for all tenants; a browser countdown
+  // alone cannot prevent concurrent requests or direct calls to this API.
+  const { data: cooldown, error: cooldownError } = await supabase.rpc("reserve_phone_sms_cooldown", {
+    p_member_hash: memberHash,
+    p_destination_hash: destinationHash,
+  });
+  if (cooldownError || !cooldown || typeof cooldown.allowed !== "boolean"
+      || !Number.isInteger(cooldown.retryAfterSeconds) || cooldown.retryAfterSeconds < 1) {
+    throw new ApiError(503, "PHONE_COOLDOWN_UNAVAILABLE", "暫時無法確認簡訊發送等待時間，請稍後再試。");
+  }
+  if (!cooldown.allowed) {
+    throw new ApiError(429, "PHONE_VERIFY_COOLDOWN", "簡訊發送過於頻繁，請依倒數時間稍後重試。",
+      { retryAfterSeconds: cooldown.retryAfterSeconds });
+  }
+  // A provider failure or ambiguous timeout keeps this reservation: the SMS
+  // might already have been delivered, so automatic retries are unsafe.
   const sent = await phoneVerification("Verifications", { To: phone, Channel: "sms" });
   if (sent.status !== "pending") throw new ApiError(503, "PHONE_VERIFY_UNAVAILABLE", "驗證碼未能成功發送，請稍後再試。");
-  return { sent: true, alreadyVerified: false };
+  return { sent: true, alreadyVerified: false, retryAfterSeconds: cooldown.retryAfterSeconds };
 }
 function verifiedPhoneWriteError(error: { code?: string; message?: string }): ApiError {
   const msg = String(error?.message || "");
@@ -364,6 +473,67 @@ function termsError(error: { code?: string; message?: string; details?: string; 
   return new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法儲存。");
 }
 
+const MONTHLY_CATALOGUE_PAGE_SIZE = 200;
+
+// Fail closed if any page fails; partial monthly catalogues must not look complete.
+async function monthlyCatalogueRows(fetchPage: (cursor: string | null, first: boolean) => Promise<any>): Promise<any[]> {
+  try {
+    return await collectAllMonthlyRows(fetchPage);
+  } catch {
+    throw new ApiError(503, "MONTHLY_TIER_OFFERS_UNAVAILABLE", "本月階級優惠暫時無法讀取。");
+  }
+}
+
+// A member can preview published tier offers without obtaining a physical ticket.
+// Calendar opt-in only adds/removes a ticket-linked calendar_items mirror; the
+// monthly ticket catalogue must read original event_tickets independently.
+// Standalone calendar_items activities remain a separate collection; mirrors
+// are filtered by buildMonthlyTierOverview. Keep merchant feature grants.
+// Check merchant module grants before reading each collection.
+async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promise<Json> {
+  const month = currentTaipeiMonth();
+  const { start, end } = monthlyTierBounds(month);
+  const features = businessContext()?.features;
+  const showTickets = !features || features.events === true;
+  const showActivities = !features || features.calendar === true;
+  // A plain select silently stops at the Supabase/PostgREST max-rows limit.
+  // Read keyset pages in stable primary-key order until all matching rows exist.
+  const [ticketRows, activityRows, settings] = await Promise.all([
+    showTickets ? monthlyCatalogueRows(async (cursor, first) => {
+      let query = supabase.from("event_tickets")
+        .select("id,title,ticket_type,status,starts_on,ends_on,allowed_tier_keys,visibility_policy,deleted_at,referral_source_event_ticket_id,fixed_ticket_template_id",
+          first ? { count: "exact" } : undefined)
+        .eq("status", "active").is("deleted_at", null)
+        .or(`starts_on.is.null,starts_on.lte.${end}`).or(`ends_on.is.null,ends_on.gte.${start}`);
+      if (cursor) query = query.gt("id", cursor);
+      return await query.order("id", { ascending: true }).range(0, MONTHLY_CATALOGUE_PAGE_SIZE - 1);
+    }) : Promise.resolve([]),
+    showActivities ? monthlyCatalogueRows(async (cursor, first) => {
+      let query = supabase.from("calendar_items")
+        .select("id,title,item_type,status,audience_type,starts_on,ends_on,allowed_tier_keys,visibility_policy,source_event_ticket_id,link_url",
+          first ? { count: "exact" } : undefined)
+        .eq("item_type", "event").eq("status", "active")
+        .lte("starts_on", end).or(`ends_on.gte.${start},and(ends_on.is.null,starts_on.gte.${start})`);
+      if (cursor) query = query.gt("id", cursor);
+      return await query.order("id", { ascending: true }).range(0, MONTHLY_CATALOGUE_PAGE_SIZE - 1);
+    }) : Promise.resolve([]),
+    // The catalogue previews all tiers; it needs their settings, not the
+    // viewer's private service total or a computed membership profile.
+    tierSettings(supabase),
+  ]);
+  // The read-only monthly tier catalogue previews published offers across all
+  // tiers. Claim/redemption and other surfaces still enforce tier eligibility;
+  // never use this response as authorization to grant or redeem a ticket.
+  return buildMonthlyTierOverview({
+    month,
+    tickets: ticketRows.filter(row => !businessContext()?.entitlements?.disabledEventTicketTypes?.includes(row.ticket_type)),
+    activities: activityRows,
+    showTickets,
+    showActivities,
+    tierSettings: tierPresentations(settings),
+  });
+}
+
 serveBusiness('member-profile-api',async (request: Request) => {
   const origin = request.headers.get("Origin");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -373,7 +543,12 @@ serveBusiness('member-profile-api',async (request: Request) => {
     const body = await readJsonObject(request, MAX_REQUEST_BYTES, ApiError);
 
     const action = asText(body.action, 80);
-    if (!["user.member.invitation.claim", "user.member.oa.check", "user.member.bootstrap", "user.member.profile.save", "user.member.phone.send", "user.member.terms.accept", "user.member.card.open"].includes(action) || asText(body.clientType, 20) !== "member") throw new ApiError(403, "CLIENT_ACTION_MISMATCH", "操作端與功能不相符。");
+    const clientType = asText(body.clientType, 20);
+    const isCatalogue = action === "user.member.monthly-tier-benefits";
+    const catalogueSurfaces = ["member", "points", "event", "calendar", "booking"];
+    if (!["user.member.invitation.claim", "user.member.oa.check", "user.member.bootstrap", "user.member.monthly-tier-benefits", "user.member.profile.save", "user.member.phone.send", "user.member.terms.accept", "user.member.card.open"].includes(action)
+      || (isCatalogue ? !catalogueSurfaces.includes(clientType) : clientType !== "member"))
+      throw new ApiError(403, "CLIENT_ACTION_MISMATCH", "操作端與功能不相符。");
     if (["user.member.invitation.claim","user.member.oa.check"].includes(action) && !businessContext()) {
       throw new ApiError(403,"INVITATION_TENANT_UNAVAILABLE","請由商家會員入口使用此功能。");
     }
@@ -381,7 +556,8 @@ serveBusiness('member-profile-api',async (request: Request) => {
     let identity: Identity;
     try {
       const testIdentity = await resolveUserTestIdentity(supabase, asText(body.testSessionToken, 200));
-      if (testIdentity && ["user.member.invitation.claim","user.member.oa.check"].includes(action) && testIdentity.surface !== "member") {
+      if (testIdentity && ((isCatalogue && testIdentity.surface !== clientType)
+        || (["user.member.invitation.claim", "user.member.oa.check"].includes(action) && testIdentity.surface !== "member"))) {
         throw new ApiError(403,"TEST_SESSION_SURFACE_MISMATCH","測試登入與目前功能不相符。");
       }
       identity = testIdentity
@@ -391,8 +567,13 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (error instanceof TestModeAuthError) throw new ApiError(error.status, error.code, error.message);
       throw error;
     }
-    await consumeRateLimit(supabase, identity, action !== "user.member.bootstrap");
-    const member = await ensureMember(supabase, identity);
+    await consumeRateLimit(supabase, identity, !["user.member.bootstrap", "user.member.monthly-tier-benefits"].includes(action));
+    if (action === "user.member.invitation.claim" && businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral")) {
+      throw new ApiError(403, "REFERRAL_REWARD_UNAVAILABLE", "此商家目前未開放邀請優惠。");
+    }
+    const member = action === "user.member.monthly-tier-benefits"
+      ? await existingMemberForCatalogue(supabase, identity)
+      : await ensureMember(supabase, identity);
     if (action === "user.member.invitation.claim") {
       const hash = await hashInvitationToken(body.invitationToken);
       const result = await supabase.rpc("member_invitation_claim",{p_actor:identity.lineUserId,p_token_hash:hash});
@@ -417,8 +598,41 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (logged.error) throw new ApiError(503,"AUDIT_UNAVAILABLE","會員卡開啟紀錄暫時無法儲存。");
       return response(origin,{ok:true,status:200,data:{recorded:true}});
     }
-    if (action === "user.member.bootstrap") return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, member), phoneVerificationRequired: requirePhoneOtp(), ...await termsForMember(supabase, member), memberOa:memberOaGuidance({tenant:businessContext(),expectedChannelId:env("LINE_MEMBER_CHANNEL_ID") || "2010787602",member,verifiedBindingsJson:env("MEMBER_OA_VERIFIED_LINKS_JSON")}) } });
+    if (action === "user.member.monthly-tier-benefits") {
+      if ((typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false))
+        throw new ApiError(403, 'FEATURE_DISABLED', '此商家未啟用會員階級功能。');
+      if (member.status !== "active" || member.membership_status !== "active")
+        throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先啟用會員資格。");
+      if ((await termsForMember(supabase, member)).consentRequired)
+        throw new ApiError(403, "TERMS_RECONSENT_REQUIRED", "請先同意更新後的會員條款。");
+      return response(origin, { ok: true, status: 200, data: await monthlyTierBenefits(supabase, member) });
+    }
+    if (action === "user.member.bootstrap") {
+      // Both reads use the same authenticated member, with no dependency on
+      // each other. Do not emit a card if either required read fails.
+      // A complete active member's first screen needs the consent decision,
+      // not the title, summary or potentially large terms body. Both reads
+      // still use the same verified member and run concurrently.
+      const compactCandidate=body.view === "first-screen" && member.status === "active" && memberProfileComplete(member);
+      const [profile, initialConsent] = await Promise.all([
+        profileFor(supabase, member),
+        termsForMember(supabase, member, !compactCandidate),
+      ]);
+      // A required consent or any unexpected non-compact profile must get a
+      // fresh full terms/consent snapshot; never show a metadata-only contract
+      // or reuse a stale version after the current terms change.
+      const consent=compactCandidate&&(initialConsent.consentRequired || profile.profileComplete!==true || profile.membershipRequired!==false)
+        ? await termsForMember(supabase, member) : initialConsent;
+      const firstScreen = compactCandidate && profile.profileComplete === true && profile.membershipRequired === false && !consent.consentRequired;
+      const base = { profile, phoneVerificationRequired: requirePhoneOtp(), consentRequired: consent.consentRequired };
+      return response(origin, { ok: true, status: 200, data: firstScreen ? base : {
+        ...base, terms: consent.terms,
+        memberOa: memberOaGuidance({ tenant: businessContext(), expectedChannelId: env("LINE_MEMBER_CHANNEL_ID") || "2010787602",
+          member, verifiedBindingsJson: env("MEMBER_OA_VERIFIED_LINKS_JSON") }),
+      } });
+    }
     if (action === "user.member.phone.send") {
+      if (member.membership_status === "active" && normalizePhone(body.phone) !== normalizePhone(member.phone)) ensureProfileEditable(member);
       const sending = await sendPhoneOtp(supabase, identity, member, normalizePhone(body.phone));
       return response(origin, { ok: true, status: 200, data: sending });
     }
@@ -457,15 +671,14 @@ serveBusiness('member-profile-api',async (request: Request) => {
       const parsedBirthday = /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? new Date(`${birthday}T00:00:00Z`) : null;
       const today = new Date();
       const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-      if (!parsedBirthday || Number.isNaN(parsedBirthday.getTime()) || parsedBirthday.getTime() > todayUtc) {
+      if (!parsedBirthday || Number.isNaN(parsedBirthday.getTime())
+          || parsedBirthday.toISOString().slice(0, 10) !== birthday
+          || parsedBirthday.getTime() > todayUtc || birthday < "1900-01-01") {
         throw new ApiError(400, "INVALID_BIRTHDAY", "請選擇正確的出生年月日，生日不可晚於今天。");
       }
     }
     if (hasPhone && !isValidPhone(phone)) throw new ApiError(400, "INVALID_PHONE", "請選擇國碼並填寫正確的電話號碼。");
     const phoneChanged = hasPhone && phone !== normalizePhone(member.phone);
-    if (member.membership_status === "active" && phoneChanged && requirePhoneOtp() && (hasBirthday || hasSurname || hasSalutation)) {
-      throw new ApiError(400, "PHONE_CHANGE_SEPARATE", "請單獨修改電話並完成簡訊認證，其他資料請另外儲存。");
-    }
     if (hasSurname && (!surname || surname.length > 40)) throw new ApiError(400, "INVALID_SURNAME", "請填寫姓氏。");
     if (hasSalutation && !["mr", "ms"].includes(salutation)) throw new ApiError(400, "INVALID_SALUTATION", "請選擇先生或小姐。");
 
@@ -529,24 +742,55 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (refreshed.error) throw new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法讀取。");
       return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, refreshed.data) } });
     }
+    // Active profile modifications are one confirmation: all four fields share
+    // one cooldown, one reason and one DB transaction. Validate eligibility
+    // before consuming an SMS code; recheck under the database row lock.
+    const changed = (hasBirthday && birthday !== String(member.birthday || ""))
+      || (hasPhone && phoneChanged)
+      || (hasSurname && surname !== asText(member.surname, 40))
+      || (hasSalutation && salutation !== asText(member.salutation, 10).toLowerCase());
+    if (changed) ensureProfileEditable(member);
+    const reason = asText(body.reason, 500);
+    if (changed && reason.length < 5) {
+      throw new ApiError(400, "PROFILE_REASON_REQUIRED", "再次修改會員資料，請填寫至少 5 個字的修改原因。");
+    }
     if (phoneChanged && requirePhoneOtp()) {
       if (member.status !== "active" || member.is_test_account === true) {
         throw new ApiError(403, "PHONE_VERIFY_NOT_ALLOWED", "此會員目前無法修改電話。");
       }
       await verifyPhoneOtp(phone, asText(body.otpCode, 20));
-      const committed = await supabase.rpc("member_commit_verified_phone", {
-        p_actor: identity.lineUserId, p_phone: phone,
-        p_expected_updated_at: member.updated_at, p_join_payload: null,
-      });
-      if (committed.error) throw verifiedPhoneWriteError(committed.error);
-      return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, committed.data) } });
     }
-    const updated = await supabase.rpc("save_member_profile_audited", {
-      p_actor:identity.lineUserId,p_expected_updated_at:member.updated_at,
-      p_fields:Object.fromEntries(profileFields.map(field => [field,patch[field]])),
+    const updated = await supabase.rpc("member_save_confirmed_profile", {
+      p_actor: identity.lineUserId,
+      p_expected_updated_at: member.updated_at,
+      p_fields: Object.fromEntries(profileFields.map(field => [field, patch[field]])),
+      p_reason: reason,
+      p_phone_verified: phoneChanged && requirePhoneOtp(),
     });
-    if (updated.error) throw new ApiError(409,"PROFILE_CONFLICT","會員資料已更新或暫時無法儲存，請重新載入後再試。");
-    return response(origin, { ok:true, status:200, data:{ profile:await profileFor(supabase,updated.data) } });
+    if (updated.error) {
+      const message = String(updated.error.message || "");
+      if (updated.error.code === "23505" || message.includes("members_verified_phone_unique")) {
+        throw verifiedPhoneWriteError(updated.error);
+      }
+      if (message.includes("MEMBER_PROFILE_COOLDOWN")) {
+        throw new ApiError(409, "MEMBER_PROFILE_COOLDOWN",
+          "會員資料確認後 14 天內不可再次修改，請重新整理確認可修改日期。");
+      }
+      if (message.includes("PROFILE_REASON_REQUIRED")) {
+        throw new ApiError(400, "PROFILE_REASON_REQUIRED", "再次修改會員資料必須填寫至少 5 個字的原因。");
+      }
+      if (message.includes("INVALID_PROFILE_FIELDS")) {
+        throw new ApiError(400, "INVALID_PROFILE_FIELDS", "會員資料格式不正確，請檢查後再試。");
+      }
+      if (message.includes("PROFILE_CONFLICT")) {
+        throw new ApiError(409, "PROFILE_CONFLICT", "會員資料已更新，請重新載入後再試。");
+      }
+      if (message.includes("MEMBERSHIP_REQUIRED")) {
+        throw new ApiError(403, "MEMBERSHIP_REQUIRED", "此會員目前無法修改資料。");
+      }
+      throw new ApiError(503, "PROFILE_SAVE_UNAVAILABLE", "會員資料儲存結果尚未確認，請重新整理後確認，勿重複送出。");
+    }
+    return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, updated.data) } });
 
   } catch (error) {
     const e = error instanceof ApiError || error instanceof InvitationError ? error : new ApiError(500, "INTERNAL_ERROR", "會員資料服務暫時無法完成操作。");

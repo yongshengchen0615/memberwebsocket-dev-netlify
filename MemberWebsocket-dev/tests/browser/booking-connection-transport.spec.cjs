@@ -21,6 +21,11 @@ async function mount(page) {
     window.fixtureConfig = config;
     window.fixtureSlots = (date = '2026-11-11', token = 'identity-A') => BookingSystem.request(config, 'member', token, 'user.booking.slots', { bookingDate: date, items: [{ serviceId: 'S', quantity: 1 }] });
     await BookingSystem.request(config, 'member', 'identity-A', 'user.booking.bootstrap');
+    // Use the same verified member profile event as the booking entrypoint.
+    // The group wrapper won't call availability without a valid guest gender.
+    window.dispatchEvent(new CustomEvent('booking:member-loaded', {
+      detail: { profile: { salutation: 'mr' } },
+    }));
   }, config);
   return { calls, hold() { hold = true; }, stopHolding() { hold = false; }, release() { hold = false; waiting.splice(0).forEach(resolve => resolve()); }, fail(value, error) { status = value; code = error; } };
 }
@@ -33,7 +38,7 @@ for (const width of [390, 1280]) test(`AC-001 Chromium ${width}: actual group wr
     const call = h.calls.at(-1);
     expect(call.url).toBe(config.supabaseUrl + '/functions/v1/booking-group-slots-api');
     expect(call.body.expectedPrices).toEqual([{ serviceId: 'S', priceAmount: 100, priceVersion: 4 }]);
-    expect(call.body.participants[0]).toEqual({ technicianId: null, items: [{ serviceId: 'S', quantity: 1 }], memberNote: '' });
+    expect(call.body.participants[0]).toEqual({ technicianId: null, gender: 'male', items: [{ serviceId: 'S', quantity: 1 }], memberNote: '' });
     h.release(); expect((await page.evaluate(() => window.burst)).length).toBe(100);
     await page.evaluate(() => window.fixtureSlots()); expect(h.calls.length - before).toBe(2);
     h.hold(); const separate = h.calls.length;
@@ -73,4 +78,35 @@ test('AC-005 Chromium: revoked group access hides protected views and late succe
     expect(await page.evaluate(() => window.fixtureSlots().then(() => 'unexpected success', error => error.code))).toBe('SESSION_REVOKED');
     expect(h.calls.length).toBe(count);
   } finally { h.release(); }
+});
+
+for (const kind of ['member','booking']) test(`OPT AC-005/006 Chromium ${kind}: project binding and redirects protect credentials without replaying writes`,async({page})=>{
+  const calls=[],leaks=[];let redirect=false;
+  await page.route('https://fixture.test/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main>Transport fixture</main>'}));
+  await page.route('https://fixture.supabase.co/**',route=>{
+    calls.push(route.request().postDataJSON());
+    return route.fulfill(redirect?{status:307,headers:{Location:'https://other.supabase.co/functions/v1/api','Access-Control-Allow-Origin':'*'}}:{json:{ok:true,data:{saved:true}}});
+  });
+  await page.route('https://other.supabase.co/**',route=>{leaks.push(route.request().postData());return route.fulfill({json:{ok:true,data:{saved:true}}});});
+  await page.goto('https://fixture.test/booking/');
+  await page.addScriptTag({path:path.join(root,kind==='member'?'member-system.js':'booking/common.js')});
+  await page.evaluate(({kind})=>{
+    window.transportKind=kind;
+    window.transportConfig={supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'public-fixture',memberLiffId:'member',adminLiffId:'admin',bookingLiffId:'booking'};
+    window.transportSystem=kind==='member'?MemberSystem:BookingSystem;
+    window.transportRead=()=>transportSystem.request(transportConfig,'member','synthetic-token',kind==='member'?'user.member.bootstrap':'user.booking.bootstrap');
+  },{kind});
+  expect(await page.evaluate(()=>transportRead())).toEqual({saved:true});
+  const count=calls.length;
+  const wrong=await page.evaluate(async()=>{
+    const config={...transportConfig,supabaseFunctionUrl:'https://other.supabase.co/functions/v1/api'};
+    try{await(transportKind==='member'?transportSystem.request(config,'member','synthetic-token','user.member.bootstrap'):transportSystem.memberProfile(config,'synthetic-token'));return 'unexpected success';}
+    catch(error){return error.code;}
+  });
+  expect(wrong).toBe(kind==='member'?'CONFIG_ERROR':'CONFIG_INVALID');expect(calls.length).toBe(count);expect(leaks).toEqual([]);
+  redirect=true;
+  expect(await page.evaluate(()=>transportRead().then(()=>'',error=>error.code))).toBe('NETWORK_ERROR');expect(leaks).toEqual([]);
+  const beforeWrite=calls.length;
+  expect(await page.evaluate(()=>transportSystem.request(transportConfig,'member','synthetic-token',transportKind==='member'?'user.member.profile.save':'user.booking.create').then(()=>'',error=>error.code))).toBe('API_RESPONSE_UNCERTAIN');
+  expect(calls.length-beforeWrite).toBe(1);expect(leaks).toEqual([]);
 });

@@ -24,6 +24,8 @@ function load() {
     phoneBookingNumber: '06-1234567',
     month: '2026-11',
   });
+  h.state.confirmedMonths.add('2026-11');
+  h.state.confirmedMonths.add('2026-12');
   h.els.startDayBookingButton = { disabled: false, hidden: false };
   h.els.bookingDayHint = { textContent: '' };
   h.els.bookingPhoneFallback = { hidden: true };
@@ -71,7 +73,8 @@ test('AC-002: past, holiday and beyond merchant horizon deny online AND telephon
   for (const date of ['2026-11-06', '2026-11-10', '2026-12-08']) {
     const result = action(h, date);
     assert.equal(result.onlineDisabled, true, date);
-    assert.equal(result.onlineHidden, false, date);
+    // On a merchant holiday, show a leave notice, not an inactive online button.
+    assert.equal(result.onlineHidden, true, date);
     assert.equal(result.phoneHidden, true, date);
     assert.equal(result.href, undefined, date);
     assert.equal(result.dialLabel, '撥打店家電話', date);
@@ -85,7 +88,7 @@ test('AC-003: invalid or missing number must not offer a callable link', () => {
     h.state.phoneBookingNumber = phone;
     const result = action(h, '2026-11-08');
     assert.equal(result.phoneHidden, true);
-    assert.equal(result.onlineHidden, false);
+    assert.equal(result.onlineHidden, true);
     assert.equal(result.onlineDisabled, true);
     assert.equal(result.href, undefined);
     assert.equal(result.dialLabel, '撥打店家電話');
@@ -121,6 +124,10 @@ function element(tag) {
     getAttribute(key) { return this.attributes[key]; },
     appendChild(child) { this.children.push(child); },
     append(...children) { this.children.push(...children); },
+    querySelector(selector) {
+      return this.children.find(child => typeof child.className === 'string' &&
+        child.className.split(/\s+/).some(name => selector === '.' + name)) || null;
+    },
     addEventListener() {},
   };
   return el;
@@ -154,44 +161,32 @@ test('AC-006: changing availability restores online action when phone-only windo
   h.state.minimumDate = '2026-11-09';
   h.state.phoneBookingNumber = '';
   result = action(h, '2026-11-08');
-  assert.equal(result.onlineHidden, false);
+  assert.equal(result.onlineHidden, true);
   assert.equal(result.onlineDisabled, true);
   assert.equal(result.phoneHidden, true);
   assert.equal(result.href, undefined);
 });
 
-test('AC-004: calendar never marks telephone availability, but today remains clickable', () => {
-  const h = load();
+test('AC-004: lead-time telephone enquiries never create ineligible date cards', () => {
   const doc = { createElement: element };
-  // The calendar factory is defined inside the VM, so supply its document there by
-  // updating the object referenced by the VM through the original global fixture.
-  // Render tests use the same production script, never a reimplemented date calculation.
   const src = fs.readFileSync(path.resolve(__dirname, '../booking/calendar-flow.js'), 'utf8');
   const instrumented = src.replace(/\}\)\(\);\s*$/, 'window.__test = { state, els, renderCalendar };\n})();');
   const win = { addEventListener() {}, BookingSystem: { formatDate: value => value } };
-  const context = { window: win, document: doc, HTMLElement: class {} };
-  vm.runInNewContext(instrumented, context);
+  vm.runInNewContext(instrumented, {window:win,document:doc,HTMLElement:class {}});
   const x = win.__test;
   Object.assign(x.state, { today: '2026-11-07', minimumDate: '2026-11-09', maximumDate: '2026-12-07', minAdvanceDays: 2, phoneBookingNumber: '06-1234567', month: '2026-11' });
+  x.state.confirmedMonths.add('2026-11'); x.state.confirmedMonths.add('2026-12');
   x.els.calendarGrid = element('div');
-  x.els.calendarGrid.replaceChildren = function () { this.children = []; };
+  x.els.calendarGrid.replaceChildren = function (...cards) { this.children = cards; };
   x.els.calendarMonthLabel = element('span');
+  x.els.bookingDateListPhone = element('a');
   x.renderCalendar();
-  function day(date) { return x.els.calendarGrid.children.find(el => el.dataset.date === date); }
-  const phoneBadge = el => el.children.some(child => child.className === 'calendar-phone-badge');
-  const today = day('2026-11-07');
-  assert.equal(today.classList.values.has('today'), true);
-  assert.equal(today.classList.values.has('advance-disabled'), true);
-  assert.equal(today.disabled, false);
-  assert.match(today.getAttribute('aria-label'), /點選查看當日紀錄/);
-  for (const date of ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09']) {
-    assert.equal(phoneBadge(day(date)), false, date);
-    assert.doesNotMatch(day(date).getAttribute('aria-label'), /電話預約/, date);
-  }
+  const day = date => x.els.calendarGrid.children.find(el => el.dataset.date === date);
+  for (const date of ['2026-11-06', '2026-11-07', '2026-11-08']) assert.equal(day(date),undefined);
+  assert.match(day('2026-11-09').getAttribute('aria-label'),/可開啟預約/);
+  assert.equal(x.els.bookingDateListPhone.href,'tel:061234567');
   x.state.month = '2026-12';
   x.renderCalendar();
-  for (const date of ['2026-12-07', '2026-12-08']) {
-    assert.equal(phoneBadge(day(date)), false, date);
-    assert.doesNotMatch(day(date).getAttribute('aria-label'), /電話預約/, date);
-  }
+  assert.ok(day('2026-12-07'));
+  assert.equal(day('2026-12-08'),undefined);
 });

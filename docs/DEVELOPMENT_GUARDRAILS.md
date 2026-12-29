@@ -25,6 +25,31 @@
 - 修缺陷先以測試固定「改前會失敗」的情境（RED）；若舊版已失敗，明確列為既存缺陷，不把它歸咎於本次改動，也不以此免除回歸責任。
 - 對跨模組變更建立 contract map：入口頁面 → 前端事件 → Edge/RPC → transaction/outbox → RLS → 通知／同步。單純畫面正常不能當後端正確。
 
+## 2.1 開發環境優先與正式授權
+
+**預設規則：除非使用者針對本任務明確指示修改正式環境，所有開發都從開發分支與開發環境開始。** 本節適用新功能、缺陷、重構、設定、migration、Edge、部署及外部服務；優先於歷史文件中未區分環境的操作指引。
+
+| 用途 | 分支／PR 目標 | Supabase 專案／ref | 設定／站台 |
+|---|---|---|---|
+| 預設開發與驗收 | 最新 `Integrated-Marketing-Platform` → 獨立工作分支 → PR 回 `Integrated-Marketing-Platform` | MemberWebsocket-test／`bmwhojszsnxliekkhrka` | `MemberWebsocket-dev/config/testing/config.json`；`https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/` |
+| 明確授權後的正式作業 | `master`；正式 PR／發布須依本任務授權 | MemberWebsocket-main／`dbuquirnaskrwcamdxki` | `MemberWebsocket-dev/config/production/config.json`；Netlify production context |
+
+- 開工及每次寫入前，核對 source/target branch、完整 SHA、實際 URL／project ref、服務帳號連線與資料範圍。repository default branch、目錄名稱或舊沙盒描述不能代替核對；目標不明先停該寫入，繼續可獨立完成的開發工作。
+- 正式變更包括推送／合併 `master`、部署／回復正式前後端、修改正式設定檔（即使該檔在工作分支）、正式資料庫結構／資料／Edge／Secrets，以及正式 Netlify、LINE／LIFF、Bird 設定。正式唯讀診斷可以協助定位，但不能延伸為寫入或使用正式會員進行破壞性測試。
+- 「繼續」「修好」「實作完成」「部署完成」未明確指定正式環境時，僅授權開發範圍。開發驗收成功、可用憑證、既有自動部署或其他任務的歷史正式授權，均不自動授權本任務改正式。本任務已明確核可的正式範圍持續有效，無須逐步重複詢問。
+- 先完成可審查的開發候選、適用完整測試、變更影響與回復方案，再就尚未授權的正式操作取得指示。明確要求合併 `master` 時，須告知會觸發既有正式 SQL → Edge → 前端流程；不得為了「兩邊同步」自動開啟或執行正式合併／發布。
+- 開發資料、設定、憑證與外部服務須核對所屬環境；不能因共用供應商帳號而覆寫正式用途。緊急程度不能取代正式授權、安全、備份及測試 Gate。本規則為工作約定，本輪不新增機器阻擋或修改發布 workflow。
+
+### 環境與授權驗收案例
+
+| AC | Given／When／Then | 證據 |
+|---|---|---|
+| AC-ENV-001 | Given 新任務未指定正式環境，When 開始實作，Then 從最新開發分支建立工作分支、PR 回開發分支，使用 test ref 與 testing config | branch／SHA、PR base、URL／ref |
+| AC-ENV-002 | Given 只有「繼續」或「部署完成」，When 決定操作範圍，Then 不推送／合併 master、不寫正式服務或 production config | 任務授權與實際操作清單 |
+| AC-ENV-003 | Given 開發候選已驗收且正式操作尚未授權，When 準備正式發布，Then 先提供候選 SHA、測試、影響與回復，再取得明確正式指示 | 開發證據、正式指示及發布清單 |
+| AC-ENV-004 | Given 正式授權已明確存在於本任務，When 繼續該範圍工作，Then 不重複詢問，仍完成原有測試與發布 Gate | 原授權、範圍核對與同版證據 |
+| AC-ENV-005 | Given 分支、ref 或外部服務用途無法確認，When 即將寫入，Then 停止不明目標寫入且繼續獨立開發；正式唯讀查詢不擴張為寫入 | 寫入前核對及阻礙紀錄 |
+
 ## 3. 既有功能保護矩陣（最低驗收，不得縮減已存在案例）
 
 | 領域 | 不變條件／檢查重點 | 優先對應既有測試或工作卡 |
@@ -79,6 +104,23 @@
 **設計決策紀錄**：一般小改只要在 PR「程式碼品質與效能」欄簡述「已評估最小方案」和採用理由；跨模組或重大架構變更須比較最小方案與替代方案，記錄當下必要性、可驗證性、維護成本、安全性、相容性及回復方式。不要新增平行設計系統或強制每張小卡撰寫長篇 ADR。
 
 **不為假想需求新增抽象**不代表犧牲必要保護：後端授權、RLS、LINE 驗證、商家資料隔離、資料完整性、冪等、錯誤處理及足量測試仍為不可刪減的必要複雜度。
+
+## 4.3 每次開發的品質、架構、效能與回歸閉環
+
+每次程式、設定與治理變更都必須在 PR「架構審查」留下簡短且具體的判斷；一般修改不要求長篇 ADR，不因這條規則另做不必要重構。
+
+| 審查項目 | 本輪必要紀錄 | 放行依據 |
+|---|---|---|
+| 程式碼品質 | 重複邏輯、驗證、錯誤處理、可讀性與資源釋放；指出實際局部改善或保留現況的理由 | 正常、錯誤、邊界案例及審查證據 |
+| 程式架構 | 模組職責與依賴方向、API／資料契約、所有受影響呼叫端、錯誤與資源生命週期 | 契約測試與相鄰流程回歸；重大調整才比較替代方案 |
+| 效能 | 實際瓶頸、同條件基準與候選量測；無 runtime 影響時具體說明 | 不以單次數據或減少行數宣稱提速；保留權限與交易不變條件 |
+| 舊功能 | 變更檔 → 既有及相鄰功能 → AC → CI lane → 同 SHA 結果 | 新增案例與完整基線均實際執行，必要跳過／失敗／漏跑阻擋交付 |
+
+Code Review finding 需包含嚴重度、檔案位置、觸發方式、可觀察影響及最小修復；區分已重現缺陷、待查事項與建議。大型模組僅代表維護風險訊號，先建立契約與回歸，再在實際接觸的流程漸進抽取，不用行數作為唯一缺陷或效能指標。
+
+**CI 測試清單防漏跑**：`node --test scripts/ci-test-inventory.test.mjs` 檢查 `scripts/*.test.mjs`、整合目錄與 PostgreSQL 目錄的 `.cjs` 是否出現在測試 workflow 的實際 Node run 命令；具名 helper 排除必須附用途且不得包含測試宣告。新增／搬移測試須同步接入對應 lane。這是既有 workflow 寫法的靜態接線檢查，不解析任意 shell，也不證明測試已執行；它與完整 CI、案例統計及人工 Review 一起使用。
+
+**發布程式風險下限**：`supabase-release`、`booking-transport`、release marker／recovery、來源及版本驗證等現有發布工具與其測試均屬 L3；單檔變更與重新命名仍須發布／資料庫相容性證據。文字證據完整不代表已通過安全或真實環境驗收。
 
 ## 5. 可測試驗收條件範本
 
@@ -139,8 +181,21 @@ deno test MemberWebsocket-dev/supabase/functions/_shared/*_test.ts MemberWebsock
 3. 隔離測試與故障 stub 繼續保留；不得因撤下線上 QA API 而削減既有完整 CI。真實 LINE 驗收仍需合成帳號及授權環境，不能把 fixture 通過當作外部登入已驗證。
 4. 歷史 QA 原始碼僅作回歸輸入；部署前按 `supabase/retirement/retired-endpoints.json` 排除，禁止 blanket deploy 使其復活。退役 handler 不得解析身分、讀寫資料庫、發送通知或呼叫外部服務。
 5. 先確認正式函式具備相容契約、發布同 SHA 且通過完整 CI 的消費端，再依線上呼叫盤點退役 preview。驗收至少包含來源版本、函式版本、HTTP 方法／狀態／錯誤碼、無資料副作用、發布與回復記錄；未部署、未驗證或仍有消費端者列為待完成。
+6. 本機與一般 CI 執行實際退役 handler 的 `GET`、`OPTIONS`、`POST` 契約，且應可離線通過。正式退役探查由獲授權的 `master` 發布流程在 SQL／Edge／前端變更前執行，核對目標專案及 HTTP 410、`no-store` 和錯誤碼。退役 handler、清單、探查與建置測試均依 L3 審查。
 
 ## 7. PR 合併與上線閘門
+
+### 7.0 開工前品質、效能與連線速度檢查（2026-11-18）
+
+每次實作前固定來源／目標分支、基準 SHA、環境及原功能，先跑受影響既有測試並重現問題。盤點重複邏輯、錯誤處理、請求 waterfall、重複請求、未回收連線與固定等待；對本輪實際路徑建立可重現量測，避免用單次外網延遲或不同環境宣稱提升。
+
+1. 先用事件、Promise、狀態轉移與單一進行中請求；相同讀取可合併，但 endpoint、publishable key、身分、商家、feature 與參數不同必須隔離。僅合併進行中讀取，不新增隱含長期快取，不合併或自動重送寫入。
+2. 固定 sleep 不得充當操作完成條件；收到有效回應才變更狀態。刷新期間收到新變更訊號，保留一次最後刷新；舊身分／舊商家的回應不得覆蓋目前畫面。
+3. 必要的 deadline、debounce、heartbeat、recovery、animation 才可使用 timer。新增／修改具名呼叫前一行必須有 `timer-policy` 類別、reason、cleanup 及 test；實際測試取消、失敗、併發、停止、離線／隱藏／回復與資源釋放。裝飾動畫不得阻擋已完成的業務結果。
+4. 開工及提交前執行 `node scripts/runtime-quality.mjs --base <基準SHA>`。CI regression 對 PR base／push before 執行相同檢查；無法取得基準須失敗，不可把空清單當通過。此為保守詞法檢查，只辨識具名 timer API 與所在行；跨行參數、動態呼叫及語意仍由 diff 審查與行為測試把關，不得繞過。它不替代 GitHub Required Checks 的實際設定。
+5. PR「連線與非同步設計」必填替代方案、實測指標、前後 SHA／條件、請求數與適用時間分位數、負向／清理測試及證據。先證明最小方案；可重現的請求數或延遲退化未說明及解除前不可合併。純文件／治理仍需具體不適用原因及合約測試。
+
+量測須區分「減少多少請求」「去除多少人為等待」與「實際外網速度」。三者不可互相冒充；必要重整增加一次請求以維持一致性時須清楚記錄。原完整 CI、後端授權／RLS、交易、通知與跨商家隔離繼續適用。
 
 1. 每個 PR 都必須填寫 [PR 範本](../.github/PULL_REQUEST_TEMPLATE.md)：連結 Issue、改前/改後、差異清單、受影響原功能、AC、測試矩陣、實際結果、未執行項與回復方式。
 2. Reviewer 必須看 diff 與 API／SQL／授權後果；高風險修改應由熟悉模組及資料界線者審核。禁止直接以改弱測試、略過必要 job、降低 lint 門檻來換綠燈。
@@ -153,6 +208,22 @@ deno test MemberWebsocket-dev/supabase/functions/_shared/*_test.ts MemberWebsock
 
 `待規劃 → 規範確認 → 準備開始 → 開發中 → 程式碼審查 → QA / E2E → 等待部署 → 觀察中 → 已完成`；`已阻塞` 為未完成工作可進入的獨立狀態。這些是 Project #5 實際 Status 選項，不能把英文舊名稱當成可寫入的欄位值。詳細進出條件依 [#39](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/issues/39)。PR 合併不等於 QA；Preview deployed 不等於 Production deployed；沒有實測就不標已完成。
 
+先讀卡片的目前 Status、Priority、關聯 PR 和驗收證據，再判定下一步。依實際進度補空白欄位，同時保留原需求、AC 編號、核取紀錄和歷史證據。Priority 沿用 [#56 工作約定](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/issues/56) 的判定。每張工作卡維護一份目前摘要，寫明成果、證據連結、待驗 AC、下一個動作及執行角色。
+
+| 狀態 | 進入時要能查到的證據 |
+|---|---|
+| 準備開始 | 六項 DoR 已齊備，包含可執行的測試與回復方案 |
+| 程式碼審查 | 候選 PR、目標分支與 SHA 可查，並列出已知失敗和缺少的證據 |
+| QA / E2E | 有可驗收的候選版本，列出仍可執行的案例、目標環境及真人或外部驗收缺口 |
+| 等待部署 | 指定發布版本的審查、完整 CI 和部署前 AC 通過，具備目標環境授權與回復點 |
+| 觀察中 | 已在本卡要求的環境部署，版本對帳及部署後 smoke 已完成，並有觀察項目與結束條件 |
+| 已完成 | 本卡全部適用 AC、必要 CI 和交付環境的驗收證據齊備，且解除所有結案阻礙 |
+| 已阻塞 | 下一個必要關卡缺外部條件或有已知阻擋，記錄受影響 AC、解除條件、執行角色及解除後回到的階段 |
+
+PR 的 CI 證據記錄事件、PR head SHA 及實際測試 SHA。若 runner 測試暫時合併提交，保留該 SHA。發布證據核對目標分支的提交與 Netlify deploy ID、context 和來源 SHA，適用時再記錄 Supabase project ref、Edge／migration 版本及資料終態。若 Netlify `commit_ref` 為空，使用實際發布產物或來源標記對帳，找不到即記為來源待確認。LINE 測試證據須寫明使用的測試角色、入口、實際收件者及結果，並區分模擬、供應商接受和真人收件。
+
+用 [Project 5 Status 工作流程](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/actions/workflows/project-v2-status.yml) 先預覽再寫入。完成後從 GraphQL 與看板讀回同一張卡的值，並保存執行連結。結果未定時先讀回，再決定後續動作。Issue 本文、標籤和 Project 欄位各自核對。
+
 **固定交付報告**：本輪結果（已驗證完成／驗證失敗／部分完成且受阻） → 第一性原理摘要 → 變更檔案與影響 → AC 對照 → 測試報告（命令、環境、SHA、時間、pass/fail/skip、CI/log URL） → 已知問題 → 執行／回復 → 下一步。只填實際取得的證據。
 
 ## V2 與 R01–R10 的關係（2026-10-26）
@@ -161,7 +232,7 @@ deno test MemberWebsocket-dev/supabase/functions/_shared/*_test.ts MemberWebsock
 
 ## 9. 敏捷迭代配套（Scrumban）
 
-Backlog Refinement、Sprint Planning、Daily async、Sprint Review、Retrospective、Definition of Ready（DoR）、Definition of Done（DoD）、WIP 與 P0 插單，統一由 [AGILE_DEVELOPMENT.md](AGILE_DEVELOPMENT.md) 說明。敏捷只調整交付節奏；本文的安全授權、完整 CI、原功能回歸、QA 及正式發布 Gate 不得因 Sprint 或 Velocity 被減弱。
+Backlog Refinement、Sprint Planning、Daily async、Sprint Review、Retrospective、Definition of Ready（DoR）、Definition of Done（DoD）、WIP 與 P0 插單，統一由 [AGILE_DEVELOPMENT.md](AGILE_DEVELOPMENT.md) 說明。實作同時只進行一張卡；正常 CI、審查與部署等待仍算該卡進行中。需要外部解除的阻礙須記錄原因、負責人、恢復條件與回查時間，再接不相依的下一張；只有功能開發卡需要分開開發待辦與本人驗收，且不代勾；規範與參考卡只記版本、說明與證據。敏捷只調整交付節奏；本文的安全授權、完整 CI、原功能回歸、QA 及正式發布 Gate 不得因 Sprint 或 Velocity 被減弱。
 
 ## 10. 規範確認與每次開發的必要關卡
 
@@ -176,7 +247,9 @@ Project #5 原欄位已新增「規範確認」，main 同步由 PR #161 合併�
 5. AC 對應詳細測試、測試資料、所需外部資源與證據取得方式。
 6. 執行者、必要依賴、最小方案及可行回復；migration 須包含新舊版相容與資料恢復界線。
 
-PR #131 的風險/說明 CLI 對程式、設定及治理變更要求需求與驗收條件、基線與目標環境、資安與資料邊界、測試與驗收、回退方案、既有功能回歸、程式碼品質與效能。空白/範本值、註解、fenced 範例及歧義重複標題不能滿足欄位。它只驗內容具備，不能判定資料或安全正確；機器檢查失敗只有在 Required Checks 真正啟用後才可強制阻止合併。
+PR #131 的風險/說明 CLI 對程式、設定及治理變更要求需求與驗收條件、基線與目標環境、資安與資料邊界、操作權限影響、測試與驗收、回退方案、既有功能回歸、程式碼品質與效能、連線與非同步設計及架構審查。空白/範本值、註解、fenced 範例及歧義重複標題不能滿足欄位。它只驗內容具備，不能判定資料或安全正確；機器檢查失敗只有在 Required Checks 真正啟用後才可強制阻止合併。
+
+「操作權限影響」記錄每個受影響操作、可操作或授權的角色、商家／資料範圍、前後端檢查點與既有角色相容。有效權限變動要驗同店差異、未授權、跨店、撤權及原可用流程；純顯示或治理變更可說明無影響的理由和相鄰回歸。這是 PR 文字與人工審查門檻，不能取代相應的單元、整合、瀏覽器或交易測試。
 
 ### 新功能詳細測試矩陣
 

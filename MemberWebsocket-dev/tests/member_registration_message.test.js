@@ -29,6 +29,7 @@ function createFixture({ brandName = '', documentTitle = 'Lumen Club｜會員卡
   listeners.get('DOMContentLoaded')();
   return {
     sent,
+    setPractice: active => { window.MemberNativeSignupTutorial = { active: () => active }; },
     submit: () => formListeners.get('submit')(),
     profileReady: () => listeners.get('member-profile-ready')({ detail: { profile: { lineUserId: 'U-TEST' } } }),
   };
@@ -78,8 +79,8 @@ test('AC-006 frontend business config prefers configured siteTitle over business
   const businessContext = fs.readFileSync(path.join(__dirname, '../business-context.js'), 'utf8');
   const location={pathname:'/member/',search:'?business=merchant-a',origin:'https://fixture.test'};
   const document={title:'',documentElement:{},addEventListener(){},querySelectorAll:()=>[]};
-  const window={location,fetch:async()=>({ok:true,json:async()=>({ok:true,data:{business:'merchant-a',siteTitle:'自訂網頁抬頭',name:'商家原名',features:{membership:true},line:{}}})})};
-  vm.runInNewContext(businessContext,{window,document,location,URL,URLSearchParams});
+  const window={location,setTimeout,clearTimeout,fetch:async()=>({ok:true,json:async()=>({ok:true,data:{business:'merchant-a',siteTitle:'自訂網頁抬頭',name:'商家原名',features:{membership:true},line:{}}})})};
+  vm.runInNewContext(businessContext,{window,document,location,URL,URLSearchParams,AbortController});
   const config={supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'};
   await window.BusinessContext.configure(config);
   assert.equal(config.brandName,'自訂網頁抬頭');
@@ -90,4 +91,21 @@ test('AC-007 removes whitespace injection and handles Unicode title limit safely
   f.submit();
   f.profileReady();
   assert.equal(f.sent[0][0].text, '我已完成 星河 生活館 會員註冊');
+});
+
+test('Practice cannot arm a completion or erase an earlier real join awaiting sync', () => {
+  for (const pending of [false, true]) {
+    const f = createFixture();
+    if (pending) f.submit();
+    f.setPractice(true);
+    f.submit();
+    f.setPractice(false);
+    f.profileReady();
+    f.profileReady();
+    assert.equal(f.sent.length, Number(pending));
+    f.submit();
+    f.profileReady();
+    f.profileReady();
+    assert.equal(f.sent.length, Number(pending) + 1);
+  }
 });

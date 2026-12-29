@@ -3,7 +3,13 @@
     "node",
     "--test",
     "MemberWebsocket-dev/tests/integration/feature_dependencies.cjs",
+    "MemberWebsocket-dev/tests/integration/mobilerun_booking_relay_sql.cjs",
     "MemberWebsocket-dev/tests/integration/product_platform.cjs",
+    "MemberWebsocket-dev/tests/integration/portal_idle_policy_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/portal_idle_session_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/portal_idle_routed_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/portal_idle_settings_ui.cjs",
+    "MemberWebsocket-dev/tests/integration/portal_idle_technician_ui.cjs",
     "MemberWebsocket-dev/tests/integration/admin_qualification.cjs",
     "MemberWebsocket-dev/tests/integration/admin_qualification_api.cjs",
     "MemberWebsocket-dev/tests/integration/merchant_applications.cjs",
@@ -11,12 +17,14 @@
     "MemberWebsocket-dev/tests/integration/merchant_context.cjs",
     "MemberWebsocket-dev/tests/integration/merchant_context_api.cjs",
     "MemberWebsocket-dev/tests/integration/merchant_workspace_ui.cjs",
+    "MemberWebsocket-dev/tests/integration/merchant_owner_operation_grants.cjs",
     "MemberWebsocket-dev/tests/integration/platform_access_registration.cjs",
     "MemberWebsocket-dev/tests/integration/platform_login_ui.cjs",
     "MemberWebsocket-dev/tests/integration/platform_remove_all_data.cjs",
     "MemberWebsocket-dev/tests/integration/platform_postgrest_reset.cjs",
     "MemberWebsocket-dev/tests/integration/product_admin_ui.cjs",
     "MemberWebsocket-dev/tests/integration/business_line_settings.cjs",
+    "MemberWebsocket-dev/tests/integration/business_context_dom.cjs",
     "MemberWebsocket-dev/tests/integration/line_settings_simple.cjs",
     "MemberWebsocket-dev/tests/integration/line_settings_workspace.cjs",
     "MemberWebsocket-dev/tests/integration/line_capabilities.cjs",
@@ -30,6 +38,8 @@
     "MemberWebsocket-dev/tests/integration/notification_routes.cjs",
     "MemberWebsocket-dev/tests/integration/booking_notification_events.cjs",
     "MemberWebsocket-dev/tests/integration/booking_no_show_policy.cjs",
+    "MemberWebsocket-dev/tests/integration/booking_no_show_policy_public.cjs",
+    "MemberWebsocket-dev/tests/integration/root_booking_no_show_policy_contact.cjs",
     "MemberWebsocket-dev/tests/integration/booking_risk_boundaries.cjs",
     "MemberWebsocket-dev/tests/integration/booking_risk_ui.cjs",
     "MemberWebsocket-dev/tests/integration/booking_risk_workspace_ux.cjs",
@@ -54,8 +64,12 @@
     "MemberWebsocket-dev/tests/integration/receipt_integrity_sql.cjs",
     "MemberWebsocket-dev/tests/integration/booking_ticket_consistency.cjs",
     "MemberWebsocket-dev/tests/integration/point_ticket_multi_quantity.cjs",
+    "MemberWebsocket-dev/tests/integration/point_card_shared_guard_sql.cjs",
     "MemberWebsocket-dev/tests/integration/booking_settings_notification_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/member_pending_booking_cap_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/store_service_name_sql.cjs",
     "MemberWebsocket-dev/tests/integration/ticket_booking_choice.cjs",
+    "MemberWebsocket-dev/tests/integration/event_ticket_booking_guide.cjs",
     "MemberWebsocket-dev/tests/integration/booking_accessible.cjs",
     "MemberWebsocket-dev/tests/integration/test_account_phone_sql.cjs",
     "MemberWebsocket-dev/tests/integration/test_duplicate_login_sql.cjs",
@@ -63,11 +77,13 @@
     "MemberWebsocket-dev/tests/integration/member_removal_sql.cjs",
     "MemberWebsocket-dev/tests/integration/receipt_storage_tenant_guard.cjs",
     "MemberWebsocket-dev/tests/integration/service_grant_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/service_grant_ui.cjs",
     "MemberWebsocket-dev/tests/integration/referral_current_rule_sql.cjs",
     "MemberWebsocket-dev/tests/integration/e2e_feature_nodes.cjs",
     "MemberWebsocket-dev/tests/integration/e2e_data_optimization.cjs",
     "MemberWebsocket-dev/tests/integration/qa_user_journeys.cjs",
     "MemberWebsocket-dev/tests/integration/fixed_ticket_automation_sql.cjs",
+    "MemberWebsocket-dev/tests/integration/effective_ticket_invalidation_sql.cjs",
     "MemberWebsocket-dev/tests/integration/automation_health_sql.cjs",
     "MemberWebsocket-dev/tests/integration/qa_event_day_sql.cjs",
     "MemberWebsocket-dev/tests/integration/qa_cleanup_boundaries.cjs",
@@ -102,6 +118,21 @@
   [
     "node",
     "--test",
+    "MemberWebsocket-dev/tests/integration/booking_companion_identity.cjs"
+  ],
+  [
+    "node",
+    "--test",
+    "MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs"
+  ],
+  [
+    "node",
+    "--test",
+    "MemberWebsocket-dev/tests/integration/e2e_runtime_recycle_sql.cjs"
+  ],
+  [
+    "node",
+    "--test",
     "MemberWebsocket-dev/tests/integration/business_provisioning_contract.cjs"
   ],
   [
@@ -121,6 +152,14 @@
   [
     "node",
     "MemberWebsocket-dev/tests/integration/event_coupon_sql.cjs"
+  ],
+  [
+    "node",
+    "MemberWebsocket-dev/tests/integration/event_ticket_auto_issue_sql.cjs"
+  ],
+  [
+    "node",
+    "MemberWebsocket-dev/tests/integration/event_ticket_tier_inheritance_sql.cjs"
   ],
   [
     "node",

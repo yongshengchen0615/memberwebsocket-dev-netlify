@@ -1,4 +1,4 @@
-import { businessEnv, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessEnv, businessFetch as fetch, serveBusiness, memberSystemFooter } from '../_shared/business-runtime.ts';
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { buildLineFlexNotice } from "../_shared/line-flex.ts";
@@ -20,7 +20,7 @@ class ApiError extends Error {
   }
 }
 
-const TIER_LABELS: Record<string,string> = { general:"一般會員",silver:"銀級會員",gold:"金級會員",platinum:"白金會員" };
+const TIER_LABELS: Record<string,string> = { general:"銅級會員",silver:"銀級會員",gold:"金級會員",platinum:"白金會員" };
 const MAX_REQUEST_BYTES = 40_000;
 const WRITE_LIMIT = 30;
 const READ_LIMIT = 90;
@@ -35,7 +35,7 @@ function requireText(value: unknown, label: string, max = 100): string {
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503,"SUPABASE_CONFIG_MISSING","服務尚未完成設定，請聯絡管理員。");
   return createClient(url,key,{ auth:{ persistSession:false,autoRefreshToken:false } });
 }
 function allowedOrigins(): Set<string> {
@@ -69,7 +69,7 @@ function mapError(error: unknown): ApiError {
     ["CALENDAR_ITEM_NOT_FOUND",404,"CALENDAR_ITEM_NOT_FOUND","找不到日曆項目。"],
   ];
   for (const [needle,status,code,userMessage] of rules) if (message.includes(needle)) return new ApiError(status,code,userMessage);
-  return new ApiError(500,"DATABASE_ERROR","資料庫暫時無法完成操作。");
+  return new ApiError(500,"DATABASE_ERROR","目前無法確認操作結果，請先查看紀錄，避免重複操作。");
 }
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
@@ -103,7 +103,7 @@ function formatTaipeiDateTime(value: Date): string {
 }
 function resolveTier(settings: any[], minutes: number): any {
   const ordered = [...settings].sort((a,b) => Number(a.required_service_minutes || 0) - Number(b.required_service_minutes || 0));
-  let selected = ordered[0] || { tier_key:"general",tier_label:"一般會員",style_key:"forest" };
+  let selected = ordered[0] || { tier_key:"general",tier_label:"銅級會員",style_key:"forest" };
   for (const row of ordered) if (minutes >= Number(row.required_service_minutes || 0)) selected = row;
   return selected;
 }
@@ -120,12 +120,13 @@ async function auditLine(supabase: SupabaseClient, actor: string, target: string
 }
 async function pushLine(supabase: SupabaseClient, actor: string, lineUserId: string, requestId: string, message: string): Promise<Json> {
   const token = await lineToken(supabase);
-  if (!token) return { status:"failed",message:"發放已成功，但 LINE Messaging API 尚未設定。" };
+  if (!token) return { status:"failed",message:"發放已成功，但 LINE 通知尚未設定。" };
   let lineResponse: Response;
   try {
     const flexMessage = buildLineFlexNotice(message,{
       title:"會員權益通知",
       eyebrow:"MEMBER BENEFITS",
+      footer:memberSystemFooter(),
     });
     lineResponse = await fetch("https://api.line.me/v2/bot/message/push",{
       method:"POST",
@@ -164,7 +165,7 @@ async function buildGrantMessage(supabase: SupabaseClient, member: any, tier: an
     const lines = bonusEvents.map((row:any) => "・" + String(row.title || "活動") + "：每張本次發放的集點卡 +" + Number(row.bonusPoints || 0) + " 點");
     sections.push("【活動加贈】\n" + lines.join("\n"));
   }
-  sections.push("【目前會員狀態】\n・累積服務時間：" + totalMinutes + " 分鐘\n・會員等級：" + String(tier.tier_label || TIER_LABELS[tier.tier_key] || "一般會員"));
+  sections.push("【目前會員狀態】\n・累積服務時間：" + totalMinutes + " 分鐘\n・會員等級：" + String(tier.tier_label || TIER_LABELS[tier.tier_key] || "銅級會員"));
   const ticketSection = await availableTicketsSection(supabase,member.id,String(tier.tier_key || "general"));
   if (ticketSection) sections.push(ticketSection);
   return (greeting + "\n\n" + sections.filter(Boolean).join("\n\n")).slice(0,5000);
@@ -210,11 +211,15 @@ async function handleGrant(supabase: SupabaseClient, identity: { lineUserId:stri
   if (grant.error) throw mapError(grant.error);
   const grantResult:any = grant.data && typeof grant.data === "object" ? grant.data : {};
 
-  const service = await supabase.rpc("member_service_minute_totals",{p_member_ids:[member.id]});
+  // Independent post-grant reads may overlap: the LINE message still waits for
+  // both committed values, but need not pay two sequential network round trips.
+  const [service,tiers] = await Promise.all([
+    supabase.rpc("member_service_minute_totals",{p_member_ids:[member.id]}),
+    supabase.from("membership_tier_settings").select("*").order("required_service_minutes",{ ascending:true }),
+  ]);
   if (service.error) throw mapError(service.error);
-  const totalMinutes = Number(service.data?.[0]?.total_minutes || 0);
-  const tiers = await supabase.from("membership_tier_settings").select("*").order("required_service_minutes",{ ascending:true });
   if (tiers.error) throw mapError(tiers.error);
+  const totalMinutes = Number(service.data?.[0]?.total_minutes || 0);
   const tier:any = resolveTier(tiers.data || [],totalMinutes);
 
   let notification: Json = { status:"skipped",message:"已依設定不傳送 LINE 訊息。" };
@@ -285,7 +290,7 @@ serveBusiness('grant-automation',async (request: Request) => {
   try {
     const body = await readJsonObject(request, MAX_REQUEST_BYTES, ApiError);
     const action = requireText(body.action,"API action",100);
-    if (!["admin.member-grants.add","admin.calendar-items.save","admin.calendar-items.list"].includes(action)) throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
+    if (!["admin.member-grants.add","admin.calendar-items.save","admin.calendar-items.list"].includes(action)) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
     const identity = await verifyAdminIdToken(requireText(body.idToken,"LINE ID token",5000));
     const supabase = dbClient();
     await authorizeAdmin(supabase,identity);

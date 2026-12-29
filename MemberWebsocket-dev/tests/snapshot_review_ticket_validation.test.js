@@ -172,3 +172,37 @@ test('admin snapshot option keeps truly invalid issued tickets disabled', async 
   assert.equal(items[0].selectable,false);
   assert.match(items[0].disabledReason,/票券已失效/);
 });
+
+test('snapshot registration options expose only same-tenant configured type order and retain the service price contract', async () => {
+  const code=stripTypeScriptTypes(source.slice(source.indexOf('async function registrationOptions('),source.indexOf('async function handleRequest(')));
+  const calls=[];
+  const services=[
+    {id:'body-high',title:'A body',service_type:'Body',price_amount:200,price_version:'version-high'},
+    {id:'body-low',title:'Z body',service_type:'Body',price_amount:100,price_version:'version-low'},
+    {id:'foot',title:'Foot',service_type:'Foot',price_amount:120},
+  ];
+  const rows={booking_receipts:{member_id:'member',status:'awaiting_review',requested_benefits:[]},
+    booking_services:services,booking_settings:{primary_technician_id:'tech',max_party_size:2},
+    booking_service_type_rewards:[],members:{id:'member'},booking_technicians:[],
+    booking_service_types:[{name:'Foot'},{name:'Body'}]};
+  const db={from(table){
+    assert.ok(Object.hasOwn(rows,table),'unexpected table '+table);
+    const call={table,select:null,orders:[]};calls.push(call);
+    const query={select(cols){call.select=cols;return query;},eq(){return query;},is(){return query;},neq(){return query;},
+      order(col,options){call.orders.push([col,options?.ascending]);return query;},
+      maybeSingle:async()=>({data:rows[table],error:null}),
+      then(resolve,reject){return Promise.resolve({data:rows[table],error:null}).then(resolve,reject);}};
+    return query;
+  }};
+  class ApiError extends Error{constructor(status,code,message){super(message);this.status=status;this.code=code}}
+  const ctx=vm.createContext({String,Number,Array,Math,Map,Set,Promise,ApiError,asText:v=>String(v||''),
+    accessibleBenefitCatalog:async()=>({items:[]}),snapshotRequestedBenefitOptions:async()=>[]});
+  vm.runInContext(code,ctx);
+  const result=await ctx.registrationOptions(db,{receiptId:'BR-FIXTURE'});
+  assert.deepEqual(Array.from(result.serviceTypes),['Foot','Body']);
+  assert.deepEqual(calls.filter(x=>x.table==='booking_service_types'),[
+    {table:'booking_service_types',select:'name',orders:[['sort_order',true],['created_at',true]]},
+  ]);
+  assert.equal(result.services,services,'keep the existing service and price version projection intact');
+  assert.equal(result.maxPartySize,2);
+});

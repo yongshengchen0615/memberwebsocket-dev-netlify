@@ -21,7 +21,7 @@ serveBusiness('point-ticket-batch-api',(request: Request) => {
     status: 410,
     error: {
       code: "FUNCTION_RETIRED",
-      message: "舊集點票券批次 API 已停用，請重新整理頁面使用新版服務。",
+      message: "舊版集點票券服務已停用，請重新整理頁面使用新版服務。",
       details: { replacement: REPLACEMENT_FUNCTION },
     },
   }), { status: 410, headers });

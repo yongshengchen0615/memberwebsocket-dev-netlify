@@ -1,18 +1,24 @@
 import { tenantExpired } from './tenant-access.mjs';
+import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
+import { memberRecordsAllowed, membershipOperatorCapabilities, directEventAwardActions, canDirectlyAwardMemberEventTicket } from './merchant-operator-policy.mjs';
 // One server-side action map for every existing management/member endpoint.
 // Unknown scoped actions fail closed. Bootstrap/session are workspace operations.
 export const businessFeatures=['membership','points','events','calendar','integrations','booking','testing','usage'];
 const benefitFeature=kind=>({points:'points',event:'events',calendar:'calendar'})[String(kind||'').trim().toLowerCase()];
 const disabled=()=>Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
 function primaryFeatures(action,body={}) {
+ if(directEventAwardActions.has(action))return ['membership','events'];
  if(action==='admin.sync.status')return [];
  const sync=/^user\.(member|points|event|calendar|booking)\.sync\.status$/.exec(action);
  if(sync)return [({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[sync[1]]];
- if(['admin.bootstrap','admin.session.claim','admin.session.logout','admin.summary','public.status','session.status'].includes(action)
+ if(['admin.bootstrap','admin.session.claim','admin.session.logout','admin.session.status','admin.summary','public.status','session.status'].includes(action)
    || /^user\.[a-z]+\.session\.(claim|status|logout)$/.test(action))return [];
  if(action==='admin.settings.copy')return [({card:'points',pointcard:'points',point_card:'points',ticket:'points',event:'events',event_ticket:'events',calendar:'calendar',calendar_item:'calendar',fixed:'events',fixed_ticket:'events'})[body.kind]||'integrations'];
  if(action==='admin.member-grants.add')return [...new Set([...(body.points?.length||body.cardId?['points']:[]),...(Number(body.serviceTime?.minutes||body.serviceMinutes||body.serviceTimeMinutes)>0?['membership']:[])])];
  if(action==='admin.service-grants.add'||action==='admin.service-grants.catalog'||action==='admin.service-grants.preview')return ['membership','points','booking'];
+ // Private roster labels are granted by booking, not the marketing calendar/holiday-only UI.
+ if(action==='admin.booking.technician-leave.calendar')return ['booking'];
+ if(action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save')return ['booking','membership'];
  if(action.startsWith('admin.booking.')||action.startsWith('user.booking.'))return ['booking'];
  if(/^admin\.(test-|e2e-)/.test(action)||action.startsWith('test-mode.')||action.startsWith('user.qa.'))return ['testing'];
  // Retired standalone audit has no grantable business action, even for legacy usage grants.
@@ -49,31 +55,110 @@ export function actionFeatures(action,body={}) {
  const restrictions=[body.eventTicket,...(Array.isArray(body.card?.rewards)?body.card.rewards:[])];
  if(['admin.event-tickets.save','admin.pointcards.save'].includes(action)&&restrictions.some(item=>
   item?.requiredServiceIds?.length||item?.requiredServiceGroups?.length||item?.requiredServiceTypes?.length))features.push('booking');
+ if(operatorOfferFeature(action)&&body.rules&&['requiredServiceIds','minBookingAmountMode','minBookingPartySize'].some(key=>Object.hasOwn(body.rules,key)))features.push('booking');
  return [...new Set(features)];
 }
 export function assertBusinessAction(context,action,body={},now=Date.now()) {
  if(context.status!=='active'||!/^business_[a-f0-9]{32}$/.test(context.runtime_schema||''))throw Object.assign(Error('此商家已停用或尚未完成開通。'),{code:'TENANT_SUSPENDED',status:403});
  if(tenantExpired(context,now))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
  const features=actionFeatures(action,body);
+ if(action==='admin.booking.technician-leave.calendar'&&context.features?.technician===false)throw disabled();
  if(features===null)throw Object.assign(Error('此功能尚未取得商家授權。'),{code:'FEATURE_ACTION_UNMAPPED',status:403});
  if(/^admin\.booking\.benefits\./.test(action)&&!['points','events'].some(key=>context.features?.[key]===true))throw disabled();
  const foundation=/^admin\.terms\.|^user\.member\.(bootstrap|profile\.save|phone\.send|terms\.accept)$/.test(action)
   && ['membership','points','events','calendar','booking'].some(key=>context.features?.[key]===true);
- if(!foundation&&features.some(feature=>context.features?.[feature]!==true))throw Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
+ const enabled=feature=>context.features?.[feature]===true||
+   (feature==='booking'&&operatorOfferFeature(action)&&context.operatorMerchantFeatures?.booking===true);
+ // An explicit per-person terms grant is only valid while that merchant's
+ // membership feature remains open; do not let unrelated features revive it.
+ if(/^admin\.terms\.(activate|draft\.save)$/.test(action)&&Array.isArray(context.operatorActionGrants)
+    &&context.operatorActionGrants.includes('membership.terms')&&!enabled('membership'))throw disabled();
+ if(!foundation&&features.some(feature=>!enabled(feature)))throw Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
 }
+const OVERVIEW_KPI_FEATURES = Object.freeze({
+ memberCount: 'membership',
+ activeMemberCount: 'membership',
+ activeCardCount: 'points',
+ activeEventTicketCount: 'events',
+ todayEntryCount: 'points',
+});
+function visibleOverviewStats(rawStats, features) {
+ const visible = {};
+ if (!rawStats || typeof rawStats !== 'object' || Array.isArray(rawStats)) return visible;
+ for (const [field, feature] of Object.entries(OVERVIEW_KPI_FEATURES)) {
+  if (features?.[feature] === true && Object.hasOwn(rawStats, field)) visible[field] = rawStats[field];
+ }
+ return visible;
+}
+const canPickOfferServices=(context,feature)=>context.features?.[feature]===true
+ && context.operatorMerchantFeatures?.booking===true
+ && Array.isArray(context.operatorActionGrants)
+ && ['services','amount'].some(group=>context.operatorActionGrants.includes(feature+'.'+group));
+const offerServiceOptions=services=>(Array.isArray(services)?services:[])
+ .map(({serviceId,title,serviceType,isActive})=>({serviceId,title,serviceType,isActive}));
+
+export function adminCanReviewTechnicians(context){
+ const f=context.features||{},grants=context.operatorActionGrants;
+ return f.booking===true&&f.technician!==false&&(grants==null||
+  (Array.isArray(grants)&&(grants.includes('booking.technician-review')||grants.includes('booking.roster'))));
+}
+
 export function businessBootstrap(data,context){
- const f=context.features||{},out={...data,features:f,business:{slug:context.slug,name:context.name}};
+ const f=context.features||{},out={...data,features:f,entitlements:context.entitlements||null,business:{slug:context.slug,name:context.name}};
+ const grants=context.operatorActionGrants;
+ const offerRules=Object.create(null);
+ for(const feature of ['events','calendar']){
+  const full=f[feature]===true&&(grants==null||(Array.isArray(grants)&&grants.includes(feature+'.manage')));
+  const groups=f[feature]===true&&Array.isArray(grants)
+   ? operatorOfferPermissionIds().filter(key=>key.startsWith(feature+'.')&&grants.includes(key))
+     .map(key=>key.split('.')[1]).filter(key=>f.booking===true||context.operatorMerchantFeatures?.booking===true||!['services','amount','party'].includes(key)) : [];
+  offerRules[feature]={full,groups};
+ }
+ const technicians=f.booking===true&&f.technician!==false;
+ const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
+ const sharedBookingSettings=f.booking===true&&has('booking.settings');
+ const memberPointsGrant=f.membership===true&&f.points===true&&has('points.grant');
+ const memberTimeGrant=f.membership===true&&has('membership.grant');
+ out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
+   memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
+   memberActions:membershipOperatorCapabilities(grants,f.membership),
+   memberGrantOptions:{points:memberPointsGrant,serviceTime:memberTimeGrant,byService:memberPointsGrant&&memberTimeGrant&&f.booking===true},
+   pointsActions:{manage:f.points===true&&has('points.manage'),grant:f.points===true&&has('points.grant')},
+   membershipSettings:{
+    tiers:f.membership===true&&(has('membership.tiers')||has('membership.manage')),
+    terms:f.membership===true&&(has('membership.terms')||has('membership.manage'))
+     ||(grants==null&&['points','events','calendar','booking'].some(key=>f[key]===true)),
+   },
+   bookingSettings:{shared:sharedBookingSettings,messages:sharedBookingSettings||(f.booking===true&&has('booking.messages')),
+     risk:sharedBookingSettings||(f.booking===true&&has('booking.risk'))},
+   serviceCatalog:f.booking===true&&has('booking.settings'),
+   technicianReview:adminCanReviewTechnicians(context),
+   technicianRoster:technicians&&has('booking.roster'),
+   technicianProfile:technicians&&has('booking.technician-profile'),
+   technicianServices:technicians&&has('booking.technician-services')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
  if(!f.points){out.cards=[];out.tickets=[];}
  if(!f.events)out.eventTickets=[];
  if(!f.calendar)out.calendarItems=[];
- if(!f.booking){out.bookingServices=[];out.bookingServiceTypes=[];}
- out.stats={};
+ if(!f.booking){
+  out.bookingServices=['events','calendar'].some(feature=>canPickOfferServices(context,feature))
+   ? offerServiceOptions(data.bookingServices):[];
+  out.bookingServiceTypes=[];
+ }
+ out.stats=visibleOverviewStats(data.stats,f);
  return out;
 }
 export function businessResponse(data,context,action){
  if(action==='admin.bootstrap')return businessBootstrap(data,context);
  const features=context.features||{},out={...data};
+ if(Object.hasOwn(data,'stats'))out.stats=visibleOverviewStats(data.stats,features);
+ if(action==='admin.event-tickets.list'&&features.booking!==true&&Array.isArray(context.operatorActionGrants)
+    &&!context.operatorActionGrants.includes('events.manage')){
+  delete out.bookingServiceTypes;
+  if(canPickOfferServices(context,'events')&&Object.hasOwn(data,'bookingServices'))
+   out.bookingServices=offerServiceOptions(data.bookingServices);
+  else delete out.bookingServices;
+ }
  const benefitAllowed=item=>features[benefitFeature(item?.kind)]===true;
  if(/^(admin|user)\.booking\./.test(action)){
   const scrub=booking=>booking&&typeof booking==='object'?{...booking,...(Array.isArray(booking.benefits)?{benefits:booking.benefits.filter(benefitAllowed)}:{})}:booking;
@@ -90,6 +175,10 @@ export function businessResponse(data,context,action){
  }
  if(action==='admin.member-records.list'){
   out.records={...data.records};out.counts={...data.counts};
+  if(features.points!==true&&features.booking===true&&Array.isArray(out.records.bookings)){
+   out.records.bookings=out.records.bookings.map(row=>row?.settlement&&typeof row.settlement==='object'
+    ? {...row,settlement:{...row.settlement,rewardDetails:null}} : row);
+  }
   for(const [key,feature]of Object.entries({pointCards:'points',eventTickets:'events',calendar:'calendar',bookings:'booking',testAutomation:'testing'})){
    if(features[feature]!==true){out.records[key]=[];out.counts[key]=0;}
   }

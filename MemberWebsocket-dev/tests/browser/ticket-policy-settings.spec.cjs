@@ -21,7 +21,9 @@ for (const width of [1280, 320]) {
     await page.locator('#cardsTab').click();
     const point = page.locator('#pointCardGlobalTicketSettings');
     await expect(point).toBeVisible();
-    await expect(point.locator('#globalTicketCurrentLimit')).toContainText('1 張／次');
+    await expect(point.locator('#globalTicketCurrentLimit')).toContainText('1 張／日');
+    await expect(point.getByLabel('每日最多使用集點卡票券數')).toHaveValue('1');
+    await expect(point).not.toContainText('單次');
     await expect(point.locator('#saveGlobalTicketSettingButton')).toBeDisabled();
     await point.locator('[data-policy-limit="0"]').click();
     await expect(point.locator('#globalTicketPreview')).toContainText('不限張數');
@@ -35,7 +37,7 @@ for (const width of [1280, 320]) {
     await point.locator('[data-policy-limit="3"]').click();
     await expect(point.locator('#saveGlobalTicketSettingButton')).toBeEnabled();
     await point.locator('#saveGlobalTicketSettingButton').click();
-    await expect(point.locator('#globalTicketCurrentLimit')).toContainText('3 張／次');
+    await expect(point.locator('#globalTicketCurrentLimit')).toContainText('3 張／日');
 
     await page.locator('#eventsTab').click();
     const event = page.locator('#eventTicketGlobalUsageSettings');

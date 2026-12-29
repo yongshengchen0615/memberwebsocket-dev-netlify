@@ -11,41 +11,53 @@
       { selector: '#profileBirthdayPickerButton', title: '設定生日', description: '點擊生日欄位後，在同一個視窗選擇完整的年月日。' },
       { selector: '#profilePhone', title: '填寫聯絡電話', description: '電話會作為會員聯絡與預約資料，送出前請再次確認。' },
       { selector: '#profileSetupView .terms-box', title: '閱讀並同意會員條款', description: '請先閱讀管理員目前發佈的使用同意與免責聲明，再勾選同意。' },
-      { selector: '#saveProfileButton', title: '完成加入會員', description: '資料確認無誤後送出。加入成功後會開啟會員卡，並接續會員卡功能教學。' },
+      { selector: '#saveProfileButton', title: '完成加入會員', description: '資料確認無誤後送出。加入成功後會開啟會員卡。' },
+    ],
+    memberTerms: [
+      { selector: '#renewTermsHeading', title: '確認新版條款', description: '店家更新條款時，請先確認新版內容，再繼續會員服務。' },
+      { selector: '#renewTermsTitle', title: '閱讀完整條款', description: '展開查看使用同意與免責聲明。' },
+      { selector: '#renewTermsAccepted', title: '自行確認同意', description: '閱讀完成後，請自行勾選並按同意與繼續。教學不會替你同意。' },
     ],
     member: [
       { selector: '#memberPass', title: '這是你的會員卡', description: '在這裡確認會員狀態、姓名與目前階級。' },
       { selector: '#membershipProgress', title: '查看升等進度', description: '服務時間會累積在這裡，下一個會員階級也會顯示在此。' },
       { selector: '.profile-details', title: '確認個人資料', description: '可以查看會員編號、聯絡資料，也能修改稱呼、生日和電話。' },
-      { selector: '#memberFeatureLinks', title: '探索其他功能', description: '從這裡前往集點卡、活動票券、活動日曆與預約服務。' },
     ],
     points: [
-      { selector: '#membershipProgress', title: '查看會員階級', description: '先確認目前階級與下一階段所需的服務時間。' },
+      { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '展開查看各階級本月優惠；票券領取與使用仍須符合會員資格及持券狀態。' },
       { selector: '#cardTabs button', title: '切換集點卡', description: '有多張卡片時，從這裡選擇要查看的集點卡。' },
       { selector: '#activeCardView:not(.hidden)', title: '查看集點進度', description: '這裡顯示目前點數、使用期限與優惠說明。' },
       { selector: '.tickets-panel', title: '查看可用票券', description: '集點卡票券在這裡查看；使用前請確認票券詳情。' },
-      { selector: '#ticketHistoryDisclosure', title: '查看使用紀錄', description: '需要查詢已使用的票券時，可以展開紀錄。' },
+      { selector: '#ticketHistoryDisclosure > summary', title: '查看使用紀錄', description: '需要查詢已使用的票券時，可以展開紀錄。' },
     ],
     event: [
-      { selector: '#membershipProgress', title: '確認會員資格', description: '部分活動依會員階級開放，先在這裡確認目前階級。' },
+      { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '展開查看各階級活動與票券；實際使用仍依會員資格及活動條件判定。' },
       { selector: '.event-toolbar', title: '查看活動狀態', description: '這裡會顯示目前開放的票券及已使用紀錄數量。' },
-      { selector: '#eventList .event-ticket button', title: '查看並使用活動票券', description: '「查看並使用」先開啟詳情，不會自動領取或核銷。請確認期間、會員階級與預約項目；領取後選擇已確認且符合條件的預約，最後按確認使用才會核銷。預約頁勾選未領取票券時，會先提醒勾選等於領取。' },
+      { selector: '#eventList .event-ticket button', title: '查看並使用票卷', description: '「查看並使用」先開啟詳情，不會自動領取或核銷。請確認期間、會員階級與預約項目；符合條件的票券由系統發放，選擇已確認且符合條件的預約，最後按確認使用才會核銷。' },
       { selector: '#usedTicketHistory:not(.hidden)', title: '查詢核銷紀錄', description: '已使用的票券與結果保留在這裡。' },
-      { selector: '#emptyView:not(.hidden)', title: '尚無開放活動', description: '有新的活動票券時，會顯示在這個區域。' },
+      { selector: '#emptyView:not(.hidden)', title: '尚無開放活動', description: '有新的票卷時，會顯示在這個區域。' },
     ],
     calendar: [
-      { selector: '#membershipProgress', title: '確認會員階級', description: '會員階級與累積服務時間會顯示在這裡。' },
+      { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '展開查看本月各階級票券及會員活動，實際參加仍依資格判定。' },
       { selector: '.calendar-toolbar', title: '切換月份', description: '使用左右按鈕切換月份，也可以回到本月。' },
-      { selector: '#calendarGrid', title: '查看休假日與活動', description: '有活動或休假的日期可點開查看詳細內容。' },
+      { selector: '#calendarGrid', title: '查看休假日與活動', description: '點選有會員活動或票卷的日期查看內容；灰色日期不開放活動。' },
     ],
     booking: [
-      { selector: '#membershipProgress', title: '確認會員階級', description: '預約前可先查看會員階級與服務時間進度。' },
-      { selector: '.booking-accessible-switch', title: '選擇操作模式', description: '一般模式可選日期、項目、技師與票券；大字拍收據模式可上傳收據，由管理員登記服務。切換會保留未送出的草稿。' },
+      { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '預約前可展開查看各階級本月優惠；可使用資格仍在送出預約時確認。' },
+      { selector: '#bookingAccessibleToggle', title: '選擇操作模式', description: '預設先看預約日曆；需要現場協助登記時，可點用戶名稱旁的快照按鈕拍收據。切換會保留未送出的草稿。' },
       { selector: '#bookingNotice', title: '閱讀預約說明', description: '請先確認店家公告與可預約時段規則。' },
-      { selector: '#calendarGrid button', title: '選擇預約日期', description: '點選可預約日期後，再選服務與時間；送出前會再次確認。' },
-      { selector: '#bookingView .booking-card[aria-labelledby="myBookingsTitle"]', title: '查看我的預約', description: '已預約、已完成與已取消的紀錄都會顯示在這裡。' },
+      { selector: '#bookingDateList', title: '選擇預約日期', description: '點選可預約日期後，再選服務與時間；送出前會再次確認。' },
+      { selector: '#bookingDateList', title: '查看我的預約', description: '點選有預約的日期，即可查看待確認、已確認與爽約等目前顯示的預約紀錄。' },
     ],
   };
+  let practiceCleanup = null;
+  let manualPractice = false;
+  let previousInert = false;
+  let currentCapabilities = {};
+  let practiceDomState = '';
+  let practiceSession = 0, manualSnapshotPolicy = null;
+  let currentProfileVerification = false;
+  let accessEnded = false;
   let surface = '';
   let activeSurface = '';
   let STEPS = [];
@@ -57,9 +69,167 @@
   let checkedKey = '';
   let opener = null;
   let identityGeneration = 0;
+  let verifiedIdentity = '';
+  let verifiedScope = '';
+  const currentScope = () => `${window.BusinessContext?.slug || ''}\u0000${window.BusinessContext?.generation ?? 0}`;
   let autoOpenObserver = null;
   let activeObserver = null;
   let positionFrame = null;
+
+
+
+  // Picking a tier rebuilds the entire panel. Only carry open/closed state
+  // across the redraw, never old DOM or privilege data. A label must be unique
+  // in both renders of the same tier, even when privileges have been reordered.
+  function tierExplanations(node,key) {
+    const byLabel=new Map();
+    if(!key)return byLabel;
+    for(const detail of node.querySelectorAll('[data-member-monthly-tier-overview] details.member-monthly-privilege-explanation')){
+      if(detail.closest('[data-tier-key]')?.dataset.tierKey!==key)continue;
+      const label=detail.querySelector(':scope > summary')?.getAttribute('aria-label')?.trim();
+      if(label)byLabel.set(label,byLabel.has(label)?null:detail);
+    }
+    return byLabel;
+  }
+  function rememberTierSelection(entry) {
+    if(entry&&!entry.key)entry.key=entry.node.querySelector('[data-member-monthly-tier-tabs] button[aria-pressed="true"]')?.dataset.tierKey||'';
+    if(!entry?.key||entry.explanations)return;
+    entry.explanations=new Map();
+    for(const [label,detail] of tierExplanations(entry.node,entry.key)){
+      if(detail)entry.explanations.set(label,detail.open);
+    }
+  }
+  const currentTourGrant=()=>({member:'membership',memberSetup:'membership',memberTerms:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'}[activeSurface]);
+  let tierViewGeneration=0;
+  function captureNativeTierView(root) {
+    tierViewGeneration++;
+    return [...root.querySelectorAll('[data-member-monthly-tier-widget]')].map(node=>{
+      const entry={node,open:node.open};
+      rememberTierSelection(entry);
+      return entry;
+    });
+  }
+  function trackNativeTierView(entries,target) {
+    // A collapsed lazy widget may not have had tabs at practice entry.
+    const control=target?.closest?.('[data-member-monthly-tier-tabs] button, details.member-monthly-privilege-explanation > summary');
+    if(!control)return;
+    const entry=entries?.find(item=>item.node.contains(control));
+    rememberTierSelection(entry);
+  }
+  function restoreTierSelection(entry) {
+    const tab=[...entry.node.querySelectorAll('[data-member-monthly-tier-tabs] button')].find(button=>button.dataset.tierKey===entry.key);
+    if(tab&&tab.getAttribute('aria-pressed')!=='true')tab.click();
+    for(const [label,detail] of tierExplanations(entry.node,entry.key)){
+      if(detail&&entry.explanations.has(label))detail.open=entry.explanations.get(label);
+    }
+  }
+  // Keep only the selection key and this lifetime check for a manual retry.
+  // Do not capture the practice session, member data or disclosure snapshots.
+  function tierRestoreGuard(node) {
+    const view=tierViewGeneration,identity=identityGeneration,scope=currentScope();
+    return ()=>{
+      if(view!==tierViewGeneration||identity!==identityGeneration||scope!==currentScope()||accessEnded)return false;
+      if(!verifiedIdentity||verifiedScope!==scope||window.BusinessContext?.allows?.(currentTourGrant())===false)return false;
+      return node.isConnected&&!node.hidden&&!ui.view?.classList.contains('hidden')&&!document.body?.hasAttribute('data-member-idle-locked');
+    };
+  }
+  function restoreNativeTierView(entries) {
+    for(const entry of entries||[]){
+      if(!entry.node.isConnected||entry.node.hidden)continue;
+      entry.node.open=entry.open;
+      if(!entry.key)continue;
+      restoreTierSelection(entry);
+      // Refresh temporarily empties both tabs and explanations. Never wait to
+      // close practice, steal focus or reopen a panel the user has since closed.
+      const valid=tierRestoreGuard(entry.node);
+      window.MemberMonthlyTierBenefits?.afterPendingRender?.(entry.node,()=>{
+        if(valid())restoreTierSelection(entry);
+      },{key:entry.key,valid});
+    }
+  }
+
+  let nativePage = null;
+  // One page-scoped practice lifetime. Closing an original sub-dialog does not
+  // silently return that page to live operations. Existing upload/SMS/booking
+  // handlers remain responsible for simulation; transports deny real mutations.
+  function nativePageValid(session) {
+    return nativePage===session&&!accessEnded&&session.identity===verifiedIdentity&&session.scope===verifiedScope&&session.scope===currentScope()&&session.surface===activeSurface&&!ui.view.classList.contains('hidden')&&!document.body.hasAttribute('data-member-idle-locked')&&window.BusinessContext?.allows?.(session.grant)!==false;
+  }
+  function stopNativePage(restore=true) {
+    const session=nativePage;if(!session||session.ending)return;
+    session.ending=true;
+    const same=restore&&nativePageValid(session);
+    session.observer?.disconnect();
+    for(const adapter of session.adapters) adapter.api.stop(same);
+    session.hint.remove();
+    nativePage=null;
+    if(same){
+      if(session.originalCard){const tab=[...ui.view.querySelectorAll('#cardTabs button')].find(b=>b.dataset.cardId===session.originalCard);if(tab?.getAttribute('aria-selected')!=='true')tab?.click();}
+      for(const [node,open] of session.disclosures)if(node.isConnected)node.open=open;
+      restoreNativeTierView(session.tierView);
+      if(session.trigger?.isConnected)session.trigger.focus({preventScroll:true});
+    }
+  }
+  function refreshNativePage() {
+    const session=nativePage;
+    if(!session||session.ending||session.refreshing)return;
+    session.refreshing=true;
+    queueMicrotask(()=>{
+      if(nativePage!==session||session.ending)return;
+      if(!nativePageValid(session)){stopNativePage(false);return;}
+      for(const adapter of session.adapters)if(!adapter.api.active())adapter.api.start(()=>nativePageValid(session));
+      session.refreshing=false;
+    });
+  }
+  function beginNativePage(trigger,grant) {
+    if(nativePage)return true;
+    if(!verifiedIdentity||verifiedScope!==currentScope())return false;
+    const surface=activeSurface;
+    const definitions={
+      member:[[window.MemberNativeProfilePractice,'#editAllProfileButton,#allProfileEditModal'],[window.MemberNativeFriendsPractice,'#openMemberFriends,#memberFriendsModal']],
+      points:[[window.NativePointTransferPractice,'#pointTransferButton,#pointTransferModal'],[window.NativePointRedeemPractice,'.ticket-overview-use,.ticket-overview-check,.ticket-reservation-cancel,#ticketBatchModal']],
+      event:[[window.NativeEventTicketPractice,'#eventList,#ticketModal,#usedTicketList']],
+    };
+    const adapters=(definitions[surface]||[]).map(([api,selector])=>({api,selector}));
+    if(!adapters.length||adapters.some(({api})=>!api))return false;
+    if(adapters.some(({api})=>api.canEnter?.()===false)){window.alert?.('請先完成或關閉目前操作，再開啟使用教學；原資料及草稿不會變更。');return false;}
+    const hint=document.createElement('aside');hint.id='nativePagePracticeNotice';hint.className='member-native-inline member-tour-dialog';hint.setAttribute('role','region');hint.setAttribute('aria-label','使用教學');
+    const title=document.createElement('h2');title.textContent='使用教學・練習模式';
+    const copy=document.createElement('p');copy.textContent='依序在原頁面練習。符合資格的操作才會開放，所有結果皆為模擬，不會送出真實資料。';
+    const steps={
+      member:['查看會員卡、升等進度；展開本月優惠及過往受預約紀錄。','點選「一次修改會員資料」，完成必要資料及驗證，再確認修改。','開啟好友中心，查找練習好友，操作邀請及好友管理。'],
+      points:['切換集點卡，查看點數、優惠及使用紀錄。','點選點數轉贈，選擇練習收件人、輸入點數、核對後送出。','勾選可用票券，依原畫面選擇預約、完成必要定位及確認使用。','有已選用的預約票券時，展開紀錄並練習取消。'],
+      event:['展開本月優惠，查看活動詳情及使用紀錄。','開啟適用票券，選擇練習好友並確認轉贈。','選擇符合條件的預約，依原畫面完成綁定或必要定位並確認使用。','有已選用的預約票券時，展開紀錄並練習取消。'],
+    };
+    const list=document.createElement('ol');for(const step of steps[surface]){const item=document.createElement('li');item.textContent=step;list.append(item);}
+    const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,list,exit);
+    const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,tierView:captureNativeTierView(ui.view),originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
+    ui.view.prepend(hint);
+    for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));
+    const guard=()=>{
+      if(!nativePageValid(session))stopNativePage(false);
+    };
+    session.observer=new MutationObserver(guard);
+    session.observer.observe(ui.view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed'],subtree:true});
+    title.tabIndex=-1;title.focus({preventScroll:true});return true;
+  }
+  function guardNativePage(event) {
+    const session=nativePage;if(!session)return;
+    const target=event.target instanceof Element?event.target:null;
+    const block=()=>{if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();};
+    if(!nativePageValid(session)){block();stopNativePage(false);return;}
+    if(session.hint.contains(target))return;
+    if(target?.closest('#copyMemberIdentityCode,#pointTransferCopyOwnCode')){block();session.hint.querySelector('[data-native-copy-feedback]')?.remove();const result=document.createElement('p');result.dataset.nativeCopyFeedback='';result.setAttribute('role','status');result.textContent='模擬複製完成（沒有複製真實會員編號）';session.hint.append(result);return;}
+    if(!target||session.refreshing||event.type==='drop'||event.type==='auxclick'||target.closest('a[href],#logoutButton,#retryButton,#joinMemberButton,[hidden],.hidden'))return block();
+    // If eligibility changes between sub-dialogs, do not invoke its real handler.
+    if(session.adapters.some(adapter=>target.closest(adapter.selector)&&!adapter.api.active()))return block();
+    if(event.type==='submit'&&!target.closest('#allProfileEditModal,#memberFriendsModal,#pointTransferForm'))return block();
+    if(event.type==='click')trackNativeTierView(session.tierView,target);
+  }
+  window.NativePagePractice=Object.freeze({
+    active:()=>Boolean(nativePage),refresh:refreshNativePage,
+    captureTierView:captureNativeTierView,trackTierView:trackNativeTierView,restoreTierView:restoreNativeTierView,
+  });
 
   document.addEventListener('DOMContentLoaded', () => {
     ui.view = document.querySelector('main[data-user-tour]');
@@ -76,37 +246,80 @@
       ui[id] = document.getElementById(id);
     }
     if (Object.values(ui).some((element) => !element)) return;
+    ui.practice = document.createElement('div');
+    ui.practice.id = 'memberPractice';
+    ui.practice.hidden = true;
+    ui.memberTourDescription.after(ui.practice);
+    ui.memberTourDialog.setAttribute('aria-describedby','memberTourDescription');
+    for(const type of ['click','change','input','submit'])ui.practice.addEventListener(type,event=>{if(type==='submit')event.preventDefault();event.stopPropagation();});
     ui.openMemberTour.addEventListener('click', () => open(ui.openMemberTour));
+    for (const button of document.querySelectorAll('[data-user-tour-open]')) button.addEventListener('click', () => {
+      if (ui.view.contains(button)) open(button);
+    });
     ui.memberTourOverlay.addEventListener('click', (event) => {
       event.preventDefault();
       // A background tap is not consent to skip the tour for the day.
-      ui.memberTourTitle.focus();
+      ui.memberTourTitle.focus({ preventScroll: true });
     });
     ui.memberTourSkip.addEventListener('click', () => close('skip'));
-    ui.memberTourBack.addEventListener('click', () => move(-1));
+    ui.memberTourBack.addEventListener('click', () => {if(!manualPractice)move(-1);});
     ui.memberTourNext.addEventListener('click', () => {
+      if(manualPractice)return;
       if (stepIndex === STEPS.length - 1) close('complete');
       else move(1);
     });
+    // Practice must never dispatch user actions to the real application.
+    for (const type of ['click','pointerdown','touchstart','submit','change','input','keydown','keyup','dragover','drop']) {
+      window.addEventListener(type, blockRealPracticeEvent, true);
+    }
+    window.addEventListener('focusin', event => {
+      if (manualPractice && active && event.target instanceof Node && !ui.memberTourDialog.contains(event.target)) ui.memberTourTitle.focus({preventScroll:true});
+    }, true);
     ui.memberTourDialog.addEventListener('keydown', (event) => {
+      if (!active) return; // Native page adapters own their non-modal hint.
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close('dismiss'); }
       if (event.key !== 'Tab') return;
-      const focusable = [document.getElementById('memberTourDismiss'), ui.memberTourSkip, ui.memberTourBack, ui.memberTourNext].filter((button) => !button.disabled);
+      const focusable = Array.from(ui.memberTourDialog.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex="0"]')).filter(button=>!button.disabled&&!button.closest('[hidden],.hidden'));
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === ui.memberTourTitle)) {
-        event.preventDefault(); last.focus();
+        event.preventDefault(); last?.focus({preventScroll:true});
       } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault(); first.focus();
+        event.preventDefault(); first?.focus({preventScroll:true});
       }
     });
+    for(const type of ['click','change','submit','auxclick','drop'])window.addEventListener(type,guardNativePage,true);
+    window.addEventListener('keydown',event=>{if(nativePage&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();stopNativePage();}},true);
+    for(const type of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(type,()=>stopNativePage(false));
+    document.addEventListener('visibilitychange',()=>{if(nativePage&&document.visibilityState==='hidden')stopNativePage();});
     window.addEventListener('resize', queuePositionFocus);
+    window.visualViewport?.addEventListener('resize',queuePositionFocus);
+    window.visualViewport?.addEventListener('scroll',queuePositionFocus);
     window.addEventListener('scroll', queuePositionFocus, true);
     window.addEventListener('pagehide', () => { identityGeneration += 1; close('dismiss'); });
+    window.addEventListener('business:features-changed', () => { tierViewGeneration++; if(active) close('switch'); });
+    window.addEventListener('booking:settings-updated', event=>{
+      if(surface!=='booking')return;
+      const settings=event.detail?.settings;if(!settings)return;
+      const policy=event.detail.practiceCapabilities;
+      const next={...currentCapabilities,...policy,groupBooking:Number(settings.maxPartySize)>1,
+        ...(policy?.primaryConfigured===undefined?window.MemberPractice?.bookingTechnicianCapabilities?.(settings):{})};
+      if(manualPractice&&active&&['groupBooking','primaryConfigured','primarySingle','primaryRequired','modifyBooking','cancelBooking','reminder'].some(key=>currentCapabilities[key]!==next[key]))close('switch');
+      currentCapabilities=next;
+    });
+    window.addEventListener('member:access-ended', () => {accessEnded=true;identityGeneration++;verifiedIdentity='';verifiedScope='';storageKey='';checkedKey='';currentCapabilities={};currentProfileVerification=false;if(active)close('switch');});
+
     window.addEventListener('pagehide', stopAutoOpenObserver, { once: true });
     window.addEventListener('beforeunload', stopAutoOpenObserver, { once: true });
     window.addEventListener('member-profile-ready', (event) => { void considerProfile(event.detail?.profile); });
-    window.addEventListener('user-tour:ready', (event) => { if (event.detail?.surface === surface) void considerProfile(event.detail.profile); });
+    function applyPracticeCapabilities(detail){
+      if(detail?.surface!==surface||accessEnded)return;
+      const next=detail.practiceCapabilities||{};
+      if(manualPractice&&active&&Object.keys({...currentCapabilities,...next}).some(key=>Boolean(currentCapabilities[key])!==Boolean(next[key])))close('switch');
+      currentCapabilities=next;
+    }
+    window.addEventListener('user-tour:capabilities',event=>applyPracticeCapabilities(event.detail));
+    window.addEventListener('user-tour:ready', (event) => { if (event.detail?.surface === surface) { applyPracticeCapabilities(event.detail); void considerProfile(event.detail.profile); } });
   });
 
   function installControls() {
@@ -168,6 +381,8 @@
   }
 
   function resolveTourSurface(profile) {
+    const termsView = document.getElementById('termsRenewView');
+    if (surface === 'member' && termsView && !termsView.closest('.hidden,[hidden]')) return 'memberTerms';
     if (surface === 'member' && setupView && (!profile?.profileComplete || profile?.membershipRequired)) {
       return 'memberSetup';
     }
@@ -181,25 +396,38 @@
 
   function activateTourSurface(nextSurface) {
     const nextSteps = SURFACES[nextSurface] || [];
-    const nextView = nextSurface === 'memberSetup' ? setupView : ui.surfaceView;
+    const nextView = nextSurface === 'memberSetup' ? setupView : nextSurface === 'memberTerms' ? document.getElementById('termsRenewView') : ui.surfaceView;
     if (!nextSteps.length || !nextView) return false;
+    if(nativePage&&activeSurface!==nextSurface)stopNativePage(false);
     if (active && activeSurface !== nextSurface) close('switch');
     activeSurface = nextSurface;
-    STEPS = nextSteps;
+    if (!active || activeSurface !== nextSurface) STEPS = nextSteps;
     ui.view = nextView;
     return true;
   }
 
   async function considerProfile(profile) {
+    if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return;
+    currentProfileVerification=profile?.phoneVerificationRequired===true;
     const nextSurface = resolveTourSurface(profile);
+    const surfaceChanged = activeSurface !== nextSurface;
     if (!activateTourSurface(nextSurface)) return;
 
     const identitySeed = resolveIdentitySeed(profile);
-    if (!identitySeed) return;
+    const scope = currentScope();
+    if (!identitySeed) { if(nativePage)stopNativePage(false);if(active)close('switch'); verifiedIdentity='';verifiedScope='';storageKey='';return; }
+    if (surfaceChanged || verifiedIdentity !== identitySeed || verifiedScope !== scope) {
+      if(nativePage)stopNativePage(false);
+      if (active) close('switch');
+      storageKey = '';checkedKey='';delete ui.memberTourDialog.dataset.storageKey;
+      stopAutoOpenObserver();
+    }
+    verifiedIdentity=identitySeed;verifiedScope=scope;
     const generation = ++identityGeneration;
     let key = '';
     try {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identitySeed));
+      const merchant = window.BusinessContext?.slug || '';
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(merchant ? `${merchant}\u0000${identitySeed}` : identitySeed));
       const identityHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
       // Keep the published member key so today's earlier skip still applies; onboarding uses an independent key.
       key = nextSurface === 'memberSetup'
@@ -211,12 +439,13 @@
       // Web Crypto can be unavailable in some embedded browsers. Manual replay remains available after setup.
       return;
     }
-    if (generation !== identityGeneration || !window.document?.body) return;
+    if (generation !== identityGeneration || scope !== currentScope() || !window.document?.body) return;
     if (storageKey && storageKey !== key && active) close('switch');
     storageKey = key;
     ui.memberTourDialog.dataset.storageKey = key;
     if (checkedKey === key) return;
     checkedKey = key;
+    try { sessionStorage.removeItem('member-tour:feature-handoff'); } catch (_) { /* retire old cross-page handoff */ }
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { /* storage blocked */ }
     const skippedAt = saved?.skippedAt || (saved?.outcome === 'skip' ? saved.completedAt : null);
@@ -240,7 +469,7 @@
     const doc = window.document;
     if (!doc?.body || generation !== identityGeneration) return;
     const attempt = () => {
-      if (generation !== identityGeneration || storageKey !== key) {
+      if (!window.document?.body || generation !== identityGeneration || storageKey !== key) {
         stopAutoOpenObserver();
         return;
       }
@@ -257,11 +486,24 @@
     if (autoOpenObserver) requestAnimationFrame(attempt);
   }
 
-  function available(index) {
+  function available(index) { return availableStep(STEPS[index]); }
+
+  function availableStep(step) {
+    if (!step) return null;
     const doc = window.document;
     if (!doc || typeof doc.querySelector !== 'function') return null;
-    const element = doc.querySelector(STEPS[index].selector);
-    return element && element.isConnected && !element.closest('.hidden,[hidden]') ? element : null;
+    for (const selector of [step.selector,step.fallbackSelector].filter(Boolean)) for (const element of doc.querySelectorAll(selector)) {
+      if (visiblePracticeElement(element)) return element;
+    }
+    return null;
+  }
+
+  function visiblePracticeElement(element) {
+    if(!element?.isConnected || element.closest('.hidden,[hidden],[aria-hidden="true"],[data-member-allowed="false"],dialog:not([open])'))return false;
+    const closed=element.closest('details:not([open])');
+    if(closed&&!closed.querySelector(':scope > summary')?.contains(element))return false;
+    const computed=window.getComputedStyle(element);
+    return computed.display!=='none'&&computed.visibility!=='hidden';
   }
 
   function taipeiDay(date) {
@@ -271,7 +513,7 @@
   function otherDialogOpen() {
     const doc = window.document;
     if (!doc || typeof doc.querySelectorAll !== 'function') return false;
-    return Array.from(doc.querySelectorAll('[aria-modal="true"]')).some((dialog) =>
+    return Array.from(doc.querySelectorAll('[aria-modal="true"],dialog[open]')).some((dialog) =>
       dialog !== ui.memberTourDialog && !dialog.closest('.hidden,[hidden]')
     );
   }
@@ -283,24 +525,128 @@
     return -1;
   }
 
+  function blockRealPracticeEvent(event) {
+    if(!active||!manualPractice)return;
+    const target=event.target;
+    if(target instanceof Node&&(ui.memberTourDialog.contains(target)||ui.memberTourOverlay.contains(target))){
+      if(event.type==='submit')event.preventDefault();
+      return;
+    }
+    if(event.cancelable)event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  function practiceCapability(key) {
+    const visible=selector=>Array.from(document.querySelectorAll(selector)).some(visiblePracticeElement);
+    if(key==='snapshotLocation')return manualSnapshotPolicy===true;
+    if(key==='snapshotLocationUnknown')return manualSnapshotPolicy===null;
+    if(Object.hasOwn(currentCapabilities,key))return currentCapabilities[key]===true;
+    switch(key){
+      case 'tiers': return visible('[data-member-monthly-tier-widget] > summary');
+      case 'tierProgress': return visible('#membershipProgress');
+      case 'setupOtp': return visible('#profilePhoneVerification');
+      case 'birthdayRequired': return Boolean(document.getElementById(activeSurface==='memberSetup'?'profileBirthday':'allProfileBirthday')?.required);
+      case 'profileEdit': return visible('#editAllProfileButton:enabled');
+      case 'receivedHistory': return visible('#memberReceivedBookingHistory > summary');
+      case 'bookingBlocked': return visible('#bookingRestrictionNotice,#bookingPendingLimitNotice');
+      case 'noShowPolicy': return visible('#bookingNoShowPolicy');
+      case 'noShowHistory': return visible('#bookingNoShowHistory');
+      case 'noShowRestricted': return visible('#bookingRestrictionNotice');
+      case 'benefits': return window.BusinessContext?.allows ? ['points','events'].some(grant=>window.BusinessContext.allows(grant)===true):true;
+      case 'editOtp': return currentProfileVerification;
+      case 'bookingReceipt': return Boolean(document.querySelector('#bookingList [data-booking-receipt-control] button:enabled'));
+      case 'friends': return visible('#openMemberFriends');
+      case 'pointTransfer': return visible('#pointTransferButton:enabled');
+      case 'snapshot': return visible('#bookingAccessibleToggle:enabled');
+      case 'groupBooking': return Boolean(document.querySelector('#groupBookingFields [aria-label^="增加"]:enabled'));
+      case 'modifyBooking': return Array.from(document.querySelectorAll('#bookingList .booking-actions button')).some(b=>b.textContent==='修改預約'&&!b.disabled);
+      case 'reminder': return Boolean(document.querySelector('#bookingReminderLeadHours option:not([value="none"])'));
+      case 'cancelBooking': return Array.from(document.querySelectorAll('#bookingList .booking-actions button')).some(b=>b.textContent==='取消預約'&&!b.disabled);
+      default:return false;
+    }
+  }
+
+  function domPracticeState(){
+    const keys=activeSurface==='booking'?['bookingBlocked','noShowPolicy','noShowHistory','noShowRestricted']:activeSurface==='points'?['pointTransfer']:[];
+    return keys.map(practiceCapability).join(':');
+  }
+
   function open(trigger) {
-    if (active) return true;
-    if (ui.view.classList.contains('hidden') || otherDialogOpen()) return false;
-    const first = findStep(0, 1);
-    if (first < 0) return false; // DOM may still be loading: wait for the next mutation.
-    opener = trigger;
-    stepIndex = first;
-    active = true;
-    ui.memberTourOverlay.classList.remove('hidden');
-    ui.memberTourDialog.classList.remove('hidden');
-    ui.app.inert = true;
-    activeObserver = new MutationObserver(() => {
-      if (!active) return;
-      if (ui.view.classList.contains('hidden')) close('missing');
-      else if (!available(stepIndex)) renderStep({ scroll: false });
+    if(active||nativePage||window.NativeBookingPractice?.active?.()||window.MemberNativeSignupTutorial?.active?.())return true;
+    if(!window.document?.body||accessEnded||document.body.hasAttribute('data-member-idle-locked'))return false;
+    if(window.BusinessContext?.slug&&(!verifiedIdentity||verifiedScope!==currentScope()))return false;
+    if(ui.view.classList.contains('hidden')||otherDialogOpen())return false;
+    const grant=currentTourGrant();
+    if(trigger&&window.BusinessContext?.allows&&grant&&window.BusinessContext.allows(grant)===false)return false;
+    if(trigger&&activeSurface==='calendar'&&window.CalendarNativeTutorial)return window.CalendarNativeTutorial.open(trigger);
+    if(trigger&&activeSurface==='booking'&&window.NativeBookingPractice){
+      const identity=verifiedIdentity,scope=verifiedScope;
+      const valid=()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface==='booking'&&window.BusinessContext?.allows?.('booking')!==false;
+      if(window.NativeBookingPractice.active())return true;
+      if(window.NativeBookingPractice.start(valid))return true;
+      // A live draft or an in-flight transaction must not be replaced by a practice.
+      const message='目前無法開始教學。請先完成或關閉現有預約操作，再重新開啟使用教學。';
+      if(typeof window.alert==='function')window.alert(message);
+      return false;
+    }
+    if(trigger&&['memberSetup','memberTerms'].includes(activeSurface)&&window.MemberNativeSignupTutorial){
+      const identity=verifiedIdentity,scope=verifiedScope,kind=activeSurface;
+      return window.MemberNativeSignupTutorial.open(trigger,kind,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface===kind&&window.BusinessContext?.allows?.('membership')!==false);
+    }
+    if(trigger&&(['member','points','event'].includes(activeSurface))&&(
+      (activeSurface==='member'&&window.MemberNativeProfilePractice&&window.MemberNativeFriendsPractice)||
+      (activeSurface==='points'&&window.NativePointTransferPractice&&window.NativePointRedeemPractice)||
+      (activeSurface==='event'&&window.NativeEventTicketPractice)
+    ))return beginNativePage(trigger,grant);
+    if(trigger&&activeSurface==='member'&&window.MemberNativeReadOnlyTour) {
+      const identity=verifiedIdentity,scope=verifiedScope;
+      return window.MemberNativeReadOnlyTour.open(trigger,()=>Boolean(identity)&&!accessEnded&&verifiedIdentity===identity&&verifiedScope===scope&&currentScope()===scope&&activeSurface==='member'&&window.BusinessContext?.allows?.('membership')!==false);
+    }
+    // Release pages require the original controls; a missing/slow adapter must
+    // never silently open the retired imitation interface.
+    if(trigger&&ui.surfaceView?.hasAttribute('data-native-tutorial')){
+      window.alert?.('使用教學目前尚未載入完成，請稍後再試。原操作及資料不會變更。');
+      return false;
+    }
+    STEPS=SURFACES[activeSurface];
+    manualSnapshotPolicy=null;
+    const first=findStep(0,1),journey=trigger&&window.MemberPractice?.buildPracticeJourney(activeSurface,practiceCapability);
+    if(trigger?!journey?.length:first<0)return false;
+    opener=trigger;stepIndex=Math.max(0,first);previousInert=Boolean(ui.app.inert);active=true;manualPractice=Boolean(trigger);
+    practiceDomState=domPracticeState();
+    ui.memberTourOverlay.classList.remove('hidden');ui.memberTourDialog.classList.remove('hidden');ui.app.inert=true;
+    activeObserver=new MutationObserver(records=>{
+      if(!active||!window.document?.body)return;
+      if(records.every(record=>[ui.memberTourDialog,ui.memberTourOverlay,ui.memberTourFocus].some(node=>node.contains(record.target))))return;
+      if(verifiedScope!==currentScope())close('switch');
+      else if(ui.view.classList.contains('hidden')||(manualPractice&&(otherDialogOpen()||practiceDomState!==domPracticeState())))close('missing');
+      else if(!manualPractice&&!available(stepIndex))renderStep();
     });
-    activeObserver.observe(ui.view, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
-    renderStep({ scroll: true });
+    activeObserver.observe(manualPractice?document.body:ui.view,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','data-member-allowed','open','aria-pressed','disabled']});
+    if(manualPractice){
+      ui.practice.hidden=false;ui.memberTourDialog.classList.add('member-tour-practice');ui.memberTourBack.hidden=true;ui.memberTourNext.hidden=true;ui.memberTourFocus.classList.add('hidden');positionMasks(null);
+      const session=++practiceSession,scope=verifiedScope;
+      const mountPractice=steps=>{
+        if(!window.document?.body||!active||!manualPractice||practiceSession!==session||scope!==currentScope()||accessEnded)return;
+        practiceCleanup=window.MemberPractice.mount(ui.practice,steps,()=>close('complete'),(step,index,count)=>{
+          ui.memberTourTitle.textContent=step.title;ui.memberTourDescription.textContent='練習模式・不會送出真實資料。'+step.description;
+          ui.memberTourProgress.textContent='使用教學 '+index+' / '+count;ui.memberTourDialog.style.setProperty('--member-tour-progress',Math.round(index/count*100)+'%');
+          ui.memberTourDialog.scrollTop=0;ui.memberTourTitle.focus({preventScroll:true});queuePositionFocus();
+        });
+        positionFocus();
+      };
+      if(activeSurface==='booking'&&practiceCapability('snapshot')&&typeof window.BookingReceipts?.getPracticeSnapshotLocationPolicy==='function'){
+        ui.memberTourTitle.textContent='正在確認快照定位設定';
+        ui.memberTourDescription.textContent='只讀取店家的定位規則，不會啟用真實定位或相機。可以隨時關閉。';
+        ui.memberTourProgress.textContent='使用教學';
+        ui.memberTourTitle.focus({preventScroll:true});positionFocus();
+        Promise.resolve().then(()=>active&&practiceSession===session&&scope===currentScope()&&!accessEnded?window.BookingReceipts.getPracticeSnapshotLocationPolicy():null).then(value=>typeof value==='boolean'?value:null,()=>null).then(value=>{
+          if(!window.document?.body||!active||practiceSession!==session||scope!==currentScope()||accessEnded)return;
+          manualSnapshotPolicy=value;
+          mountPractice(window.MemberPractice.buildPracticeJourney(activeSurface,practiceCapability));
+        });
+      }else mountPractice(journey);
+    }else renderStep();
     return true;
   }
 
@@ -311,20 +657,22 @@
       return;
     }
     stepIndex = next;
-    renderStep({ scroll: true });
+    renderStep();
   }
 
-  function renderStep(options = {}) {
-    if (!active) return;
+  function renderStep() {
+    if (!active || manualPractice) return;
+    ui.memberTourBack.hidden=false;ui.memberTourNext.hidden=false;
     const target = available(stepIndex);
     if (!target) {
       const next = findStep(stepIndex + 1, 1);
       if (next < 0) { close('missing'); return; }
       stepIndex = next;
-      renderStep(options);
+      renderStep();
       return;
     }
     const step = STEPS[stepIndex];
+    ui.memberTourFocus.dataset.targetSelector=step.selector;
     const visibleSteps = STEPS.map((_, index) => index).filter((index) => available(index));
     const visiblePosition = visibleSteps.indexOf(stepIndex) + 1;
     ui.memberTourProgress.textContent = `使用教學 ${visiblePosition} / ${visibleSteps.length}`;
@@ -333,15 +681,17 @@
     ui.memberTourDescription.textContent = step.description;
     ui.memberTourBack.disabled = findStep(stepIndex - 1, -1) < 0;
     ui.memberTourNext.textContent = findStep(stepIndex + 1, 1) < 0 ? '完成' : '下一步';
-    if (options.scroll !== false) target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+    // Preserve the member's current scroll position even while the live
+    // feature is usable; they can scroll or open the actual control.
     // Geometry must exist even when the page is backgrounded and rAF is throttled.
     positionFocus();
     queuePositionFocus();
-    ui.memberTourTitle.focus();
+    ui.memberTourTitle.focus({ preventScroll: true });
   }
 
   function queuePositionFocus() {
     if (!active) return;
+    if (typeof window.requestAnimationFrame!=='function') {positionFocus();return;}
     // Keep only the newest geometry request. Cancelling a stale frame also makes
     // resize/scroll recovery deterministic when the browser throttles rAF.
     if (positionFrame !== null) cancelAnimationFrame(positionFrame);
@@ -351,39 +701,53 @@
     });
   }
 
+  function visibleViewportBounds() {
+    const vv=window.visualViewport;
+    const left=Number.isFinite(vv?.offsetLeft)?vv.offsetLeft:0;
+    const top=Number.isFinite(vv?.offsetTop)?vv.offsetTop:0;
+    const width=vv?.width>0?vv.width:innerWidth;
+    const height=vv?.height>0?vv.height:innerHeight;
+    return {left,top,right:left+width,bottom:top+height,width,height};
+  }
+
+  function placeDialog(box,bounds) {
+    const edge=bounds.width<=620?10:20;
+    ui.memberTourDialog.style.setProperty('--member-tour-visible-width',Math.max(1,bounds.width-2*edge)+'px');
+    ui.memberTourDialog.style.setProperty('--member-tour-visible-height',Math.max(1,bounds.height-2*edge)+'px');
+    const dialog=ui.memberTourDialog.getBoundingClientRect();
+    const width=dialog.width || Math.max(0,dialog.right-dialog.left),height=dialog.height;
+    const left=bounds.left+edge,top=bounds.top+edge;
+    const right=Math.max(left,bounds.right-edge-width),bottom=Math.max(top,bounds.bottom-edge-height);
+    const candidates=[{left:right,top:bottom},{left:right,top},{left,top:bottom},{left,top}];
+    if(box){
+      const overlap=p=>Math.max(0,Math.min(box.right,p.left+width)-Math.max(box.left,p.left))*Math.max(0,Math.min(box.bottom,p.top+height)-Math.max(box.top,p.top));
+      candidates.sort((a,b)=>overlap(a)-overlap(b));
+    }
+    const position=candidates[0];
+    ui.memberTourDialog.classList.toggle('member-tour-dialog-top',position.top===top);
+    Object.assign(ui.memberTourDialog.style,{left:position.left+'px',top:position.top+'px',right:'auto',bottom:'auto'});
+  }
+
   function positionFocus() {
     if (!active) return;
+    if (verifiedScope !== currentScope()) {close('switch');return;}
+    const bounds=visibleViewportBounds();
+    if (manualPractice) {placeDialog(null,bounds);return;}
     if (ui.view.classList.contains('hidden')) { close('missing'); return; }
     const target = available(stepIndex);
-    if (!target) {
-      renderStep({ scroll: false });
-      return;
-    }
-    const box = target.getBoundingClientRect();
-    const dialog = ui.memberTourDialog.getBoundingClientRect();
-    const edge = innerWidth <= 620 ? 10 : 20;
-    const width=dialog.width || Math.max(0,dialog.right-dialog.left);
-    const height=dialog.height;
-    const candidates=[
-      {left:Math.max(edge,innerWidth-edge-width),top:Math.max(edge,innerHeight-edge-height)},
-      {left:Math.max(edge,innerWidth-edge-width),top:edge},
-      {left:edge,top:Math.max(edge,innerHeight-edge-height)},
-      {left:edge,top:edge},
-    ];
-    const overlap=p=>Math.max(0,Math.min(box.right,p.left+width)-Math.max(box.left,p.left))*Math.max(0,Math.min(box.bottom,p.top+height)-Math.max(box.top,p.top));
-    candidates.sort((a,b)=>overlap(a)-overlap(b));const position=candidates[0];
-    ui.memberTourDialog.classList.toggle('member-tour-dialog-top',position.top===edge);
-    Object.assign(ui.memberTourDialog.style,{left:position.left+'px',top:position.top+'px',right:'auto',bottom:'auto'});
-    if (box.bottom <= 0 || box.top >= innerHeight || box.right <= 0 || box.left >= innerWidth) {
+    if (!target) {renderStep();return;}
+    const box=target.getBoundingClientRect();
+    placeDialog(box,bounds);
+    if (box.bottom <= bounds.top || box.top >= bounds.bottom || box.right <= bounds.left || box.left >= bounds.right) {
       ui.memberTourFocus.classList.add('hidden');
       positionMasks(null);
       return;
     }
     const focusBox = {
-      left: Math.max(4, box.left - 5),
-      top: Math.max(4, box.top - 5),
-      right: Math.min(innerWidth - 4, box.right + 5),
-      bottom: Math.min(innerHeight - 4, box.bottom + 5),
+      left: Math.max(bounds.left+4, box.left - 5),
+      top: Math.max(bounds.top+4, box.top - 5),
+      right: Math.min(bounds.right-4, box.right + 5),
+      bottom: Math.min(bounds.bottom-4, box.bottom + 5),
     };
     const frame = ui.memberTourFocus.style;
     frame.left = `${focusBox.left}px`;
@@ -425,32 +789,33 @@
 
   function close(outcome) {
     if (!active) return;
-    active = false;
+    active=false;manualPractice=false;practiceSession++;manualSnapshotPolicy=null;
+    practiceCleanup?.();practiceCleanup=null;ui.practice.hidden=true;
+    ui.memberTourDialog.classList.remove('member-tour-practice');ui.memberTourBack.hidden=false;ui.memberTourNext.hidden=false;
     activeObserver?.disconnect();
     activeObserver = null;
     if (positionFrame !== null) cancelAnimationFrame(positionFrame);
     positionFrame = null;
     ui.memberTourOverlay.classList.add('hidden');
     ui.memberTourFocus.classList.add('hidden');
+    delete ui.memberTourFocus.dataset.targetSelector;
     positionMasks(null);
     ui.memberTourDialog.classList.add('hidden');
     ui.memberTourDialog.classList.remove('member-tour-dialog-top');
     ui.memberTourDialog.style.removeProperty('--member-tour-progress');
+    ui.memberTourDialog.style.removeProperty('--member-tour-visible-width');
+    ui.memberTourDialog.style.removeProperty('--member-tour-visible-height');
     for(const property of ['left','top','right','bottom']) ui.memberTourDialog.style.removeProperty(property);
-    ui.app.inert = false;
-    if (storageKey) {
+    ui.app.inert = previousInert;
+    if (storageKey && verifiedScope === currentScope()) {
       try {
         if (outcome === 'skip') localStorage.setItem(storageKey, JSON.stringify({ version:2,disabled:true,skippedAt: new Date().toISOString(), outcome, source: 'explicit' }));
         // Completing a manual replay preserves permanent opt-out. Legacy daily skips may expire.
         if (outcome === 'complete') { const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved?.disabled!==true) localStorage.removeItem(storageKey); }
       } catch (_) { /* optional UX state */ }
     }
-    const focusTarget = opener?.isConnected
-      ? opener
-      : activeSurface === 'memberSetup'
-        ? ui.view.querySelector('input:not([type="hidden"]), select, button:not([disabled])')
-        : ui.openMemberTour;
+    const focusTarget=opener?.isConnected?opener:activeSurface==='memberSetup'?ui.view.querySelector('input:not([type="hidden"]), select, button:not([disabled])'):ui.openMemberTour;
     opener = null;
-    focusTarget?.focus();
+    focusTarget?.focus({ preventScroll: true });
   }
 })();

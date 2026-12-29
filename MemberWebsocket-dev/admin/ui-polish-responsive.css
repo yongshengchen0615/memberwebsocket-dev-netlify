@@ -53,3 +53,224 @@
     grid-column: 1 / -1;
   }
 }
+
+/* Mobile surface navigation stays one swipeable row (including dark theme). */
+@media (max-width: 760px) {
+  #adminView > .surface-nav,
+  html[data-theme] #adminView > .surface-nav {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-padding-inline: 6px;
+  }
+
+  #adminView > .surface-nav::-webkit-scrollbar { display: none; }
+
+  #adminView > .surface-nav .surface-tab,
+  html[data-theme] #adminView > .surface-nav .surface-tab {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 96px;
+    min-height: 44px;
+    max-width: none;
+    grid-column: auto;
+    white-space: nowrap;
+  }
+}
+
+
+/* AC-AR-001/004: adaptive general admin shell without changing access or data contracts. */
+#adminView,
+#adminView > .panel,
+#adminView .panel-heading > *,
+#adminView .card-workspace > *,
+#adminView .editor,
+#adminView .toolbar > * {
+  min-width: 0;
+}
+
+#adminView :is(.panel-heading h2, .workspace-heading h3, .editor-heading h3, .ops-overview p, #displayName) {
+  overflow-wrap: anywhere;
+}
+
+#adminView .table-wrap {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#adminView .table-wrap:focus-visible {
+  outline: 3px solid var(--theme-focus, var(--coral));
+  outline-offset: 2px;
+}
+#adminView .surface-nav-hint { display: none; }
+
+/* AC-AR-002: tablet workspaces reserve full width for editors instead of
+   squeezing two columns between 761px and 980px. */
+@media (min-width: 761px) and (max-width: 980px) {
+  #adminView .card-workspace:not(.calendar-workspace) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  #adminView .card-workspace:not(.calendar-workspace) > .card-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--admin-border, var(--line));
+    padding: 0 0 14px;
+  }
+  #adminView :is(#cardListItems, #ticketListItems, #eventTicketListItems) {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  #adminView :is(#cardListItems, #ticketListItems, #eventTicketListItems) .card-list-item {
+    width: auto;
+    min-width: 180px;
+    margin: 0;
+  }
+  #adminView .tier-settings { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  #adminView > .surface-nav {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  #adminView > .surface-nav .surface-tab { flex: 0 0 auto; }
+}
+
+/* AC-AR-001/003: readable controls and discoverable swipe navigation on phones. */
+@media (max-width: 760px) {
+  #adminView > .surface-nav,
+  html[data-theme] #adminView > .surface-nav {
+    scrollbar-width: thin;
+    scrollbar-color: var(--admin-border-strong, var(--line)) transparent;
+    padding-bottom: 8px;
+  }
+  #adminView > .surface-nav::-webkit-scrollbar { display: block; height: 3px; }
+  #adminView > .surface-nav::-webkit-scrollbar-thumb {
+    background: var(--admin-border-strong, var(--line));
+    border-radius: 999px;
+  }
+  #adminView .surface-nav-hint {
+    display: block;
+    margin: -9px 3px 14px;
+    color: var(--theme-text-muted, var(--muted));
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #adminView :is(.panel-heading .heading-actions, .editor-heading-actions) {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  #adminView .toolbar .search-box { width: 100%; min-width: 0; }
+  .modal-card:not(.member-records-modal-card) {
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal:not(.hidden) { align-items: center; padding: 8px; }
+  .modal-card:not(.member-records-modal-card) { max-height: calc(100dvh - 16px); }
+}
+
+/* AC-AR-006: approved merchant status stays readable and actionable on phones. */
+#adminView > #businessWorkspaceStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+}
+#adminView > #businessWorkspaceStatus > span {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#adminView > #businessWorkspaceStatus > a[data-business-switch] {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  box-sizing: border-box;
+  text-align: center;
+}
+@media (max-width: 760px) {
+  #adminView > #businessWorkspaceStatus {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px;
+  }
+  #adminView > #businessWorkspaceStatus > span {
+    width: 100%;
+  }
+  #adminView > #businessWorkspaceStatus > :is(a[data-business-switch], button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    box-sizing: border-box;
+    white-space: normal;
+  }
+}
+
+/* AC-001: the operating metrics scroll independently of the navigation tabs. */
+#adminStatsScrollHint { display: none; }
+
+@media (max-width: 760px) {
+  #adminView > .stats-row {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--admin-border-strong, var(--line)) transparent;
+    padding-bottom: 6px;
+  }
+
+  #adminView > .stats-row > div {
+    flex: 0 0 clamp(132px, 40vw, 172px);
+    box-sizing: border-box;
+  }
+
+  #adminView > .stats-row:focus-visible {
+    outline: 2px solid var(--theme-text, var(--ink));
+    outline-offset: 2px;
+  }
+
+  #adminStatsScrollHint {
+    display: block;
+    margin: -9px 3px 14px;
+    color: var(--theme-text-muted, var(--muted));
+    font-size: 12px;
+    line-height: 1.4;
+  }
+}
+
+/* Scoped, read-only business usage; keep inside the existing context block. */
+#businessWorkspaceStatus [data-merchant-usage-summary]{display:block;min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.45;margin-top:4px}

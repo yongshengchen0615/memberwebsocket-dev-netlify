@@ -22,11 +22,13 @@ test('standard booking status filters keep accessible-review UI parity', () => {
   const all = core.indexOf('data-booking-filter="all"', filterStart);
   assert.ok(pending < confirmed && confirmed < completed && completed < all, 'core booking filters should retain their order');
 
-  const cancelRequest = cancellation.indexOf("requestButton.textContent = '取消申請'");
-  const cancelled = cancellation.indexOf("cancelledButton.textContent = '已取消'");
-  assert.ok(cancelRequest >= 0 && cancelled > cancelRequest, 'cancellation filters should exist');
-  assert.match(cancellation, /confirmedButton\.insertAdjacentElement\('afterend', requestButton\)/);
-  assert.match(cancellation, /requestButton\.insertAdjacentElement\('afterend', cancelledButton\)/);
+  // User's revised workflow removes the cancellation application tab and
+  // keeps only completed cancellation records, in the same filter order.
+  assert.match(cancellation, /cancelledButton\.textContent = '取消預約'/);
+  assert.match(cancellation, /confirmedButton\.insertAdjacentElement\('afterend', cancelledButton\)/);
+  assert.doesNotMatch(cancellation, /(?:filter\.append|insertAdjacentElement)\([^\n]*requestButton/);
+  assert.doesNotMatch(cancellation, /await cancellationRequest\('admin\.list'\)/);
+
 
   assert.match(css, /standard booking status navigation parity with accessible review 20261005/);
   assert.match(css, /#bookingPanel \.booking-admin-queue-toolbar\{[\s\S]*grid-template-columns:minmax\(0,1fr\)/);

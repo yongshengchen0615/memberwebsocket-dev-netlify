@@ -25,8 +25,11 @@ test('AC-002 admin phone is part of draft detection, validation, save, readback'
   assert.match(admin,/phoneBookingNumber,/);
   assert.match(admin,/INVALID_PHONE_BOOKING_NUMBER|店家電話格式錯誤/);
   assert.match(adminApi,/phoneBookingNumber: String\(row\?\.phone_booking_number \|\| ""\)/);
-  // v10 delegates through v9 and v8, preserving phone authorization and validation.
-  assert.match(adminApi,/save_booking_shared_settings_v10/);
+  // v11 delegates to v10, v9 and v8; phone validation and CAS remain in the original chain.
+  assert.match(adminApi, /save_booking_shared_settings_v13/);
+  assert.match(require('node:fs').readFileSync(require('node:path').resolve(__dirname,
+    '../supabase/migrations/20261210222057_booking_store_service_name.sql'), 'utf8'), /FROM public\.save_booking_shared_settings_v11\(/);
+  assert.match(read('supabase/migrations/20261130023350_booking_slot_buffer_minutes_20261130.sql'),/save_booking_shared_settings_v10\(/);
   assert.match(read('supabase/migrations/20261108210000_booking_end_overrun_minutes.sql'),/save_booking_shared_settings_v9\(/);
   assert.match(read('supabase/migrations/20261108173000_booking_allow_end_overrun.sql'),/save_booking_shared_settings_v8\(/);
   assert.match(adminApi,/p_phone_booking_number: phoneBookingNumber/);
@@ -40,13 +43,15 @@ test('AC-003 both member bootstrap and calendar month return the shop telephone 
 test('AC-004 phone respects merchant horizon and holidays, not online-only lead time',()=>{
   assert.doesNotMatch(calendar,/calendar-phone-badge/);
   assert.match(calendar,/const phoneOnly = Boolean\(phoneAllowed && reason && date < state\.minimumDate\)/);
-  assert.match(calendar,/els\.startDayBookingButton\.hidden = phoneOnly/);
-  assert.match(calendar,/const phoneAllowed = Boolean\(phone && date && reason && !phoneBookingBlockReason\(date\)\)/);
+  assert.match(calendar,/els\.startDayBookingButton\.hidden = Boolean\(reason\)/);
+  assert.match(calendar,/els\.bookingPhoneFallback\.hidden = Boolean\(isHoliday \|\| !phoneAllowed\)/);
+  assert.match(calendar,/els\.bookingDayHolidayNotice\.hidden = !isHoliday/);
+  assert.match(calendar,/const phoneAllowed = Boolean\(!state\.historyOnlyNoShow && !reservationRestricted\(\) && !blocked && phone && date && confirmed && reason && !phoneBookingBlockReason\(date\)\)/);
   assert.match(calendar,/if \(date < state\.minimumDate\) return/);
   assert.match(calendar,/if \(state\.maximumDate && date > state\.maximumDate\) return/);
   assert.match(calendar,/if \(date < state\.today\) return/);
   assert.match(calendar,/if \(holidays\.length\) return/);
-  assert.match(calendar,/els\.bookingPhoneFallback\.hidden = !phoneAllowed/);
+  assert.match(calendar,/const isHoliday = holidays\.length > 0/);
   assert.match(calendar,/els\.bookingPhoneDial\.href = `tel:\$\{phone\.replace/);
   assert.match(calendar,/else if \(els\.bookingPhoneDial\) \{\s*els\.bookingPhoneDial\.removeAttribute\('href'\)/);
   assert.match(calendar,/els\.startDayBookingButton\.disabled = Boolean\(reason\)/);
@@ -56,7 +61,7 @@ test('AC-004 phone respects merchant horizon and holidays, not online-only lead 
   assert.match(html,/id="bookingPhoneDial" class="button button-dark button-wide"/);
   assert.doesNotMatch(html,/id="bookingPhoneFallbackTitle"|id="bookingPhoneFallbackNumber"/);
   assert.doesNotMatch(html,/此日期在商家設定的可預約範圍內|不會自動建立線上預約紀錄/);
-  assert.match(calendar,/const dialLabel = `撥打店家電話：\$\{phone\}`/);
+  assert.match(calendar,/const dialLabel = `撥打店家電話：\$\{window\.BookingContactPhone\?\.format\(phone\) \?\? phone\}`/);
   assert.match(calendar,/els\.bookingPhoneDial\.textContent = dialLabel/);
   assert.match(calendar,/els\.bookingPhoneDial\.textContent = '撥打店家電話'/);
   assert.match(admin,/只有在商家可預約日期範圍內且非休假日/);

@@ -67,18 +67,18 @@ test('switching identity discards an old receipt response and permits a new read
   const published = [];
   f.w.addEventListener('booking:receipts-updated', event => published.push(event.detail.submissions));
   try {
-    const first = f.w.BookingReceipts.refresh();
+    const first = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     f.setSession({ config: {}, idToken: 'fixture-b' });
     f.member('member-b');
-    const second = f.w.BookingReceipts.refresh();
+    const second = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     assert.equal(deferred.length, 2, 'old pending request must not block the new identity');
     deferred[0].resolve({ submissions: pendingRows });
     await first;
     assert.ok(published.every(rows => rows.length === 0), 'old member receipts must never be published');
-    await f.w.BookingReceipts.refresh();
+    const active = f.w.BookingReceipts.refresh();
     assert.equal(deferred.length, 2, 'old finally must not release the new request lock');
-    deferred[1].resolve({ submissions: [{ receiptId: 'receipt-b', status: 'bound' }] });
-    await second;
+    deferred[1].resolve({ snapshotLocationRequired:false, submissions: [{ receiptId: 'receipt-b', status: 'bound' }] });
+    await Promise.all([second,active]);
     assert.equal(f.w.document.querySelectorAll('#bookingSnapshotHistory details').length, 1);
     assert.equal(f.w.document.querySelector('#bookingSnapshotHistory details').dataset.receiptId, 'receipt-b');
   } finally { f.dom.window.close(); }
@@ -95,7 +95,7 @@ test('access termination clears receipt controls and rejects late responses', as
     const control = f.w.document.createElement('button');
     control.dataset.bookingReceiptControl = '1';
     f.w.document.getElementById('bookingList').append(control);
-    const read = f.w.BookingReceipts.refresh();
+    const read = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     f.setSession(null);
     f.emit('member:access-ended', { code: 'SESSION_REVOKED' });
     assert.equal(f.w.document.querySelectorAll('[data-booking-receipt-control]').length, 0);
@@ -112,7 +112,7 @@ test('an obsolete receipt failure does not replace the new identity status', asy
   let errors = 0;
   f.w.addEventListener('booking:receipt-load-error', () => { errors += 1; });
   try {
-    const read = f.w.BookingReceipts.refresh();
+    const read = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     f.setSession({ config: {}, idToken: 'fixture-b' });
     f.member('member-b');
     reject(new Error('old request failed'));
@@ -129,7 +129,8 @@ test('refreshing the same member does not clear current receipts or duplicate an
     f.render(pendingRows);
     const read = f.w.BookingReceipts.refresh();
     f.member('member-a');
-    await f.w.BookingReceipts.refresh();
+    const duplicate = f.w.BookingReceipts.refresh();
+    assert.equal(duplicate, read, 'an overlapping request reuses the existing promise');
     assert.equal(calls, 1);
     assert.equal(f.w.document.querySelectorAll('#bookingSnapshotHistory details').length, 1);
     resolve({ submissions: pendingRows });
@@ -139,4 +140,114 @@ test('refreshing the same member does not clear current receipts or duplicate an
     f.render(pendingRows);
     assert.equal(f.w.document.querySelector('#bookingSnapshotHistory details').open, false);
   } finally { f.dom.window.close(); }
+});
+
+test('collapsed history keeps existing actions outside the disclosure and preserves handlers', () => {
+  const f = fixture();
+  try {
+    const { w } = f;
+    w.BookingSystem.memberProfile = async () => ({});
+    w.MembershipProgress = { render() {} };
+    w.eval(read('booking/member-ui.js'));
+    const card = w.document.createElement('article');
+    card.className = 'booking-item status-confirmed';
+    card.dataset.bookingId = 'booking-a';
+    card.innerHTML = '<div class="booking-item-top">時間</div><p>明細</p><div class="member-booking-format-totals">總計</div><div class="booking-actions"><button type="button">取消預約</button></div>';
+    let clicks = 0;
+    card.querySelector('button').addEventListener('click', () => clicks++);
+    w.document.getElementById('bookingList').append(card);
+    w.BookingMemberUI.organizeBookingHistory();
+    assert.equal(card.querySelector(':scope > details').open, false);
+    const button = card.querySelector(':scope > .booking-actions button');
+    assert.ok(button, 'existing action must remain outside the collapsed details');
+    button.click();
+    assert.equal(clicks, 1);
+    assert.equal(card.querySelector(':scope > details').open, false);
+    w.BookingMemberUI.organizeBookingHistory();
+    assert.equal(card.querySelectorAll('.booking-actions button').length, 1);
+    assert.ok(card.querySelector('details .booking-history-body p'));
+  } finally { f.dom.window.close(); }
+});
+
+test('receipt shortcuts are removed when latest card status or receipt metadata no longer permits them', async () => {
+  let rows = [{ bookingId: 'booking-a', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt: true }];
+  const f = fixture(async () => ({ bookings: rows }));
+  try {
+    const card = f.w.document.createElement('article');
+    card.className = 'booking-item status-confirmed';
+    card.dataset.bookingId = 'booking-a';
+    f.w.document.getElementById('bookingList').append(card);
+    await f.w.BookingReceipts.refresh();
+    assert.equal(card.querySelectorAll(':scope > .booking-receipt-card-actions button').length, 1);
+    await f.w.BookingReceipts.refresh();
+    assert.equal(card.querySelectorAll(':scope > .booking-receipt-card-actions button').length, 1);
+    const shortcut = card.querySelector(':scope > .booking-receipt-card-actions button');
+    shortcut.click();
+    assert.equal(f.w.document.getElementById('bookingReceiptModal').classList.contains('hidden'), false);
+    assert.equal(f.w.document.getElementById('bookingReceiptSubmit').disabled, true, 'opening receipt control must not submit a write');
+    f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown', {key:'Escape'}));
+    assert.equal(f.w.document.getElementById('bookingReceiptModal').classList.contains('hidden'), true);
+    card.className = 'booking-item status-no_show';
+    shortcut.click();
+    assert.equal(f.w.document.getElementById('bookingReceiptModal').classList.contains('hidden'), true, 'stale status cannot open camera');
+    f.emit('booking:bookings-rendered', { recordsOnly: true });
+    assert.equal(card.querySelectorAll('.booking-receipt-card-actions button').length, 0, 'cached positive metadata must not reintroduce a revoked operation');
+    card.className = 'booking-item status-confirmed';
+    f.emit('booking:bookings-rendered', { recordsOnly: true });
+    assert.equal(card.querySelectorAll('.booking-receipt-card-actions button').length, 1);
+    rows = [];
+    await f.w.BookingReceipts.refresh();
+    assert.equal(card.querySelectorAll('[data-booking-receipt-control]').length, 0, 'missing latest metadata must clear existing controls');
+  } finally { f.dom.window.close(); }
+});
+
+
+test('my bookings: asynchronously refreshed receipt actions stay above complete details without disturbing summary focus or other actions', async () => {
+  let rows = [
+    { bookingId:'eligible', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:true, receipt:{status:'awaiting_review'} },
+    { bookingId:'bound', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:false, receipt:{status:'bound'} },
+    { bookingId:'no-show', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:true },
+    { bookingId:'receipt-only', updatedAt:'2026-12-24T00:00:00Z', canSubmitReceipt:true },
+  ];
+  const f=fixture(async()=>({bookings:rows}));
+  try {
+    const {w}=f,doc=w.document;w.BookingSystem.memberProfile=async()=>({});w.MembershipProgress={render(){}};
+    w.eval(read('booking/member-ui.js'));
+    const list=doc.getElementById('bookingList');
+    const card=(id,status,actions=false,visibleStatus=status)=>{
+      const el=doc.createElement('article');el.className='booking-item status-'+status;el.dataset.bookingId=id;
+      el.innerHTML='<div class="booking-item-top"><span>2026/12/24 09:00</span><span class="status-badge status-'+visibleStatus+'">'+(visibleStatus==='uncancellable'?'無法取消預約':status==='no_show'?'爽約':'已確認')+'</span></div><p>服務與票券明細 '+id+'</p><div class="member-booking-format-totals">60 分鐘</div>'+(actions?'<div class="booking-actions"><button type="button">修改預約</button><button type="button">取消預約</button></div>':'');
+      list.append(el);return el;
+    };
+    const eligible=card('eligible','confirmed',true),bound=card('bound','confirmed'),noShow=card('no-show','no_show'),receiptOnly=card('receipt-only','confirmed',false,'uncancellable'),empty=card('empty','pending');
+    let edit=0,cancel=0;const editButton=eligible.querySelector('.booking-actions button'),cancelButton=eligible.querySelector('.booking-actions button:last-child');
+    editButton.addEventListener('click',()=>edit++);cancelButton.addEventListener('click',()=>cancel++);
+    const organize=()=>w.BookingMemberUI.organizeBookingHistory();
+    organize();const detail=el=>el.querySelector(':scope > details.booking-history-native');const body=el=>detail(el).querySelector('.booking-history-body');
+    const order=el=>{
+      assert.equal(el.lastElementChild,detail(el),'full native disclosure is after ALL shortcut rows');
+      for(const row of el.querySelectorAll(':scope > .booking-actions'))assert.ok(row.compareDocumentPosition(detail(el)) & w.Node.DOCUMENT_POSITION_FOLLOWING,'each action precedes details');
+      assert.equal(body(el).querySelectorAll('.booking-actions').length,0);
+    };
+    const summary=detail(eligible).querySelector('summary');summary.click();summary.focus();
+    await w.BookingReceipts.refresh();
+    order(eligible);order(bound);order(noShow);order(receiptOnly);order(empty);
+    assert.equal(detail(eligible).open,true);assert.equal(doc.activeElement,summary);
+    assert.equal(eligible.querySelectorAll(':scope > .booking-actions button').length,3);
+    assert.ok(eligible.querySelector(':scope > .booking-receipt-card-actions button'));
+    assert.match(body(eligible).textContent,/收據已送出/);assert.match(body(bound).textContent,/收據已確認/);
+    assert.equal(noShow.querySelectorAll('button').length,0);assert.equal(noShow.querySelector('.status-badge').textContent,'爽約');
+    assert.equal(empty.querySelectorAll('button').length,0);assert.equal(receiptOnly.querySelector('.status-badge').textContent,'無法取消預約');
+    summary.click();assert.equal(detail(eligible).open,false);editButton.click();cancelButton.click();assert.equal(edit,1);assert.equal(cancel,1);assert.equal(detail(eligible).open,false);
+    await w.BookingReceipts.refresh();order(eligible);assert.equal(eligible.querySelectorAll(':scope > .booking-receipt-card-actions button').length,1);
+    const receiptButton=eligible.querySelector(':scope > .booking-receipt-card-actions button');receiptButton.click();
+    assert.equal(doc.getElementById('bookingReceiptModal').classList.contains('hidden'),false);assert.equal(doc.getElementById('bookingReceiptSubmit').disabled,true);
+    doc.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape'}));assert.equal(detail(eligible).open,false);
+    // Receipt metadata can also arrive before the accordion is created. Reusing the same render path must preserve order.
+    const early=card('early','confirmed',true);rows.push({bookingId:'early',updatedAt:'2026-12-24T00:00:00Z',canSubmitReceipt:true});
+    await w.BookingReceipts.refresh();organize();order(early);assert.equal(early.querySelectorAll(':scope > .booking-actions button').length,3);
+    rows=[];await w.BookingReceipts.refresh();order(eligible);assert.equal(eligible.querySelectorAll(':scope > .booking-actions button').length,2);assert.equal(body(eligible).querySelectorAll('[data-booking-receipt-control]').length,0);
+    f.emit('booking:member-loaded',{profile:{lineUserId:'member-b'}});f.emit('booking:bookings-rendered',{recordsOnly:true});
+    assert.equal(doc.querySelectorAll('[data-booking-receipt-control]').length,0,'member change cannot retain a shortcut for the prior identity');
+  } finally {f.dom.window.close();}
 });

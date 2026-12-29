@@ -13,9 +13,12 @@ const tier = read('admin/ticket-visibility.js');
 
 test('admin loads the shared ticket policy stylesheet and versioned settings scripts', () => {
   assert.match(html, /ticket-policy-settings\.css\?v=policy-admin-ui-20261014-1/);
-  for (const file of ['pointcard-redemption-limit', 'event-ticket-redemption-limit', 'ticket-visibility']) {
+  for (const file of ['pointcard-redemption-limit', 'event-ticket-redemption-limit']) {
     assert.ok(html.includes(file + '.js?v=policy-admin-ui-20261014-1'));
   }
+  assert.doesNotMatch(html, /src="\.\/ticket-visibility\.js/);
+  assert.match(html, /id="eventTicketVisibilityPolicy"/);
+  assert.match(read('admin/app.js'), /id = 'calendarItemVisibilityPolicy'/);
 });
 
 test('global point and event limits retain independent backend operations and zero as unlimited', () => {
@@ -39,7 +42,9 @@ test('global point and event limits retain independent backend operations and ze
     assert.match(src, /有尚未儲存的變更/);
     assert.match(src, /仍須符合|不會改變/);
   }
-  assert.match(point, /單次最多使用票券數/);
+  assert.match(point, /每日最多使用集點卡票券數/);
+  assert.doesNotMatch(point, /單次|張／次|每次核銷/);
+  assert.match(point, /同一天/);
   assert.match(event, /每日最多使用活動票券數/);
   assert.match(event, /Asia\/Taipei/);
 });
@@ -51,7 +56,7 @@ test('member-tier visibility UI separates visibility from actual eligibility', (
   assert.match(tier, /eligible_only/);
   assert.match(tier, /higher_preview/);
   assert.match(tier, /不改變會員資格或實際使用權限/);
-  assert.match(tier, /伺服器仍會驗證會員等級及票券規則/);
+  assert.match(tier, /系統仍會驗證會員等級及票券規則/);
   assert.match(tier, /較高階級專屬內容會以鎖定狀態顯示/);
   assert.match(tier, /有尚未儲存的變更/);
   assert.doesNotMatch(tier, /admin\.roles\.save|admin\.permissions\.save/);

@@ -1,20 +1,20 @@
 /* Keep booking holiday markers visually consistent with the member calendar. */
 #calendarGrid .calendar-day.holiday-disabled {
-  border-color: rgba(23, 53, 46, .11);
-  background: #fffdf8;
-  color: #17352e;
-  box-shadow: none;
+  border: 2px solid #b6462f;
+  background: #ffeddf;
+  color: #632719;
+  box-shadow: inset 0 3px 0 #b6462f;
 }
 
 #calendarGrid .calendar-day.holiday-disabled:hover {
-  border-color: rgba(23, 53, 46, .18);
-  background: #fffdf8;
+  border-color: #9f321c;
+  background: #ffdfca;
 }
 
 /* A holiday can also be today. Draw an independent inset frame so holiday box-shadow rules cannot hide it. */
 #calendarGrid .calendar-day.holiday-disabled.today {
   position: relative;
-  border-color: #df6b4d;
+  border-color: #b6462f;
 }
 
 #calendarGrid .calendar-day.holiday-disabled.today::after {
@@ -22,13 +22,48 @@
   position: absolute;
   inset: 2px;
   z-index: 2;
-  border: 2px solid rgba(223, 107, 77, .82);
+  border: 2px dashed #1467af;
   border-radius: inherit;
   pointer-events: none;
 }
 
 #calendarGrid .calendar-day.holiday-disabled .calendar-day-number {
-  color: #17352e;
+  color: #632719;
+}
+
+/* Today is blue, intentionally distinct from the warm-red closed/holiday state.
+   Keep a filled date badge so the distinction is not color-only. */
+#calendarGrid .calendar-day.today:not(.holiday-disabled) {
+  border: 2px solid #1467af;
+  background: #e8f3ff;
+  box-shadow: inset 0 0 0 1px rgba(20, 103, 175, .22);
+}
+
+#calendarGrid .calendar-day.today .calendar-day-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: #1467af;
+  color: #ffffff;
+  font-weight: 850;
+}
+
+/* Holiday day-number rules are more specific than the generic today badge. */
+#calendarGrid .calendar-day.holiday-disabled.today .calendar-day-number {
+  color: #ffffff;
+}
+
+#calendarGrid .calendar-day.today.selected:not(.holiday-disabled) {
+  outline: 2px solid #17352e;
+  outline-offset: 1px;
+}
+
+#bookingView .calendar-legend .today-dot {
+  background: #1467af;
+  border-color: #1467af;
 }
 
 #calendarGrid .calendar-holiday-label {
@@ -72,7 +107,8 @@
   border: 0;
   border-left: 4px solid var(--holiday-accent, #df6b4d);
   border-radius: 8px;
-  background: #f5f7f2;
+  background: #fff0e3;
+  border: 1px solid #e9af99;
 }
 
 #bookingHolidayModal .booking-holiday-detail strong {
@@ -117,4 +153,87 @@
     font-size: 0;
     line-height: 0;
   }
+}
+
+/* Dark theme keeps holiday markers readable without relying on pastel surfaces. */
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled {
+  border-color: #ff9778;
+  background: #42231e;
+  color: #ffe7d9;
+  box-shadow: inset 0 3px 0 #ff9778;
+}
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled:hover {
+  background: #543027;
+  border-color: #ffb295;
+}
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled .calendar-day-number {
+  color: #ffe7d9;
+}
+html[data-theme="dark"] #bookingHolidayModal .booking-holiday-detail {
+  background: #392820;
+  border-color: #a96752;
+}
+html[data-theme="dark"] #bookingHolidayModal .booking-holiday-detail p {
+  color: #f7d8c5;
+}
+
+/* Dark mode: blue continues to identify today; red continues to mean holiday. */
+html[data-theme="dark"] #calendarGrid .calendar-day.today:not(.holiday-disabled) {
+  background: #152e4b;
+  border-color: #75c8ff;
+  box-shadow: inset 0 0 0 1px rgba(117, 200, 255, .32);
+}
+
+html[data-theme="dark"] #calendarGrid .calendar-day.today .calendar-day-number {
+  background: #79ccff;
+  color: #09283e;
+}
+
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled.today::after {
+  border-color: #79ccff;
+}
+
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled.today .calendar-day-number {
+  color: #09283e;
+}
+
+html[data-theme="dark"] #calendarGrid .calendar-day.today.selected:not(.holiday-disabled) {
+  outline-color: #c0e6ff;
+}
+
+html[data-theme="dark"] #bookingView .calendar-legend .today-dot {
+  background: #79ccff;
+  border-color: #79ccff;
+}
+
+/* Out-of-range holidays stay identifiable as holidays, but are visually muted.
+   They remain clickable for the existing day-record and holiday-detail dialog,
+   while server-side booking restrictions continue to enforce availability. */
+#calendarGrid .calendar-day.holiday-disabled:is(.past-disabled, .advance-disabled) {
+  background: #f1e0da;
+  border-color: #b58a7e;
+  border-style: dashed;
+  color: #62463d;
+  box-shadow: inset 0 3px 0 #b58a7e;
+  cursor: pointer;
+}
+
+#calendarGrid .calendar-day.holiday-disabled:is(.past-disabled, .advance-disabled) .calendar-holiday-label {
+  filter: saturate(.55);
+}
+
+/* Keep today's holiday border distinct from the muted out-of-range border. */
+#calendarGrid .calendar-day.holiday-disabled.today:is(.past-disabled, .advance-disabled) {
+  border-color: #b6462f;
+}
+
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled:is(.past-disabled, .advance-disabled) {
+  background: #392e2b;
+  border-color: #b58a7e;
+  color: #f5d9ce;
+  box-shadow: inset 0 3px 0 #b58a7e;
+}
+
+html[data-theme="dark"] #calendarGrid .calendar-day.holiday-disabled.today:is(.past-disabled, .advance-disabled) {
+  border-color: #ff9778;
 }

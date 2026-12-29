@@ -60,7 +60,8 @@ test('confirmation modal shows the note in the current single and group renderer
   assert.ok(app.includes("noteBox.className = 'group-confirm-participant booking-confirm-note'"));
   assert.ok(app.includes("note.textContent = els.memberNote.value.trim() || '未填寫'"));
   assert.ok(group.includes("title.textContent = '個別備註（選填）'"));
-  assert.ok(group.includes('card.append(title, items, technician, duration, amount, note)'));
+  assert.ok(group.includes('card.append(title, items, gender, technician, duration, amount, note)'));
+  assert.ok(group.includes("note.textContent = `個別備註：${String(state.participantNotes[index] || '').trim() || '未填寫'}`"));
   assert.ok(group.includes('state.participantNotes[index]'));
   assert.ok(group.includes("'未填寫'"));
 
@@ -71,7 +72,7 @@ test('confirmation modal shows the note in the current single and group renderer
 test('individual notes have a bounded tenant-aware database contract and server hydration', () => {
   const migration = read('supabase/migrations/20261109115000_booking_participant_individual_notes.sql');
   const groupApi = read('supabase/functions/booking-group-api/index.ts');
-  const detailsApi = read('supabase/functions/booking-group-details-api/index.ts');
+  const detailsApi = read('supabase/functions/_shared/admin-booking-group-details.ts');
   const notification = read('supabase/functions/booking-line-notifications/booking-actions.ts');
   const admin = read('admin/booking-panel-core.js');
 

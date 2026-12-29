@@ -73,7 +73,8 @@ test('booking receipt uses private upload, waits for admin review, and keeps the
   assert.match(edge, /sniffMime/);
   assert.match(edge, /fileSha256Hex/);
   assert.match(edge, /finalize_booking_receipt_request/);
-  assert.match(edge, /createSignedUrl\(String\(result\.data\.object_path\),120\)/);
+  assert.match(read('supabase/functions/_shared/admin-receipt-url.ts'), /sign\(String\(result\.data\.object_path\),120\)/);
+  assert.match(edge, /=>supabase\.storage\.from\(BUCKET\)\.createSignedUrl\(path,expires\)/);
   assert.match(edge, /expire_stale_booking_receipts/);
   assert.match(retention, /Pending uploads older than 24 hours/);
   assert.match(retention, /status='pending_upload'/);

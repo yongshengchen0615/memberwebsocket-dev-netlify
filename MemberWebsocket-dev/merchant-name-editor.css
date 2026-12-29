@@ -1,0 +1,15 @@
+.merchant-name-dialog {
+  box-sizing: border-box;
+  width: min(100% - 2rem, 30rem);
+  max-height: calc(100% - 2rem);
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid currentColor;
+  border-radius: 0.875rem;
+}
+.merchant-name-dialog form { display: grid; gap: 0.75rem; }
+.merchant-name-dialog h2,.merchant-name-dialog p { margin: 0; overflow-wrap: anywhere; }
+.merchant-name-dialog label { display: grid; gap: 0.375rem; }
+.merchant-name-dialog input { box-sizing: border-box; width: 100%; min-height: 44px; font: inherit; }
+.merchant-name-dialog .form-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
+.merchant-name-dialog button { min-height: 44px; }
+.merchant-name-dialog::backdrop { background: rgb(12 17 28 / 58%); }

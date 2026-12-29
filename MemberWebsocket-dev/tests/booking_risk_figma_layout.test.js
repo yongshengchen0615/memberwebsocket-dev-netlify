@@ -7,16 +7,19 @@ const css=read('admin/booking-panel.css');
 const loader=read('admin/booking-panel.js');
 const html=read('admin/index.html');
 
-test('AC-RISK-FIGMA-001: context, four policy groups and overview remain in correct order',()=>{
- for(const part of ['booking-risk-lead','booking-risk-scope-note','僅影響新的線上預約','01  政策開關','02  爽約計次','03  限制期限','04  客服聯絡方式','booking-risk-preview','booking-risk-records-intro']){
+test('AC-RISK-FIGMA-001: context, three policy groups and overview remain in correct order',()=>{
+ for(const part of ['booking-risk-lead','booking-risk-scope-note','僅影響新的線上預約','01  政策開關','02  爽約計次','03  限制期限','booking-risk-preview','booking-risk-records-intro']){
   assert.ok(script.includes(part),'Missing '+part);
  }
- const order=['01  政策開關','02  爽約計次','03  限制期限','04  客服聯絡方式','booking-risk-records-intro'];
+ assert.doesNotMatch(script,/04  客服聯絡方式|field\('contact_text'/);
+ assert.doesNotMatch(read('platform/index.html'),/name="contactText"/);
+ assert.doesNotMatch(read('platform/app.js'),/f\.contactText/);
+ const order=['01  政策開關','02  爽約計次','03  限制期限','booking-risk-records-intro'];
  for(let i=1;i<order.length;i++)assert.ok(script.indexOf(order[i])>script.indexOf(order[i-1]),'Ordering '+order[i]);
 });
 test('AC-RISK-FIGMA-002: keyboard and assistive hints are connected to fields',()=>{
  assert.match(script,/input\.setAttribute\('aria-describedby',\[hint\?\.id,error\.id\]/);
- for(const key of ['lookback_days','threshold_count','grace_minutes','duration_count','duration_unit','contact_text']){
+ for(const key of ['lookback_days','threshold_count','grace_minutes','duration_count','duration_unit']){
   assert.ok(script.includes(key+':'),'No field hint for '+key);
  }
  assert.match(script,/aria-live':'polite'/);

@@ -116,7 +116,11 @@ test('test members use an isolated roster while staying out of formal KPI counts
   const coreApi = read('supabase/functions/api/index.ts');
   assert.match(coreApi, /const isTestAccount = asText\(memberKind,10\).*=== "test"/);
   assert.match(coreApi, /\.eq\("is_test_account",isTestAccount\)/);
-  assert.match(coreApi, /from\("members"\)\.select\("\*",\{ count:"exact",head:true \}\)\.eq\("is_test_account",false\)/);
+  // The count is now implemented in a shared, business-scoped helper.
+  const overviewStats = read('supabase/functions/_shared/admin-overview-stats.mjs');
+  assert.match(coreApi, /loadAdminOverviewStats\(supabase,\s*taipeiDate\(\)\)/);
+  assert.match(overviewStats, /from\('members'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('is_test_account', false\)/);
+  assert.match(overviewStats, /\.eq\('status', 'active'\)/);
 });
 
 test('booking API uses the shared direct test-session verifier', () => {
@@ -146,13 +150,14 @@ test('browser APIs either forward test sessions directly or use the shared membe
     'points/pointcard-ticket-overview.js',
     'booking/common.js',
     'booking/contact-details.js',
-    'booking/member-ui.js',
     'booking/calendar-flow.js',
   ]) {
     assert.match(read(relative), /TestModeClient/, relative);
   }
-  assert.match(read('booking/group-booking.js'), /return originalRequest\(state\.config, 'member', state\.idToken, action, pricePayload\)/);
+  assert.match(read('booking/group-booking.js'), /return originalRequest\(state\.config, 'member', state\.idToken, action, pricePayload, options\)/);
   assert.doesNotMatch(read('booking/group-booking.js'), /fetch\(/);
+  assert.match(read('booking/member-ui.js'), /return originalRequest\(config, 'member', idToken, action, payload\)/);
+  assert.doesNotMatch(read('booking/member-ui.js'), /fetch\(/);
 
   for (const relative of [
     'member/profile-extension.js',
@@ -307,14 +312,23 @@ test('full user test mode drives real UI flows on every member-facing surface', 
   ]) {
     assert.match(controller, new RegExp('function ' + functionName + '\\('), functionName);
   }
-  assert.match(controller, /document\.getElementById\('saveHonorificEditButton'\)\?\.click\(\)/);
+  // The four identity fields now share one 14-day lock: never require
+  // a write-and-immediate-restore journey that violates this invariant.
+  assert.match(controller, /async function memberHumanProfileEditCase\(/);
+  assert.match(controller, /document\.getElementById\('editAllProfileButton'\)/);
+  assert.match(controller, /document\.getElementById\('allProfileReason'\)\?\.required === true/);
+  assert.match(controller, /actual\.apiGuarded/);
+  assert.match(controller, /actual\.unchanged/);
+  assert.doesNotMatch(controller, /document\.getElementById\('saveHonorificEditButton'\)\?\.click\(\)/);
   assert.match(controller, /ticket-overview-use/);
   assert.match(controller, /ticketModalAction/);
   assert.match(controller, /data-calendar-date/);
   assert.match(controller, /submitBookingButton/);
   assert.match(controller, /confirmBookingButton/);
   assert.match(controller, /申請取消/);
-  assert.match(controller, /bookingPartySize/);
+  assert.match(controller, /participant-add-button/);
+  assert.match(controller, /participant-remove-button/);
+  assert.doesNotMatch(controller, /bookingPartySize/);
   assert.match(controller, /user\.qa\.browser-run\.record/);
   assert.match(controller, /button\.id !== LAUNCHER_ID/);
   assert.match(controller, /qaInfrastructureControls/);

@@ -2,6 +2,19 @@
 
 適用本 repository 全部目錄；產品範圍與卡片狀態依 [Project #5 Charter / Issue #39](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/issues/39)；完整操作規格見 [docs/DEVELOPMENT_GUARDRAILS.md](docs/DEVELOPMENT_GUARDRAILS.md)。
 
+## 零、預設開發環境與正式環境例外（2026-11-17）
+
+**除非使用者針對本任務明確指示修改正式環境，所有新功能、修復、重構、設定變更與驗證，都先從開發分支與開發環境開始。**
+
+1. **預設分支**：以最新 `Integrated-Marketing-Platform` 建立獨立工作分支，PR 目標同為 `Integrated-Marketing-Platform`；不得因 repository 預設分支、歷史習慣或便利性改從 `master` 開發。
+2. **預設環境**：使用 MemberWebsocket-test（`bmwhojszsnxliekkhrka`）、`MemberWebsocket-dev/config/testing/config.json` 與開發站；開工先核對實際 URL、project ref、分支、SHA、帳號連線及資料範圍。
+3. **正式操作須明確授權**：推送或合併至 `master`、正式部署／回復、修改 `config/production/config.json`、MemberWebsocket-main（`dbuquirnaskrwcamdxki`）的 SQL／資料／Edge／Secrets，以及正式 Netlify、LINE／LIFF、Bird 設定，均屬正式環境變更。即使在開發分支編輯正式設定檔，也須有對應授權。
+4. **一般指令不擴權**：「繼續」「修好」「實作完成」「部署完成」未指定正式環境時，只推進開發範圍；開發驗收成功、歷史其他任務的正式授權、已有自動發布流程或可用憑證，都不等於本任務獲准修改正式環境。若本任務已有明確正式授權，在該範圍內持續執行，不重複詢問。
+5. **先完成可驗收的開發版本**：在開發環境完成適用測試、證據與回復方案；準備正式發布時先列出候選 SHA、變更及影響，再取得缺少的正式授權。明確要求合併至 `master` 時，須說明該合併將觸發既有正式 SQL → Edge → 前端自動發布。
+6. **隔離與不明目標**：不得為方便開發共用或覆寫正式資料、憑證及外部服務設定。必要的正式唯讀診斷不代表允許寫入；目標無法確認時先停止該寫入，繼續可獨立進行的開發工作。緊急修復仍受此授權界線與既有測試 Gate 約束。
+
+操作與驗收細則見 [開發環境優先與正式授權](docs/DEVELOPMENT_GUARDRAILS.md#21-開發環境優先與正式授權)。
+
 ## 一、第一性原理：先定義不變條件，再修改實作
 
 1. **目標**：這次要修正或交付什麼可觀察行為？不做什麼？
@@ -25,6 +38,8 @@
 - **Supabase**：RLS、Edge Server authorization、RPC 權限、migration 與商家隔離必須維持；已發佈 migration 不得無證據覆寫，禁止直接刪除正式會員資料。
 - **同步／發布**：前後端版本、快取、跨端即時同步及斷線復原保留既有語意；Preview 不代表 Production；不能在測試失敗時繞過 CI 發布。
 
+新增或修改功能先盤點每個可操作項目、可執行／可授權角色、商家功能旗標、租戶與資料範圍，以及伺服器檢查點；PR 填「操作權限影響」。另驗未授權、撤權、跨店與受影響舊流程，不能只移除前端按鈕。純介面或治理變更若不改權限，仍寫明不受影響的執行路徑及其回歸。
+
 以上是必查邊界，**不是宣稱所有行為目前正確或已測過**。若新發現既有問題，須先建立可重現測試並記錄基線失敗。
 
 ## 三、每次變更固定流程
@@ -47,7 +62,21 @@
 4. **簡化不等於偷省**：必要的 LINE 授權、商家隔離、資料庫約束、交易、負向測試與完整回歸不可因追求程式碼少而省略。
 5. **Code Review 必查**：每次記錄「已評估最小方案」與本輪沒有新增無用複雜度的理由；一般小改用簡短說明，重大架構變更才要求方案比較，不增加與風險無關的冗長文件。
 
+### 每次開發的架構與回歸審查（2026-11-19）
+
+- **品質／架構／效能／舊功能四項都需評估**：任何程式、設定與治理 PR 必填「架構審查」，簡述模組職責、依賴方向、API／資料契約、呼叫端及錯誤／資源生命週期；沿用現有設計時寫明原因。每輪在修改範圍內優先改善實際問題，不要求每次重構、拆檔或增加抽象。
+- **先證據後優化**：列出嚴重度、檔案位置、觸發方式、影響及對應測試；檔案行數不是缺陷或效能瓶頸的證據。接觸大型模組時，先建立契約與回歸測試，再按職責逐步抽取，保持 API、授權、商家隔離及交易語意。
+- **測試不能只存在而未執行**：新增或移動 `scripts/*.test.mjs`、整合及 PostgreSQL `.cjs` 測試，必須接入正確 CI lane，執行 `node --test scripts/ci-test-inventory.test.mjs`；只有明確的共用 fixture/helper 可具理由排除。清單檢查只確認靜態接線，不能取代案例數、結果及同 SHA 完整 CI 證據。
+- **發布工具同樣受審查**：SQL／Edge 發布、通知排程恢復、release marker、回復及來源驗證工具與其測試維持 L3 下限；改名／搬移不得降低風險。確認實際 Required Checks 才能宣稱 GitHub 已強制阻擋。
+
 ### 每輪程式碼品質檢查與效能前後比較（不可省略）
+
+**每次開始實作先做品質、效能、連線速度三項把關。** 記錄基準 SHA、現有失敗、請求數／重複連線／首屏等待及待釋放資源；先重現瓶頸，再改程式。開工及提交前執行 `node scripts/runtime-quality.mjs --base <基準SHA>`；最終版本仍須跑既有完整 CI。
+
+- 優先使用 Promise、完成事件、明確狀態與單一進行中請求；禁止用固定 sleep 猜測 API、DOM、登入或儲存何時完成，禁止用輪詢掩蓋缺少狀態契約。
+- 計時器限必要截止、輸入 debounce、heartbeat、斷線 recovery 或不阻擋功能的 animation。先評估事件替代方案；新建或修改具名 timer API 呼叫須在前一行寫 `// timer-policy: deadline; reason=具體必要性; cleanup=finally; test=對應測試檔.js`（類別依實際用途），並驗證釋放、失敗、重入及停止後不再操作。不得藉別名、動態屬性或 eval 繞過。
+- 靜態檢查只阻擋可見的具名 API 新增／變更；不代表語意、安全或測試已通過。既有 timer 不自動獲准永久保留；接觸該流程時逐項審查。必要授權校驗、心跳、截止及斷線復原不可直接刪除。
+- PR 必填「連線與非同步設計」：同一資料、裝置、負載及網路條件的請求數、適用的 p50/p95／連線及等待時間；並列取消／去重／最後一次刷新／身分切換／重連與資源釋放案例。若僅治理文件不影響執行期，說明原因與適用測試。無實測不得聲稱變快；可重現退化阻擋合併。
 
 1. **程式碼品質檢查**：每次接觸程式或執行設定都應檢查重複邏輯、輸入／異常處理、可讀性、過度查詢、資源釋放及模組契約，優先交付低風險、可以測試的局部改善。若沒有安全改善空間，需記錄原因，不可為了湊效能指標而重構不相關模組。
 2. **效能前後比較**：針對本次修改可能影響的功能，先固定基準 SHA 與候選 SHA，再於同一量測條件（資料量、裝置／執行環境、請求負載與量測工具）比較適用指標：前端資產 bytes／操作延遲、API p50/p95／請求數、SQL 耗時／執行計畫、Realtime 同步量等。不得使用不同環境的單次結果宣稱提速。
@@ -59,6 +88,8 @@
 
 僅在全部必要驗收與既有基線於交付 SHA 實際通過、無安全／資料阻擋時稱「已驗證完成」。否則明確標「驗證失敗」或「部分完成且受阻」，列出未跑或失敗項及原因。Project 狀態必須按 #39 進出條件移動，不能憑程式已提交推進 Done。
 
+每張工作卡保留一份目前摘要，列出驗收缺口、下一步和可追溯的證據。按 [Project 狀態證據規則](docs/DEVELOPMENT_GUARDRAILS.md#8-project-5-status-的證據規則) 取得所需證據，並在移卡後讀回實際欄位。涉及真人或外部服務時，記錄已驗證的角色、環境、入口及實際結果。
+
 **歷史缺陷與目前驗證必須區分**：Issue [#40](https://github.com/yongshengchen0615/memberwebsocket-dev-netlify/issues/40) 曾記錄 Chromium E2E 逾時；2026-10-22 的 PR #84 合併版另有同 SHA 全 CI 與 Preview 成功證據。歷史成功不代表之後的版本已通過；每次合併及發布仍須核對當下提交的必要測試、版本與部署證據。
 
 ## 五、V2 核心規則（R01–R10）
@@ -68,6 +99,7 @@
 - 所有應用程式入口使用分支所指定 Supabase 專案的 canonical API：`Integrated-Marketing-Platform` 連接 `MemberWebsocket-test`，`master` 連接 `MemberWebsocket-main`。UI 功能旗標不得切換至 `*-preview`、測試會員或 QA API；舊 preview 覆寫設定必須在所有建置環境清除。
 - 保留隔離單元、DOM、SQL 與瀏覽器測試；「移除測試 API」不代表刪除測試、改用真實會員作破壞性測試，或放寬 LINE／商家權限。
 - `supabase/retirement/retired-endpoints.json` 所列函式只能發布退役 handler；歷史 QA 實作僅供回歸測試參考。禁止不分函式的 blanket deploy；每次先列出部署函式及相依檔案，排除退役服務。
+- 一般 CI／本機建置以隔離環境執行退役 handler，核對五個端點的 `GET`、`OPTIONS`、`POST` 契約。正式端點的線上探查僅在獲授權的 `master` 發布流程執行，作為正式變更前的驗證。
 - 移除線上 preview 前，先發布通過完整 CI 的正式 API 消費端、核對呼叫來源與相容性、保留回復點，再逐個驗證 410／404。列表中的 `ACTIVE`、設定已移除或原始碼已提交，均不能單獨證明退役完成。
 - 路由變更以實際傳輸測試驗證 endpoint、身分／商家 payload、拒絕及不自動重送；同版產物檢查需阻止測試 API 與 preview 分流重新出現。
 
@@ -86,7 +118,7 @@
 
 ## 六、敏捷式開發（Scrumban）
 
-採用 **輕量 Scrum＋Kanban**：建議一週迭代、每輪 Sprint Goal、工作中 WIP 上限兩條主動修改 PR、Daily async、Sprint Review 與 Retrospective。每項工作開始要達 Definition of Ready（DoR），結束要達 Definition of Done（DoD）；P0 可調整迭代承諾但不得跳過安全、測試與發布 Gate。
+採用 **輕量 Scrum＋Kanban**：建議一週迭代、每輪 Sprint Goal、工作中 WIP 上限一張實作卡（含正常 CI、審查與部署等待）、Daily async、Sprint Review 與 Retrospective。每項工作開始要達 Definition of Ready（DoR），結束要達 Definition of Done（DoD）；P0 可調整迭代承諾，但須先停住現行卡並記錄交接，不得並行，也不得跳過安全、測試與發布 Gate。Trello 管排程；僅功能開發卡（含修正與技術優化）分開「開發待辦」與「驗收」，規範與參考卡以說明、版本及證據記錄即可。GitHub 保留同版證據；已部署且通知可驗收後直接接下一張，不代勾本人驗收。
 
 沿用 Project #5 十個 Status，不新增或假設已存在的 Sprint 欄位，未達 DoD 不因 PR 合併或 Sprint 結束就標完成。完整流程與模板見 [docs/AGILE_DEVELOPMENT.md](docs/AGILE_DEVELOPMENT.md)。
 

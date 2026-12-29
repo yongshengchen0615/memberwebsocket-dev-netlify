@@ -11,12 +11,13 @@ function setup({ required = false, onPosition = () => {}, onPolicy } = {}) {
   const events = [];
   let gpsCalls = 0;
   let policyCalls = 0;
+  const policyRequests=[];
   const window = {
     isSecureContext: true,
     BookingSystem: {
       getSession: () => ({ idToken: 'fixture', config: {} }),
-      request: async () => {
-        policyCalls += 1;
+      request: async (...args) => {
+        policyCalls += 1;policyRequests.push(args);
         if (onPolicy) return onPolicy();
         return { snapshotLocationRequired: required, snapshotLocations: required
           ? [{ name: '指定門市', latitude: 25.03, longitude: 121.56, radiusMeters: 100 }] : [] };
@@ -34,7 +35,7 @@ function setup({ required = false, onPosition = () => {}, onPolicy } = {}) {
   class CustomEvent { constructor(name, options) { this.type = name; this.detail = options.detail; } }
   vm.runInNewContext(read('booking/booking-receipt.js'),
     { window, document, navigator, CustomEvent, console });
-  return { api: window.BookingReceipts, events, gpsCalls: () => gpsCalls, policyCalls: () => policyCalls };
+  return { api: window.BookingReceipts, events, gpsCalls: () => gpsCalls, policyCalls: () => policyCalls, policyRequests };
 }
 
 test('admin GPS OFF skips geolocation and permits snapshot capture', async () => {
@@ -138,4 +139,16 @@ test('snapshot UI allows upload when admin policy OFF and retries when ON fails'
   assert.match(receipt, /state\.location = await snapshotLocation\(\)/);
   assert.match(page, /id="bookingSnapshotLocationStatus"/);
   assert.match(page, /id="bookingAccessibleUpload"[^>]*disabled/);
+});
+
+test('tutorial reads only the authoritative snapshot policy without requesting GPS or changing actual mode',async()=>{
+ for(const required of [true,false]){
+  const fixture=setup({required,onPosition:()=>assert.fail('practice policy must not request location')});
+  assert.equal(await fixture.api.getPracticeSnapshotLocationPolicy(),required);
+  assert.equal(fixture.policyCalls(),1);assert.equal(fixture.gpsCalls(),0);assert.deepEqual(fixture.events,[]);
+  assert.equal(fixture.policyRequests[0][3],'user.booking.receipt.list');assert.equal(fixture.policyRequests[0][4].receiptScope,'snapshot-policy');
+ }
+ const fixture=setup({onPolicy:()=>({})});
+ await assert.rejects(fixture.api.getPracticeSnapshotLocationPolicy(),/快照定位設定/);
+ assert.equal(fixture.gpsCalls(),0);assert.deepEqual(fixture.events,[]);
 });

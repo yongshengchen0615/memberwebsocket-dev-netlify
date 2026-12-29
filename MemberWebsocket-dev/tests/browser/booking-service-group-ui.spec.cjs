@@ -20,7 +20,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => new Promise(resolve => server.close(resolve)));
 
 for (const width of [390, 1280]) {
-  test('AC-SERVICE-GROUP-UI-003 Chromium ' + width + ': A+B or A+C only eligible combinations show compact ticket names, with live eligibility changes', async ({ page }) => {
+  test('AC-SERVICE-GROUP-UI-003 Chromium ' + width + ': A+B or A+C only eligible combinations offer compact tickets, and changes revoke selections', async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     await page.goto(base + '/');
     await page.evaluate(() => {
@@ -48,24 +48,60 @@ for (const width of [390, 1280]) {
       window.BookingBenefits.start({}, 'test-token');
     });
     const list = page.locator('#bookingBenefitsList');
-    const checkboxes = list.locator('input[type="checkbox"]');
-    const selected = async () => page.evaluate(() => BookingBenefits.selectionPayload());
-    await expect(list.locator('.booking-benefit')).toHaveCount(0);
-    await expect(checkboxes).toHaveCount(0, 'no complete service group means no ticket may be offered');
+    const inputs = list.locator('input[type="checkbox"]');
+    const chosen=()=>page.evaluate(()=>BookingBenefits.selectionPayload());
+    await expect(list.locator('.booking-benefit')).toHaveCount(0, 'no complete group is ineligible');
+    await expect(inputs).toHaveCount(0);
     await page.evaluate(() => BookingBenefits.setServiceContext(['B', 'C']));
-    await expect(checkboxes).toHaveCount(0, 'B+C is not A+B or A+C');
+    await expect(inputs).toHaveCount(0);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'B']));
-    await expect(checkboxes).toHaveCount(2);
+    await expect(inputs).toHaveCount(2);
     await expect(list.locator('.booking-benefit-name')).toHaveText(['集點券', '活動券']);
-    await expect(list.locator('.booking-benefit-group-status')).toHaveCount(0, 'booking uses compact names, not requirement details');
-    await expect(list.locator('input[type="checkbox"]:enabled')).toHaveCount(2, 'both eligible offers are selectable');
+    await expect(list.locator('.booking-benefit-group-status')).toHaveCount(0, 'compact view hides verbose rules');
+    await expect(list.locator('input[type="checkbox"]:enabled')).toHaveCount(2);
     await list.locator('input[data-booking-benefit-id="PT-1"]').check();
-    expect(await selected()).toEqual([{ kind: 'points', id: 'PT-1' }]);
+    expect(await chosen()).toEqual([{ kind: 'points', id: 'PT-1' }]);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'C']));
-    await expect(checkboxes).toHaveCount(2);
-    expect(await selected()).toEqual([{ kind: 'points', id: 'PT-1' }], 'switching to another eligible group preserves selection');
+    await expect(inputs).toHaveCount(2);
+    expect(await chosen()).toEqual([{ kind: 'points', id: 'PT-1' }]);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A']));
-    await expect(checkboxes).toHaveCount(0, 'losing a complete service group hides both tickets');
-    expect(await selected()).toEqual([], 'now-ineligible selection must be revoked');
+    await expect(inputs).toHaveCount(0, 'losing complete group removes now-ineligible offers');
+    expect(await chosen()).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test('AC-BOOK-ISSUED-ONLY Chromium ' + width + ': member can select an issued ticket without a claim action', async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.goto(base + '/');
+    await page.evaluate(() => {
+      window.__claimCalls = 0;
+      window.MemberUI = { pointCardStyleKey: () => 'lagoon', pointTicketDetails: () => document.createElement('div') };
+      window.BookingSystem = {
+        claimEventTicket: () => { window.__claimCalls++; throw Error('claim endpoint must never be called'); },
+        bookingBenefits: async () => ({
+          eventTicketMaxPerDay: 0, pointTicketMaxPerRedemption: 0,
+          items: [
+            { kind: 'event', id: 'ISSUED', selectionId: 'EC-ISSUED', selectable: true,
+              title: '已發活動券', statusLabel: '可使用', conditionLabel: '本次可選用' },
+            { kind: 'event', id: 'UNISSUED', selectionId: '', claimRequired: true, selectable: true,
+              title: '舊版未發券', statusLabel: '未發放', conditionLabel: '禁止領取' },
+          ],
+        }),
+      };
+      window.BookingBenefits.start({}, 'synthetic-token');
+    });
+    const panel = page.locator('#bookingBenefitsList');
+    await expect(panel.locator('.booking-benefit')).toHaveCount(1, 'only the issued ticket may be shown');
+    await expect(panel.locator('.booking-benefit-name')).toHaveText('已發活動券');
+    await expect(panel).not.toContainText('舊版未發券', 'unissued ticket must not be rendered');
+    await expect(panel.locator('input[data-booking-benefit-kind="event"]')).toHaveCount(1);
+    await expect(panel.locator('[data-booking-benefit-claim-required]')).toHaveCount(0);
+    await expect(panel).not.toContainText('勾選並領取');
+    await panel.locator('input[data-booking-benefit-id="EC-ISSUED"]').check();
+    expect(await page.evaluate(() => BookingBenefits.selectionPayload())).toEqual([
+      { kind: 'event', id: 'EC-ISSUED' },
+    ]);
+    expect(await page.evaluate(() => window.__claimCalls)).toBe(0);
   });
 }

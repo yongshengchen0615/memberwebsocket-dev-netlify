@@ -15,7 +15,7 @@ test('AC-002: booking benefits never query or expose disabled point, event and c
  db.businessFeatures={booking:true};
  const result=await loadBookingBenefits(db,member,'silver',today);
  assert.deepEqual(result.items,[]);
- assert.equal(db.calls.some(call=>['point_cards','point_tickets','point_card_rewards','event_tickets','event_ticket_claims','calendar_items'].includes(call.table)),false);
+ assert.deepEqual(db.calls, [], 'old ticket, activity and balance fixtures are not read');
 });
 
 test('AC-002: events-only bookings retain existing event-ticket reservation locks',async()=>{
@@ -36,7 +36,7 @@ function database(overrides = {}, fail = '') {
     point_tickets: [{ ticket_id: 'PT-001', member_id: member.id, status: 'available', reward_id: 'reward', point_card_id: 'card', ticket_template_id: 'template', threshold_stamps: 5 }],
     point_balances: [{ member_id: member.id, point_card_id: 'card', stamps: 10 }],
     event_tickets: [{ id: 'event', event_ticket_id: 'EVENT', title: '活動票券', status: 'active', allowed_tier_keys: ['silver'], quota: 2, requires_location: false }],
-    event_ticket_claims: [],
+    event_ticket_claims: [{ claim_id: 'EC-AUTO', event_ticket_id: 'event', member_id: member.id, status: 'claimed' }],
     event_ticket_settings: [{ id: 1, max_tickets_per_day: 2, max_tickets_per_redemption: 2 }],
     point_card_settings: [{ id: 1, max_tickets_per_redemption: 2 }],
     booking_services: [],
@@ -63,10 +63,36 @@ function database(overrides = {}, fail = '') {
   }, async rpc(name, args) {
     if (name === 'member_service_minute_totals') return { data: args.p_member_ids.map(member_id => ({ member_id, total_minutes: 0 })), error: null };
     calls.push({ rpc: name, args });
-    assert.equal(name, 'event_ticket_claim_counts', 'recommendation must never issue, claim or consume tickets');
-    return { error: fail === name ? new Error('fixture failure') : null, data: args.p_event_ids.map(id => ({ event_ticket_id: id, claimed_count: data.event_ticket_claims.filter(row => row.event_ticket_id === id).length })) };
+    if (name === 'booking_point_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data: Object.hasOwn(overrides,'pointDailyUsage') ? overrides.pointDailyUsage : 0 };
+    if (name === 'booking_event_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data:overrides.eventDailyUsage ?? 0 };
+    assert.ok(['event_ticket_claim_counts','event_ticket_used_counts'].includes(name), 'recommendation reads inventory only, never issues or consumes tickets');
+    return { error: fail === name ? new Error('fixture failure') : null, data: args.p_event_ids.map(id => (
+      name === 'event_ticket_used_counts'
+        ? { event_ticket_id: id, used_count: data.event_ticket_claims.filter(row => row.event_ticket_id === id && row.status === 'used').length }
+        : { event_ticket_id: id, claimed_count: data.event_ticket_claims.filter(row => row.event_ticket_id === id).length }
+    )) };
   } };
 }
+
+test('AC-001: booking member activities show only independent calendar events, not ticket-backed copies', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const base = { item_type: 'event', status: 'active', starts_on: today, ends_on: today, allowed_tier_keys: ['silver'] };
+  const db = database({
+    point_tickets: [],
+    calendar_items: [
+      { ...base, calendar_item_id: 'CAL-MANUAL', title: '營運日曆獨立活動' },
+      { ...base, calendar_item_id: 'CAL-EXTERNAL', title: '外部資訊活動', link_url: 'https://example.org/activities' },
+      { ...base, calendar_item_id: 'CAL-LINKED', title: '票券來源活動', source_event_ticket_id: 'event' },
+      { ...base, calendar_item_id: 'CAL-LEGACY', title: '舊版票券連結', link_url: 'https://old.example/event/?source=event-ticket-calendar&eventTicketId=EVENT' },
+      { ...base, calendar_item_id: 'CAL-LEGACY-ID', title: '沒有來源標記的舊票券連結', link_url: '/event/?eventTicketId=EVENT' },
+    ],
+  });
+  const { items } = await loadBookingBenefits(db, member, 'silver', today);
+  assert.deepEqual(items.filter(item => item.kind === 'calendar').map(item => item.id),
+    ['CAL-MANUAL', 'CAL-EXTERNAL']);
+  assert.equal(items.filter(item => item.kind === 'event').length, 1,
+    'activity suppression must not remove the event ticket from its own section');
+});
 
 test('booking recommendations cover 0/1/N and return only display fields', async () => {
   const { loadBookingBenefits } = await modulePromise;
@@ -191,15 +217,17 @@ test('all-mode requires every selected service and labels a full service type ac
   assert.match(point.conditionLabel, /需預約「身體」項目類型的所有項目/);
 });
 
-test('unclaimed event tickets are selectable by claiming from the booking surface', async () => {
+test('booking shows only already-issued event tickets as selectable; unissued tickets cannot be claimed', async () => {
   const { loadBookingBenefits } = await modulePromise;
+  const unissued = await loadBookingBenefits(database({ event_ticket_claims: [] }), member, 'silver', today);
+  assert.equal(unissued.items.some(item => item.kind === 'event'), false);
   const result = await loadBookingBenefits(database(), member, 'silver', today);
   const event = result.items.find(item => item.kind === 'event');
   assert.ok(event);
   assert.equal(event.selectable, true);
-  assert.equal(event.claimRequired, true);
-  assert.equal(event.selectionId, '');
-  assert.match(event.subtitle, /勾選即代表領取/);
+  assert.equal(event.claimRequired, false);
+  assert.equal(event.selectionId, 'EC-AUTO');
+  assert.match(event.subtitle, /已發放，尚未使用/);
   assert.match(event.conditionLabel, /每日最多使用 2 張/);
 });
 
@@ -222,9 +250,12 @@ test('reads are member-scoped, batched and strict on backend failure', async () 
   const db = database();
   await loadBookingBenefits(db, member, 'silver', today);
   for (const table of ['point_tickets', 'point_balances', 'event_ticket_claims']) assert.ok(db.calls.some(call => call.table === table && call.key === 'member_id' && call.value === member.id));
-  assert.equal(db.calls.filter(call => call.read).length, 14, 'one additional member-scoped gift history read');
+  assert.equal(db.calls.filter(call => call.read).length, 16, 'one tier-scoped privilege read and one shared tier palette read, batched with existing reads');
+  assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.select === 'tier_key,style_key'));
+  assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.key === 'tier_key' && call.value === 'silver'));
+  assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.select === 'point_tickets_per_use,event_tickets_per_day'));
   assert.ok(db.calls.some(call => call.table === 'event_ticket_transfers' && call.key === 'receiver_member_id' && call.value === member.id));
-  for (const fail of ['point_tickets', 'point_balances', 'booking_benefit_selections', 'booking_receipts', 'event_ticket_claim_counts', 'calendar_items', 'event_ticket_settings', 'point_card_settings', 'event_ticket_transfers']) await assert.rejects(loadBookingBenefits(database({}, fail), member, 'silver', today));
+  for (const fail of ['point_tickets', 'point_balances', 'booking_benefit_selections', 'booking_receipts', 'event_ticket_claim_counts', 'event_ticket_used_counts', 'calendar_items', 'event_ticket_settings', 'point_card_settings', 'event_ticket_transfers', 'membership_tier_settings']) await assert.rejects(loadBookingBenefits(database({}, fail), member, 'silver', today));
 });
 
 test('API authorization resolves membership/tier from identity and rejects disabled/unjoined/stale-consent members', async () => {
@@ -248,11 +279,15 @@ test('API authorization resolves membership/tier from identity and rejects disab
 
 test('booking ticket metadata carries the global claimed count without exposing other owners', async () => {
   const { loadBookingBenefits } = await modulePromise;
-  const result = await loadBookingBenefits(database({ event_ticket_claims: [{ event_ticket_id: 'event', member_id: 'other', status: 'used' }] }), member, 'silver', today);
+  const result = await loadBookingBenefits(database({ event_ticket_claims: [
+    { event_ticket_id: 'event', member_id: 'other', status: 'used' },
+    { claim_id: 'EC-AUTO', event_ticket_id: 'event', member_id: member.id, status: 'claimed' },
+  ] }), member, 'silver', today);
   const event = result.items.find(item => item.kind === 'event');
   assert.equal(event.quota, 2);
-  assert.equal(event.claimedCount, 1);
-  assert.equal(event.selectionId, '');
+  assert.equal(event.claimedCount, 2);
+  assert.equal(event.usedCount, 1);
+  assert.equal(event.selectionId, 'EC-AUTO');
   assert.equal(JSON.stringify(event).includes('other'), false);
 });
 
@@ -397,4 +432,97 @@ test('AC-GIFT-CATALOG-NEGATIVE: a transfer to another member does not waive this
     event_ticket_transfers:[{claim_id:'FOREIGN-GIFT',receiver_member_id:'another-member'}]
   }),member,'silver',today);
   assert.equal(result.items.filter(item=>item.kind==='event').length,0);
+});
+
+test('AC-BOOK-ISSUE-001: usage cap blocks reservation but does not revoke an issued event ticket', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const result = await loadBookingBenefits(database({
+    event_tickets: [{ id: 'event', event_ticket_id: 'EVENT', title: '限使用一次', status: 'active', allowed_tier_keys: ['silver'], quota: 1 }],
+    event_ticket_claims: [
+      { claim_id: 'EC-AUTO', event_ticket_id: 'event', member_id: member.id, status: 'claimed' },
+      { claim_id: 'EC-USED', event_ticket_id: 'event', member_id: 'other', status: 'used' },
+    ],
+  }),member,'silver',today);
+  const event = result.items.find(item => item.kind === 'event');
+  assert.ok(event,'issued ticket stays visible');
+  assert.equal(event.claimRequired,false);
+  assert.equal(event.selectionId,'EC-AUTO');
+  assert.equal(event.usedCount,1);
+  assert.equal(event.selectable,false);
+  assert.match(event.disabledReason,/使用名額已額滿/);
+});
+
+
+test('AC-TIER-BOOKING: activity and event cards inherit the lowest permitted tier, not the viewer tier', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const db = database({
+    membership_tier_settings: [
+      { tier_key: 'general', style_key: 'forest' },
+      { tier_key: 'silver', style_key: 'ocean' },
+      { tier_key: 'gold', style_key: 'gold' },
+      { tier_key: 'platinum', style_key: 'platinum' },
+    ],
+    event_tickets: [{ id: 'event', event_ticket_id: 'EVENT', title: '跨級票券', status: 'active', allowed_tier_keys: ['gold', 'silver', 'platinum'], quota: 2 }],
+    calendar_items: [{ calendar_item_id: 'CAL', title: '跨級活動', item_type: 'event', status: 'active', starts_on: today, ends_on: today, allowed_tier_keys: ['silver', 'gold'] }],
+  });
+  const result = await loadBookingBenefits(db, member, 'platinum', today);
+  assert.equal(result.items.find(item => item.kind === 'event').tierStyleKey, 'ocean');
+  assert.equal(result.items.find(item => item.kind === 'calendar').tierStyleKey, 'ocean');
+  assert.equal(result.items.find(item => item.kind === 'calendar').selectable, false);
+  const invalid = await loadBookingBenefits(database({
+    membership_tier_settings: [{ tier_key: 'silver', style_key: 'javascript:invalid' }],
+  }), member, 'silver', today);
+  assert.equal(invalid.items.find(item => item.kind === 'event').tierStyleKey, '');
+});
+
+test('booking catalog applies independent tier caps and uses the chosen day, excluding the edited booking', async () => {
+ const {loadBookingBenefits}=await modulePromise;
+ const date='2026-12-23', bookingId='existing-booking';
+ const overrides={membership_tier_settings:[{tier_key:'silver',point_tickets_per_use:1,event_tickets_per_day:3}],
+  event_ticket_settings:[{id:1,max_tickets_per_day:4}],point_card_settings:[{id:1,max_tickets_per_redemption:2}],eventDailyUsage:2};
+ const db=database(overrides);
+ const result=await loadBookingBenefits(db,member,'silver',today,bookingId,date);
+ assert.equal(result.pointTicketMaxPerRedemption,1);
+ assert.equal(result.eventTicketMaxPerDay,3);
+ assert.equal(result.eventTicketRemaining,1);
+ assert.equal(Object.hasOwn(result,'tierTicketLimit'),false);
+ assert.deepEqual(db.calls.find(x=>x.rpc==='booking_event_ticket_daily_usage').args,{
+  p_member_id:member.id,p_booking_date:date,p_exclude_booking_id:bookingId,
+ });
+ const off=database(overrides);off.businessEntitlements={membershipTierEnabled:false};
+ const merchant=await loadBookingBenefits(off,member,'silver',today,'',date);
+ assert.equal(merchant.pointTicketMaxPerRedemption,2);
+ assert.equal(merchant.eventTicketRemaining,2);
+ await assert.rejects(loadBookingBenefits(database(overrides,'booking_event_ticket_daily_usage'),member,'silver',today,'',date));
+});
+
+test('AC447-001: dated point allowance uses the same cap and tenant/member as the booking, independently of event tickets', async () => {
+  const {loadBookingBenefits}=await modulePromise;
+  const date='2026-12-26';
+  const limits={membership_tier_settings:[{tier_key:'silver',point_tickets_per_use:2,event_tickets_per_day:1}],
+    point_card_settings:[{id:1,max_tickets_per_redemption:4}],event_ticket_settings:[{id:1,max_tickets_per_day:3}],
+    pointDailyUsage:1,eventDailyUsage:1};
+  const db=database(limits);
+  const catalog=await loadBookingBenefits(db,member,'silver',today,'current',date);
+  assert.equal(catalog.pointTicketMaxPerRedemption,2);
+  assert.equal(catalog.pointTicketRemaining,1);
+  assert.equal(catalog.eventTicketRemaining,0);
+  const rpc='booking_point_ticket_daily_usage';
+  assert.deepEqual(db.calls.filter(x=>x.rpc===rpc).map(x=>x.args),[
+    {p_member_id:member.id,p_booking_date:date,p_exclude_booking_id:'current'}]);
+  for (const tierCap of [null,0,5]) {
+    const shop=database({...limits,membership_tier_settings:[{tier_key:'silver',point_tickets_per_use:tierCap}]});
+    const result=await loadBookingBenefits(shop,member,'silver',today,'',date);
+    assert.equal(result.pointTicketRemaining,3);
+  }
+  const unlimited=database({...limits,membership_tier_settings:[],point_card_settings:[{id:1,max_tickets_per_redemption:0}]});
+  assert.equal((await loadBookingBenefits(unlimited,member,'silver',today,'',date)).pointTicketRemaining,null);
+  assert.equal(unlimited.calls.some(c=>c.rpc===rpc),false);
+  const over=database({...limits,pointDailyUsage:5});
+  assert.equal((await loadBookingBenefits(over,member,'silver',today,'',date)).pointTicketRemaining,0);
+  await assert.rejects(loadBookingBenefits(database(limits,rpc),member,'silver',today,'',date),/fixture failure/);
+  for(const invalid of [-1,'1',1.1,null]) {
+    await assert.rejects(loadBookingBenefits(database({...limits,pointDailyUsage:invalid}),member,'silver',today,'',date),
+      /BOOKING_POINT_DAILY_USAGE_INVALID/);
+  }
 });

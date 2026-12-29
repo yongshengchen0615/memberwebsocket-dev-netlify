@@ -4,7 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fixture=require('./business-platform-fixture.cjs'),{key}=require('./platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),features=Object.fromEntries(['membership','points','events','calendar','booking','testing','integrations','usage'].map(k=>[k,true]));
 const liffs={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'};
-const lineFor=(feature,extra={})=>({adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',messagingChannelId:'',[liffs[feature]]:'2010787602-'+feature,...extra});
+const lineFor=(feature,extra={})=>({adminChannelId:'',adminLiffId:'',memberChannelId:'2010787602',messagingChannelId:'',[liffs[feature]]:'2010787602-'+feature,...extra});
 const empty={channelAccessToken:'',channelSecret:''};
 async function setup(){const h=await fixture(),tenant=await h.approve(owner,'liff-only-shop',features);return {...h,tenant,save:(feature,line=lineFor(feature),extra={})=>h.call({action:'platform.line.save',business:tenant.slug,feature,line,credentials:empty,expectedVersion:1,requestId:crypto.randomUUID(),...extra},'manager')};}
 for(const kind of ['module','inherit'])test('#124 accepted '+kind+' save replays during Provider outage without revalidating secrets or accepting a changed payload',async()=>{
@@ -54,14 +54,17 @@ test('#124 module LIFF requires a valid matched Login channel and rejects incomp
   assert.equal(partial.status,400);assert.equal((await h.db.query('select version from platform_private.tenants')).rows[0].version,1);
  }finally{await h.db.close();}
 });
-test('#124 LIFF-only notification save/test fail with setup error and calendar has no push API',async()=>{
+test('#124 LIFF-only notification saves require setup, calendar cannot push, and member test sends are retired',async()=>{
  const h=await setup();try{
   let version=1;
   for(const feature of Object.keys(liffs)){
    const saved=await h.save(feature,lineFor(feature),{expectedVersion:version++});assert.equal(saved.status,200);
    for(const action of ['platform.notifications.save','platform.notifications.test']){
     const r=await h.call({action,business:h.tenant.slug,feature,purpose:'member',mode:'inherit',expectedVersion:version,requestId:crypto.randomUUID()},'manager');
-    assert.equal(r.body.error.code,feature==='calendar'?'INVALID_NOTIFICATION_ROUTE':'NOTIFICATION_NOT_CONFIGURED');
+    if(action==='platform.notifications.test'){
+     assert.equal(r.status,410);
+     assert.equal(r.body.error.code,'MEMBER_NOTIFICATION_TEST_RETIRED');
+    }else assert.equal(r.body.error.code,feature==='calendar'?'INVALID_NOTIFICATION_ROUTE':'NOTIFICATION_NOT_CONFIGURED');
    }
   }
   assert.equal((await h.db.query("select count(*)::int n from platform_private.requests where operation like 'notification%'")).rows[0].n,0);
@@ -94,7 +97,9 @@ test('#124 LIFF-only SQL preserves merchant scope, version and replay fences inc
   assert.equal((await h.save('calendar',lineFor('calendar'),{requestId,business:other.slug})).body.error.code,'PLATFORM_REQUEST_CONFLICT');
   assert.equal((await h.save('calendar')).body.error.code,'PLATFORM_CONFLICT');
   const foreign=await h.approve('U'+'3'.repeat(32),'foreign-liff-shop',features);
-  assert.equal((await h.save('calendar',lineFor('calendar'),{business:foreign.slug})).body.error.code,'PLATFORM_APPLICATION_NOT_FOUND');
+  const denied=await h.save('calendar',lineFor('calendar'),{business:foreign.slug});
+  assert.equal(denied.status,403);
+  assert.equal(denied.body.error.code,'BUSINESS_FORBIDDEN');
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{calendar}','false') where id=$1",[h.tenant.id]);
   assert.equal((await h.save('calendar',lineFor('calendar'),{requestId})).body.error.code,'FEATURE_DISABLED');
   await h.db.query("update platform_private.tenants set status='suspended' where id=$1",[h.tenant.id]);

@@ -72,7 +72,7 @@ export function buildMemberRuntime(env) {
 
 export function previewMemberRuntime(config, env) {
   const { __environmentNotes, previewApiFunctionUrl, memberProfileFunctionUrl,
-    memberGrowthFunctionUrl, bookingPreviewApis, ...canonical } = config;
+    memberGrowthFunctionUrl, bookingPreviewApis, mobilerunReplySettingsPreview, ...canonical } = config;
   const branch = env.BRANCH || env.PREVIEW_SOURCE_BRANCH || env.GITHUB_REF_NAME;
   if (branch?.toLowerCase() === 'integrated-marketing-platform'
     && (branch !== 'Integrated-Marketing-Platform' || env.CONTEXT === 'production')) {
@@ -85,5 +85,5 @@ export function previewMemberRuntime(config, env) {
   if (!project) return canonical;
   const selected = loadDeploymentProfile(project);
   return branch === 'Integrated-Marketing-Platform'
-    ? { ...selected, pricePublishing: true } : selected;
+    ? { ...selected, pricePublishing: true, mobilerunReplySettingsPreview: true } : selected;
 }

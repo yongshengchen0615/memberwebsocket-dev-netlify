@@ -143,6 +143,23 @@ test('review regressions: preview price edits, legacy isolation, admin revocatio
  const h=await fixture();const {db,one,a,b,tenant:s,actor}=h;
  try{
   await h.publish(a,700);
+  await t.test('renaming a service type keeps effective price, base price and publication history',async()=>{
+   const before=await h.resolve(a);
+   const publications=(await one(`select count(*)::int n from ${s}.booking_service_price_publications`)).n;
+   // Type updates operate in a trusted preview context but are not quoted price writes.
+   const headers=JSON.stringify({'x-booking-price-preview':'1','x-booking-price-check':'0'});
+   await db.query("select set_config('request.headers',$1,false)",[headers]);
+   await db.query(`update ${s}.booking_services set service_type='renamed',description='__TYPE__:renamed' where id=$1`,[a]);
+   const row=await one(`select service_type,description,price_amount from ${s}.booking_services where id=$1`,[a]);
+   assert.equal(row.service_type,'renamed');
+   assert.equal(row.description,'__TYPE__:renamed');
+   assert.equal(row.price_amount,500,'label edits must preserve the original physical base price');
+   assert.deepEqual(await h.resolve(a),before,'effective price and version stay unchanged');
+   assert.equal((await one(`select count(*)::int n from ${s}.booking_service_price_publications`)).n,publications);
+   // An explicit stale-base write remains prohibited even when physically unchanged.
+   await assert.rejects(db.query(`update ${s}.booking_services set price_amount=500 where id=$1`,[a]),/BOOKING_PRICE_USE_PUBLISHING/);
+   await db.query("select set_config('request.headers','{}',false)");
+  });
   await t.test('legacy snapshot remains on the unchanged base price',async()=>{
    await db.query(`insert into ${s}.booking_items(service_id,unit_price_amount) values($1,500)`,[a]);
    assert.equal((await one(`select unit_price_amount from ${s}.booking_items`)).unit_price_amount,500);
@@ -202,4 +219,85 @@ test('immediate publication response is published at the controlled transaction 
   assert.equal(p.mode,'immediate');assert.equal(p.status,'published');
   assert.equal((await h.resolve(h.a)).priceAmount,700);
  }finally{await h.db.close();}
+});
+
+test('AC-004: a newly provisioned merchant inherits the metadata-only price guard',async()=>{
+ const h=await fixture();
+ const {db,one,actor,a}=h;
+ const s='business_'+'c'.repeat(32);
+ const tenantId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ try{
+  await db.exec('create schema '+s);
+  for(const table of ['admins','booking_services','booking_items','booking_participant_items','booking_audit_events']){
+   await db.exec('create table '+s+'.'+table+' (like public.'+table+' including all)');
+  }
+  await db.query('insert into platform_private.tenants(id,runtime_schema,owner_line_user_id) values($1,$2,$3)',[tenantId,s,actor]);
+  await db.query('insert into '+s+'.admins(line_user_id,status) values($1,$2)',[actor,'active']);
+  await db.query('select public.platform_provision_business($1)',[tenantId]);
+  const installed=await one('select count(*)::int n from pg_trigger where tgrelid=to_regclass($1) and tgname=$2 and not tgisinternal',
+   [s+'.booking_services','booking_prices_a_explicit_amount']);
+  assert.equal(installed.n,1,'new merchant must receive the explicit price writer guard');
+  await db.query('insert into '+s+'.booking_services(id,title,price_amount,service_type) values($1,$2,$3,$4)',[a,'new merchant',500,'original']);
+  await h.publish(a,700,null,crypto.randomUUID(),null,s);
+  const before=await h.resolve(a,s);
+  const headers=JSON.stringify({'x-booking-price-preview':'1','x-booking-price-check':'0'});
+  await db.query("select set_config('request.headers',$1,false)",[headers]);
+  await db.query('update '+s+".booking_services set service_type='renamed' where id=$1",[a]);
+  assert.equal((await one('select price_amount from '+s+'.booking_services where id=$1',[a])).price_amount,500);
+  assert.deepEqual(await h.resolve(a,s),before);
+  await assert.rejects(db.query('update '+s+'.booking_services set price_amount=500 where id=$1',[a]),/BOOKING_PRICE_USE_PUBLISHING/);
+ }finally{
+  await db.close();
+ }
+});
+
+test('AC-006: service-type RPC installer removes obsolete group snapshot UPDATE without adding columns',async()=>{
+ const h=await fixture();const {db,a,tenant:s}=h;
+ try{
+  const name=s+'.save_booking_service_type';
+  const definition=[
+   'create or replace function '+name+'(p_type_id uuid,p_name text,',
+   '  p_reward_minutes_per_point integer default null,p_reward_point_card_id uuid default null,p_actor text default null)',
+   'returns jsonb language plpgsql as $body$',
+   'declare v_name text:=p_name;',
+   'begin',
+   '  update '+s+'.booking_services set title=v_name where id=p_type_id;',
+   '  update '+s+'.booking_participant_items bpi',
+   '  set service_type = v_name',
+   '  from '+s+'.booking_participants bp',
+   '  join '+s+'.bookings b on b.id = bp.booking_id',
+   "  where bpi.participant_id = bp.id and b.status in ('pending', 'confirmed')",
+   "  and lower(btrim(coalesce(bpi.service_type, ''))) = lower(btrim(v_name));",
+   "  return jsonb_build_object('ok',true);",
+   'end $body$;'
+  ].join('\n');
+  await db.exec(definition);
+  const signature=name+'(uuid,text,integer,uuid,text)';
+  const read=async()=>(await db.query('select pg_get_functiondef($1::regprocedure) definition',[signature])).rows[0].definition;
+  assert.match(await read(),/booking_participant_items bpi/,'original RPC references a nonexistent snapshot column');
+  await db.query('select platform_private.install_booking_type_rename_compat($1)',[s]);
+  const after=await read();
+  assert.doesNotMatch(after,/update \S+\.booking_participant_items bpi/);
+  assert.match(after,/update \S+\.booking_services set title=v_name/,'other service-type updates remain');
+  assert.equal((await db.query('select '+name+'($1,$2) data',[a,'renamed'])).rows[0].data.ok,true);
+  assert.equal((await db.query('select title from '+s+'.booking_services where id=$1',[a])).rows[0].title,'renamed');
+  await db.query('select platform_private.install_booking_type_rename_compat($1)',[s]);
+  assert.equal(await read(),after,'installer must be idempotent');
+ }finally{await db.close();}
+});
+
+test('AC-007: stale quote is rejected before direct price update guard',async()=>{
+ const h=await fixture();const {db,a,tenant:s}=h;
+ try{
+  const stale=await h.resolve(a);
+  await h.publish(a,700);
+  await h.quote([{serviceId:a,...stale}]);
+  await assert.rejects(db.query('update '+s+'.booking_services set price_amount=500 where id=$1',[a]),/BOOKING_PRICE_CHANGED/);
+  await h.quote([{serviceId:a,...await h.resolve(a)}]);
+  await assert.rejects(db.query('update '+s+'.booking_services set price_amount=500 where id=$1',[a]),/BOOKING_PRICE_USE_PUBLISHING/);
+  const effective=await h.resolve(a);
+  await db.query('update '+s+'.booking_services set title=$1,price_amount=$2 where id=$3',['metadata only with valid quote',effective.priceAmount,a]);
+  assert.equal((await h.one('select price_amount from '+s+'.booking_services where id=$1',[a])).price_amount,500);
+  assert.equal((await h.resolve(a)).priceAmount,700);
+ }finally{await db.close();}
 });

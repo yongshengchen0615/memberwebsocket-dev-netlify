@@ -32,13 +32,13 @@ test('phone node executes the production normalizer and catches a backend that a
   }finally{w.close();}
 });
 
-test('accessible node drives production mode UI and restores each member preference',async()=>{
+test('accessible node is opt-in without restoring legacy preferences',async()=>{
   const preferenceKey='booking-mode:v2:test:feature-node';
   for(const preference of [null,'general','accessible']) {
     const d=dom('booking'),w=d.window;
     try {
       if(preference!==null)w.localStorage.setItem(preferenceKey,preference);
-      const items=[{kind:'points',selectable:true,title:'QA card'}, {kind:'event',selectable:true,title:'QA event'}, {kind:'points',selectable:true,reservedForBooking:true}, {kind:'points',selectable:false,reservedForBooking:true}];
+      const items=[{kind:'points',selectionId:'PT-A',selectable:true,title:'QA card'}, {kind:'event',selectionId:'EC-A',selectable:true,title:'QA event'}, {kind:'points',selectionId:'PT-B',selectable:true,reservedForBooking:true}, {kind:'points',selectionId:'PT-C',selectable:false,reservedForBooking:true}];
       let cameraCalls=0;
       w.BookingBenefits={getItems:()=>items,syncNow:()=>{w.document.getElementById('bookingBenefits').dataset.state='ready';w.document.getElementById('bookingBenefitsList').setAttribute('aria-busy','false');w.dispatchEvent(new w.CustomEvent('booking:benefits-loaded',{detail:{items}}));}};
       w.BookingReceipts={openAccessible:()=>cameraCalls++,refresh:async()=>w.dispatchEvent(new w.CustomEvent('booking:receipts-updated',{detail:{submissions:[]}}))};
@@ -50,7 +50,7 @@ test('accessible node drives production mode UI and restores each member prefere
       assert.equal(result.status,'passed',JSON.stringify(result));
       assert.equal(w.localStorage.getItem(preferenceKey),preference);
       assert.equal(cameraCalls,0);
-      assert.equal(w.document.getElementById('bookingAccessibleToggle').getAttribute('aria-pressed'),String(preference==='accessible'));
+      assert.equal(w.document.getElementById('bookingAccessibleToggle').getAttribute('aria-pressed'),'false');
     }finally{w.close();}
   }
 });
@@ -77,7 +77,7 @@ test('ticket rule node tests real any/all selection rejection without claiming a
     let claims=0;
     const items=[
       {kind:'points',id:'PT',selectionId:'PT',selectable:true,cardId:'CARD',pointCost:2,pointBalance:10,requiredServiceIds:['BODY'],requiredServiceMatchMode:'any',title:'QA points'},
-      {kind:'event',id:'EV',selectionId:'',selectable:true,claimRequired:true,requiredServiceIds:['BODY','FACE'],requiredServiceMatchMode:'all',title:'QA event'}
+      {kind:'event',id:'EV',selectionId:'EC-EV',selectable:true,claimRequired:false,requiredServiceIds:['BODY','FACE'],requiredServiceMatchMode:'all',title:'QA event'}
     ];
     w.BookingSystem={bookingBenefits:async()=>({items,eventTicketMaxPerDay:0,pointTicketMaxPerRedemption:0}),claimEventTicket:async()=>{claims++;return{};}};
     w.eval(read('ui-components.js'));w.eval(read('booking/booking-benefits.js'));w.BookingBenefits.start({},'fixture');await tick();
@@ -211,13 +211,13 @@ test('cancellation verification requires matching server state and UI, recoverin
     w.document.getElementById('bookingList').innerHTML='<article class="booking-item" data-booking-id="qa-booking"><span class="status-badge">等待確認</span></article>';
     let serverPending=true,refreshes=0;
     w.BookingSystem={request:async()=>({bookings:[{bookingId:id,status:'pending',cancellationRequestedAt:serverPending?'2026-10-04T00:00:00Z':null}]})};
-    w.MemberClientQaHooks={surface:'booking',refresh:async()=>{refreshes++;w.document.querySelector('.status-badge').textContent='取消待確認';}};
+    w.MemberClientQaHooks={surface:'booking',refresh:async()=>{refreshes++;w.document.querySelector('#bookingList .booking-item').remove();}};
     const node=userProbe(w);
     const recovered=await node.verifyBookingCancellation(id,10);
     assert.equal(recovered.serverPending,true);assert.equal(recovered.uiPending,true);assert.equal(refreshes,1);
     serverPending=false;
     assert.equal((await node.verifyBookingCancellation(id,10)).serverPending,false);
-    serverPending=true;w.document.querySelector('.status-badge').textContent='等待確認';
+    serverPending=true;w.document.getElementById('bookingList').innerHTML='<article class="booking-item" data-booking-id="qa-booking"><span class="status-badge">等待確認</span></article>';
     w.MemberClientQaHooks.refresh=async()=>{};
     assert.equal((await node.verifyBookingCancellation(id,10)).uiPending,false);
     assert.equal((await node.verifyBookingCancellation('other-booking',10)).serverPending,false);

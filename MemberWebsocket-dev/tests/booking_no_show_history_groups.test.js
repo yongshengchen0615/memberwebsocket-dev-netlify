@@ -16,18 +16,18 @@ test('regular booking admin has a dedicated no-show filter', () => {
   assert.match(core, /booking\.status === state\.filter/);
 });
 
-test('member no-show records occupy their own group', () => {
-  const member = read('booking/member-ui.js');
-  assert.match(member, /key: 'no_show', title: '無故未到'/);
-  assert.match(member, /if \(item\.classList\.contains\('status-no_show'\)\) return 'no_show'/);
-  assert.match(member, /目前沒有無故未到的紀錄/);
-  assert.match(read('booking/index.html'), /已預約、已完成、無故未到與已取消/);
+test('member no-show records are visible in member date history without active actions', () => {
+  const app = read('booking/app.js');
+  assert.match(app, /dayRecords\.filter\(isActiveBooking\)/);
+  assert.match(app, /return status === 'pending' \|\| status === 'confirmed' \|\| status === 'no_show'/);
+  assert.match(app, /no_show: '爽約'/);
+  assert.doesNotMatch(app, /bookingLinkedRecord/);
 });
-
 test('history lookup includes no-shows but does not allow member cross-account reads', () => {
   const api = read('supabase/functions/booking-api/index.ts');
   assert.match(api, /\.eq\("member_id", member\.id\)\s*\.eq\("status", "no_show"\)/);
   assert.match(api, /\.eq\("status", "no_show"\)\s*\.order\("booking_date", \{ ascending: false \}\)/);
+  assert.match(api, /historyByDate \|\| activeHistory \? null : supabase.from/);
   assert.match(api, /bookingRows\.set\(row\.id, row\)/);
   assert.match(api, /noShows\.data \|\| \[\]/);
 });

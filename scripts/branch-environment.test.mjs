@@ -42,9 +42,9 @@ test('AC-007: the outer config.json is deleted and each scoped profile retains 3
   assert.equal(runtime.__environmentNotes,undefined,'authoring notes must not reach published client');
   assert.equal(runtime.supabaseUrl,'https://'+project+'.supabase.co');
   assert.equal(runtime.supabaseFunctionUrl,runtime.supabaseUrl+'/functions/v1/api');
-  assert.equal(Object.keys(runtime).length,branch==='master'?9:10);
+  assert.equal(Object.keys(runtime).length,branch==='master'?9:11);
   const {__environmentNotes,...profile}=source;
-  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true});
+  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true,mobilerunReplySettingsPreview:true});
  }
 });
 
@@ -136,8 +136,9 @@ test('AC-001/002: complete bundles contain only their branch project including r
     assert.match(home,/<title>會員中心<\/title>/);
     assert.match(home,/正式服務/);
    }else{
-    assert.match(home,/Supabase 測試站/);
-    assert.match(home,/這是 MemberWebsocket-dev 測試環境/);
+    assert.match(home,/<title>會員中心｜測試站<\/title>/);
+    assert.match(home,/<h1>會員系統測試站<br>從這裡開始。<\/h1>/);
+    assert.match(home,/這是測試環境，不影響正式會員系統。/);
     assert.doesNotMatch(home,/正式服務/);
    }
    for(const [key,value] of Object.entries(expectedLiff(branch)))assert.equal(config[key],value,branch+': LIFF overwritten by merged source: '+key);
@@ -222,7 +223,7 @@ test('AC-CONFIG-FOLDER-001: build never reads the outer legacy config.json',()=>
   writeFileSync(path.join(fixture,'MemberWebsocket-dev/config.json'),'NOT VALID JSON AND MUST NEVER BE READ');
   for(const [branch,context,expected] of [
     ['master','production',environmentProfile('master')],
-    ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true}]
+    ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true,mobilerunReplySettingsPreview:true}]
   ]){
     const run=spawnSync(process.execPath,['scripts/build-site.mjs'],{
       cwd:fixture,encoding:'utf8',env:{...process.env,BRANCH:branch,CONTEXT:context,COMMIT_REF:'b'.repeat(40)}

@@ -1,4 +1,8 @@
+import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { SupabaseClient } from '../_shared/business-runtime.ts';
+import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
+import { contactClient, adminBookingContactClient } from '../_shared/admin-booking-contact.ts';
+export { contactClient };
 import { ApiError, asText, Json } from "./shared.ts";
 
 export function requireUuid(value: unknown): string {
@@ -45,8 +49,11 @@ export function normalizeItems(value: unknown): Array<{ serviceId: string; quant
 }
 
 export function mapDbError(error: any): ApiError {
+  const capError = pendingBookingCapError(error);
+  if (capError) return new ApiError(409, capError.code, capError.message);
   const message = `${error?.message || ""} ${error?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
+    ["MEMBER_TECHNICIAN_RESTRICTED", 409, "MEMBER_TECHNICIAN_RESTRICTED", "請選擇商家為你開放的技師。"],
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],
     ["BOOKING_NOT_EDITABLE", 409, "BOOKING_NOT_EDITABLE", "這筆預約目前無法修改。"],
     ["BOOKING_SLOT_TAKEN", 409, "BOOKING_SLOT_TAKEN", "這段時間剛剛已被其他會員預約，請選擇其他時間。"],
@@ -55,8 +62,8 @@ export function mapDbError(error: any): ApiError {
     ["BOOKING_SERVICE_DISABLED", 409, "BOOKING_SERVICE_DISABLED", "其中一個預約項目目前未開放。"],
     ["BOOKING_SERVICE_NOT_FOUND", 404, "BOOKING_SERVICE_NOT_FOUND", "找不到其中一個預約項目。"],
     ["REQUEST_ID_CONFLICT", 409, "REQUEST_ID_CONFLICT", "操作識別碼衝突，請重新操作。"],
-    ["INVALID_BOOKING_REMINDER", 400, "INVALID_BOOKING_REMINDER", "請選擇正確的前一天提醒時間。"],
-    ["REMINDER_TIME_PASSED", 409, "REMINDER_TIME_PASSED", "所選前一天提醒時間已過，請關閉提醒或修改時間。"],
+    ["INVALID_BOOKING_REMINDER", 400, "INVALID_BOOKING_REMINDER", "請選擇預約前 1–24 小時提醒。"],
+    ["REMINDER_TIME_PASSED", 409, "REMINDER_TIME_PASSED", "這個提醒時間已過，請調整提醒時間或關閉提醒。"],
     ["BOOKING_REMINDER_OWNER_MISMATCH", 403, "BOOKING_REMINDER_OWNER_MISMATCH", "無法修改不屬於你的預約。"],
     ["INVALID_BOOKING_CONTACT_SOURCE", 400, "INVALID_BOOKING_CONTACT_SOURCE", "請選擇預約資料來源。"],
     ["INVALID_BOOKING_CONTACT_SURNAME", 400, "INVALID_BOOKING_CONTACT_SURNAME", "請填寫預約姓氏。"],
@@ -71,7 +78,7 @@ export function mapDbError(error: any): ApiError {
   if (error?.code === "23P01" || error?.code === "23505") {
     return new ApiError(409, "BOOKING_SLOT_TAKEN", "這段時間已被預約，請選擇其他時間。");
   }
-  return new ApiError(500, "DATABASE_ERROR", "資料庫暫時無法完成預約操作。");
+  return new ApiError(500, "DATABASE_ERROR", "目前無法確認預約操作結果，請先查看紀錄，避免重複操作。");
 }
 
 function itemClient(row: any): Json {
@@ -88,24 +95,6 @@ function itemClient(row: any): Json {
   };
 }
 
-export function contactClient(row: any): Json {
-  const source = asText(row.contact_source || "member", 20).toLowerCase() || "member";
-  const member = row.members || {};
-  const contactSurname = asText(row.contact_surname, 40)
-    || (source === "member" ? asText(member.surname, 40) : "");
-  const salutation = asText(row.contact_salutation, 10).toLowerCase()
-    || (source === "member" ? asText(member.salutation, 10).toLowerCase() : "");
-  const contactPhone = asText(row.contact_phone, 30)
-    || (source === "member" ? asText(member.phone, 30) : "");
-  return {
-    bookingId: row.id,
-    contactSource: source,
-    contactSurname,
-    contactSalutation: salutation,
-    contactSalutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    contactPhone,
-  };
-}
 
 export async function hydrateBooking(supabase: SupabaseClient, bookingId: string): Promise<Json> {
   const booking = await supabase.from("bookings").select("*, members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone)").eq("id", bookingId).single();
@@ -133,6 +122,7 @@ export async function hydrateBooking(supabase: SupabaseClient, bookingId: string
     status: row.status,
     memberNote: row.member_note || "",
     reminderEnabled: row.reminder_enabled === true,
+    reminderLeadHours: row.reminder_lead_hours ?? null,
     reminderTime: String(row.reminder_time || "18:00:00").slice(0, 5),
     adminNote: row.admin_note || "",
     completedAt: row.completed_at || null,
@@ -141,19 +131,21 @@ export async function hydrateBooking(supabase: SupabaseClient, bookingId: string
     cancelledAt: row.cancelled_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    ...contactClient(row),
+    ...contactClient(row, true),
   };
 }
 
 export async function contactsForIds(supabase: SupabaseClient, bookingIds: string[], memberId = ""): Promise<Json[]> {
   if (!bookingIds.length) return [];
+  const contactColumns = "id,service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,members!bookings_member_id_fkey(surname,salutation,phone)";
+  const recipientColumns = ",recipient:members!bookings_service_recipient_member_id_fkey(salutation)";
   let query = supabase.from("bookings")
-    .select("id,contact_source,contact_surname,contact_salutation,contact_phone,members!bookings_member_id_fkey(surname,salutation,phone)")
+    .select(memberId ? contactColumns : contactColumns + recipientColumns)
     .in("id", bookingIds);
   if (memberId) query = query.eq("member_id", memberId);
   const result = await query;
   if (result.error) throw mapDbError(result.error);
-  return (result.data || []).map(contactClient);
+  return (result.data || []).map((row: any) => memberId ? contactClient(row, true) : adminBookingContactClient(row));
 }
 
 export function requestContact(body: Json): Json {
@@ -161,6 +153,6 @@ export function requestContact(body: Json): Json {
     p_contact_source: asText(body.contactSource || "member", 20).toLowerCase(),
     p_contact_surname: asText(body.contactSurname, 40),
     p_contact_salutation: asText(body.contactSalutation, 10).toLowerCase(),
-    p_contact_phone: asText(body.contactPhone, 30),
+    p_contact_phone: formatBookingPhone(asText(body.contactPhone, 30)),
   };
 }

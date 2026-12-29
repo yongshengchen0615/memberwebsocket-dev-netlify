@@ -1,10 +1,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path');
-const root=path.resolve(__dirname,'../..'),featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage'];
+const root=path.resolve(__dirname,'../..'),featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk','technician'];
 const features=Object.fromEntries(featureKeys.map(k=>[k,k]));
 const qualification=(status='approved',version=2)=>({id:'q-1',status,version,displayName:'Owner',applicantLineUserId:'owner',reviewReason:'補充證明'});
 const application=(id,status='approved',overrides={})=>({id,businessName:'商家 '+id,slug:'merchant-'+id,status,version:3,requestedAt:'2026-10-01T00:00:00Z',reviewReason:status==='rejected'?'資料不足':'',tenant:status==='approved'?{id:'tenant-'+id,name:'商家 '+id,slug:'merchant-'+id,status:'active',expired:false,runtimeReady:true,onboarding:{adminReady:true},features:{points:true}}:null,...overrides});
 async function settle(){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}
-async function mount({merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false}={}){
+async function mount({merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false,includeIdle=false,idleMinutes=null}={}){
  const html=fs.readFileSync(path.join(root,merchant?'admin/workspace.html':'platform/index.html'),'utf8');
  const dom=new JSDOM(html,{url:'https://fixture.test/'+(merchant?'admin/workspace.html':'platform/')+(business?'?business='+business:''),runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,calls=[];
  const observers=[],Observer=w.MutationObserver;w.MutationObserver=class extends Observer{constructor(callback){super(callback);observers.push(this);}};
@@ -13,11 +13,14 @@ async function mount({merchant=true,business='',version=2,q=null,applications=[]
  w.AbortController=AbortController;w.AbortSignal=AbortSignal;w.structuredClone=structuredClone;w.confirm=()=>true;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  w.MemberSystem={validateConfig(){}};w.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>merchant?'manager':'root'};
- if(business&&!businessContext)w.BusinessContext={configure:async config=>config,slug:business};
+ if(business&&!businessContext)w.BusinessContext={configure:async config=>({...config,...(includeIdle?{portalIdlePolicyVersion:2,portalIdleMinutes:idleMinutes}:{})}),slug:business};
  let currentQ=q,currentApps=applications,currentQualifications=qualifications;
  w.fetch=async(url,options)=>{
   if(String(url).includes('config.json'))return{ok:true,json:async()=>({merchantApprovalVersion:version,adminLiffId:'2010791619-admin',platformLiffId:'2012065297-platform',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'})};
   const input=JSON.parse(options.body);calls.push(input);
+  // Existing merchant-workspace scenarios use the public, non-secret
+  // global admin LIFF fixture before their original privileged API paths.
+  if(input.action==='platform.admin-login.public')return{ok:true,status:200,json:async()=>({ok:true,data:{adminLiffId:'2010791619-admin',version:1}})};
   if(transport)return transport(new Request(String(url),{...options,headers:{...options.headers,Origin:'https://allowed.test'}}));
   let result=handler?await handler(input,{q:currentQ,applications:currentApps}):undefined;
   if(result?.throw)throw Error('Network connection lost');
@@ -35,6 +38,7 @@ async function mount({merchant=true,business='',version=2,q=null,applications=[]
  };
  if(businessContext)w.eval(fs.readFileSync(path.join(root,'business-context.js'),'utf8'));
  if(merchant)w.eval(fs.readFileSync(path.join(root,'admin/business-line-settings.js'),'utf8'));
+ if(includeIdle)w.eval(fs.readFileSync(path.join(root,'member-surface-idle.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/expiry-term.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/app.js'),'utf8'));await settle();
  return{dom,w,d:w.document,calls,intervals,async tick(){for(const timer of intervals.filter(item=>item.active))timer.fn();await settle();},setQualification(value){currentQ=value;},setApplications(value){currentApps=value;},setQualifications(value){currentQualifications=value;},close(){for(const observer of observers)observer.disconnect();w.close();}};
@@ -235,7 +239,7 @@ test('AC-SYNC-005: a delayed pre-approval poll cannot restore pending buttons af
 
 test('v2 account entry reads qualification without creating an application; explicit submit and retry reuse the request ID',async()=>{
  let submissions=0;const h=await mount({handler(input){if(input.action==='platform.qualification.submit'){if(!submissions++)return{throw:true};return{qualification:qualification('pending')};}}});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.qualification.bootstrap']);
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.admin-login.public','platform.qualification.bootstrap']);
   assert.equal(h.d.getElementById('qualificationWorkspace').hidden,false);
   h.d.getElementById('submitQualification').click();await settle();
   assert.match(h.d.getElementById('qualificationMessage').textContent,/重試|尚未確認/);
@@ -249,18 +253,39 @@ test('v2 account entry reads qualification without creating an application; expl
 test('v2 approved qualification keeps all merchants visible and only ready active cards link to independent workspaces',async()=>{
  const apps=[application('a'),application('b','pending'),application('c','rejected'),application('d'),application('e'),application('f')];
  apps[3].tenant.status='suspended';apps[4].tenant.expired=true;apps[5].tenant.onboarding.adminReady=false;
- const h=await mount({q:qualification(),applications:apps});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.qualification.bootstrap','platform.merchant.list']);
+ const h=await mount({q:qualification(),applications:apps,handler(input){
+  if(input.action==='platform.application.bootstrap'){
+   const merchant=apps.find(item=>item.slug===input.business);
+   return {tenant:merchant?.tenant,application:{status:'approved'}};
+  }
+ }});try{
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.admin-login.public','platform.qualification.bootstrap','platform.merchant.list']);
   assert.equal(h.d.querySelectorAll('#myMerchantList article').length,5);assert.equal(h.d.querySelectorAll('#pendingMerchantList article').length,1);
   const manage=h.d.querySelector('[data-application-id="a"] [data-manage-merchant]');
   assert.equal(manage.getAttribute('href'),'/admin/?business=merchant-a');
   assert.equal(manage.textContent,'管理商家');
   assert.equal(manage.classList.contains('tenant-action-primary'),true);
   assert.equal(h.d.querySelectorAll('[data-merchant-line]').length,0,'LINE 設定捷徑不得出現在商家列表');
-  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a').length,1);
+  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a,#myMerchantList .tenant-card footer button[data-merchant-shared-settings]').length,3,'ready merchant offers manage + settings; approved active unready offers settings only');
+  const common=h.d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]');
+  assert.ok(common,'the second action enters the merchant-scoped shared settings page');
+  assert.equal(common.tagName,'BUTTON','centralized settings open in the general-admin page');
+  assert.match(common.textContent,/設定會員端 LINE/);
+  assert.match(common.textContent,/綁定管理員通知/);
+  for(const slug of ['b','c','d','e'])assert.equal(
+    h.d.querySelector('[data-application-id="'+slug+'"] [data-merchant-shared-settings]'),null,
+    'pending, rejected, suspended and expired merchants cannot enter shared settings'
+  );
   assert.equal(h.d.querySelectorAll('[data-manage-merchant]').length,1);
+  const unready=h.d.querySelector('[data-application-id="f"] [data-merchant-shared-settings]');
+  assert.ok(unready,'approved active merchant retains shared settings before admin runtime readiness');
+  assert.equal(h.d.querySelector('[data-application-id="f"] [data-manage-merchant]'),null);
+  unready.click();await settle();
+  assert.equal(h.d.getElementById('merchantSharedBusinessSelect').value,'merchant-f');
+  assert.equal(h.d.querySelector('#merchantCentralSharedLineSettings [name=adminLiffId]'),null,'admin LIFF belongs to root');
+  assert.match(h.d.querySelector('#merchantCentralSharedLineSettings').textContent,/管理員通知|綁定/);
   assert.match(h.d.querySelector('[data-application-id="c"]').textContent,/資料不足/);
-  assert.equal(h.w.location.search,'');assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
+  assert.equal(h.w.location.search,'?settings=shared&merchant=merchant-f');assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
  }finally{h.close();}
 });
 
@@ -290,7 +315,7 @@ test('v2 revoked qualification clears merchant cards and application draft witho
  }finally{h.close();}
 });
 
-test('v2 root separates qualification and merchant decisions with reasons, current versions and exact eight boolean grants',async()=>{
+test('v2 root separates qualification and merchant decisions with reasons, current versions and independent frontdesk and technician grants',async()=>{
  const h=await mount({merchant:false,qualifications:[qualification('pending',4),{...qualification('suspended',7),id:'q-2'}],applications:[application('b','pending')],handler(input){
   if(input.action==='platform.qualification.review')return{qualification:{...qualification(input.decision,input.expectedVersion+1),id:input.qualificationId}};
   if(input.action==='platform.merchant.review')return{application:application('b',input.decision)};
@@ -302,7 +327,7 @@ test('v2 root separates qualification and merchant decisions with reasons, curre
   h.d.querySelector('[data-qualification-id="q-2"] [data-review-decision="approved"]').click();submit(h,'v2ReviewForm');await settle();
   assert.equal(h.calls.filter(x=>x.action==='platform.qualification.review').at(-1).expectedVersion,7);
   h.d.querySelector('#applicationList [data-review-decision="approved"]').click();h.d.querySelector('[data-v2-feature="points"]').checked=true;submit(h,'v2ReviewForm');await settle();
-  const mr=h.calls.find(x=>x.action==='platform.merchant.review');assert.equal(mr.expectedVersion,3);assert.equal(mr.applicationId,'b');assert.deepEqual(Object.keys(mr.features).sort(),featureKeys.toSorted());assert.equal(mr.features.points,true);assert.ok(Object.values(mr.features).every(v=>typeof v==='boolean'));
+  const mr=h.calls.find(x=>x.action==='platform.merchant.review');assert.equal(mr.expectedVersion,3);assert.equal(mr.applicationId,'b');assert.deepEqual(Object.keys(mr.features).sort(),featureKeys.toSorted());assert.equal(mr.features.points,true);assert.equal(mr.features.technician,false);assert.ok(Object.values(mr.features).every(v=>typeof v==='boolean'));
   assert.equal(h.calls.some(x=>x.action==='platform.application.approve'),false);
  }finally{h.close();}
 });
@@ -320,11 +345,53 @@ test('v2 review conflicts refresh rows and close the stale decision; uncertain r
 test('v2 selected settings only uses selected bootstrap; authorization revocation erases stored LINE fields and secrets',async()=>{
  let denied=false;const tenant={...application('a').tenant,version:1,credentialsConfigured:true,line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{points:{configured:false,missing:['pointsLiffId']}}}};
  const h=await mount({business:'merchant-a',handler(input){if(input.action==='platform.application.bootstrap')return denied?{status:403,error:{code:'PLATFORM_QUALIFICATION_REQUIRED',message:'管理員資格已停用'}}:{application:application('a'),tenant,features,profile:{displayName:'Owner'}};}});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.application.bootstrap']);assert.equal(h.d.getElementById('applicationWorkspace').hidden,true);
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.application.bootstrap','platform.assigned-liff.get'], 'selected merchant uses only authorized bootstrap and scoped LIFF lookup, without the unrelated global login');assert.equal(h.d.getElementById('applicationWorkspace').hidden,true);
   assert.equal(h.d.querySelector('[data-business-switch="true"]').getAttribute('href'),'/admin/');
   h.d.querySelector('#merchantLineForm [name="channelAccessToken"]').value='Private secret';denied=true;h.d.getElementById('refreshApplication').click();await settle();
   assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);assert.ok([...h.d.querySelectorAll('#merchantLineForm input')].every(x=>x.value===''));
  }finally{h.close();}
+});
+
+test('AC-005: delayed LIFF assignment must not reappear after owner permission revocation',async()=>{
+ let releaseAssignment,denied=false;
+ const tenant={...application('a').tenant,version:1,credentialsConfigured:true,
+  line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},
+  onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{}}};
+ const h=await mount({business:'merchant-a',handler(input){
+  if(input.action==='platform.application.bootstrap')return denied
+   ?{status:403,error:{code:'PLATFORM_QUALIFICATION_REQUIRED',message:'管理員資格已停用'}}
+   :{application:application('a'),tenant,features,profile:{displayName:'Owner'}};
+  if(input.action==='platform.assigned-liff.get')return new Promise(resolve=>{releaseAssignment=resolve;});
+ }});
+ try{
+  assert.equal(typeof releaseAssignment,'function');
+  denied=true;h.d.getElementById('refreshApplication').click();await settle();
+  assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
+  releaseAssignment({assignment:{loginChannelId:'2010791619',confirmed:false,
+   endpointUrl:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/admin/?business=merchant-a'}});
+  await settle();
+  assert.equal(h.d.getElementById('assignedAdminLiffPanel').hidden,true,
+   'late successful response cannot reopen a revoked tenant control');
+  assert.ok([...h.d.querySelectorAll('#merchantLineForm input')].every(field=>field.value===''));
+ }finally{h.close();}
+});
+
+test('AC-005: in-flight LIFF lookup cannot touch disposed workspace DOM',async()=>{
+ let releaseAssignment;
+ const tenant={...application('a').tenant,version:1,credentialsConfigured:true,
+  line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},
+  onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{}}};
+ const h=await mount({business:'merchant-a',handler(input){
+  if(input.action==='platform.application.bootstrap')
+   return{application:application('a'),tenant,features,profile:{displayName:'Owner'}};
+  if(input.action==='platform.assigned-liff.get')
+   return new Promise(resolve=>{releaseAssignment=resolve;});
+ }});
+ assert.equal(typeof releaseAssignment,'function');
+ h.close();
+ releaseAssignment({assignment:{loginChannelId:'2010791619',confirmed:false,
+   endpointUrl:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/admin/?business=merchant-a'}});
+ await settle(); // Node's test runner will reject an asynchronous unhandledRejection.
 });
 
 test('v2 selected poll still revokes access while an uncertain LINE save is waiting for retry',async()=>{
@@ -379,12 +446,22 @@ test('v2 selected DOM uses actual BusinessContext, handler and SQL to save only 
  const {setup}=require('./fixtures/merchant-http.cjs'),db=await setup();let settings;
  try{
   await db.qualify();let a=await db.submit(db.owner,'real-line-a','Merchant A');a=await db.review(a);let b=await db.submit(db.owner,'real-line-b','Merchant B');await db.review(b,'approved',db.features(['booking']));
+  const before=await db.platformCall({action:'platform.application.bootstrap',business:'real-line-a'});
+  assert.equal(before.status,200,JSON.stringify(before.body.error));
+  // Merchant feature LIFF must be configurable without root-assigned admin Login.
   settings=await mount({business:'real-line-a',businessContext:true,transport:db.handler});
   const wait=async check=>{const end=Date.now()+5000;while(!check()&&Date.now()<end)await new Promise(r=>setTimeout(r,10));assert.ok(check(),settings.d.getElementById('platformStatus').textContent+' / '+settings.d.getElementById('merchantMessage').textContent+' / '+[...settings.d.querySelectorAll('#merchantSimpleLine [role=status]')].map(n=>n.textContent).join(' | '));};
   await wait(()=>!settings.d.getElementById('merchantWorkspace').hidden);settings.d.getElementById('merchantLineSettingsTab').click();
   const form=settings.d.querySelector('#merchantSimpleLine [data-business-line-feature=points] form'),status=settings.d.querySelector('#merchantSimpleLine [data-business-line-feature=points] > [role=status]');
-  const fill=(key,value)=>{const input=form.elements.namedItem(key);input.value=value;input.dispatchEvent(new settings.w.Event('input',{bubbles:true}));};
-  for(const [key,value]of Object.entries({adminChannelId:'2010791619',memberChannelId:'2010123456',adminLiffId:'2010791619-admin',pointsLiffId:'2010123456-points-first'}))fill(key,value);
+  assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null,'shared Login must be configured at account level, not in merchant feature forms');
+  const sharedLink=settings.d.querySelector('#merchantSharedLineSettings a');
+  assert.equal(sharedLink?.getAttribute('href'),'/admin/?settings=shared&merchant=real-line-a',
+    'merchant operations shortcut reaches only personal notification binding/testing');
+  assert.equal(sharedLink?.textContent,'綁定與測試管理員通知');
+  assert.equal(sharedLink?.dataset.businessSwitch,'true','account entry cannot inherit merchant business query');
+  assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null,'root-owned admin Login form is never editable');
+  const fill=(key,value)=>{const input=form.elements.namedItem(key);assert.ok(input,'expected '+key+' in feature form');input.value=value;input.dispatchEvent(new settings.w.Event('input',{bubbles:true}));};
+  for(const [key,value]of Object.entries({memberChannelId:'2010123456',pointsLiffId:'2010123456-points-first'}))fill(key,value);
   assert.equal(form.elements.namedItem('channelAccessToken'),null,'no duplicate notification credentials in LIFF entry form');
   const notification=settings.d.querySelector('#merchant-notification-points-member');
   assert.ok(notification,'notification purpose remains available');
@@ -393,6 +470,7 @@ test('v2 selected DOM uses actual BusinessContext, handler and SQL to save only 
   assert.ok(notification.elements.namedItem('channelAccessToken'));
   submit(settings,form.id);await wait(()=>status.textContent.includes('已儲存'));
   fill('pointsLiffId','2010123456-points-a');submit(settings,form.id);await wait(()=>status.textContent.includes('已儲存'));
+  assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null,'feature page never duplicates central admin Login credentials');
   assert.equal(settings.calls.filter(x=>x.action==='platform.line.save').length,2);assert.ok(settings.calls.filter(x=>x.action==='platform.line.save').every(x=>x.feature==='points'));
   const rows=(await db.db.query('select slug,line_config,module_line,features from platform_private.tenants order by slug')).rows;assert.equal(rows.length,2);assert.equal(rows[0].module_line.points.line.pointsLiffId,'2010123456-points-a');assert.deepEqual(rows[1].line_config,{});assert.deepEqual(rows[1].module_line,{});assert.equal(rows[1].features.booking,true);
   const entry=await db.platformCall({action:'platform.business.public',business:'real-line-a',feature:'points'});assert.equal(entry.status,200);assert.equal(entry.body.data.line.pointsLiffId,'2010123456-points-a');
@@ -473,7 +551,9 @@ test('AC-MEXP-001: merchant owner sees only their approved tenants usage period,
   assert.equal(b.querySelector('[data-manage-merchant]'),null,'expired merchant cannot launch management');
   assert.equal(h.d.querySelector('#pendingMerchantList [data-application-id="c"] .tenant-expiry-summary'),null);
   assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-expiry-summary').length,2);
-  assert.equal(h.d.querySelectorAll('#myMerchantList [data-application-id="a"] button').length,0,'general admin has no expiry edit control');
+  const merchantActions=h.d.querySelectorAll('#myMerchantList [data-application-id="a"] button');
+  assert.equal(merchantActions.length,1,'general admin may open shared LINE settings but cannot edit merchant expiry');
+  assert.equal(merchantActions[0].dataset.merchantSharedSettings,'true','only action in this card edits LINE, never the expiry');
  }finally{h.close();}
 });
 
@@ -507,4 +587,177 @@ test('AC-MEXP-003: productized /admin/ loads expiry helper before app after impo
  assert.ok(shell.includes(helper));assert.ok(shell.includes(app));
  assert.ok(shell.indexOf(helper)<shell.indexOf(app),'period calculator must be loaded before app rendering');
  assert.ok(entry.includes('productized-workspace.js?v=merchant-expiry-readonly-20261101-1'),'new mounting code must bust the previous cached loader');
+});
+
+
+test('AC-CENTRAL-001..004: merchant owner selects A/B for self-notification binding/testing but cannot edit root-managed Login/Channel',async()=>{
+ const shops=[application('a'),application('b')],tenants=Object.fromEntries(shops.map((item,index)=>{
+  const value={...item.tenant,version:4,
+   line:{adminChannelId:'2010791619',adminLiffId:'2010791619-root-'+index},
+   features:{booking:true,membership:false,points:false,events:false,calendar:false},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}};
+  item.tenant=value;
+  return [item.slug,value];
+ }));
+ const h=await mount({q:qualification(),applications:shops,handler(input){
+  if(input.action==='platform.application.bootstrap')
+   return {tenant:tenants[input.business],application:{status:'approved'}};
+  if(input.action==='platform.notification-recipient.test')
+   return {state:'accepted'};
+ }});try{
+  const d=h.d,w=h.w,selector=d.querySelector('#merchantSharedBusinessSelect');
+  assert.equal(d.querySelectorAll('[data-merchant-shared-settings]').length,2);
+  assert.equal(selector.options.length,3);
+  d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]').click();
+  await settle();
+  assert.equal(selector.value,'merchant-a');
+  const panel=()=>d.querySelector('#merchantCentralSharedLineSettings');
+  assert.ok(panel().querySelector('[data-merchant-admin-self-notice]'),'account page exposes personal binding/status/test');
+  assert.equal(panel().querySelector('#merchant-businessLineSharedForm'),null);
+  assert.equal(panel().querySelector('[name=adminChannelId], [name=adminLiffId], [name=channelAccessToken]'),null);
+  const beforeA=JSON.stringify(tenants['merchant-a']),beforeB=JSON.stringify(tenants['merchant-b']);
+  const testA=panel().querySelector('[data-self-notice-test]');assert.ok(testA);assert.equal(testA.disabled,false);
+  testA.click();await settle();
+  assert.ok(h.calls.some(x=>x.action==='platform.notification-recipient.test'&&x.business==='merchant-a'));
+  assert.equal(JSON.stringify(tenants['merchant-a']),beforeA);
+  selector.value='merchant-b';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(selector.value,'merchant-b');
+  assert.equal(panel().querySelector('[name=adminChannelId], [name=adminLiffId], [name=channelAccessToken]'),null);
+  assert.equal(panel().querySelectorAll('[data-merchant-admin-self-notice]').length,1);
+  const testB=panel().querySelector('[data-self-notice-test]');assert.ok(testB);
+  testB.click();await settle();
+  assert.ok(h.calls.some(x=>x.action==='platform.notification-recipient.test'&&x.business==='merchant-b'));
+  assert.equal(JSON.stringify(tenants['merchant-a']),beforeA);
+  assert.equal(JSON.stringify(tenants['merchant-b']),beforeB);
+  assert.equal(h.calls.some(x=>['platform.shared-login.save','platform.shared-login-notification.save','platform.notifications.save','platform.notification-recipient.config.save'].includes(x.action)),false,
+   'personal send tests cannot issue root-admin credential or Login writes');
+  selector.value='';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(panel().querySelector('[data-merchant-admin-self-notice]'),null,'deselection clears prior merchant recipient context');
+ }finally{h.close();}
+});
+
+test('AC-ROOT-WORKFLOW-001: correcting LIFF after staged success retries only the unfinished confirmation',async()=>{
+ const tenant={id:'00000000-0000-4000-8000-000000000333',name:'Root LIFF Fixture',
+  slug:'root-liff-fixture',status:'active',version:4,expired:false,
+  line:{},moduleLine:{},onboarding:{adminReady:false,configurationComplete:false},
+  features:{membership:true,points:false,events:false,calendar:false,booking:false,
+   integrations:false,testing:false,usage:false,frontdesk:false}};
+ let stageCount=0,confirmed=0,version=4;
+ const h=await mount({merchant:false,handler(input){
+  if(input.action==='platform.bootstrap')return {tenants:[{...tenant,version}],applications:[],features,profile:{displayName:'Root'}};
+  if(input.action==='platform.root.admin-line.assignments')return {
+   assignments:[{tenant_id:tenant.id,login_channel_id:'2010791619'}],
+   endpoints:[{tenantId:tenant.id,url:'https://root-liff-fixture.example.test/admin/?business='+tenant.slug}],
+   recipientLogins:[]
+  };
+  if(input.action==='platform.root.admin-line.save'){
+   stageCount++;version++;
+   return {tenant:{...tenant,version}};
+  }
+  if(input.action==='platform.root.admin-line.confirm'){
+   confirmed++;
+   if(input.adminLiffId==='2010791619-invalid')
+    return {status:400,error:{code:'PLATFORM_INVALID_INPUT',message:'INVALID_TEST_LIFF'}};
+   if(input.expectedVersion!==version)
+    return {status:409,error:{code:'PLATFORM_CONFLICT',message:'version changed'}};
+   version++;return {tenant:{...tenant,version,line:{adminChannelId:'2010791619',adminLiffId:input.adminLiffId}}};
+  }
+ }});try{
+  const d=h.d,w=h.w;
+  const button=[...d.querySelectorAll('#tenantList button')].find(b=>b.textContent.includes('設定 LINE 登入與通知'));
+  assert.ok(button,'root administration opens tenant-specific credentials dialog');
+  button.click();await settle();
+  const dialog=d.getElementById('rootLineDialog'),form=d.getElementById('rootLineForm');
+  assert.equal(dialog.open,true);
+  const fill=(name,value)=>{const field=form.elements.namedItem(name);field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  fill('adminChannelId','2010791619');
+  fill('adminLiffId','2010791619-invalid');
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(stageCount,1,'staging commits once');
+  assert.equal(confirmed,1,'first LIFF confirmation reaches backend');
+  assert.match(d.getElementById('rootLineMessage').textContent,/INVALID_TEST_LIFF/);
+  fill('adminLiffId','2010791619-corrected');
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(stageCount,1,'editing the next-stage LIFF must never repeat already committed stage');
+  assert.equal(confirmed,2);
+  assert.equal(dialog.open,false,'corrected confirmation closes dialog on success');
+  assert.equal(version,6,'staging + confirmation are the only two committed tenant revisions');
+ }finally{h.close();}
+});
+
+test('AC-IDLE-FLP-ADMIN-UI: selected ordinary settings establish marker; changing a blank policy clears private state and waits for actual return',async()=>{
+ let changed=false;const tenant={...application('a').tenant,version:1,credentialsConfigured:true,line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{}}};
+ const handler=input=>{if(input.action==='platform.admin.idle')return {active:true};if(input.action==='platform.application.bootstrap')return changed?{status:401,error:{code:'PORTAL_IDLE_REQUIRED',message:'合成閒置設定已更新'}}:{application:application('a'),tenant,features,profile:{displayName:'Owner'}};};
+ const configured=await mount({business:'merchant-a',handler,includeIdle:true,idleMinutes:3});try{const begin=configured.calls.find(b=>b.action==='platform.admin.idle').portalIdle;assert.equal(begin.operation,'begin');assert.equal(configured.calls.find(b=>b.action==='platform.application.bootstrap').portalIdle.key,begin.key);}finally{configured.close();}
+ const blank=await mount({business:'merchant-a',handler,includeIdle:true,idleMinutes:null});try{assert.equal(blank.calls.some(b=>b.action==='platform.admin.idle'),false);blank.d.querySelector('#merchantLineForm [name="channelAccessToken"]').value='synthetic secret';changed=true;blank.d.getElementById('refreshApplication').click();await settle();
+  assert.equal(blank.d.getElementById('merchantWorkspace').hidden,true);assert.ok([...blank.d.querySelectorAll('#merchantLineForm input')].every(x=>x.value===''));assert.ok(blank.d.getElementById('memberIdleView'));assert.equal(blank.d.querySelector('#memberIdleView button'),null);
+  const count=blank.calls.length;blank.w.dispatchEvent(new blank.w.Event('online'));await settle();assert.equal(blank.calls.length,count);
+ }finally{blank.close();}
+ const rootScope=await mount({merchant:false,includeIdle:true,idleMinutes:3});try{assert.equal(rootScope.calls.some(b=>b.action==='platform.admin.idle'||b.portalIdle),false);}finally{rootScope.close();}
+});
+
+
+// A delayed begin can settle after the merchant selector has already moved on.
+for(const next of ['', 'merchant-b','merchant-a'])test('AC-IDLE-FLP-ADMIN-RACE: deferred begin after '+(next||'deselection')+' cannot affect current workspace',async()=>{
+ const shops=[application('a'),application('b')];let release,blocked=true;
+ const h=await mount({q:qualification(),applications:shops,includeIdle:true,handler(input){
+  if(input.action==='platform.business.public')return {portalIdlePolicy:{admin:input.business==='merchant-a'?1:3}};
+  if(input.action==='platform.admin.idle'){
+   if(input.business==='merchant-a'&&blocked){blocked=false;return new Promise(resolve=>{release=resolve;});}
+   return {active:true};
+  }
+  if(input.action==='platform.application.bootstrap')return {tenant:shops.find(s=>s.slug===input.business).tenant,application:{status:'approved'}};
+ }});
+ try{
+  const selector=h.d.querySelector('#merchantSharedBusinessSelect');
+  const select=value=>{selector.value=value;selector.dispatchEvent(new h.w.Event('change',{bubbles:true}));};
+  select('merchant-a');await settle();assert.ok(release);
+  if(next==='merchant-a'){select('merchant-b');await settle();}
+  select(next);await settle();
+  const expectedMarker=next?h.w.MemberSurfaceIdle.activeAdminMarker(next)?.key:undefined;
+  if(next)assert.ok(expectedMarker,'current selection has its own claimed marker');
+  const before=h.calls.filter(x=>x.action==='platform.application.bootstrap').length;
+  release({active:true});await settle();
+  assert.equal(h.calls.filter(x=>x.action==='platform.application.bootstrap').length,before,'stale begin must not bootstrap old selection');
+  assert.equal(selector.value,next);
+  assert.equal(h.d.getElementById('memberIdleView'),null);
+  if(next)assert.equal(h.w.MemberSurfaceIdle.activeAdminMarker(next)?.key,expectedMarker);
+  // Advance only the stale A deadline. The currently selected B must not be
+  // logged out; for reselecting A, don't expire the legitimate current timer.
+  if(next!=='merchant-a'){
+   const localNow=h.w.Date.now();h.w.Date.now=()=>localNow+61_000;
+   h.w.dispatchEvent(new h.w.Event('focus'));await settle();
+   assert.equal(selector.value,next);
+   assert.equal(h.d.getElementById('memberIdleView'),null);
+  }
+ }finally{release?.({active:true});await settle();h.close();}
+});
+
+test('AC-IDLE-FLP-ADMIN-RACE: a late idle rejection cannot lock the newly selected merchant',async()=>{
+ const shops=[application('a'),application('b')];let release;
+ const h=await mount({q:qualification(),applications:shops,includeIdle:true,handler(input){
+  if(input.action==='platform.business.public')return {portalIdlePolicy:{admin:3}};
+  if(input.action==='platform.admin.idle'){
+   if(input.business==='merchant-a')return new Promise(resolve=>{release=resolve;});
+   return {active:true};
+  }
+  if(input.action==='platform.application.bootstrap')return {tenant:shops.find(s=>s.slug===input.business).tenant,application:{status:'approved'}};
+ }});
+ try{
+  const selector=h.d.querySelector('#merchantSharedBusinessSelect');
+  const select=value=>{selector.value=value;selector.dispatchEvent(new h.w.Event('change',{bubbles:true}));};
+  select('merchant-a');await settle();assert.ok(release);
+  select('merchant-b');await settle();
+  const marker=h.w.MemberSurfaceIdle.activeAdminMarker('merchant-b')?.key;assert.ok(marker);
+  release({status:401,error:{code:'PORTAL_IDLE_EXPIRED',message:'late expired A'}});
+  await settle();
+  assert.equal(selector.value,'merchant-b');
+  assert.equal(h.w.MemberSurfaceIdle.activeAdminMarker('merchant-b')?.key,marker);
+  assert.equal(h.d.getElementById('memberIdleView'),null);
+  assert.equal(h.d.getElementById('qualificationWorkspace').hidden,false);
+ }finally{release?.({active:true});await settle();h.close();}
 });

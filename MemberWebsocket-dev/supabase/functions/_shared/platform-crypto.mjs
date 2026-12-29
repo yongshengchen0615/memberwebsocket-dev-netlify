@@ -8,7 +8,7 @@ async function keyFor(encoded) {
     const raw = bytes(encoded);
     if (raw.length !== 32) throw new Error();
     return await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt','decrypt']);
-  } catch { throw new PlatformError(503, 'CREDENTIAL_STORAGE_UNAVAILABLE', '伺服器尚未設定憑證加密金鑰。'); }
+  } catch { throw new PlatformError(503, 'CREDENTIAL_STORAGE_UNAVAILABLE', '目前無法安全讀取或保存 LINE 設定，請聯絡平台管理員。'); }
 }
 export async function sealCredentials(tenantId, credentials, encodedKey) {
   const key = await keyFor(encodedKey);

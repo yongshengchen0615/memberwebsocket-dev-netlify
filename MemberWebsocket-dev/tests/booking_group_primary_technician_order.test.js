@@ -6,11 +6,11 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
-test('primary technician may be assigned to any booking participant', () => {
+test('required primary technician is assigned to the first booking participant', () => {
   const member = read('booking/group-booking.js');
   assert.match(
     member,
-    /state\.participantTechnicians\.filter\(\(id\) => id && id === state\.primaryTechnicianId\)\.length/,
+    /state\.participantTechnicians\[0\] !== state\.primaryTechnicianId/,
   );
   assert.match(member, /technicianId: state\.participantTechnicians\[0\] \|\| null/);
   assert.match(member, /technicianId: state\.participantTechnicians\[index \+ 1\] \|\| null/);

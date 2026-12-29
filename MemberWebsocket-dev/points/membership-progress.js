@@ -44,7 +44,7 @@
     if (!root || typeof root.querySelector !== 'function') return;
     applyTierStyle(root, profile);
     const progress = progressForProfile(profile);
-    const currentTier = String(profile && profile.tier || '一般會員');
+    const currentTier = String(profile && profile.tier || '銅級會員');
     const currentTierText = `目前會員階級：${currentTier}`;
     let summaryText = `累積 ${formatMinutes(progress.serviceMinutesTotal)}・下一階段資料載入中`;
     let remainingText = '下一階段資料載入中';
@@ -72,12 +72,15 @@
 
   window.MembershipProgress = Object.freeze({ render });
 
+  // Current pages already load the versioned overview. A second script would
+  // recreate it and discard the authenticated allowance during startup.
+  if (document.querySelector('script[src^="./pointcard-ticket-overview.js"]')) return;
   const style = document.createElement('link');
   style.rel = 'stylesheet';
   style.href = './pointcard-ticket-overview.css?v=20260916-1';
   document.head.append(style);
   const script = document.createElement('script');
-  script.src = './pointcard-ticket-overview.js?v=20260916-1';
+  script.src = './pointcard-ticket-overview.js?v=20261226-447';
   script.defer = true;
   document.head.append(script);
 })();

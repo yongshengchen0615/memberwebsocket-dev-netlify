@@ -48,7 +48,7 @@ function response(origin: string | null, payload: unknown, status = 200): Respon
 function dbClient(): SupabaseClient {
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "Supabase server 設定尚未完成。");
+  if (!url || !key) throw new ApiError(503, "SUPABASE_CONFIG_MISSING", "服務尚未完成設定，請聯絡管理員。");
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 function channelId(clientType: ClientType): string {
@@ -141,6 +141,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["REQUEST_ID_CONFLICT",409,"REQUEST_ID_CONFLICT","同一操作識別不可套用不同內容。"],
     ["INVALID_REQUEST_ID",400,"INVALID_REQUEST_ID","操作識別格式不正確。"],
     ["MEMBERSHIP_REQUIRED",403,"MEMBERSHIP_REQUIRED","會員目前無法使用此功能。"],
+    ["TERMS_RECONSENT_REQUIRED",403,"TERMS_RECONSENT_REQUIRED","請先同意目前有效的會員條款。"],
   ];
   for (const [needle,status,code,userMessage] of rules) {
     if (message.includes(needle)) return new ApiError(status,code,userMessage);
@@ -247,6 +248,24 @@ async function transferCreate(supabase: SupabaseClient, identity: Identity, body
   return (result.data || {}) as Json;
 }
 
+async function receivedBookingHistory(supabase: SupabaseClient, memberId: string): Promise<Json> {
+  // The bound recipient is authoritative, even if the old friendship was removed.
+  const result = await supabase.from("bookings").select("booking_date,start_time,status")
+    .eq("service_recipient_member_id", memberId)
+    .order("booking_date", { ascending: false }).order("start_time", { ascending: false }).limit(20);
+  if (result.error) throw new ApiError(500, "DATABASE_ERROR", "預約紀錄暫時無法讀取。");
+  const labels: Record<string,string> = {pending:"待確認",confirmed:"已確認",completed:"已完成",cancelled:"已取消"};
+  return { bookings: (result.data || []).map((row: {booking_date: string; start_time: string; status: string}) => ({
+    bookingDate: row.booking_date,
+    startTime: String(row.start_time || "").slice(0,5),
+    statusLabel: labels[row.status] || "未成立",
+  })) };
+}
+
+const MEMBER_FRIEND_OPERATIONS = ["list","lookup","request","accept","remove","block"] as const;
+const MEMBER_FRIEND_ACTIONS = MEMBER_FRIEND_OPERATIONS.map(operation => "member.friend." + operation);
+const MEMBER_FRIEND_WRITES = new Set(["request","accept","remove","block"]);
+
 serveBusiness('member-growth-api',async (request: Request) => {
   const origin = request.headers.get("Origin");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -258,8 +277,8 @@ serveBusiness('member-growth-api',async (request: Request) => {
     const clientType = asText(body.clientType, 20) as ClientType;
     const action = asText(body.action, 100);
     const allowed: Record<ClientType, Set<string>> = {
-      member: new Set(["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account","member.friend.list","member.friend.lookup","member.friend.request","member.friend.accept","member.friend.remove","member.friend.block"]),
-      booking:new Set(["member.friend.list"]),
+      member: new Set(["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account","member.received-bookings.list",...MEMBER_FRIEND_ACTIONS]),
+      booking:new Set(),
       event: new Set(["event.today-usable","member.friend.list"]),
       points: new Set(["points.transfer.options","points.transfer.receiver","points.transfer.create","member.friend.list"]),
     };
@@ -270,11 +289,22 @@ serveBusiness('member-growth-api',async (request: Request) => {
     if (action.startsWith("member.invitation.") && !businessContext()) {
       throw new ApiError(403,"INVITATION_TENANT_UNAVAILABLE","請由商家會員入口使用邀請。");
     }
+    if (clientType === "member" && action.startsWith("member.friend.") && !businessContext()) {
+      throw new ApiError(403,"FRIEND_TENANT_UNAVAILABLE","請由商家會員入口管理好友。");
+    }
+    if (action === "member.received-bookings.list" && !businessContext()) {
+      throw new ApiError(403,"BOOKING_HISTORY_TENANT_UNAVAILABLE","請由商家會員入口查閱預約紀錄。");
+    }
     const supabase = dbClient();
     const identity = await resolveIdentity(supabase, body, clientType);
-    const write = action === "member.invitation.create" || action === "member.invitation.retry" || action === "member.friend.lookup" || action === "member.referral.bind" || action === "points.transfer.create" || /^member\.friend\.(request|accept|remove|block)$/.test(action);
+    const friendOperation = action.startsWith("member.friend.") ? action.slice("member.friend.".length) : "";
+    const write = action === "member.invitation.create" || action === "member.invitation.retry" || action === "member.referral.bind" || action === "points.transfer.create" || MEMBER_FRIEND_WRITES.has(friendOperation);
     await consumeRateLimit(supabase, identity, write);
     const member = await requireMember(supabase, identity);
+    if (["member.invitation.create","member.invitation.retry","member.referral.bind"].includes(action)
+      && businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral")) {
+      throw new ApiError(403, "REFERRAL_REWARD_UNAVAILABLE", "此商家目前未開放邀請優惠。");
+    }
 
     let data: Json;
     if (action.startsWith("member.invitation.")) {
@@ -288,9 +318,21 @@ serveBusiness('member-growth-api',async (request: Request) => {
       if (result.error) throw invitationDatabaseError(result.error);
       data = secret ? {...result.data,invitationUrl:url} : result.data;
     }
-    else if (action.startsWith("member.friend.")) {
-      const operation=action.split('.').pop();
-      const r=await supabase.rpc("member_friend_action",{p_actor:identity.lineUserId,p_operation:operation,p_code:asText(body.memberCode || body.inviteCode,40)});
+    else if (action === "member.received-bookings.list") data = await receivedBookingHistory(supabase, member.id);
+    else if (friendOperation) {
+      // The allowlist above confines non-member surfaces to existing gift reads.
+      const rawCode = typeof body.memberCode === "string" ? body.memberCode.trim().toUpperCase() : "";
+      if (friendOperation !== "list" && !/^[A-Z0-9_-]{4,40}$/.test(rawCode)) {
+        throw new ApiError(400,"INVALID_FRIEND_CODE","請輸入有效的會員編號。");
+      }
+      const r=friendOperation === "accept" ? await supabase.rpc("member_friend_accept",{
+        p_actor:identity.lineUserId,p_friend_code:rawCode,
+      }) : await supabase.rpc("member_friend_action",{
+        p_actor:identity.lineUserId,p_operation:friendOperation,p_code:friendOperation === "list" ? "" : rawCode,
+      });
+      if (friendOperation === "accept" && ["55P03","40P01","40001"].includes(String(r.error?.code || ""))) {
+        throw new ApiError(409,"FRIEND_ACCEPT_RETRY","好友邀請正在處理，請稍後重試。");
+      }
       if(r.error) throw mapDatabaseError(r.error);
       data=r.data as Json;
     }

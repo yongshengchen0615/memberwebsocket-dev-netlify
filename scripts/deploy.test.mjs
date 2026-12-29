@@ -45,7 +45,7 @@ test('platform is a sibling of admin in the build output', () => {
   assert.equal(fs.existsSync(path.join(output, 'admin', 'platform')), false);
   const html = fs.readFileSync(path.join(output, 'platform/index.html'), 'utf8');
   const app = fs.readFileSync(path.join(output, 'platform/app.js'), 'utf8');
-  assert.match(html, /src="\.\.\/member-system\.js"/);
+  assert.match(html, /src="\.\.\/member-system\.js(?:\?[^"<>]*)?"/);
   assert.match(app, /fetch\('\.\.\/config\/config\.json'/);
 });
 
@@ -80,6 +80,20 @@ test('frontend backend settings are copied without changing identity or project'
   assert.equal(published.memberCalendarFunctionUrl, undefined);
 });
 
+test('public startup configuration uses the selected deployment profile on each supported entry', () => {
+  const supported = new Set(['admin/index.html', 'member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html', 'booking/index.html']);
+  const expected = JSON.parse(fs.readFileSync(path.join(output, 'config/config.json'), 'utf8'));
+  for (const page of fs.readdirSync(output, { recursive: true }).filter(name => name.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(output, page), 'utf8');
+    const blocks = [...html.matchAll(/<script id="memberwebsocket-public-config" type="application\/json">([^<]*)<\/script>/g)];
+    assert.equal(blocks.length, supported.has(page) ? 1 : 0, page);
+    if (blocks.length) {
+      assert.deepEqual(JSON.parse(blocks[0][1]), expected, page);
+      assert.ok(html.indexOf(blocks[0][0]) < html.indexOf('</head>'), page);
+    }
+  }
+});
+
 
 test('deployment versions are valid and change for each new deployment', () => {
   const fixed = new Date('2026-10-16T07:45:23.000Z');
@@ -93,10 +107,11 @@ test('deployment versions are valid and change for each new deployment', () => {
   assert.throws(() => formatBuildVersion(fixed, 'oops'), TypeError);
 });
 
-test('all ten published entrypoints contain a static, CSP-compatible build badge', () => {
+test('all twelve published entrypoints contain a static, CSP-compatible build badge', () => {
   const pages = [
-    'index.html', 'admin/index.html', 'admin/workspace.html', 'member/index.html', 'points/index.html',
-    'event/index.html', 'calendar/index.html', 'booking/index.html', 'booking/admin/index.html', 'platform/index.html',
+    'index.html', 'admin/index.html', 'admin/workspace.html', 'admin/frontdesk-settings/index.html',
+    'member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html', 'booking/index.html',
+    'booking/admin/index.html', 'platform/index.html', 'frontdesk/index.html',
   ];
   const versions = new Set();
   for (const page of pages) {

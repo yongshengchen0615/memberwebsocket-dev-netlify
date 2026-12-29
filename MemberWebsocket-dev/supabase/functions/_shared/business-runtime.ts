@@ -1,32 +1,50 @@
+import { tenantStoragePath } from "./tenant-storage-path.ts";
+import { readMerchantForwardingUsage } from './merchant-forwarding-usage.mjs';
 import { createClient as baseClient } from 'npm:@supabase/supabase-js@2.57.0';
-import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction } from './business-policy.mjs';
+import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction,adminCanReviewTechnicians } from './business-policy.mjs';
+import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
 import { openCredentials } from './platform-crypto.mjs';
 import { resolvePlatformEncryptionKey } from './platform-key.mjs';
 import { tenantExpired, assertTenantIdentity } from './tenant-access.mjs';
-import { verifyMerchantAdminIdToken, createDeploymentLineVerifiers } from './platform-auth.mjs';
+import { verifyMerchantAdminIdToken, createDeploymentLineVerifiers, lineTokenAudienceHint } from './platform-auth.mjs';
 import { merchantOnboarding, featureLineReady } from './merchant-onboarding.mjs';
-import { wakeBookingNotifications } from './booking-notification-wake.mjs';
+import { scheduleBookingNotificationWake } from './booking-notification-wake.mjs';
 import { notificationToken } from './notification-routes.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { serverFailureTrace } from './server-errors.mjs';
+import { adminReadRateLimitParams } from './admin-rate-budget.mjs';
+import { assertOperatorAction, configuredOwnerAdminScope, operatorFeatureScope } from './merchant-operator-policy.mjs';
+import { partitionRateLimitParams } from './api-rate-policy.mjs';
+import { verifyPortalIdle } from './portal-idle-session.mjs';
 export type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 type Context=Record<string,any>;
 import { scope, rawEnv, businessContext, businessEnv, businessFetch } from './business-scope.ts';
-export { businessContext, businessEnv, businessFetch } from './business-scope.ts';
+export { businessContext, businessEnv, businessFetch, memberSystemFooter } from './business-scope.ts';
 // Resolve only on authenticated admin traffic; unit tests and disabled
 // administration paths must never need env permissions just to import runtime.
 let deployedAdminChannels: ReturnType<typeof createDeploymentLineVerifiers> | null = null;
 export const deploymentAdminChannelId = () => {
  if (!deployedAdminChannels) deployedAdminChannels = createDeploymentLineVerifiers({
   projectUrl:rawEnv('SUPABASE_PUBLIC_URL') || rawEnv('SUPABASE_URL'),
+  resolveAdminLiffId:async()=>{
+   const result=await control().rpc('platform_default_admin_login_get');
+   if(result.error||!result.data?.adminLiffId)throw Error('GLOBAL_ADMIN_LOGIN_UNAVAILABLE');
+   return result.data.adminLiffId;
+  },
  });
  return deployedAdminChannels.adminChannelId();
 };
 const control=()=>baseClient(rawEnv('SUPABASE_URL'),rawEnv('SUPABASE_SERVICE_ROLE_KEY'),{auth:{persistSession:false,autoRefreshToken:false}});
-const relative=(path:unknown,c:Context)=>{
- const p=String(path||'');if(!p||p.startsWith('/')||p.split('/').some(x=>x==='..'||x==='.')||p.includes('\\'))throw Error('INVALID_STORAGE_PATH');
- return c.id+'/'+p;
-};
+// Called only after provider, tenant and original session grants are verified.
+export async function assertMemberPortalIdle(identity:{lineUserId:string},channel:string){
+ const c=scope.getStore(),request=c?.portalIdleRequest;
+ if(!c||!request||!c.portal_idle_policy)return;
+ if((request.input?.operation==='touch'&&!request.action.endsWith('.session.status'))||(request.input?.operation==='end'&&!request.action.endsWith('.session.logout')))
+  throw Object.assign(Error('無法確認此頁面的登入工作階段。'),{status:400,code:'PORTAL_IDLE_INVALID'});
+ await verifyPortalIdle({rpc:async(name:string,args:any)=>{const result=await control().rpc(name,args);if(result.error)throw Object.assign(Error('目前無法確認登入工作階段。'),{status:503,code:'PORTAL_IDLE_UNAVAILABLE'});return result.data;},tenantId:c.id,role:'member',identity,channel:c.portalIdleMemberGroup||channel,
+  configuredMinutes:c.portal_idle_policy.member??null,input:request.input,bootstrap:request.action.endsWith('.session.claim'),activityEndpoint:/\.session\.(?:status|logout)$/.test(request.action)});
+}
+
 function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(target,key){
  if(c.authorizeExternal&&['createBucket','updateBucket','emptyBucket','deleteBucket'].includes(String(key)))
   return(...args:any[])=>c.authorizeExternal().then(()=>target[key](...args));
@@ -34,10 +52,10 @@ function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(tar
  return(bucket:string)=>{const client=target.from(bucket);return new Proxy(client,{get(object,method){
   const original=object[method];if(typeof original!=='function')return original;
   return(...args:any[])=>{
-   if(['remove','createSignedUrls'].includes(String(method)))args[0]=args[0].map((p:string)=>relative(p,c));
-   else if(['move','copy'].includes(String(method))){args[0]=relative(args[0],c);args[1]=relative(args[1],c);}
-   else if(String(method)==='list')args[0]=args[0]?relative(args[0],c):c.id;
-   else if(['upload','update','download','createSignedUrl','createSignedUploadUrl','getPublicUrl','info','exists'].includes(String(method)))args[0]=relative(args[0],c);
+   if(['remove','createSignedUrls'].includes(String(method)))args[0]=args[0].map((p:string)=>tenantStoragePath(p,c.id));
+   else if(['move','copy'].includes(String(method))){args[0]=tenantStoragePath(args[0],c.id);args[1]=tenantStoragePath(args[1],c.id);}
+   else if(String(method)==='list')args[0]=args[0]?tenantStoragePath(args[0],c.id):c.id;
+   else if(['upload','update','download','createSignedUrl','createSignedUploadUrl','getPublicUrl','info','exists'].includes(String(method)))args[0]=tenantStoragePath(args[0],c.id);
    if(c.authorizeExternal&&['upload','update','remove','move','copy','createSignedUploadUrl'].includes(String(method)))
     return c.authorizeExternal().then(()=>original.apply(object,args));
    return original.apply(object,args);
@@ -45,7 +63,9 @@ function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(tar
  }});};
 }});}
 export function createClient(url:string,key:string,options?:any):import('npm:@supabase/supabase-js@2.57.0').SupabaseClient{
- const args=[url,key,options] as const;
+ // Server clients use a service key, not a renewable browser login. Omitted
+ // auth options must not leave a refresh interval alive after every request.
+ const args=[url,key,{...options,auth:{persistSession:false,autoRefreshToken:false,...options?.auth}}] as const;
  const c=scope.getStore();if(!c)return baseClient(...args);
  const client=baseClient(args[0],args[1],{...args[2],db:{...args[2]?.db,schema:c.runtime_schema},global:{...args[2]?.global,
   fetch:async(input:RequestInfo|URL,init?:RequestInit)=>{
@@ -55,11 +75,13 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    // These markers are created only after provider verification, never copied
    // from request/caller headers. PostgREST validates and locks this authority
    // in the same transaction as every scoped table/RPC statement.
-   for(const name of ['x-platform-admin-actor','x-platform-admin-tenant','x-platform-admin-issued-at'])headers.delete(name);
+   for(const name of ['x-platform-admin-actor','x-platform-admin-tenant','x-platform-admin-issued-at','x-platform-admin-grant-version'])headers.delete(name);
    if(current.verifiedAdmin){
     headers.set('x-platform-admin-actor',current.verifiedAdmin.actor);
     headers.set('x-platform-admin-tenant',current.id);
     headers.set('x-platform-admin-issued-at',current.verifiedAdmin.issuedAt);
+    const grantVersion=current.operatorGrantVersion??current.ownerAdminGrantVersion;
+    if(grantVersion!=null)headers.set('x-platform-admin-grant-version',String(grantVersion));
    }
    init={...init,headers};
    for(let attempt=0;;attempt++){
@@ -74,23 +96,174 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
   }}} as any);
  return new Proxy(client,{get(target,key){
   if(key==='businessFeatures')return c.features;
+  if(key==='businessEntitlements')return c.entitlements;
   if(key==='storage')return storageAdapter(target.storage,c);
   if(key==='schema')return(name:string)=>{if(name!==c.runtime_schema)throw Error('CROSS_BUSINESS_SCHEMA');return client;};
   if(key==='rpc')return(name:string,params?:any,options?:any)=>{
    const active=scope.getStore();
    if(active && active.id!==c.id)throw Error('CROSS_BUSINESS_SCHEMA');
    const current=active||c;
+   if(name==='platform_member_optional_booking_closed_dates'||name==='platform_member_optional_booking_date_technicians')return control().rpc(name,{
+    p_tenant_id:current.id,p_member_id:params?.p_member_id,p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
+   });
+   if(name==='platform_member_booking_technician_closed_dates'||name==='platform_member_booking_date_technicians')return control().rpc(name,{
+    p_tenant_id:current.id,...(typeof params?.p_member_id==='string'?{p_member_id:params.p_member_id}:{}),p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
+   });
+   if(name==='platform_booking_technician_leave_calendar'||name==='platform_admin_booking_technician_leave_calendar'||name==='platform_admin_booking_primary_technician_leave_calendar'
+     ||name==='platform_admin_booking_activity_exclusive_leave_calendar')return control().rpc(name,{
+    p_tenant_id:current.id,p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
+   });
+   if(name==='platform_booking_legacy_closures')return control().rpc(name,{
+    p_tenant_id:current.id,p_actor:params?.p_actor,p_issued_at:params?.p_issued_at,p_item:params?.p_item,p_version:params?.p_version,
+   });
+   if(name==='platform_member_booking_active_technicians')return control().rpc(name,{p_tenant_id:current.id});
+   if(name==='platform_booking_roster_hours_summary')return control().rpc(name,{p_tenant_id:current.id});
+   if(name==='platform_technician_booking_availability')return control().rpc(name,{
+    p_tenant_id:current.id,p_technician_ids:params?.p_technician_ids,p_date:params?.p_date,
+   });
    if(name==='get_line_messaging_token')return Promise.resolve({data:notificationToken(current,'member')||null,error:null});
+   // A single service-only, non-tenant SMS reservation is shared across
+   // merchants. Never relax the generic cross-business schema boundary.
+   if(name==='reserve_phone_sms_cooldown')return control().rpc(name,{
+    p_member_hash:params?.p_member_hash,p_destination_hash:params?.p_destination_hash,
+   });
    if(name==='get_grant_dispatch_secret'||name==='get_e2e_artifact_retention_secret')return control().rpc(name);
    if(name==='booking_notification_config')return control().rpc(name).then(({data,error}:any)=>({error,data:error?null:{BOOKING_NOTIFICATION_DISPATCH_SECRET:data?.BOOKING_NOTIFICATION_DISPATCH_SECRET,
     LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN:notificationToken(current,'admin'),LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN:notificationToken(current,'member'),
     ADMIN_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.admin?.mode==='disabled',
-    MEMBER_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.member?.mode==='disabled'}}));
+    MEMBER_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.member?.mode==='disabled',
+    LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN:notificationToken(current,'frontdesk'),FRONTDESK_NOTIFICATIONS_DISABLED:current.module_line?.booking?.frontdesk?.enabled!==true}}));
+
+   // These are server-owned notification worker actions. Bind tenant and OA
+   // exclusively to the verified business runtime, never caller JSON.
+   if(name==='platform_booking_copy_frontdesk')
+     return control().rpc(name,{p_tenant_id:current.id});
+   if(name==='platform_notification_admin_fanout')
+     return control().rpc(name,{p_tenant_id:current.id});
+   // Separate first-join notice worker. A request/job cannot select another
+   // merchant, a recipient, a channel, or arbitrary message content.
+   if(name==='platform_queue_member_join_admin_notices'||name==='platform_claim_member_join_admin_notices')
+     return control().rpc(name,{p_tenant_id:current.id,p_limit:params?.p_limit});
+   if(name==='platform_read_member_join_admin_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt});
+   if(name==='platform_finish_member_join_admin_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt,p_result:params?.p_result});
+   if(name==='platform_notification_delivery_recipient'){
+     const adminRoute=current.module_line?.booking?.notifications?.admin;
+     if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
+       return Promise.resolve({data:null,error:null});
+     return control().rpc(name,{
+       p_tenant_id:current.id,p_actor:params.p_actor,
+       p_messaging_channel_id:adminRoute.channelId
+     });
+   }
+   if(name==='platform_technician_booking_delivery'||name==='platform_admin_technician_edit_delivery'||name==='platform_admin_technician_cancel_delivery'){
+    // Only the private booking worker asks with its outbox ID + live lease.
+    // SQL derives the recipient through a current same-tenant assignment.
+    const db=control();
+    return db.rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt})
+     .then(async ({data,error}:any)=>{
+      if(error||!data)return {data:null,error};
+      const leaseUntil=typeof data.leaseUntil==='string'?Date.parse(data.leaseUntil):NaN;
+      if(data.leaseExpired===true||!Number.isFinite(leaseUntil)||leaseUntil<=Date.now())
+       return {data:{leaseExpired:true},error:null};
+      try{
+       const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+       if(leaseUntil<=Date.now())return {data:{leaseExpired:true},error:null};
+       const credential=await openCredentials(current.id+':booking:notify:technician',data.envelope,key);
+       if(!credential?.channelAccessToken)throw Error('TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE');
+       return {data:{recipientId:data.recipientId,card:data.card,token:credential.channelAccessToken,leaseUntil},error:null};
+      }catch{return {data:null,error:{message:'TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE'}};}
+     });
+   }
+   if(name==='platform_shared_frontdesk_notice_delivery'){
+    const db=control();
+    return db.rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt})
+     .then(async({data,error}:any)=>{
+      if(error||!data)return {data:null,error};
+      try{
+       const {envelope,...safe}=data;
+       const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+       const credentials=await frontdeskRouteCredentials(current.id,{mode:data.mode,envelope,credentialTenantId:data.credentialTenantId},key);
+       if(!credentials?.channelAccessToken)throw Error('SHARED_FRONTDESK_OA_TOKEN_UNAVAILABLE');
+       return {data:{...safe,token:credentials.channelAccessToken},error:null};
+      }catch{return {data:null,error:{message:'SHARED_FRONTDESK_OA_TOKEN_UNAVAILABLE'}};}
+     });
+   }
+   if(name==='platform_frontdesk_delivery'){
+    const db=control();
+    return db.rpc('platform_frontdesk_notification_claim_route',{
+     p_tenant_id:current.id,p_actor:params?.p_actor,p_id:params?.p_id,p_attempt:params?.p_attempt,
+    }).then(async({data,error}:any)=>{
+     if(error||!data?.allowed||!data.mode)return {data,error};
+     try{
+      const {envelope,...safe}=data;
+      const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+      const credentials=await frontdeskRouteCredentials(current.id,{mode:data.mode,envelope,credentialTenantId:data.credentialTenantId},key);
+      if(!credentials?.channelAccessToken)throw Error('FRONTDESK_OA_TOKEN_UNAVAILABLE');
+      return {data:{...safe,token:credentials.channelAccessToken},error:null};
+     }catch{return {data:null,error:{message:'FRONTDESK_OA_TOKEN_UNAVAILABLE'}};}
+    });
+   }
+   // The tenant is always the verified routing scope, never request JSON.
+   if(name==='platform_member_direct_cancel_booking')return control().rpc(name,{
+     p_tenant_id:current.id,p_booking_id:params?.p_booking_id,
+     p_member_id:params?.p_member_id,p_actor:params?.p_actor,
+     p_expected_updated_at:params?.p_expected_updated_at||null,
+   });
+   // The SQL endpoint is service-role only. Bind tenant, actor and issued-at
+   // exclusively from the LINE-verified administrator context, not request JSON.
+   if(name==='platform_admin_reject_walkin'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     p_body:params?.p_body});
+   }
+   // Vacation rejection has the same verified LINE-admin and tenant boundary as
+   // the existing atomic walk-in rejection; never accept actor or tenant from JSON.
+   if(name==='platform_merchant_member_event_ticket_catalog'||name==='platform_merchant_member_direct_event_ticket'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     ...(name==='platform_merchant_member_direct_event_ticket'?{
+       p_line_user_id:params?.p_line_user_id,p_event_id:params?.p_event_id,p_request_id:params?.p_request_id,
+       p_notify_line:params?.p_notify_line===true,
+     }:{})});
+   }
+   if(name==='platform_admin_patch_technician'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     p_kind:params?.p_kind,p_body:params?.p_body});
+   }
+   if(name==='platform_admin_confirm_booking'||name==='platform_admin_cancel_booking'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     p_booking:params?.p_booking,p_expected:params?.p_expected,p_note:params?.p_note,
+     ...(name==='platform_admin_cancel_booking'?{
+      p_grant_version:current.operatorGrantVersion??current.ownerAdminGrantVersion??null,
+     }:{})});
+   }
+   if(name==='platform_admin_reject_vacation'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     p_body:params?.p_body});
+   }
    if(name==='get_line_setting'){
     const keys:Record<string,string>={LINE_MEMBER_LIFF_ID:'memberLiffId',LINE_POINTS_LIFF_ID:'pointsLiffId',LINE_EVENT_LIFF_ID:'eventLiffId',LINE_CALENDAR_LIFF_ID:'calendarLiffId',LINE_BOOKING_LIFF_ID:'bookingLiffId',LINE_ADMIN_LIFF_ID:'adminLiffId'};
     if(keys[params?.p_key])return Promise.resolve({data:current.customLineReady?current.line_config?.[keys[params.p_key]]||null:null,error:null});
    }
-   return assertBusinessRpc(current,name,params,target).then(forwarded=>target.rpc(name,forwarded||params,options)).catch(error=>{
+   return assertBusinessRpc(current,name,params,target).then(async forwarded=>{
+     const budgeted=adminReadRateLimitParams(name, forwarded || params, current.verifiedAdmin?.actor);
+     return target.rpc(name,await partitionRateLimitParams(name,budgeted,current.rateAction),options);
+    }).catch(error=>{
     // Optional automatic issuance during reads must not block unrelated event
     // records. Explicit manual issuance is rejected by the request preflight.
     if(name==='issue_fixed_tickets'&&error.code==='FEATURE_DISABLED')return {data:0,error:null};
@@ -114,7 +287,7 @@ async function resolve(body:any):Promise<Context|null>{
  if(!result.data&&slug)throw Object.assign(Error('找不到商家入口。'),{status:404,code:'BUSINESS_NOT_FOUND'});
  return result.data;
 }
-async function assertBusinessAdmin(c:Context,body:any){
+async function assertBusinessAdmin(c:Context,body:any,name:string,action:string){
  const qualification=c.owner_qualification_status,cutoff=c.admin_access_revoked_before;
  if(!Object.hasOwn(c,'owner_qualification_status')||![null,'approved','pending','rejected','suspended'].includes(qualification)
   ||!Object.hasOwn(c,'admin_access_revoked_before')||(cutoff!==null&&(typeof cutoff!=='string'||!Number.isFinite(Date.parse(cutoff))))
@@ -129,22 +302,81 @@ async function assertBusinessAdmin(c:Context,body:any){
  // Resolve the trusted admin channel without loading any merchant credentials.
  // This is the same readiness rule credentials() uses for downstream handlers.
  c.adminCustomLineReady=Boolean(c.line_config?.adminLiffId?.startsWith(c.line_config?.adminChannelId+'-'));
- const adminChannel=c.adminCustomLineReady
-  ? scope.run(c,()=>businessEnv('LINE_ADMIN_CHANNEL_ID'))
-  : await deploymentAdminChannelId();
- // Tenant audiences come from trusted DB scope; default audiences from this environment's pinned LIFF.
+ // Account-level login remains pinned. Merchant login accepts its configured
+ // LINE audience only if matched by an untrusted JWT hint AND verified by LINE.
+ // The merchant Channel comes from the trusted DB scope, never request JSON.
+ const merchantChannel=c.adminCustomLineReady ? c.line_config.adminChannelId : null;
+ const hinted=lineTokenAudienceHint(body.idToken);
+ // A paired merchant login is independent of the shared configuration.
+ // A hint only chooses from DB-trusted channels; LINE still verifies it.
+ const adminChannel=merchantChannel && hinted===merchantChannel ? merchantChannel : await deploymentAdminChannelId();
  if (!/^\d{5,30}$/.test(adminChannel || '')) throw Object.assign(Error('無法確認管理員 LINE 設定。'),{status:503,code:'LINE_CONFIG_UNAVAILABLE'});
  const identity=await scope.run(c,()=>verifyMerchantAdminIdToken({idToken:body.idToken},adminChannel));
- if(identity.lineUserId!==c.owner_line_user_id)throw Object.assign(Error('你沒有此商家的管理權限。'),{code:'BUSINESS_ADMIN_REQUIRED',status:403});
- assertTenantIdentity(c,identity);
- c.verifiedAdmin={actor:identity.lineUserId,issuedAt:new Date(identity.issuedAtMs).toISOString()};
- // External services cannot share a Postgres transaction. Recheck immediately
- // before dispatch; already-dispatched provider/storage requests may finish.
- c.authorizeExternal=async()=>{
-  const result=await control().rpc('platform_my_merchant_context',{
-   p_actor:c.verifiedAdmin.actor,p_slug:c.slug,p_issued_at:c.verifiedAdmin.issuedAt,
+ const isOperator=identity.lineUserId!==c.owner_line_user_id;
+ let operatorFeatures=null;
+ if(isOperator){
+  // Notification-recipient verification is not administrative authorization.
+  // Only a root-reviewed, active merchant operator can pass this gate.
+  const access=await control().rpc('platform_operator_authorization',{
+   p_actor:identity.lineUserId,p_tenant_id:c.id,
+   p_issued_at:new Date(identity.issuedAtMs).toISOString(),
   });
-  if(result.error||!result.data)throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
+  if(access.error)throw Object.assign(Error('目前無法確認管理員權限。'),{code:'BUSINESS_ACCESS_UNAVAILABLE',status:503});
+  operatorFeatures=operatorFeatureScope(c.features,access.data);
+  if(!operatorFeatures)
+   throw Object.assign(Error('尚未取得此商家的後台管理權限；通知綁定不代表後台已核准。'),{
+    code:'BUSINESS_ADMIN_REQUIRED',status:403,
+   });
+  // A scoped operator can never inherit features from the tenant owner.
+  c.operatorMerchantFeatures=c.features;
+  c.features=operatorFeatures;
+  c.operatorGrantVersion=access.data._grantVersion;
+  c.operatorActionGrants=access.data._actionGrants;
+ }else{
+  const ownerAccess=configuredOwnerAdminScope(c.features,c.owner_admin_permissions);
+  if(ownerAccess){
+   c.ownerAdminGrantVersion=ownerAccess.version;
+   if(ownerAccess.features){
+    c.operatorMerchantFeatures=c.features;
+    c.features=ownerAccess.features;
+   }
+   c.operatorActionGrants=ownerAccess.actionGrants;
+  }
+ }
+ assertTenantIdentity(c,identity);
+ c.verifiedAdminChannelId=adminChannel;
+ c.verifiedAdmin={actor:identity.lineUserId,issuedAt:new Date(identity.issuedAtMs).toISOString()};
+ // Scoped action grants must be authorized before an idle RPC can touch
+ // or create a deadline. The separate root-native path remains unchanged.
+ const {portalIdle,...grantBody}=body;
+ assertOperatorAction(c.operatorActionGrants,name,action,grantBody);
+ if(c.portal_idle_policy){
+  const sessionAction=name==='api'&&['admin.session.claim','admin.session.status','admin.session.logout'].includes(action);
+  if((portalIdle?.operation==='touch'&&!(sessionAction&&action==='admin.session.status'))||(portalIdle?.operation==='end'&&!(sessionAction&&action==='admin.session.logout')))
+   throw Object.assign(Error('無法確認此頁面的登入工作階段。'),{status:400,code:'PORTAL_IDLE_INVALID'});
+  // A session action needs no private setup reads: verify merchant/feature
+  // availability before creating, renewing, or ending its idle marker.
+  if(sessionAction)assertBusinessAction(c,action,grantBody);
+  await verifyPortalIdle({rpc:async(name:string,args:any)=>{const result=await control().rpc(name,args);if(result.error)throw Object.assign(Error('目前無法確認登入工作階段。'),{status:503,code:'PORTAL_IDLE_UNAVAILABLE'});return result.data;},tenantId:c.id,role:'admin',identity,channel:adminChannel,configuredMinutes:c.portal_idle_policy.admin??null,input:portalIdle,bootstrap:sessionAction&&action==='admin.session.claim',activityEndpoint:sessionAction&&['admin.session.status','admin.session.logout'].includes(action)});
+ }
+
+ // Check the independent SQL authority again before external side effects.
+ // In-flight administrative writes are also protected by SQL pre-request gates.
+ c.authorizeExternal=async()=>{
+  if(isOperator){
+   const result=await control().rpc('platform_operator_authorization',{
+    p_actor:c.verifiedAdmin.actor,p_tenant_id:c.id,p_issued_at:c.verifiedAdmin.issuedAt,
+   });
+   if(result.error||!result.data||result.data._grantVersion!==c.operatorGrantVersion||Object.entries(c.features).some(([feature,enabled])=>
+      enabled===true&&result.data[feature]!==true))
+    throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
+   return;
+  }
+  const result=await control().rpc('platform_recheck_owner_admin_revision',{
+   p_actor:c.verifiedAdmin.actor,p_tenant_id:c.id,p_issued_at:c.verifiedAdmin.issuedAt,
+   p_grant_version:c.ownerAdminGrantVersion??null,
+  });
+  if(result.error||result.data!==true)throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
  };
 }
 async function credentials(c:Context,feature?:string,identityOnly=false){
@@ -167,7 +399,7 @@ async function credentials(c:Context,feature?:string,identityOnly=false){
  c.notificationCredentials={};
  if(module?.notifications && Object.keys(module.notifications).length){
   const result=await db.rpc('platform_notification_credentials',{p_tenant_id:c.id,p_feature:feature});
-  for(const purpose of ['admin','member']){
+  for(const purpose of ['admin','member','frontdesk']){
    const mode=module.notifications[purpose]?.mode;
    if(mode==='disabled')c.notificationCredentials[purpose]='';
    else if(mode==='custom'){
@@ -184,6 +416,29 @@ async function credentials(c:Context,feature?:string,identityOnly=false){
    }
   }
  }
+}
+// Server-only entry after a native grant has committed a fresh delivery proof.
+export async function withNativeGrantNotice<T>(
+ target:{tenantId:string,business:string},feature:'points'|'membership',required:string[],
+ authorizeWorkbench:()=>Promise<void>,run:()=>Promise<T>,
+):Promise<T>{
+ const verifyContext=async()=>{
+  await authorizeWorkbench();
+  const result=await control().rpc('platform_business_context_v2',{p_actor:null,p_slug:target.business});
+  const c=result.data as Context|null;
+  if(result.error||!c||c.id!==target.tenantId||c.slug!==target.business||c.status!=='active'||tenantExpired(c)||
+    c.runtime_schema!=='business_'+target.tenantId.replaceAll('-','')||!c.isolation_verified_at||
+    c.isolation_version!=='business-v1-20261019'||!Number.isSafeInteger(c.version)||
+    required.some(key=>c.features?.[key]!==true))throw Error('WORKBENCH_NOTICE_SCOPE_CHANGED');
+  return c;
+ };
+ const c=await verifyContext();
+ const version=c.version;
+ await credentials(c,feature);
+ c.authorizeExternal=async()=>{
+  if((await verifyContext()).version!==version)throw Error('WORKBENCH_NOTICE_SCOPE_CHANGED');
+ };
+ return scope.run(c,run);
 }
 export async function withBusinessModule<T>(feature:string,run:()=>Promise<T>):Promise<T>{
  const current=scope.getStore();if(!current)return run();
@@ -242,7 +497,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    const origin=request.headers.get('Origin');
    if(origin&&options.allowedOrigins&&!options.allowedOrigins().has(origin)){
     void request.body?.cancel().catch(()=>{});
-    throw Object.assign(Error('此網站來源未被允許使用會員 API。'),{status:403,code:'ORIGIN_NOT_ALLOWED'});
+    throw Object.assign(Error('目前的網站入口未獲授權使用會員服務，請從店家提供的入口開啟。'),{status:403,code:'ORIGIN_NOT_ALLOWED'});
    }
    const bytes=await readRequestBytes(request,options.maxRequestBytes??8_000_000);
    // Consume once: cloning tees the untrusted stream and retains a second
@@ -268,7 +523,21 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     return response;
    }
    const action=policyAction(name,body),admin=[body.action,body.operation,action].some(value=>String(value||'').startsWith('admin.'));
-   if(admin)await assertBusinessAdmin(c,body);
+   // Internal request context is set after routing, never accepted as a rate category from the client.
+   c.rateAction=action;
+   if(!admin&&typeof body.idToken==='string'&&body.idToken){
+    c.portalIdleRequest={action,input:body.portalIdle};
+    // Capture the canonical merchant membership audience before per-feature
+    // credential routing replaces c.line_config. Actual module verification
+    // remains mandatory in auth-contract and precedes this shared idle group.
+    const memberGroup=c.module_line?.membership?.line?.memberChannelId||c.line_config?.memberChannelId||rawEnv('LINE_MEMBER_CHANNEL_ID');
+    if(/^\d{5,30}$/.test(memberGroup||''))c.portalIdleMemberGroup=memberGroup;
+   }
+   if(admin)await assertBusinessAdmin(c,body,name,action);
+   // Session transport is not a business mutation field. Keep it out of
+   // canonical payload/operation hashes so an authorized correction retry
+   // after genuine relogin never becomes a different write.
+   delete body.portalIdle;
    if(jobs.has(name)&&!admin){
     if(tenantExpired(c))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
     if(c.status!=='active')throw Object.assign(Error('此商家已停用。'),{code:'TENANT_SUSPENDED',status:403});
@@ -290,11 +559,56 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    if(settlementRpc[action]&&(!body.bookingId||/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(body.bookingId))))await scope.run(c,()=>assertBusinessRpc(c,settlementRpc[action],{
     p_booking_id:body.bookingId,p_items:body.items,p_participants:body.participants,p_benefits:body.benefits,p_points:body.points,p_member_line_user_id:body.lineUserId,p_fixed_ticket_id:body.fixedTicketId,
    },createClient(rawEnv('SUPABASE_URL'),rawEnv('SUPABASE_SERVICE_ROLE_KEY'))));
-   await credentials(c,requestModule(name,body,c),sessionSurface.test(action));
+   // This read-only catalogue never sends messages or verifies a channel
+   // secret. Keep LINE audience selection and all tenant/auth checks, while
+   // avoiding unused Messaging/notification credential reads and decryption.
+   // Management sign-in and read-only landing must never depend on optional
+    // merchant Messaging/notification credentials. Identity, Owner qualification,
+    // tenant state and action authorization were already verified above.
+    const adminIdentityOnly=name==='api'&&[
+     'admin.bootstrap','admin.summary','admin.sync.status',
+     'admin.session.claim','admin.session.logout','admin.session.status','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
+    ].includes(action);
+    const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
+   const memberTechnicianIdentityOnly=name==='booking-admin-api'&&['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action);
+   const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly||memberTechnicianIdentityOnly
+     ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
+   await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));
-   await wakeBookingNotifications({name,context:c,body,response,dispatch:(id:string)=>control().rpc('platform_dispatch_booking',{p_tenant_id:id})});
-   if((['admin.bootstrap','admin.member-records.list','user.booking.benefits'].includes(action)||action.startsWith('admin.booking.'))&&response.ok){
-    const payload=await response.clone().json();if(payload.ok&&payload.data){payload.data=businessResponse(payload.data,c,action);return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});}
+   const edgeRuntime=(globalThis as {EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;
+   await scheduleBookingNotificationWake(
+    {name,context:c,body,response,dispatch:(id:string)=>control().rpc('platform_dispatch_booking',{p_tenant_id:id})},
+    edgeRuntime ? (task:Promise<unknown>)=>edgeRuntime.waitUntil(task) : undefined,
+   );
+   if(name==='api'&&action==='admin.sync.status'&&response.ok&&c.verifiedAdmin){
+    const payload=await response.clone().json();
+    const data=payload?.data;
+    if(payload?.ok===true&&typeof data?.revision==='string'){
+     const usage=readMerchantForwardingUsage({db:control(),verified:Boolean(c.verifiedAdmin),tenantId:c.id,
+      projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),expiresAt:c.expires_at});
+     const allowed=adminCanReviewTechnicians(c);
+     // Revision observes grant changes, not application counts: a new
+     // application must not reload the unrelated membership or booking panels.
+     data.revision+=allowed?':t1':':t0';
+     if(c.ownerAdminGrantVersion!=null)data.revision+=':owner:'+c.ownerAdminGrantVersion;
+     data.pendingTechnicianReviewCount=null;
+     if(allowed){
+      try{
+       const result=await control().rpc('platform_technician_pending_review_count',{p_tenant_id:c.id});
+       if(!result.error&&Number.isSafeInteger(result.data)&&result.data>=0)data.pendingTechnicianReviewCount=result.data;
+      }catch{/* Older backends or brief count failure do not block existing sync. */}
+     }
+     data.merchantUsage=await usage;
+     return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});
+    }
+   }
+   if((['admin.bootstrap','admin.summary','admin.pointcards.list','admin.event-tickets.list','admin.integration-overview','admin.member-records.list','user.booking.benefits'].includes(action)||action.startsWith('admin.booking.'))&&response.ok){
+    const payload=await response.clone().json();if(payload.ok&&payload.data){
+     payload.data=businessResponse(payload.data,c,action);
+     if(action==='admin.bootstrap'&&c.verifiedAdmin)payload.data.merchantUsage=await readMerchantForwardingUsage({
+      db:control(),verified:true,tenantId:c.id,projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),expiresAt:c.expires_at});
+     return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});
+    }
    }
    return response;
   }catch(error){

@@ -133,3 +133,59 @@ test('INV14 unavailable tenant, self source and invalid hash cannot create claim
  await assert.rejects(h.rpc(t,'member_invitation_claim',[a.line_user_id,token.hash]),/INVITATION_SELF_NOT_ALLOWED/);
  assert.equal((await h.db.query(`select count(*)::int n from ${t.runtime_schema}.member_invitation_attributions where invitee_id=$1`,[p.id])).rows[0].n,0);
 });
+
+test('AC-EVENT-TYPE-003: tenant policy pauses referral, lottery and automated reward paths without deleting issued claims',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const h=await setup(),a=h.old,b=h.fresh,s=a.runtime_schema;
+ try{
+  for(const name of ['20261111122500_event_ticket_friend_transfer.sql','20261111122600_event_ticket_friend_transfer_tenant.sql',
+    '20261123120000_event_ticket_automatic_issuance.sql','20261123133000_event_ticket_redemption_quota_not_issuance.sql',
+    '20261127010000_tier_inheritance_late_issuance.sql','20261201224000_platform_tenant_feature_entitlements.sql',
+    '20261201225000_platform_tenant_quota_enforcement.sql','20261202000500_membership_tier_feature_toggle.sql',
+    '20261205162000_event_ticket_type_entitlements.sql','20261205162100_event_ticket_type_issuance.sql'])
+   await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
+  const first=await h.active(a),pending=await h.pending(a),unclaimed=await h.pending(a);
+  await h.source(a);
+  const link=await h.token(a,first);
+  await h.rpc(a,'member_invitation_claim',[pending.line_user_id,link.hash]);
+  const issueCampaign=async (type,t=a)=>(await h.db.query(
+    `insert into ${t.runtime_schema}.event_tickets(event_ticket_id,title,ticket_type,status,allowed_tier_keys,created_by,updated_by)
+      values($1,'Synthetic',$2,'active',array['general'],'synthetic','synthetic') returning id`,
+    ['SYNTH-'+crypto.randomUUID(),type])).rows[0].id;
+  const lottery=await issueCampaign('lottery');
+  const templates={};
+  for(const kind of ['birthday_month','monthly']){
+   templates[kind]=(await h.db.query(`insert into ${s}.fixed_ticket_templates(fixed_ticket_id,title,schedule_type,schedule_day,expiry_mode,status,notify_line,created_by,updated_by)
+      values($1,'Synthetic schedule',$2,case when $2='monthly' then 1 end,'month_end','active',false,'synthetic','synthetic') returning id`,['SYNTH-'+crypto.randomUUID(),kind])).rows[0].id;
+  }
+  const old=(await h.db.query(`select id from ${s}.event_ticket_claims where event_ticket_id=$1 and member_id=$2`,[lottery,first.id])).rows[0];
+  assert.ok(old,'lottery was issued before revocation');
+  const change=async list=>h.db.query("update platform_private.tenants set entitlements=jsonb_set(entitlements,'{disabledEventTicketTypes}',$2::jsonb) where id=$1",[a.id,JSON.stringify(list)]);
+  await change(['lottery','referral','membership_join','fixed','birthday']);
+  await assert.rejects(issueCampaign('lottery'),/EVENT_TICKET_TYPE_DISABLED/);
+  assert.ok(await issueCampaign('coupon'));
+  assert.ok(await issueCampaign('lottery',b));
+  await assert.rejects(h.token(a,first),/REFERRAL_REWARD_UNAVAILABLE/);
+  await assert.rejects(h.rpc(a,'member_invitation_claim',[unclaimed.line_user_id,link.hash]),/REFERRAL_REWARD_UNAVAILABLE/);
+  assert.equal(await h.accept(a,pending),true,'activation is not aborted when reward is paused');
+  assert.equal((await h.rpc(a,'member_invitation_summary',[first.line_user_id])).pendingCount,1);
+  assert.equal(await h.rpc(a,'issue_member_tier_event_tickets',[pending.id]),0);
+  for(const id of Object.values(templates)){
+   const run=await h.rpc(a,'issue_fixed_tickets',['2026-12-06',null,id]);
+   assert.equal(run.templatesChecked,0);assert.equal(run.issued,0);
+  }
+  await assert.rejects(h.db.query(`insert into ${s}.event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title)
+    values('SYNTH-BLOCKED',$1,$2,'lottery','Synthetic')`,[lottery,pending.id]),/EVENT_TICKET_TYPE_DISABLED/);
+  assert.equal((await h.rpc(a,'issue_membership_join_ticket',[pending.id])).reason,'type_disabled');
+  for(const schedule of ['birthday_month','monthly'])await assert.rejects(
+    h.db.query(`insert into ${s}.fixed_ticket_templates(fixed_ticket_id,title,schedule_type,schedule_day,status,created_by,updated_by)
+       values($1,'Synthetic disabled',$2,1,'active','synthetic','synthetic')`,['SYNTH-'+crypto.randomUUID(),schedule]),/EVENT_TICKET_TYPE_DISABLED/);
+  assert.ok((await h.db.query(`select id from ${s}.event_ticket_claims where id=$1`,[old.id])).rows[0],'prior claim is not deleted');
+  await change(['birthday','referral','lottery','membership_join']);
+  assert.equal((await h.rpc(a,'issue_fixed_tickets',['2026-12-06',null,templates.monthly])).templatesChecked,1,'non-birthday schedule can be reenabled independently');
+  assert.equal((await h.rpc(a,'issue_fixed_tickets',['2026-12-06',null,templates.birthday_month])).templatesChecked,0);
+  await change([]);
+  assert.equal((await h.rpc(a,'member_invitation_retry',[first.line_user_id])).rewardedCount,1);
+  assert.ok(await issueCampaign('lottery'));
+ }finally{await h.db.close();}
+});

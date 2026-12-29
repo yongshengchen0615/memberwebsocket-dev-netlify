@@ -1,5 +1,8 @@
-import { businessEnv, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
+import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
+import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
+
+import { AUTO_ACCENT, offerAccentMode, offerTierStyleKey, resolveOfferAccent } from "../_shared/offer-accent.mjs";
 import { createClient } from '../_shared/business-runtime.ts';
 
 type Json = Record<string, unknown>;
@@ -11,12 +14,13 @@ type CalendarItem = Json & {
   status?: string;
   linkUrl?: string;
   allowedTierKeys?: string[];
+  visibilityPolicy?: string;
 };
 
 const MAX_REQUEST_BYTES = 40_000;
 const TIER_KEYS = ["general", "silver", "gold", "platinum"] as const;
 const TIER_LABELS: Record<string, string> = {
-  general: "一般會員",
+  general: "銅級會員",
   silver: "銀級會員",
   gold: "金級會員",
   platinum: "白金會員",
@@ -54,7 +58,7 @@ function reply(origin: string | null, payload: unknown, status = 200): Response 
   });
 }
 
-function calendarClient(row: any): CalendarItem {
+function calendarClient(row: any, accentTierSettings: any[] = []): CalendarItem {
   return {
     calendarItemId: row.calendar_item_id,
     title: row.title,
@@ -63,13 +67,56 @@ function calendarClient(row: any): CalendarItem {
     startsOn: row.starts_on,
     endsOn: row.ends_on || "",
     status: row.status === "targeted" ? "active" : row.status,
-    accent: row.accent,
+    accent: row.item_type === 'event'
+      ? resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings)
+      : resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
+    accentMode: row.item_type === 'event' ? 'lowest_tier' : offerAccentMode(row.accent),
+    tierStyleKey: row.item_type === 'event' ? ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum') : null,
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
+    visibilityPolicy: row.visibility_policy || 'eligible_only',
     linkLabel: row.link_label || "",
     linkUrl: row.link_url || "",
+    requiredServiceIds: Array.isArray(row.required_service_ids)?row.required_service_ids:[],
+    requiredServiceMatchMode: Array.isArray(row.required_service_groups)&&row.required_service_groups.length?'groups':row.required_service_match_mode||'any',
+    requiredServiceGroups: Array.isArray(row.required_service_groups)?row.required_service_groups:[],
+    minBookingAmountMode: row.min_booking_amount_mode||'none',
+    minBookingAmount: Number(row.min_booking_amount||0),
+    minBookingServiceIds: Array.isArray(row.min_booking_service_ids)?row.min_booking_service_ids:[],
+    minBookingPartySize: Number(row.min_booking_party_size||0),
+    maxBookingPartySize: Number(row.max_booking_party_size||0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function activityUsageLabels(item: CalendarItem, titles: Map<string,string>, completeTypes = new Map()): string[] {
+  const ids = Array.isArray(item.requiredServiceIds)?item.requiredServiceIds:[];
+  const groups = Array.isArray(item.requiredServiceGroups)?item.requiredServiceGroups:[];
+  const title = (id: unknown) => titles.get(String(id)) || '已停用項目';
+  const result: string[] = [];
+  if (groups.length) result.push('需預約以下任一組合：'+groups.map((group:any)=>Array.isArray(group)?compactBookingConditionNames(group,titles,completeTypes,'all').labels.join('＋'):'資料異常').join(' 或 '));
+  else if (ids.length) {
+    const mode = item.requiredServiceMatchMode === 'all' ? 'all' : 'any';
+    const {labels,fullType}=compactBookingConditionNames(ids,titles,completeTypes,mode);
+    if (fullType) result.push(mode === 'all'
+      ? `需預約「${fullType}」類型的所有項目` : `需預約「${fullType}」類型中的任一項目`);
+    else result.push((mode === 'all' ? '需預約所有指定項目：' : '需預約任一指定項目：')+labels.join('、'));
+  }
+  const mode=String(item.minBookingAmountMode||'none');
+  const amount=Number(item.minBookingAmount||0);
+  if (mode!=='none') {
+    const price='NT'+String.fromCharCode(36)+amount.toLocaleString('en-US');
+    const amountIds=Array.isArray(item.minBookingServiceIds)?item.minBookingServiceIds:[];
+    result.push(mode==='total'?'預約總金額至少 '+price:mode==='selected_services'&&amountIds.length
+      ? '指定項目「'+amountIds.map(title).join('、')+'」合計至少 '+price
+      : '預約金額條件資料異常，請洽店家');
+  }
+  const min=Number(item.minBookingPartySize||0), max=Number(item.maxBookingPartySize||0);
+  if (min>0 && max===min) result.push(`每筆預約須剛好 ${min} 位`);
+  else if (min>0 && max>0) result.push(`每筆預約需 ${min}–${max} 位（舊版區間條件）`);
+  else if (min>0) result.push(`每筆預約至少 ${min} 位`);
+  else if (max>0) result.push(`每筆預約最多 ${max} 位`);
+  return result;
 }
 
 function birthdayMonth(value: unknown): number {
@@ -88,6 +135,8 @@ function normalizedTierKeys(item: CalendarItem): string[] {
 
 function decorateTierEligibility(item: CalendarItem, profile: Json): CalendarItem {
   if (String(item.itemType || "") !== "event") return item;
+  if (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)
+    return {...item,allowedTierLabels:[],tierEligible:true};
   const allowedTierKeys = normalizedTierKeys(item);
   const memberTierKey = asText(profile.tierKey || "general", 30);
   return {
@@ -202,10 +251,22 @@ async function verifyWithCoreApi(
   serviceRoleKey: string,
   body: Json,
 ): Promise<Json> {
+  // The router strips session transport from the canonical body, retaining
+  // the original marker in this request's context. Forward it unchanged to
+  // core, where the normal verified member/tenant/idle checks still apply.
+  const idleRequest = businessContext()?.portalIdleRequest;
+  const portalIdle = idleRequest?.action === body.action ? idleRequest.input : undefined;
   const verifiedResponse = await fetch(`${supabaseUrl}/functions/v1/api`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: serviceRoleKey },
-    body: JSON.stringify(body),
+    // Only the identity and scope are needed here. The public calendar action
+    // and its original authorization remain the same for older deployments.
+    body: JSON.stringify({
+      action: body.action, clientType: body.clientType, business: body.business,
+      idToken: body.idToken, testSessionToken: body.testSessionToken, browserKey: body.browserKey,
+      portalIdle,
+      view: "member-profile-only",
+    }),
   });
   const verifiedText = await verifiedResponse.text();
   let verifiedPayload: any;
@@ -244,7 +305,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
       return reply(origin, { ok:false,status:404,error:{ code:"ACTION_NOT_FOUND",message:"不支援的會員日曆操作。" } }, 404);
     }
     if (asText(body.clientType, 20) !== "calendar") {
-      return reply(origin, { ok:false,status:400,error:{ code:"CLIENT_TYPE_MISMATCH",message:"Client type 與 API action 不一致。" } }, 400);
+      return reply(origin, { ok:false,status:400,error:{ code:"CLIENT_TYPE_MISMATCH",message:"此入口無法執行這項操作，請使用正確的入口。" } }, 400);
     }
     if (!asText(body.idToken, 10_000) && !asText(body.testSessionToken, 200)) {
       return reply(origin, { ok:false,status:401,error:{ code:"AUTH_REQUIRED",message:"需要 LINE 登入。" } }, 401);
@@ -269,13 +330,30 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     }
 
     const db = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession:false, autoRefreshToken:false } });
-    const result = await db.from("calendar_items")
-      .select("*")
-      .in("status", ["active", "targeted"])
-      .order("starts_on", { ascending:true })
-      .order("created_at", { ascending:true });
-    if (result.error) {
-      return reply(origin, { ok:false,status:500,error:{ code:"DATABASE_ERROR",message:"活動日曆暫時無法讀取。" } }, 500);
+    const [result, eventTicketsResult, bookingServicesResult, tierSettingsResult, policy] = await Promise.all([
+      db.from("calendar_items")
+        .select([
+          "calendar_item_id", "title", "item_type", "description", "starts_on", "ends_on", "status", "accent",
+          "allowed_tier_keys", "visibility_policy", "link_label", "link_url", "required_service_ids",
+          "required_service_match_mode", "required_service_groups", "min_booking_amount_mode",
+          "min_booking_amount", "min_booking_service_ids", "min_booking_party_size", "max_booking_party_size",
+          "created_at", "updated_at", "audience_type", "audience_month", "source_event_ticket_id",
+        ].join(","))
+        .in("status", ["active", "targeted"])
+        .order("starts_on", { ascending:true })
+        .order("created_at", { ascending:true }),
+      db.from("event_tickets")
+        .select("id,event_ticket_id,allowed_tier_keys,visibility_policy")
+        .eq("status", "active")
+        .is("deleted_at", null)
+        .is("referral_source_event_ticket_id", null)
+        .is("fixed_ticket_template_id", null),
+      db.from("booking_services").select("id,title,service_type,deleted_at",{ count:"exact" }),
+      db.from("membership_tier_settings").select("tier_key,style_key"),
+      loadVisibilityPolicy(db),
+    ]);
+    if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error) {
+      return reply(origin, { ok:false,status:500,error:{ code:"DATABASE_ERROR",message:"營運日曆暫時無法讀取。" } }, 500);
     }
 
     const memberBirthdayMonth = birthdayMonth(profile.birthday);
@@ -288,11 +366,42 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         && Number(row.audience_month || 0) === memberBirthdayMonth;
     });
 
-    let items = rows
-      .map(calendarClient)
-      .map((item) => decorateTierEligibility(item, profile));
-    const policy=await loadVisibilityPolicy(db);
-    items=items.flatMap(item=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy);return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
+    // Explicit calendar_items are the only source of member-facing calendar entries.
+    // An active event ticket alone must never publish an activity to the calendar.
+    const serviceTitles = new Map<string,string>((bookingServicesResult.data||[]).map((row:any)=>[String(row.id),String(row.title||'已停用項目')]));
+    const completeTypes = completeBookingServiceTypes(bookingServicesResult.data,bookingServicesResult.count);
+    const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
+    const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
+    const calendarEntries = rows.map((row: any) => {
+      const item = calendarClient(row, tierSettingsResult.data || []);
+      if (item.itemType !== 'event') return item;
+      item.usageConditionLabels=activityUsageLabels(item,serviceTitles,completeTypes);
+      let linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''));
+      if (!linkedTicket) {
+        try {
+          const link = new URL(String(row.link_url || ''), 'https://calendar.invalid/');
+          if (link.searchParams.get('source') === 'event-ticket-calendar')
+            linkedTicket = eventByCode.get(String(link.searchParams.get('eventTicketId') || ''));
+        } catch { /* No ticket association: preserve the saved activity visibility rules. */ }
+      }
+      return linkedTicket ? {
+        ...item,
+        accent: resolveOfferAccent(AUTO_ACCENT, linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
+        accentMode: 'lowest_tier',
+        tierStyleKey: ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(linkedTicket.allowed_tier_keys, tierSettingsResult.data || []) : 'platinum'),
+        allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
+        visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
+      } : item;
+    });
+    let items = calendarEntries.map((item) => decorateTierEligibility(item, profile));
+    // Keep the response shape for existing clients, but never synthesize
+    // ongoing activities from tickets that were not opted into the calendar.
+    const ongoingTickets: CalendarItem[] = [];
+    const visibility = (item:CalendarItem): CalendarItem[] => {
+      const v = tierVisibility(item.allowedTierKeys, profile.tierKey, item.visibilityPolicy || policy, (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false));
+      return item.itemType === "holiday" ? [item] : v.visible ? [{ ...item, ...v }] : [];
+    };
+    items=items.flatMap(visibility);
     items = applyCalendarDisplayRules(items);
 
     if (action === "user.calendar.date.details") {
@@ -303,7 +412,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
       items = items.filter((item) => includesDate(item, date));
     }
 
-    return reply(origin, { ok:true,status:200,data:{ profile,items } }, 200);
+    return reply(origin, { ok:true,status:200,data:{ profile,items,ongoingTickets:action === "user.calendar.bootstrap" ? ongoingTickets : [] } }, 200);
   } catch (error) {
     const code = error instanceof Error && error.message === "UPSTREAM_INVALID_RESPONSE"
       ? "UPSTREAM_INVALID_RESPONSE"

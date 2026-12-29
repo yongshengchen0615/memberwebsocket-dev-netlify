@@ -4,13 +4,14 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const {webcrypto}=require('node:crypto');
+const common=fs.readFileSync(path.join(__dirname,'../booking/common.js'),'utf8');
 const source=fs.readFileSync(path.join(__dirname,'../booking/liff-fresh-login.js'),'utf8');
 const entry='https://example.test/booking/?bookingId=fixture#reservation';
 const key='booking_system_reauth:booking';
 const config={bookingLiffId:'booking-fixture'};
 
 function harness({url=entry,storage=new Map(),loggedIn=true,inClient=false,blockedStorage=false,token='verified-booking-token',logoutNoop=false}={}){
-  const calls=[];
+  const calls=[],timers=new Map();let lastTimer=0;
   const location={href:url};
   const window={
     crypto:webcrypto,location,
@@ -20,7 +21,8 @@ function harness({url=entry,storage=new Map(),loggedIn=true,inClient=false,block
       removeItem(k){if(blockedStorage)throw Error('storage blocked');storage.delete(k);}
     },
     history:{replaceState(_a,_b,next){location.href=new URL(next,location.href).href;}},
-    BookingSystem:{signIn:async()=>'original',completeSignIn:async(_c,_t,idToken)=>{calls.push(['claim',idToken]);return idToken;}},
+    setTimeout(fn){const id=++lastTimer;timers.set(id,fn);return id;},
+    clearTimeout(id){timers.delete(id);},
     liff:{
       async init(){calls.push(['init']);},
       isInClient:()=>inClient,
@@ -30,8 +32,12 @@ function harness({url=entry,storage=new Map(),loggedIn=true,inClient=false,block
       getIDToken(){calls.push(['token']);return token;}
     }
   };
-  vm.runInNewContext(source,{window,document:{title:'Booking'},URL,Date,Uint8Array});
-  return {window,storage,location,calls,signIn:()=>window.BookingSystem.signIn(config,'booking')};
+  const vmContext={window,document:{title:'Booking'},URL,Date,Uint8Array};
+  vm.runInNewContext(common,vmContext);
+  window.BookingSystem.signIn=async()=>'original';
+  window.BookingSystem.completeSignIn=async(_c,_t,idToken)=>{calls.push(['claim',idToken]);return idToken;};
+  vm.runInNewContext(source,vmContext);
+  return {window,storage,location,calls,timers,signIn:()=>window.BookingSystem.signIn(config,'booking')};
 }
 async function began(opts={}){
   const h=harness(opts);
@@ -92,4 +98,12 @@ test('AC-121-13: signed-out returned callback fails instead of endless redirects
 test('AC-121-14: non-booking callers preserve BookingSystem original login',async()=>{
   const h=harness();
   assert.equal(await h.window.BookingSystem.signIn(config,'admin'),'original');
+});
+
+test('AC-STARTUP-BOOKING-001: LINE SDK timeout stays signed out even when the SDK later resolves',async()=>{
+ const h=harness({inClient:true});let finish;
+ h.window.liff.init=()=>new Promise(resolve=>{finish=resolve;});
+ const pending=h.signIn(),rejected=assert.rejects(pending,e=>e.code==='LIFF_INIT_TIMEOUT'&&/LINE 初始化逾時/.test(e.message));
+ assert.equal(h.timers.size,1);[...h.timers.values()][0]();await rejected;finish();await Promise.resolve();
+ assert.equal(h.timers.size,0);assert.deepEqual(h.calls,[]);
 });

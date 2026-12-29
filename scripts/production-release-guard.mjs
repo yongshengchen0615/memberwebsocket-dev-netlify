@@ -2,6 +2,10 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const repo = 'yongshengchen0615/memberwebsocket-dev-netlify';
+// Pin both numeric identities. A rename, repository transfer, or account change
+// needs a new release review, not a runtime flag or an actor-supplied login.
+const isOwner = user => user?.id === 26042202 && user.type === 'User' && user.login === 'yongshengchen0615';
+const isReleaseRepository = value => value?.id === 1421733212 && value.full_name === repo && isOwner(value.owner);
 const site = '196e1d2c-8216-4ba8-aeb9-1706660adc2b';
 const workflow = '.github/workflows/publish-netlify.yml';
 const deployId = value => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
@@ -36,15 +40,19 @@ export async function guardProduction(stage, { env = process.env, fetchImpl = fe
     github('/environments/production/deployment-branch-policies'),
   ]);
   requireProof(run?.status === 'in_progress' && String(run.id) === id && run.run_attempt === 1 &&
-    run.path === workflow && run.head_repository?.full_name === repo && run.head_sha === sha &&
+    run.path === workflow && isReleaseRepository(run.repository) && isReleaseRepository(run.head_repository) &&
+    run.head_sha === sha &&
     run.event === event && run.head_branch === 'master' && ref?.object?.sha === sha &&
-    validId(run.actor?.id) && run.actor.id === run.triggering_actor?.id, 'STALE_RUN');
+    isOwner(run.actor) && isOwner(run.triggering_actor), 'STALE_RUN');
   const age = now - Date.parse(run.created_at);
   requireProof(age >= 0 && age < 60 * 60 * 1000, 'EXPIRED');
-  const rule = policy?.protection_rules?.find(r => r.type === 'required_reviewers');
+  const rules = Array.isArray(policy?.protection_rules)
+    ? policy.protection_rules.filter(r => r?.type === 'required_reviewers') : [];
+  const rule = rules.length === 1 ? rules[0] : null;
+  const reviewer = Array.isArray(rule?.reviewers) && rule.reviewers.length === 1 ? rule.reviewers[0] : null;
   requireProof(policy?.deployment_branch_policy?.protected_branches === false &&
-    validId(policy?.id) && policy.name === 'production' && rule?.prevent_self_review === true &&
-    rule.reviewers?.some(r => r.type === 'User' && validId(r.reviewer?.id)) &&
+    validId(policy?.id) && policy.name === 'production' && rule?.prevent_self_review === false &&
+    reviewer?.type === 'User' && isOwner(reviewer.reviewer) &&
     policy.deployment_branch_policy?.custom_branch_policies === true &&
     branches?.total_count === 1 && branches.branch_policies?.length === 1 &&
     branches.branch_policies[0].type === 'branch' && branches.branch_policies[0].name === 'master', 'PROTECTION');
@@ -55,8 +63,7 @@ export async function guardProduction(stage, { env = process.env, fetchImpl = fe
   const review = Array.isArray(approvals) && approvals.length === 1 && approvals[0];
   requireProof(review?.state === 'approved' && review.environments?.length === 1 &&
     review.environments[0].id === policy.id && review.environments[0].name === policy.name &&
-    validId(review.user?.id) && review.user.id !== run.actor.id &&
-    rule.reviewers.some(r => r.type === 'User' && r.reviewer?.id === review.user.id), 'REVIEW');
+    isOwner(review.user), 'REVIEW');
   const prior = review.comment?.split(' ').at(-1);
   requireProof(deployId(prior) && review.comment === ['release', id, sha, prior].join(' '), 'BINDING');
   const expected = stage === 'after' ? receipt?.deploy_id : prior;

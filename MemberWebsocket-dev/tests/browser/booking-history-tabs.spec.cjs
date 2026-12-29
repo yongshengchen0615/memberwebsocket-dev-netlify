@@ -1,4 +1,4 @@
-const { test, expect } = require('playwright/test');
+const { test, expect, devices } = require('playwright/test');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -20,9 +20,23 @@ const fixtureScript = [
   "    const heading = document.createElement('div');",
   "    heading.className = 'booking-item-top';",
   "    heading.textContent = '預約 ' + status + ' ' + index;",
+  "    const badge = document.createElement('span');",
+  "    badge.className = 'status-badge';",
+  "    badge.textContent = status === 'confirmed' ? '已確認' : '等待管理端確認';",
+  "    heading.appendChild(badge);",
   "    const details = document.createElement('p');",
   "    details.textContent = '預約明細 ' + index;",
-  "    card.append(heading, details);",
+  "    const totals = document.createElement('div');",
+  "    totals.className = 'member-booking-format-totals';",
+  "    totals.textContent = '總服務時間 60 分鐘／總金額 NT$1,100';",
+  "    const actions = document.createElement('div');",
+  "    actions.className = 'booking-actions';",
+  "    const editButton = document.createElement('button');",
+  "    editButton.type = 'button';",
+  "    editButton.textContent = '修改預約';",
+  "    editButton.addEventListener('click', () => { card.dataset.editClicks = String(Number(card.dataset.editClicks || 0) + 1); });",
+  "    actions.append(editButton);",
+  "    card.append(heading, details, totals, actions);",
   "    return card;",
   "  }));",
   "  window.BookingMemberUI.organizeBookingHistory();",
@@ -30,7 +44,7 @@ const fixtureScript = [
   "window.addEventListener('DOMContentLoaded', () => {",
   "  document.getElementById('bookingView').classList.remove('hidden');",
   "  document.getElementById('bookingDayModal').classList.remove('hidden');",
-  "  window.renderFixtureHistory(['pending', 'confirmed', 'cancel_requested', 'completed', 'cancelled', 'rejected', 'no_show']);",
+  "  window.renderFixtureHistory(['pending', 'confirmed']);",
   "});",
 ].join('\n');
 
@@ -68,66 +82,266 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [320, 390, 1280]) {
-  test('member booking tabs count, switch and retain selection at ' + width + 'px', async ({ page }) => {
+  test('active booking cards are readable without tabs at ' + width + 'px', async ({ page }) => {
     await page.setViewportSize({ width, height: 840 });
     await page.goto(baseUrl + '/booking/');
-    const tabs = page.locator('#bookingList [role="tablist"]');
-    await expect(tabs.getByRole('tab')).toHaveCount(4);
-    for (const [key, count] of [['reserved', '3 筆'], ['completed', '1 筆'], ['cancelled', '2 筆'], ['no_show', '1 筆']]) {
-      await expect(tabs.locator('[data-booking-tab="' + key + '"] .booking-history-tab-count')).toHaveText(count);
-    }
-    // Reorganizing existing grouped markup must not silently drop bookings.
+    const list = page.locator('#bookingList');
+    await expect(list.getByRole('tablist')).toHaveCount(0);
+    await expect(list.locator('.booking-item')).toHaveCount(2);
+    await expect(list.getByText('等待管理端確認')).toBeVisible();
+    await expect(list.getByText('已確認')).toBeVisible();
     await page.evaluate(() => window.BookingMemberUI.organizeBookingHistory());
-    await expect(tabs.getByRole('tab')).toHaveCount(4);
-    await expect(page.locator('#bookingHistoryPanel-reserved .booking-item')).toHaveCount(3);
-    await expect(page.locator('#bookingHistoryPanel-reserved')).toBeVisible();
-    await expect(page.locator('#bookingHistoryPanel-no_show')).toBeHidden();
-    await tabs.locator('[data-booking-tab="no_show"]').click();
-    await expect(page.locator('#bookingHistoryPanel-no_show .booking-item')).toHaveCount(1);
-    await expect(page.locator('#bookingHistoryPanel-no_show')).toBeVisible();
-    await expect(page.locator('#bookingHistoryPanel-reserved')).toBeHidden();
-    await expect(tabs.locator('[data-booking-tab="no_show"]')).toHaveAttribute('aria-selected', 'true');
-
-    await page.evaluate(() => window.renderFixtureHistory(['confirmed', 'completed', 'completed', 'no_show']));
-    await expect(tabs.locator('[data-booking-tab="reserved"] .booking-history-tab-count')).toHaveText('1 筆');
-    await expect(tabs.locator('[data-booking-tab="completed"] .booking-history-tab-count')).toHaveText('2 筆');
-    await expect(tabs.locator('[data-booking-tab="no_show"]')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#bookingHistoryPanel-no_show .booking-item')).toHaveCount(1);
-    const bounds = await tabs.evaluate((element) => ({
-      left: element.getBoundingClientRect().left,
-      right: element.getBoundingClientRect().right,
-      viewport: innerWidth,
-      scrollWidth: document.documentElement.scrollWidth,
+    await expect(list.locator('.booking-item')).toHaveCount(2);
+    await list.locator('summary').first().press('Enter');
+    await expect(list.locator('.booking-item').first()).toHaveClass(/is-expanded/);
+    const bounds = await list.evaluate(element => ({
+      left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right,
+      viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth,
     }));
     expect(bounds.left).toBeGreaterThanOrEqual(0);
     expect(bounds.right).toBeLessThanOrEqual(bounds.viewport + 1);
     expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.viewport + 1);
-
-    const noShow = tabs.locator('[data-booking-tab="no_show"]');
-    await noShow.focus();
-    await noShow.press('Home');
-    await expect(tabs.locator('[data-booking-tab="reserved"]')).toHaveAttribute('aria-selected', 'true');
-    await tabs.locator('[data-booking-tab="reserved"]').press('ArrowRight');
-    await expect(tabs.locator('[data-booking-tab="completed"]')).toHaveAttribute('aria-selected', 'true');
-    await page.locator('#bookingHistoryPanel-completed .booking-item-top').first().click();
-    await expect(page.locator('#bookingHistoryPanel-completed .booking-item').first()).toHaveClass(/is-expanded/);
   });
 }
 
-test('booking-specific links open the matching status tab', async ({ page }) => {
-  await page.goto(baseUrl + '/booking/?bookingId=no_show-6');
-  await expect(page.locator('[data-booking-tab="no_show"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#bookingHistoryPanel-no_show .booking-detail-target')).toHaveCount(1);
+test('booking-specific links keep the matching active card target', async ({ page }) => {
+  await page.goto(baseUrl + '/booking/?bookingId=confirmed-1');
+  await expect(page.locator('#bookingList .booking-detail-target')).toHaveAttribute('data-booking-id', 'confirmed-1');
 });
 
-
-test('selected-scope runner executes every booking history tab and rejects a wrong badge', async ({page}) => {
+test('selected-scope runner checks active cards and rejects a historical card', async ({page}) => {
   await page.goto(baseUrl + '/booking/');
-  await expect(page.locator('#bookingHistoryTab-reserved')).toBeVisible();
+  await expect(page.locator('#bookingList .booking-item').first()).toBeVisible();
   await page.evaluate(() => history.replaceState(null,'','/MemberWebsocket-dev/booking/'));
   await page.evaluate(fs.readFileSync(path.join(root,'user-test-control.js'),'utf8').replace(
     '  window.MemberUserTestControl =','  window.scopeProbe={bookingHistoryTabsCase};\n  window.MemberUserTestControl ='));
   expect((await page.evaluate(() => scopeProbe.bookingHistoryTabsCase())).status).toBe('passed');
-  await page.locator('#bookingHistoryTab-completed .booking-history-tab-count').evaluate(node => node.textContent='99 筆');
+  await page.evaluate(() => window.renderFixtureHistory(['pending','completed']));
   expect((await page.evaluate(() => scopeProbe.bookingHistoryTabsCase())).status).toBe('failed');
 });
+
+test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignore action buttons', async ({ browser }) => {
+  // Device emulation enables a real Chromium touch input path, not a JS .click() simulation.
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+  });
+  try {
+    const page = await context.newPage();
+    await page.route('https://**', (route) => route.abort());
+    await page.goto(baseUrl + '/booking/');
+    const cards = page.locator('#bookingList .booking-item');
+    await expect(cards).toHaveCount(2);
+    const first = cards.first();
+    const second = cards.nth(1);
+    const firstHeader = first.locator(':scope > details.booking-history-native > summary');
+    const secondHeader = second.locator(':scope > details.booking-history-native > summary');
+    const secondTotals = second.locator(':scope > .member-booking-format-totals');
+
+    await expect(firstHeader).toHaveAttribute('aria-expanded', 'false');
+    await firstHeader.tap();
+    await expect(first).toHaveClass(/is-expanded/);
+    await expect(firstHeader).toHaveAttribute('aria-expanded', 'true');
+    await expect(first.locator('details.booking-history-native > .booking-history-body > p').first()).toBeVisible();
+
+    await secondHeader.tap();
+    await expect(first).not.toHaveClass(/is-expanded/);
+    await expect(second).toHaveClass(/is-expanded/);
+    await expect(secondHeader).toHaveAttribute('aria-expanded', 'true');
+
+    await second.locator('.booking-actions button').tap();
+    await expect(second).toHaveClass(/is-expanded/);
+    await secondTotals.tap();
+    await expect(second).not.toHaveClass(/is-expanded/);
+
+    await secondHeader.focus();
+    await secondHeader.press('Enter');
+    await expect(second).toHaveClass(/is-expanded/);
+    await secondHeader.press('Space');
+    await expect(second).not.toHaveClass(/is-expanded/);
+  } finally {
+    await context.close();
+  }
+});
+
+test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the visible summary', async ({ browser }) => {
+  const pixel = devices['Pixel 7'];
+  for (const lineLike of [false, true]) {
+    const context = await browser.newContext({
+      ...pixel,
+      // Simulated LINE user agent, not a substitute for testing the LINE app on a real Android device.
+      userAgent: lineLike ? pixel.userAgent + ' Line/15.0.0' : pixel.userAgent,
+    });
+    try {
+      const page = await context.newPage();
+      await page.route('https://**', (route) => route.abort());
+      await page.goto(baseUrl + '/booking/');
+      const first = page.locator('#bookingList .booking-item').first();
+      const header = first.locator(':scope > .booking-item-top');
+      const total = first.locator(':scope > .member-booking-format-totals');
+      const headerButton = first.locator(':scope > details.booking-history-native > summary');
+      await expect(headerButton).toHaveAttribute('aria-expanded', 'false');
+
+      // Tap actual on-screen coordinates, as a finger would, rather than invoke .click().
+      for (const surface of [headerButton, total]) {
+        const target = surface;
+        await target.scrollIntoViewIfNeeded();
+        const rect = await target.boundingBox();
+        expect(rect).toBeTruthy();
+        const x = rect.x + Math.min(rect.width / 2, 70);
+        const y = rect.y + rect.height / 2;
+        const hit = await page.evaluate(([left, top]) => {
+          const element = document.elementFromPoint(left, top);
+          return { summary: Boolean(element?.closest('summary.booking-history-summary, .member-booking-format-totals')) };
+        }, [x, y]);
+        expect(hit.summary).toBe(true);
+        expect(await target.evaluate((element) => getComputedStyle(element).touchAction)).toBe('manipulation');
+        await page.touchscreen.tap(x, y);
+      }
+      await expect(first).not.toHaveClass(/is-expanded/);
+      await expect(headerButton).toHaveAttribute('aria-expanded', 'false');
+
+      // Scrolling must not open the card; a subsequent finger tap must still work.
+      await page.evaluate(() => window.scrollTo(0, 220));
+      await expect(first).not.toHaveClass(/is-expanded/);
+      await headerButton.tap();
+      await expect(first).toHaveClass(/is-expanded/);
+      await headerButton.tap();
+      await expect(first).not.toHaveClass(/is-expanded/);
+    } finally {
+      await context.close();
+    }
+  }
+});
+
+test('AC-BOOK-SAMSUNG-002: Samsung Android 16 visible button works even when ancestor stops click bubbling', async ({ browser }) => {
+  // Emulation only: Samsung/One UI 8 real-device LINE acceptance remains separate.
+  const pixel = devices['Pixel 7'];
+  const context = await browser.newContext({
+    ...pixel, viewport: { width: 412, height: 915 }, deviceScaleFactor: 3,
+    userAgent: pixel.userAgent.replace(/Android [^;)]*/, 'Android 16')
+      .replace(/Pixel 7/g, 'SAMSUNG SM-S938B') + ' SamsungBrowser',
+  });
+  try {
+    const page = await context.newPage();
+    await page.route('https://**', (route) => route.abort());
+    await page.goto(baseUrl + '/booking/');
+    const first = page.locator('#bookingList .booking-item').first();
+    const second = page.locator('#bookingList .booking-item').nth(1);
+    const top = first.locator(':scope > .booking-item-top');
+    const totals = first.locator(':scope > .member-booking-format-totals');
+    const toggle = first.locator(':scope > details.booking-history-native > summary');
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toContainText('展開預約詳細資料');
+    await expect(first.locator('details.booking-history-native > summary')).toHaveCount(1);
+    expect(await toggle.evaluate((node) => getComputedStyle(node).position)).toBe('static');
+    expect((await toggle.boundingBox()).height).toBeGreaterThanOrEqual(44);
+
+    // Reproduces old delegated-handler failure: #bookingList never receives click.
+    await top.evaluate((node) => node.addEventListener('click', (event) => event.stopPropagation()));
+    await totals.evaluate((node) => node.addEventListener('click', (event) => event.stopPropagation()));
+    await toggle.tap();
+    await expect(first).toHaveClass(/is-expanded/);
+    await expect(toggle).toContainText('收合預約詳細資料');
+    await totals.tap();
+    await expect(first).not.toHaveClass(/is-expanded/);
+
+    // A second card, rendered and rebound independently, remains functional.
+    await second.locator(':scope > details.booking-history-native > summary').tap();
+    await expect(second).toHaveClass(/is-expanded/);
+    await toggle.tap();
+    await expect(first).toHaveClass(/is-expanded/);
+    await expect(second).not.toHaveClass(/is-expanded/);
+  } finally {
+    await context.close();
+  }
+});
+
+test('AC-BOOK-NATIVE-003: match working multi-person details/summary disclosure with synchronized single-open cards', async ({ browser }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'], viewport: {width:412,height:915} });
+  try {
+    const page = await context.newPage();
+    await page.route('https://**', route => route.abort());
+    await page.goto(baseUrl + '/booking/');
+    const first = page.locator('#bookingList .booking-item').first();
+    const second = page.locator('#bookingList .booking-item').nth(1);
+    const disclosure = first.locator(':scope > details.booking-history-native');
+    const summary = disclosure.locator(':scope > summary');
+    await expect(disclosure).not.toHaveAttribute('open');
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(first.locator(':scope > .booking-actions')).toBeVisible();
+    await first.locator(':scope > .booking-actions button').tap();
+    await expect(first).toHaveAttribute('data-edit-clicks', '1');
+    await expect(disclosure).not.toHaveAttribute('open');
+    const receipt = await first.evaluate(card => { const row = document.createElement('div'); row.className='booking-actions booking-receipt-card-actions'; const button=document.createElement('button'); button.textContent='拍攝收據'; button.addEventListener('click',()=>{card.dataset.receiptClicks=String(Number(card.dataset.receiptClicks||0)+1);}); row.append(button); card.append(row); return true; });
+    expect(receipt).toBe(true);
+    await expect(first.getByRole('button', {name:'拍攝收據'})).toBeVisible();
+    await first.getByRole('button', {name:'拍攝收據'}).tap();
+    await expect(first).toHaveAttribute('data-receipt-clicks','1');
+    await expect(disclosure).not.toHaveAttribute('open');
+    await summary.tap();
+    await expect(disclosure).toHaveAttribute('open', '');
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
+    await expect(first.locator(':scope > .booking-actions').first()).toBeVisible();
+    await expect(first.locator('details.booking-history-native > .booking-history-body > .booking-actions')).toHaveCount(0);
+    await second.locator(':scope > details.booking-history-native > summary').tap();
+    await expect(disclosure).not.toHaveAttribute('open');
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+    await second.locator('.booking-actions button').tap();
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+    await second.locator(':scope > details.booking-history-native > summary').press('Enter');
+    await expect(second.locator(':scope > details.booking-history-native')).not.toHaveAttribute('open');
+    await second.locator(':scope > details.booking-history-native > summary').press('Space');
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+    await page.evaluate(() => window.BookingMemberUI.organizeBookingHistory());
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+  } finally {
+    await context.close();
+  }
+});
+
+for (const [width,height,theme] of [[320,520,'light'],[390,600,'dark'],[1280,840,'light']]) {
+  test(`AC-BOOK-HISTORY-RECEIPT-ORDER: real receipt decoration keeps all quick actions above details at ${width}px ${theme}`, async ({page})=>{
+    await page.setViewportSize({width,height});
+    await page.goto(baseUrl+'/booking/');
+    const card=page.locator('#bookingList .booking-item.status-confirmed');
+    const details=card.locator(':scope > details.booking-history-native');
+    const summary=details.locator(':scope > summary');
+    await expect(summary).toBeVisible();
+    await page.evaluate(theme=>{
+      document.documentElement.dataset.theme=theme;
+      window.bookingReceiptFixtureRows=[{bookingId:'confirmed-1',updatedAt:'2026-12-24T00:00:00Z',canSubmitReceipt:true,receipt:{status:'awaiting_review'}}];
+      window.BookingSystem.getSession=()=>({config:{},idToken:'fixture'});
+      window.BookingSystem.request=async()=>({bookings:window.bookingReceiptFixtureRows});
+      window.BookingBenefits={getItems:()=>[]};
+    },theme);
+    // Load the unchanged production asset from the existing same-origin fixture server.
+    // The real page CSP permits self, not inline scripts.
+    await page.addScriptTag({url:baseUrl+'/booking/booking-receipt.js'});
+    await summary.press('Enter');
+    await expect(details).toHaveAttribute('open','');
+    await page.evaluate(()=>window.BookingReceipts.refresh());
+    const receipt=card.getByRole('button',{name:'重新拍攝並覆蓋收據'});
+    await expect(receipt).toBeVisible();
+    await expect(summary).toBeFocused();
+    const layout=async()=>card.evaluate(el=>{
+      const disclosure=el.querySelector(':scope > details.booking-history-native');
+      const summary=disclosure.firstElementChild;
+      const rows=[...el.querySelectorAll(':scope > .booking-actions')];
+      return {afterAll:el.lastElementChild===disclosure&&rows.every(row=>row.compareDocumentPosition(disclosure)&Node.DOCUMENT_POSITION_FOLLOWING),
+        buttonsAbove:rows.every(row=>row.getBoundingClientRect().bottom<=summary.getBoundingClientRect().top+1),
+        contentBelow:disclosure.querySelector('.booking-history-body').getBoundingClientRect().top>=summary.getBoundingClientRect().bottom-1,
+        fits:el.scrollWidth<=el.clientWidth+1};
+    });
+    expect(await layout()).toEqual({afterAll:true,buttonsAbove:true,contentBelow:true,fits:true});
+    await page.evaluate(()=>window.BookingReceipts.refresh());
+    await expect(receipt).toHaveCount(1);await expect(summary).toBeFocused();
+    await summary.press('Space');await expect(details).not.toHaveAttribute('open');
+    await expect(receipt).toBeVisible();
+    await expect(details.locator('.booking-history-body .booking-receipt-status')).not.toBeVisible();
+    await card.getByRole('button',{name:'修改預約'}).click();
+    await expect(details).not.toHaveAttribute('open');
+    await expect(card).toHaveAttribute('data-edit-clicks','1');
+    await page.evaluate(()=>{window.bookingReceiptFixtureRows=[];return window.BookingReceipts.refresh();});
+    await expect(receipt).toHaveCount(0);await expect(card.getByRole('button',{name:'修改預約'})).toBeVisible();
+  });
+}

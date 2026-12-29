@@ -1,8 +1,13 @@
-import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
-import { loadAdminCopyText } from "./booking-actions.ts";
+import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
+import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
+import { frontdeskRouteForStore, isAdminNewBooking, loadAdminCopyText, loadAdminMemberCancellationCopyMode } from "./booking-actions.ts";
+import { loadMemberPendingBookingDetails } from './pending-details.mjs';
+import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
+import { hasMemberBookingEditSections, isMemberBookingEditEvent, sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
+import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { loadBookingReminderMessage } from './reminder.ts';
 import {
   isUsableEventClaim,
@@ -45,7 +50,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
       }
 
       const benefits = await loadBookingConfirmationBenefits(db, job);
-      const flex = buildBookingFlexMessage({ ...job, benefits });
+      const displayText = await enrichBookingLineNotice(db, job.booking_id, job.message_text);
+      const flex = buildBookingFlexMessage({ ...job, message_text: displayText, benefits });
       const bodyContents = Array.isArray((flex.contents?.body as any)?.contents)
         ? (flex.contents.body as any).contents
         : [];
@@ -103,8 +109,11 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         };
       }
 
-      const realFlex = buildBookingFlexMessage({ ...job, benefits });
-      const emptyFlex = buildBookingFlexMessage({ ...job, benefits: { pointTickets: [], eventTickets: [], tierActivities: [], tierLabel: benefits.tierLabel } });
+      const previewJob = productionMember
+        ? { ...job, message_text: await enrichBookingLineNotice(db, job.booking_id, job.message_text) }
+        : job;
+      const realFlex = buildBookingFlexMessage({ ...previewJob, benefits });
+      const emptyFlex = buildBookingFlexMessage({ ...previewJob, benefits: { pointTickets: [], eventTickets: [], tierActivities: [], tierLabel: benefits.tierLabel } });
       const emptySerialized = JSON.stringify(emptyFlex);
       const emptyStateMatches = emptySerialized.match(/目前無可用項目/g)?.length || 0;
       const today = taipeiDate();
@@ -124,8 +133,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           : new Response('', { status: 200, headers: { 'x-line-request-id': 'self-test-ok' } });
       }) as typeof fetch;
 
-      const failed = await deliver({ ...job, benefits }, 'self-test-token', fakeSend);
-      const retried = await deliver({ ...job, benefits }, 'self-test-token', fakeSend);
+      const failed = await deliver({ ...previewJob, benefits }, 'self-test-token', fakeSend);
+      const retried = await deliver({ ...previewJob, benefits }, 'self-test-token', fakeSend);
       const retryKeyStable = retryKeys.length === 2 && retryKeys[0] === job.id && retryKeys[1] === job.id;
 
       return json({
@@ -156,16 +165,77 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     }
 
     // Never accept caller-provided recipient, message, channel or token for actual delivery.
-    const claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
+    // Replicate new owner-admin notices to approved, independently bound
+    // notification-only managers before claiming the durable outbox.
+    // Repeating a wake is idempotent due to the existing unique event/recipient key.
+    const fanout=await db.rpc('platform_notification_admin_fanout');
+    if(fanout.error)return json({ok:false,error:{code:'NOTIFICATION_FANOUT_UNAVAILABLE'}},503);
+    let claim = await db.rpc('claim_booking_notifications_v3', { p_limit: 20 });
+    if (claim.error?.code === 'PGRST202') claim = await db.rpc('claim_booking_notifications_v2', { p_limit: 20 });
+    // A missing RPC is proven not executed; do not retry a failed/uncertain claim.
+    if (claim.error?.code === 'PGRST202') claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
     if (claim.error) return json({ ok: false }, 503);
     const jobs = claim.data || [];
     let accepted = 0;
     let failed = 0;
     let skipped = 0;
+    // Deduplicate trusted booking reads across member/admin/frontdesk outbox jobs.
+    // This cache lives only for the bounded claim batch, never across requests.
+    const participantDisplayCache = new Map<string, Promise<any[]>>();
     // Bounded parallel work finishes comfortably inside the two-minute claim lease.
     for (let offset = 0; offset < jobs.length; offset += 5) {
       await Promise.all(jobs.slice(offset, offset + 5).map(async (job: any) => {
-        if (job.channel === 'admin' ? config.data.ADMIN_NOTIFICATIONS_DISABLED : config.data.MEMBER_NOTIFICATIONS_DISABLED) {
+        // Technician notices are a separate, fail-closed purpose. Keep this
+        // before ALL customer detail reads, tokens and rich-card rendering.
+        if (job.channel==='technician') {
+          const key=String(job.event_key||'');
+          const route=key.startsWith('admin-cancel:technician:') ? 'platform_admin_technician_cancel_delivery'
+            : key.startsWith('admin-edit:technician:') ? 'platform_admin_technician_edit_delivery'
+            : 'platform_technician_booking_delivery';
+          const current=await db.rpc(route,{p_id:job.id,p_attempt:job.attempt_count});
+          if (current.error) { failed++; return; } // Keep the lease retryable.
+          if (current.data?.leaseExpired===true) return;
+          if (!current.data) {
+            const dropped=await db.from('notice_outbox').update({status:'skipped',last_error:'TECHNICIAN_ASSIGNMENT_OR_ROUTE_CHANGED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count)
+              .gt('next_attempt_at',new Date().toISOString()).select('id');
+            if (dropped.error || dropped.data?.length!==1) failed++;
+            else skipped++;
+            return;
+          }
+          if (!Number.isFinite(current.data.leaseUntil) || current.data.leaseUntil<=Date.now()) return;
+          const result=await deliverTechnicianBookingNotice(job.id,current.data);
+          const finish=await db.rpc('finish_booking_notification',{
+            p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
+            p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,
+          });
+          if (result.accepted && !finish.error && finish.data) accepted++;
+          else failed++;
+          return;
+        }
+        if (job.channel==='shared_frontdesk') {
+          // Authorize the exact tenant lease and current recipient before any
+          // booking detail loads. The route has no fallback or rich payload.
+          const current=await db.rpc('platform_shared_frontdesk_notice_delivery',{p_id:job.id,p_attempt:job.attempt_count});
+          if (current.error) { failed++; return; }
+          const notice=current.data&&sharedFrontdeskOperationsNotice(job,current.data);
+          if (!notice) {
+            const dropped=await db.from('notice_outbox').update({status:'skipped',last_error:'SHARED_FRONTDESK_NOTICE_UNAUTHORIZED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+            if (dropped.error || dropped.data?.length!==1) failed++;
+            else skipped++;
+            return;
+          }
+          const result=await deliver(notice,current.data.token||'');
+          const finish=await db.rpc('finish_booking_notification',{
+            p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
+            p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,
+          });
+          if (result.accepted && !finish.error && finish.data) accepted++;
+          else failed++;
+          return;
+        }
+        if (job.channel === 'admin' ? config.data.ADMIN_NOTIFICATIONS_DISABLED : job.channel === 'frontdesk' ? config.data.FRONTDESK_NOTIFICATIONS_DISABLED : config.data.MEMBER_NOTIFICATIONS_DISABLED) {
           const suppressed = await db.from('notice_outbox').update({status:'skipped',last_error:'NOTIFICATIONS_DISABLED'})
             .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
           if (suppressed.error || suppressed.data?.length !== 1) failed++;
@@ -200,11 +270,114 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           return;
         }
 
-        const token = job.channel === 'admin' ? config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN : config.data.LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN;
-        let deliveryJob = job;
+        // A queued pending acknowledgement must not arrive after confirmation or cancellation.
+        // Verify recipient ownership before reading any private participant details.
+        let memberPendingDetails = '';
+        if (job.channel === 'member' && (String(job.event_key || '').endsWith(':created:member') || String(job.event_key || '').endsWith(':member-pending'))) {
+          if (!job.booking_id) { failed++; return; }
+          const pending = await db.from('bookings')
+            .select('status,members!bookings_member_id_fkey(line_user_id,status,is_test_account)')
+            .eq('id', job.booking_id).maybeSingle();
+          if (pending.error) { failed++; return; }
+          if (pending.data?.status !== 'pending') {
+            const skippedRow = await db.from('notice_outbox')
+              .update({ status: 'skipped', last_error: 'BOOKING_NO_LONGER_PENDING' })
+              .eq('id', job.id).eq('status', 'sending').eq('attempt_count', job.attempt_count).select('id');
+            if (skippedRow.error || skippedRow.data?.length !== 1) failed++;
+            else skipped++;
+            return;
+          }
+          const member = Array.isArray(pending.data.members) ? pending.data.members[0] : pending.data.members;
+          if (member?.line_user_id !== job.recipient || member?.status !== 'active' || member?.is_test_account === true) {
+            const skippedRow = await db.from('notice_outbox')
+              .update({ status: 'skipped', last_error: 'BOOKING_RECIPIENT_UNAUTHORIZED' })
+              .eq('id', job.id).eq('status', 'sending').eq('attempt_count', job.attempt_count).select('id');
+            if (skippedRow.error || skippedRow.data?.length !== 1) failed++;
+            else skipped++;
+            return;
+          }
+          // Creation notices are enqueued before participant rows exist, so
+          // only those require post-commit enrichment. Modification notices
+          // already include all participant blocks from the deferred SQL trigger.
+          // Appending again would show duplicate people, services and amounts.
+          if (String(job.event_key || '').endsWith(':created:member')) {
+            try {
+              memberPendingDetails = await loadMemberPendingBookingDetails(db, job.booking_id);
+            } catch {
+              // Leave the claimed job retryable instead of sending a partial notice.
+              failed++;
+              return;
+            }
+          }
+        }
+
+
+        let verifiedAdminRecipient: string | null = null;
+        let adminCopyLiffId = '';
+        let adminCopyAllowed = false;
+        if (job.channel === 'admin') {
+          // Private queue stores the management identity, not the OA recipient.
+          // Never send to that identity unless its current merchant-specific
+          // LINE notification binding is independently authenticated.
+          const bound = await db.rpc('platform_notification_delivery_recipient', {p_actor:job.recipient});
+          if (bound.error) { failed++; return; }
+          if (!/^U[0-9a-f]{32}$/.test(bound.data?.recipientId || '')) {
+            const dropped = await db.from('notice_outbox')
+              .update({status:'skipped',last_error:'ADMIN_RECIPIENT_UNBOUND_OR_REVOKED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+            if(dropped.error||dropped.data?.length!==1)failed++;else skipped++;
+            return;
+          }
+          verifiedAdminRecipient=bound.data.recipientId;
+          adminCopyLiffId = typeof bound.data.adminLiffId === 'string' ? bound.data.adminLiffId : '';
+          adminCopyAllowed = bound.data.bookingCopyAllowed === true;
+        }
+        let token = job.channel === 'admin' ? config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN : job.channel === 'frontdesk' ? config.data.LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN : config.data.LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN;
+        let deliveryJob = {
+          ...(memberPendingDetails ? { ...job, message_text: `${job.message_text}\n\n${memberPendingDetails}` } : job),
+          frontdeskDirectCancellation: directFrontdeskCancellationEnabled(businessContext()),
+        };
+        let skipLiveParticipantDetails = false;
+        if(job.channel==='frontdesk'){
+          const current=await db.rpc('platform_frontdesk_delivery',{p_actor:job.recipient,p_id:job.id,p_attempt:job.attempt_count});
+          if(current.error){failed++;return;}
+          if(current.data?.allowed!==true){
+            const skippedRow=await db.from('notice_outbox').update({status:'skipped',last_error:'FRONTDESK_ACCESS_REVOKED'}).eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+            if(skippedRow.error||skippedRow.data?.length!==1)failed++;else skipped++;
+            return;
+          }
+          const entry=current.data;
+          // An explicitly selected source never falls back to the tenant's old OA.
+          if(entry.mode)token=entry.token||'';
+          if(entry.mode==='default'||entry.mode==='borrowed'){
+            // Never forward queued rich frontdesk payload (customer fields),
+            // booking ID, or participant enrichment to a differently owned OA.
+            const result=await deliver(sharedFrontdeskDeliveryJob(job,entry),token||'');
+            const finish=await db.rpc('finish_booking_notification',{
+              p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
+              p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,
+            });
+            if(result.accepted&&!finish.error&&finish.data)accepted++;
+            else failed++;
+            return;
+          }
+          const params=new URLSearchParams({business:entry.business,bookingId:job.booking_id});
+          deliveryJob={...job,frontdeskCanReview:entry.permissionMode==='review',frontdeskUri:`https://liff.line.me/${entry.liffId}?${params}`};
+          if (entry.memberBookingEditEvent === true && isMemberBookingEditEvent(job.event_key,job.booking_id)) {
+            skipLiveParticipantDetails = true;
+            if (entry.permissionMode !== 'review') {
+              deliveryJob=sharedFrontdeskDeliveryJob(job,entry);
+            } else if (hasMemberBookingEditSections(entry.memberBookingEditMessage)) {
+              deliveryJob={...deliveryJob,message_text:entry.memberBookingEditMessage,memberBookingEditComparison:true};
+            } else {
+              // Do not construct a historical side from a legacy job or live participants.
+              deliveryJob={...deliveryJob,message_text:'【修改預約】\n這筆改單未保留原預約資料，請到櫃檯查看。'};
+            }
+          }
+        }
         if (job.channel === 'member' && String(job.event_key || '').includes(':completed:') && job.booking_id) {
           const settlement = await db.from('booking_completion_settlements')
-            .select('service_minutes,reward_details')
+            .select('service_minutes,reward_details,correction_context')
             .eq('booking_id', job.booking_id)
             .maybeSingle();
           if (!settlement.error && settlement.data) {
@@ -216,11 +389,21 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             deliveryJob = { ...job, message_text: `${base.slice(0, maxBaseLength)}\n${suffix}` };
           }
         }
-        if (job.channel === 'admin' && String(job.event_key || '').endsWith(':created') && job.booking_id) {
-          try {
-            const current = await loadAdminCopyText(db, job.booking_id);
-            deliveryJob = {...deliveryJob,...current,bookingStatus:current.status};
-          } catch { failed++; return; }
+        const adminCancellationCopy=verifiedAdminRecipient
+          ? await loadAdminMemberCancellationCopyMode(db,job).catch(()=>null) : null;
+        if (isAdminNewBooking(job)||adminCancellationCopy) {
+          deliveryJob = { ...deliveryJob, adminCopyLiffId, adminCopyAllowed,
+            ...(adminCancellationCopy ? {adminMemberCancellationCopy:adminCancellationCopy} : {}),
+            adminCopyBusiness: businessContext()?.slug || '', copyText: '' };
+          if (adminCopyAllowed) {
+            try {
+              const current = await loadAdminCopyText(db, job.booking_id);
+              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status,adminCopyFrontdeskRoute:await frontdeskRouteForStore(db,businessContext()?.slug || '')};
+            } catch {
+              // The original notice can still be delivered with the authenticated
+              // booking link. A copy-data failure must not change routing or retry.
+            }
+          }
         }
 
         if (job.channel === 'member' && String(job.event_key || '').endsWith(':reminder:day_before')) {
@@ -235,7 +418,44 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           }
         }
 
-        const result = await deliver(deliveryJob, token || '');
+        // SQL outbox notices can contain the service recipient's private phone.
+        // Derive the redaction decision from the booking row, not from a caller-
+        // supplied job body. Fail closed if the ownership metadata is unavailable.
+        if (job.channel === 'member' && job.booking_id) {
+          const recipientBooking = await db.from('bookings')
+            .select('service_recipient_member_id')
+            .eq('id',job.booking_id).maybeSingle();
+          if (recipientBooking.error || !recipientBooking.data) { failed++; return; }
+          deliveryJob = { ...deliveryJob, redactFriendPhone: Boolean(recipientBooking.data.service_recipient_member_id) };
+        }
+        // Read persisted participant genders and service-type restrictions after
+        // the existing recipient/booking authorization guards. The outbox can
+        // be queued before participant rows exist; never infer gender from
+        // notification prose or the signed-in person's profile.
+        // Rich edit comparisons already carry both snapshots. Do not use a
+        // live participant projection to replace historical labels or gender.
+        const editComparison = /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '') &&
+          /^【原預約】$/m.test(deliveryJob.message_text) && /^【修改後預約】$/m.test(deliveryJob.message_text);
+        if (job.booking_id && !editComparison && !skipLiveParticipantDetails) {
+          try {
+            const bookingId = String(job.booking_id);
+            if (!participantDisplayCache.has(bookingId)) {
+              participantDisplayCache.set(bookingId, loadBookingLineParticipantDisplay(db, bookingId));
+            }
+            const people = await participantDisplayCache.get(bookingId)!;
+            deliveryJob = { ...deliveryJob,
+              message_text: renderBookingLineParticipantDisplay(deliveryJob.message_text, people),
+            };
+          } catch {
+            // Retry the same outbox ID rather than silently drop sex / female
+            // assignment data when an authoritative tenant read is unavailable.
+            failed++;
+            return;
+          }
+        }
+        const result = await deliver(verifiedAdminRecipient
+          ? {...deliveryJob,recipient:verifiedAdminRecipient}
+          : deliveryJob, token || '');
         const finish = await db.rpc('finish_booking_notification', {
           p_id: job.id, p_attempt: job.attempt_count, p_accepted: result.accepted,
           p_retryable: result.retryable, p_status: result.status, p_line_request_id: result.lineRequestId,

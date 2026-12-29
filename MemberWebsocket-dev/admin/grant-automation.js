@@ -6,7 +6,7 @@
   const base = window.MemberSystem;
   const originalRequest = base.request.bind(base);
   const calendarCache = new Map();
-  const EVENT_TICKET_TIER_LABELS = { general: '一般會員', silver: '銀級會員', gold: '金級會員', platinum: '白金會員' };
+  const EVENT_TICKET_TIER_LABELS = { general: '銅級會員', silver: '銀級會員', gold: '金級會員', platinum: '白金會員' };
   let lastCalendarItemId = null;
   let lastEventTicketId = null;
   let lastAdminConfig = null;
@@ -17,7 +17,7 @@
   const featureAllowed=(config,feature)=>!config?.grantedFeatures||config.grantedFeatures[feature]===true;
 
   function cacheCalendarResult(result) {
-    if (!result || typeof result !== 'object') return result;
+    if (!result || typeof result !== 'object' || result.pendingActivation===true) return result;
     const rows = Array.isArray(result.calendarItems) ? result.calendarItems : [];
     rows.forEach((item) => {
       if (item && item.calendarItemId) calendarCache.set(String(item.calendarItemId), item);
@@ -37,38 +37,9 @@
   }
 
   async function automationRequest(config, idToken, action, payload) {
-    // Always address the automation endpoint in the selected Supabase project.
-    const projectUrl = String(config && config.supabaseUrl || '').trim();
-    const url = /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(projectUrl)
-      ? projectUrl + '/functions/v1/grant-automation' : '';
-    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/grant-automation$/i.test(url)) {
-      throw clientError('CONFIG_ERROR', '尚未設定發放自動化 Edge Function URL。');
-    }
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = window.setTimeout(() => { if (controller) controller.abort(); }, 30000);
-    let response;
-    let text;
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'apikey': String(config.supabasePublishableKey || '') },
-        cache: 'no-store',
-        signal: controller ? controller.signal : undefined,
-        body: JSON.stringify({ ...payload, action, clientType: 'admin', idToken })
-      });
-      text = await response.text();
-    } catch (_) {
-      throw clientError('API_RESPONSE_UNCERTAIN', '無法確認這次操作是否已送達；請先重新整理確認，請勿重複送出。');
-    } finally {
-      window.clearTimeout(timer);
-    }
-    let data;
-    try { data = JSON.parse(text); }
-    catch { throw clientError('API_RESPONSE_UNCERTAIN', '資料服務回應格式異常；請先重新整理確認，請勿重複送出。'); }
-    if (!data || data.ok !== true) {
-      throw clientError(data && data.error && data.error.code || 'API_ERROR', data && data.error && data.error.message || '資料服務拒絕此請求。', Number(data && data.status || response.status || 0), data && data.error && data.error.details || null);
-    }
-    return cacheCalendarResult(data.data || {});
+    // Keep grants on the same write boundary as other admin mutations. The
+    // shared transport owns endpoint selection, uncertainty and read invalidation.
+    return cacheCalendarResult(await originalRequest(config, 'admin', idToken, action, payload));
   }
 
   function selectedNotificationMode() {
@@ -104,16 +75,11 @@
   }
 
   async function mergeCalendarBonusList(config, idToken, result) {
+    // Bootstrap already contains the authorized calendar snapshot. Do not overwrite it
+    // with the retired grant-automation calendar endpoint.
     cacheCalendarResult(result);
-    if(result.features)config.grantedFeatures=result.features;
-    if(!featureAllowed(config,'calendar'))return result;
-    try {
-      const bonusResult = await automationRequest(config, idToken, 'admin.calendar-items.list', {});
-      if (Array.isArray(bonusResult.calendarItems)) result.calendarItems = bonusResult.calendarItems;
-    } catch (_) {
-      // Bootstrap must remain usable if the optional extension endpoint is unavailable.
-    }
-    return cacheCalendarResult(result);
+    if (result.features) config.grantedFeatures = result.features;
+    return result;
   }
 
   function eventTicketCalendarLink(eventTicketId) {
@@ -353,8 +319,12 @@
   }
 
   async function fetchCalendarItemsForEventSync(config, idToken) {
-    const result = await automationRequest(config, idToken, 'admin.calendar-items.list', {});
-    return Array.isArray(result.calendarItems) ? result.calendarItems : [];
+    // Use the same tenant-aware, authenticated API as the regular calendar editor.
+    const result = cacheCalendarResult(await originalRequest(config, 'admin', idToken, 'admin.calendar-items.list', {}));
+    if (!Array.isArray(result.calendarItems)) {
+      throw clientError('CALENDAR_LIST_INVALID', '日曆設定回應不完整，請重新讀取。');
+    }
+    return result.calendarItems;
   }
 
   function setEventTicketCalendarStatus(message) {
@@ -369,9 +339,16 @@
     box.classList.remove('hidden');
   }
 
+  const calendarChoiceIsDraft=()=>window.BusinessWorkspace?.closedEventDefinitions?.()===true
+    ||window.BusinessWorkspace?.deferredOfferCalendar?.()===true;
+
   function updateEventTicketCalendarHint() {
     const checkbox = document.getElementById('eventTicketAddToCalendar');
     if (!checkbox || checkbox.disabled) return;
+    if(calendarChoiceIsDraft()){
+      setEventTicketCalendarStatus(checkbox.checked?'活動票券及日曆都開通後才會套用。':'若將原本勾選改為取消，會等活動票券及日曆都開通後移除。');
+      return;
+    }
     setEventTicketCalendarStatus(checkbox.checked
       ? '儲存票券時，會同步建立或更新日曆中的「活動」；休假日不顯示活動，移除休假後會自動恢復。'
       : '目前不加入日曆；若先前已同步，儲存後會從日曆移除。');
@@ -379,7 +356,16 @@
 
   function handleEventTicketCalendarSubmitCapture(event) {
     const checkbox = document.getElementById('eventTicketAddToCalendar');
-    if (!checkbox || checkbox.disabled || !checkbox.checked) return;
+    if (!checkbox || (!featureAllowed(lastAdminConfig,'calendar')&&!calendarChoiceIsDraft())) return;
+    if (checkbox.dataset.syncUnknown === '1') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const message = '尚未確認此票券原本的日曆狀態，請點選「重新讀取日曆設定」後再儲存。';
+      setEventTicketCalendarStatus(message);
+      setEventTicketFormMessage(message);
+      return;
+    }
+    if (checkbox.disabled || !checkbox.checked) return;
     const startsOn = String(document.getElementById('eventTicketStartsOn')?.value || '').trim();
     if (startsOn) return;
     event.preventDefault();
@@ -391,16 +377,28 @@
   }
 
   async function syncEventTicketCalendarChoiceFromSelection(force = false) {
-    if(!featureAllowed(lastAdminConfig,'calendar'))return;
+    const draftMode=calendarChoiceIsDraft();
+    if(!draftMode&&!featureAllowed(lastAdminConfig,'calendar'))return;
     const eventTicketId = String(document.getElementById('eventTicketId')?.value || '').trim();
     if (!force && eventTicketId === lastEventTicketId) return;
     lastEventTicketId = eventTicketId;
     const checkbox = document.getElementById('eventTicketAddToCalendar');
     if (!checkbox) return;
+    if(draftMode){
+      ++eventCalendarSyncVersion;
+      checkbox.checked=document.getElementById('eventTicketForm')?.dataset.pendingCalendarEnabled==='true';
+      checkbox.disabled=false;
+      checkbox.dataset.syncUnknown='0';
+      document.getElementById('eventTicketCalendarRetryButton')?.classList.add('hidden');
+      updateEventTicketCalendarHint();
+      return;
+    }
     if (!eventTicketId) {
+      ++eventCalendarSyncVersion; // Invalidate an outstanding read for another ticket.
       checkbox.checked = false;
       checkbox.disabled = false;
       checkbox.dataset.syncUnknown = '0';
+      document.getElementById('eventTicketCalendarRetryButton')?.classList.add('hidden');
       updateEventTicketCalendarHint();
       return;
     }
@@ -408,6 +406,7 @@
     const version = ++eventCalendarSyncVersion;
     checkbox.disabled = true;
     checkbox.dataset.syncUnknown = '1';
+    document.getElementById('eventTicketCalendarRetryButton')?.classList.add('hidden');
     setEventTicketCalendarStatus('正在確認這張票券的日曆設定…');
     try {
       const rows = await fetchCalendarItemsForEventSync(lastAdminConfig, lastAdminIdToken);
@@ -415,12 +414,14 @@
       checkbox.checked = rows.some((item) => isManagedEventTicketCalendarItem(item, eventTicketId));
       checkbox.disabled = false;
       checkbox.dataset.syncUnknown = '0';
+      document.getElementById('eventTicketCalendarRetryButton')?.classList.add('hidden');
       updateEventTicketCalendarHint();
     } catch (_) {
       if (version !== eventCalendarSyncVersion) return;
       checkbox.disabled = true;
       checkbox.dataset.syncUnknown = '1';
-      setEventTicketCalendarStatus('暫時無法確認日曆設定；本次儲存票券時會保留原本的日曆狀態。');
+      document.getElementById('eventTicketCalendarRetryButton')?.classList.remove('hidden');
+      setEventTicketCalendarStatus('暫時無法確認日曆設定，請點選「重新讀取日曆設定」。為避免意外取消活動，本次禁止儲存。');
     }
   }
 
@@ -462,12 +463,11 @@
         status: String(ticket.status || 'draft'),
         accent: String(ticket.accent || '#df6b4d'),
         allowedTierKeys: Array.isArray(ticket.allowedTierKeys) ? ticket.allowedTierKeys : [],
+        visibilityPolicy: String(ticket.visibilityPolicy || 'eligible_only'),
         linkLabel: '查看活動票券',
-        linkUrl: eventTicketCalendarLink(ticket.eventTicketId),
-        bonusPointsEnabled: Boolean(existing && existing.bonusPointsEnabled),
-        bonusPoints: existing && Number(existing.bonusPoints) > 0 ? Number(existing.bonusPoints) : 0
+        linkUrl: eventTicketCalendarLink(ticket.eventTicketId)
       };
-      const saved = await automationRequest(config, idToken, 'admin.calendar-items.save', {
+      const saved = await originalRequest(config, 'admin', idToken, 'admin.calendar-items.save', {
         calendarItem,
         expectedUpdatedAt: existing ? String(existing.updatedAt || '') : ''
       });
@@ -476,7 +476,9 @@
         ? '活動票券已儲存，日曆活動已同步更新。'
         : '活動票券已儲存，並已加入日曆。');
     } catch (error) {
-      setEventTicketCalendarStatus(`活動票券已儲存，但日曆同步失敗：${String(error && error.message || '請稍後重試')}`);
+      const message = `活動票券已儲存，但日曆同步失敗：${String(error && error.message || '請重新整理確認')}`;
+      setEventTicketCalendarStatus(message);
+      throw clientError('CALENDAR_SYNC_PARTIAL', message + '。請重新整理確認結果，勿直接重複新增票券。');
     }
   }
 
@@ -513,19 +515,32 @@
     }
     if (clientType === 'admin') assertCalendarDeleteAllowed(action, payload);
     if (clientType === 'admin' && action === 'admin.member-grants.add') {
+      if (window.NativeAdminWorkbench) return originalRequest(config, clientType, idToken, action, payload);
       return automationRequest(config, idToken, action, decorateGrantPayload(payload));
     }
-    if (clientType === 'admin' && action === 'admin.calendar-items.save') {
-      if(!featureAllowed(config,'points'))return originalRequest(config,clientType,idToken,action,payload);
-      return automationRequest(config, idToken, action, decorateCalendarPayload(payload));
-    }
-    if (clientType === 'admin' && action === 'admin.calendar-items.list') {
-      return automationRequest(config, idToken, action, payload);
+    if (clientType === 'admin' && (action === 'admin.calendar-items.save' || action === 'admin.calendar-items.list')) {
+      // The legacy bonus extension cannot be the source of truth for calendar writes.
+      return Promise.resolve(originalRequest(config, clientType, idToken, action, payload)).then(cacheCalendarResult);
     }
     if (clientType === 'admin' && action === 'admin.event-tickets.save') {
+      if (window.NativeAdminWorkbench?.getSession()) {
+        const checked=document.getElementById('eventTicketAddToCalendar');
+        const draftMode=payload.draftOnly===true&&window.BusinessWorkspace?.closedEventDefinitions?.()===true;
+        const integrationDraft=document.getElementById('eventTicketEditorModal')?.dataset.calendarIntegrationDraft==='true';
+        if(integrationDraft!==(window.BusinessWorkspace?.deferredOfferCalendar?.()===true))
+          throw clientError('CALENDAR_LIST_INVALID','日曆開通狀態已變更，請重新開啟票券設定。');
+        const calendarAllowed=draftMode||integrationDraft||featureAllowed(config,'calendar');
+        if (calendarAllowed&&checked?.dataset.syncUnknown==='1')
+          throw clientError('CALENDAR_LIST_INVALID','請先重新讀取加入日曆設定。');
+        const baseline=document.getElementById('eventTicketForm')?.dataset.pendingCalendarEnabled==='true';
+        const nativePayload=calendarAllowed&&checked&&!checked.disabled&&(!(draftMode||integrationDraft)||checked.checked!==baseline)
+          ? {...payload,calendarEnabled:checked.checked,...(integrationDraft?{calendarDraftOnly:true}:{})} : payload;
+        return originalRequest(config, clientType, idToken, action, nativePayload);
+      }
       return saveEventTicketWithCalendarSync(config, clientType, idToken, action, payload);
     }
     if (clientType === 'admin' && action === 'admin.event-tickets.delete') {
+      if (window.NativeAdminWorkbench?.getSession()) return originalRequest(config, clientType, idToken, action, payload);
       return deleteEventTicketWithCalendarCleanup(config, clientType, idToken, action, payload);
     }
     if (clientType === 'admin' && action === 'admin.bootstrap') {
@@ -667,11 +682,14 @@
     section.innerHTML = `
       <div><p class="kicker">Calendar sync</p><h4>加入活動日曆</h4><p>可將這張活動票券同步成會員日曆中的活動；名稱、期間、公開狀態、顏色與適用會員等級會跟著票券更新。活動期間遇到休假時只隱藏休假當日，移除休假後會自動恢復。</p></div>
       <label class="grant-toggle"><input id="eventTicketAddToCalendar" type="checkbox">將這張活動票券加入日曆</label>
-      <p id="eventTicketCalendarStatus" class="editor-hint" aria-live="polite">目前不加入日曆。</p>`;
+      <p id="eventTicketCalendarStatus" class="editor-hint" aria-live="polite">目前不加入日曆。</p>
+      <button id="eventTicketCalendarRetryButton" class="text-button hidden" type="button">重新讀取日曆設定</button>`;
     dateRange.insertAdjacentElement('afterend', section);
     document.getElementById('eventTicketAddToCalendar')?.addEventListener('change', updateEventTicketCalendarHint);
+    document.getElementById('eventTicketCalendarRetryButton')?.addEventListener('click', () => syncEventTicketCalendarChoiceFromSelection(true));
     form.addEventListener('submit', handleEventTicketCalendarSubmitCapture, true);
     form.addEventListener('reset', () => window.setTimeout(() => syncEventTicketCalendarChoiceFromSelection(true), 0));
+    form.addEventListener('closed-event-ticket-loaded', () => syncEventTicketCalendarChoiceFromSelection(true));
     updateEventTicketCalendarHint();
   }
 

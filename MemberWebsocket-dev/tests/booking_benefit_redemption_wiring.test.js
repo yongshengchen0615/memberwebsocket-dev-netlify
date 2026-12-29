@@ -5,15 +5,46 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('booking benefit selector is inside appointment form above member note', () => {
+test('AC-001: booking benefits appear only after the appointment review', () => {
   const html = read('booking/index.html');
-  const benefit = html.indexOf('id="bookingBenefits"');
-  const note = html.indexOf('id="memberNote"');
   const formStart = html.indexOf('id="bookingForm"');
   const formEnd = html.indexOf('</form>', formStart);
-  assert.ok(formStart >= 0 && benefit > formStart && benefit < formEnd);
-  assert.ok(benefit < note);
-  assert.match(html, /本次可使用優惠/);
+  const review = html.indexOf('id="bookingConfirmModal"');
+  const benefitsModal = html.indexOf('id="bookingBenefitModal"');
+  const selector = html.indexOf('id="bookingBenefits"');
+  assert.ok(formStart >= 0 && formEnd > formStart);
+  assert.ok(review > formEnd && benefitsModal > review && selector > benefitsModal);
+  assert.ok(!html.slice(formStart, formEnd).includes('id="bookingBenefits"'));
+  assert.match(html, /id="confirmBookingButton"[^>]*>下一步：選擇優惠<\/button>/);
+  assert.match(html, /id="useBookingBenefitsButton"[^>]*>確認使用優惠送出預約<\/button>/);
+  assert.match(html, /id="skipBookingBenefitsButton"[^>]*>不使用優惠送出預約<\/button>/);
+});
+
+test('AC-002/003: selected benefits and explicit no-benefit intent use distinct fingerprints and payloads', () => {
+  const app = read('booking/app.js');
+  assert.match(app, /confirmBookingButton\.addEventListener\('click', openBenefitStep\)/);
+  assert.match(app, /useBookingBenefitsButton\.addEventListener\('click', \(\) => confirmBooking\(true\)\)/);
+  assert.match(app, /skipBookingBenefitsButton\.addEventListener\('click', \(\) => confirmBooking\(false\)\)/);
+  assert.match(app, /const benefits = useBenefits \? \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\) : \[\];/);
+  assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
+  assert.match(app, /requestId,[\s\S]*?benefits,\s*\}\);/);
+  assert.match(app, /if \(state\.submitting \|\| els\.bookingBenefitModal\.classList\.contains\('hidden'\)\) return;/);
+  assert.ok(app.includes('const locked = state.submitting || Boolean(state.nativePractice?.completed || state.nativePractice?.checkingEdit);'));
+  assert.match(app, /const hasSelectedBenefits = selectedCount > 0;[\s\S]*?els\.useBookingBenefitsButton\.disabled = locked \|\| !dayReady \|\| !hasSelectedBenefits;/);
+  assert.ok(app.includes('els.skipBookingBenefitsButton.disabled = locked;'));
+});
+
+test('AC-004: benefit modal is dismissible and keyboard focus remains inside active dialog', () => {
+  const html = read('booking/index.html');
+  const app = read('booking/app.js');
+  const css = read('booking/booking-benefits.css');
+  assert.match(html, /id="bookingBenefitModal"[^>]*role="dialog" aria-modal="true"/);
+  assert.match(app, /function closeBenefitStep\(\)/);
+  assert.match(app, /els\.closeBookingBenefitButton\.addEventListener\('click', closeBenefitStep\)/);
+  assert.match(app, /event\.key === 'Escape' && !els\.bookingBenefitModal\.classList\.contains\('hidden'\)/);
+  assert.match(app, /const modal = \[[^\n]*els\.bookingBenefitModal, els\.bookingConfirmModal/);
+  assert.match(css, /\.booking-benefit-modal-card[\s\S]*?max-height:/);
+  assert.match(css, /\.booking-benefit-modal-actions[\s\S]*?grid-template-columns: 1fr/);
 });
 
 test('member create/update paths persist exact benefit intent', () => {
@@ -21,7 +52,9 @@ test('member create/update paths persist exact benefit intent', () => {
   const bookingApi = read('supabase/functions/booking-api/index.ts');
   const groupApi = read('supabase/functions/booking-group-api/index.ts');
   assert.match(app, /BookingBenefits\?\.selectionPayload/);
-  assert.match(app, /benefits:\s*window\.BookingBenefits/);
+  assert.match(app, /const benefits = useBenefits \? \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\) : \[\];/);
+  assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
+  assert.match(app, /benefits,\s*\}\);/);
   assert.match(app, /setSelection\?\.\(booking\.benefits/);
   const reminderAdapter = read('supabase/migrations/20261031090000_member_booking_reminder_choice.sql');
   assert.match(bookingApi, /create_booking_bundle_with_benefits_reminder/);
@@ -58,8 +91,8 @@ test('completion uses one database transaction to redeem and settle', () => {
 test('booking selection does not require GPS while direct ticket redemption still validates location', () => {
   const source = read('supabase/functions/_shared/booking-benefits.ts');
   const migration = read('supabase/migrations/20261012133000_booking_selection_without_gps.sql');
-  assert.match(source, /selectable: tierEligible && !reservedForOtherBooking && !reservedInSnapshot,/);
-  assert.match(source, /const tierEligible=visibility\.tierEligible \|\| receivedAsGift;/);
+  assert.match(source, /selectable: Boolean\(offer\.claimId\) && tierEligible && !usageExhausted && !reservedForOtherBooking && !reservedInSnapshot,/);
+  assert.match(source, /const tierEligible=visibility\.tierEligible \|\| receivedAsGift \|\| administratorIssued;/);
   assert.match(source, /selectable: hasTicket && hasEnoughPoints && !reservedForOtherBooking,/);
   assert.match(source, /現場單獨使用需 GPS 定位/);
   assert.doesNotMatch(source, /!offer\.requiresLocation|!reservedForOtherBooking && !locationRestricted/);
@@ -76,7 +109,7 @@ test('benefit UI uses three grouped entitlement sections and exact selection ids
   assert.match(ui, /booking-benefit-group/);
   assert.match(ui, /dataset\.bookingBenefitKind/);
   assert.match(ui, /dataset\.bookingBenefitId/);
-  assert.match(source, /單次預約最多使用 \$\{pointTicketMaxPerRedemption\} 張/);
+  assert.match(source, /每日最多使用 \$\{pointTicketMaxPerRedemption\} 張/);
   assert.match(source, /會員條件：目前會員階級適用/);
 });
 
@@ -109,27 +142,32 @@ test('booking activities are display-only while point and event tickets remain s
   assert.match(ui, /selectableKinds = new Set\(\['points', 'event'\]\)/);
   // These independent grants now produce separate conditional phrases. The
   // real DOM grant/revoke cases in feature_dependencies.cjs verify visibility.
-  assert.match(ui, /booking-benefit-compact/);
-  assert.match(ui, /ticketRequirementMet\(item\)/);
-  assert.match(ui, /balance >= cost/);
-  assert.match(ui, /if \(item\?\.kind !== 'calendar'\) return ''/);
+  assert.match(ui, /booking-benefit-compact/, 'booking popup uses minimal offer rows');
+  assert.match(ui, /ticketRequirementMet\(item\)/, 'server-provided rules still checked at selection time');
+  assert.match(ui, /eventTicketRemaining/, 'tier event allowance is read from the server');
+  assert.match(ui, /partyRequirementMet/, 'participant-count restrictions remain enforced');
+  assert.match(ui, /reservedInSnapshot/, 'tickets reserved in snapshots remain ineligible');
+  assert.equal(ui.includes('查看詳情'), false, 'booking must not render a details action');
+  assert.equal(ui.includes('booking-benefit-link'), false, 'obsolete details links must be absent');
+  assert.equal(ui.includes('function destination('), false, 'obsolete navigation helper must be absent');
+  const page = read('booking/index.html');
+  assert.ok(page.includes('activity-cards=20261123-1'), 'updated booking assets must be versioned for LINE WebView caches');
   assert.doesNotMatch(bookingApi, /\["points","event","calendar"\]\.includes\(kind\)/);
   assert.doesNotMatch(groupApi, /\["points","event","calendar"\]\.includes\(kind\)/);
 });
 
 
-test('booking confirmation shows the exact selected ticket names for single and group bookings', () => {
+test('AC-005: both single and group reviews remain independent of the later benefit choice', () => {
   const app = read('booking/app.js');
   const group = read('booking/group-booking.js');
-  for (const source of [app, group]) {
-    assert.match(source, /BookingBenefits\?\.selectionSummary\?\.\(\)/);
-    assert.match(source, /本次使用票券/);
-    assert.match(source, /集點卡票券/);
-    assert.match(source, /活動票券/);
-    assert.match(source, /本次未使用票券/);
-    assert.match(source, /booking-confirm-ticket-list/);
-    assert.match(source, /item\?\.kind === 'points' \|\| item\?\.kind === 'event'/);
+  const singleReview = app.split('function renderConfirmation(items) {')[1]?.split('function updateBenefitSubmitButtons()')[0];
+  const groupReview = group.split('function renderConfirmation() {')[1]?.split('function confirmationContactSummary()')[0];
+  assert.ok(singleReview && groupReview);
+  for (const review of [singleReview, groupReview]) {
+    assert.doesNotMatch(review, /booking-confirm-benefits|BookingBenefits\?\.selectionSummary/);
+    assert.match(review, /預約/);
   }
+  assert.match(app, /BookingBenefits\?\.setSelection\?\.\(booking\.benefits \|\| \[\]\)/);
 });
 
 test('booking point tickets enforce current balance in UI and database', () => {
@@ -155,22 +193,29 @@ test('booking point tickets enforce current balance in UI and database', () => {
   assert.match(groupApi, /point_card_settings/);
 });
 
-test('booking event ticket checkbox can claim and server enforces configured selection cap', () => {
+test('booking event tickets are already issued, and server enforces configured selection cap', () => {
   const source = read('supabase/functions/_shared/booking-benefits.ts');
   const common = read('booking/common.js');
   const ui = read('booking/booking-benefits.js');
   const api = read('supabase/functions/api/index.ts');
   const bookingApi = read('supabase/functions/booking-api/index.ts');
   const groupApi = read('supabase/functions/booking-group-api/index.ts');
-  assert.match(source, /claimRequired: visibility\.tierEligible && !offer\.claimed/);
+  assert.match(source, /claimRequired: false/);
+  assert.match(source, /Boolean\(offer\.claimId\)/);
   assert.match(source, /eventTicketMaxPerDay/);
-  assert.match(common, /user\.booking\.event-ticket\.claim/);
+  assert.match(common, /user\.booking\.event-ticket\.claim/); // retained only for old-client compatibility
   assert.match(common, /claimEventTicket/);
-  assert.match(ui, /勾選「\$\{title\}」即代表領取此活動票券/);
-  assert.match(ui, /selectedEventCount\(\) >= eventTicketMaxPerDay/);
-  assert.match(api, /user\.booking\.event-ticket\.claim/);
+  assert.doesNotMatch(ui, /勾選並領取|claimEventTicket|claimRequired|領取中/);
+  assert.match(ui, /eventLimit !== null && selectedEventCount\(\) >= eventLimit/);
+  assert.match(api, /user\.booking\.event-ticket\.claim/); // legacy endpoint denies new claims
   assert.match(bookingApi, /validateBookingBenefitSelectionLimit/);
   assert.match(bookingApi, /EVENT_TICKET_SELECTION_LIMIT_EXCEEDED/);
   assert.match(groupApi, /validateBookingBenefitSelectionLimit/);
   assert.match(groupApi, /EVENT_TICKET_SELECTION_LIMIT_EXCEEDED/);
+});
+
+test('snapshot booking contains no claim action and accepts only already-issued claim IDs',()=>{
+  const receipt=read('booking/booking-receipt.js');
+  assert.doesNotMatch(receipt,/claimEventTicket|snapshot-ticket-claim-button|領取(?:活動票券|票卷)|claimRequired/);
+  assert.match(receipt,/&& item\.selectionId\)/);
 });

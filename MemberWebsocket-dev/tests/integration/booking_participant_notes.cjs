@@ -30,11 +30,11 @@ test('two member notes remain isolated when collapsing, resizing, editing and ca
     w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
     await w.BookingSystem.request({supabaseUrl:'https://fixture.test',supabasePublishableKey:'test'},'member','fake-test-token','user.booking.bootstrap');
 
-    const party = w.document.getElementById('bookingPartySize');
-    assert.equal(party.options.length,2);
+    assert.equal(w.document.getElementById('bookingPartySize'),null);
     assert.equal(w.document.getElementById('memberNote').closest('label').hidden, true);
-    party.value = '2';
-    party.dispatchEvent(new w.Event('change', { bubbles:true }));
+    const addPerson = () => w.document.querySelector('.participant-add-button')?.click();
+    const removePerson = () => w.document.querySelector('.participant-remove-button')?.click();
+    addPerson();
 
     const notes = () => [...w.document.querySelectorAll('[data-participant-note]')];
     assert.equal(notes().length,2);
@@ -50,11 +50,9 @@ test('two member notes remain isolated when collapsing, resizing, editing and ca
     assert.equal(notes()[0].value,'第一位需要安靜');
     assert.equal(notes()[1].value,'第二位力道較輕');
 
-    party.value = '1';
-    party.dispatchEvent(new w.Event('change', { bubbles:true }));
+    removePerson();
     assert.deepEqual([...w.BookingGroupUI.notesSnapshot()],['第一位需要安靜']);
-    party.value = '2';
-    party.dispatchEvent(new w.Event('change', { bubbles:true }));
+    addPerson();
     assert.deepEqual([...w.BookingGroupUI.notesSnapshot()],['第一位需要安靜','']);
 
     bookingGroups = { [bookingId]: {partySize:2,participants:[
@@ -77,4 +75,41 @@ test('two member notes remain isolated when collapsing, resizing, editing and ca
   } finally {
     w.close();
   }
+});
+
+test('accepted companion names are shown only for guest rows; duplicate selection and stale friend are handled', async () => {
+  const dom = new JSDOM(`
+    <main><label>舊版整筆備註<textarea id="memberNote"></textarea></label>
+      <fieldset class="service-picker-fieldset"><legend>項目</legend></fieldset>
+      <fieldset class="selected-service-fieldset"><legend>已選項目</legend></fieldset></main>`,
+    { url:'https://booking.example.test/', runScripts:'outside-only',pretendToBeVisual:true });
+  const w=dom.window;
+  const f1='20000000-0000-4000-8000-000000000001',f2='20000000-0000-4000-8000-000000000002';
+  let companions=[{id:f1,name:'測試朋友甲',gender:'female'},{id:f2,name:'測試朋友乙',gender:'male'}],groups={};
+  w.BookingSystem={request:async(_config,_type,_token,action)=> action==='user.booking.group.bootstrap'
+    ? {settings:{maxPartySize:3,requirePrimaryTechnician:false},technicians:[],companionFriends:companions,bookingGroups:groups}
+    : {bookings:[],settings:{},services:[]},
+    formatDate:date=>date,clientError:(code,message)=>Object.assign(new Error(message),{code})};
+  try {
+    w.eval(fs.readFileSync(path.join(root,'booking/group-booking.js'),'utf8'));
+    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+    const bootstrap=()=>w.BookingSystem.request({supabaseUrl:'https://fixture.test',supabasePublishableKey:'test'},'member','fake-test-token','user.booking.bootstrap');
+    await bootstrap();
+    assert.equal(w.document.querySelector('[data-participant-friend="0"]'),null);
+    w.document.querySelector('.participant-add-button').click();
+    const pick=index=>w.document.querySelector('[data-participant-friend="'+index+'"]');
+    assert.deepEqual([...pick(1).options].map(o=>o.textContent),['一般同行者','測試朋友甲','測試朋友乙']);
+    pick(1).value=f1;pick(1).dispatchEvent(new w.Event('change',{bubbles:true}));
+    w.document.querySelector('.participant-add-button').click();
+    assert.equal([...pick(2).options].find(o=>o.value===f1).disabled,true);
+    assert.equal(w.document.querySelector('[data-participant-index="1"] .participant-gender-field:not(.participant-friend-field) select').value,'female');
+    assert.equal(w.document.querySelector('[data-participant-index="1"] .participant-gender-field:not(.participant-friend-field) select').disabled,true);
+    assert.deepEqual([...w.BookingGroupUI.friendsSnapshot()],['',f1,'']);
+    companions=[companions[1]];
+    await bootstrap();
+    assert.equal(pick(1).selectedOptions[0].textContent,'此好友目前不可選，請重新選擇');
+    assert.equal(pick(1).selectedOptions[0].disabled,true);
+    w.dispatchEvent(new w.Event('booking:created'));
+    assert.deepEqual([...w.BookingGroupUI.friendsSnapshot()],['']);
+  } finally {w.close();}
 });

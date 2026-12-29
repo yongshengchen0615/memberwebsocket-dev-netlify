@@ -11,6 +11,7 @@ export type CurrentPointOffer = {
   styleKey: string;
   ticketTemplateId: string;
   ticketTitle: string;
+  ticketDescription?: string;
   thresholdStamps: number;
   requiredServiceIds: string[];
   requiredServiceMatchMode: 'any' | 'all';
@@ -21,6 +22,7 @@ export type CurrentPointOffer = {
 export type AvailablePointTicketRef = {
   ticketId: string;
   requiresLocation: boolean;
+  ticketDescription?: string;
   rewardId: string;
   pointCardId: string;
   ticketTemplateId: string;
@@ -32,6 +34,7 @@ export type CurrentEventOffer = {
   title: string;
   claimed: boolean;
   claimId?: string;
+  administratorIssued?: true;
   requiresLocation?: boolean;
   requiredServiceIds: string[];
   requiredServiceMatchMode: 'any' | 'all';
@@ -39,6 +42,8 @@ export type CurrentEventOffer = {
   minBookingAmountMode?: 'total' | 'selected_services';
   minBookingAmount?: number;
   minBookingServiceIds?: string[];
+  minBookingPartySize?: number;
+  maxBookingPartySize?: number;
 };
 
 function text(value: unknown): string {
@@ -80,6 +85,7 @@ export function selectLatestPointOffers(
   const tickets: AvailablePointTicketRef[] = availableTickets.map((row) => ({
     ticketId: text(row.ticket_id),
     requiresLocation: row.requires_location === true,
+    ...(includeEveryTicket ? { ticketDescription: text(row.ticket_description) } : {}),
     rewardId: text(row.reward_id),
     pointCardId: text(row.point_card_id),
     ticketTemplateId: text(row.ticket_template_id),
@@ -120,6 +126,7 @@ export function selectLatestPointOffers(
       styleKey: text(card?.style_key) || "citrus",
       ticketTemplateId,
       ticketTitle: text(template?.title) || "可用優惠",
+      ...(availableTicket.ticketDescription ? { ticketDescription: availableTicket.ticketDescription } : {}),
       thresholdStamps,
       requiredServiceIds,
        requiredServiceMatchMode,
@@ -144,12 +151,17 @@ export function selectLatestEventOffers(
   claims: JsonRow[],
   memberId: string,
   counts?: JsonRow[],
+  includeUnissuedPreview = false,
+  asOf: Date = new Date(),
+  includeAdministratorClaims = false,
 ): CurrentEventOffer[] {
   const claimCounts = new Map<string, number>(
     (counts || []).map((row) => [text(row.event_ticket_id), number(row.claimed_count)]),
   );
   const memberAvailableClaims = new Map<string, string>();
   const memberUnavailableClaims = new Set<string>();
+  const memberAdministratorClaims = new Map<string, Set<string>>();
+  const memberUnavailableAdministratorClaims = new Set<string>();
 
   for (const claim of claims) {
     const eventId = text(claim.event_ticket_id);
@@ -160,6 +172,27 @@ export function selectLatestEventOffers(
     if (!counts) claimCounts.set(eventId, (claimCounts.get(eventId) || 0) + 1);
     if (text(claim.member_id) !== memberId) continue;
 
+    // Each issued entitlement owns its expiry. Fail closed when a populated
+    // deadline is invalid; never offer a ticket that will fail at DB redemption.
+    const expiry = text(claim.expires_at);
+    const expiryMs = expiry ? Date.parse(expiry) : null;
+    if (includeAdministratorClaims && claim.administrator_issued === true) {
+      const claimId = text(claim.claim_id);
+      if (claimId && (status === "claimed" || status === "available") &&
+          (!expiry || (expiryMs !== null && Number.isFinite(expiryMs) && expiryMs > asOf.getTime()))) {
+        const ids = memberAdministratorClaims.get(eventId) || new Set<string>();
+        ids.add(claimId);
+        memberAdministratorClaims.set(eventId, ids);
+      } else {
+        memberUnavailableAdministratorClaims.add(eventId);
+      }
+      continue;
+    }
+    if (expiry && (expiryMs === null || !Number.isFinite(expiryMs) || expiryMs <= asOf.getTime())) {
+      memberUnavailableClaims.add(eventId);
+      continue;
+    }
+
     if (status === "claimed" || status === "available") memberAvailableClaims.set(eventId, text(claim.claim_id));
     else memberUnavailableClaims.add(eventId);
   }
@@ -167,13 +200,15 @@ export function selectLatestEventOffers(
   const offers: CurrentEventOffer[] = [];
   for (const row of events) {
     const eventId = text(row.id);
-    if (!eventId || memberUnavailableClaims.has(eventId)) continue;
+    if (!eventId) continue;
 
+    const issued = memberAdministratorClaims.get(eventId);
     const claimed = memberAvailableClaims.has(eventId);
-    if (!claimed && (row.fixed_ticket_template_id || ["referral","membership_join"].includes(text(row.ticket_type)))) continue;
-    const quota = number(row.quota);
-    const hasQuota = quota === 0 || (claimCounts.get(eventId) || 0) < quota;
-    if (!claimed && !hasQuota) continue;
+    const ordinaryAvailable = !memberUnavailableClaims.has(eventId);
+    const showOrdinary = ordinaryAvailable && (claimed ||
+      (includeUnissuedPreview && !issued?.size && !memberUnavailableAdministratorClaims.has(eventId) && !row.fixed_ticket_template_id &&
+        !["referral","membership_join"].includes(text(row.ticket_type))));
+    if (!showOrdinary && !issued?.size) continue;
 
     const offer: CurrentEventOffer = {
       eventId,
@@ -188,12 +223,15 @@ export function selectLatestEventOffers(
         minBookingAmount: number(row.min_booking_amount),
         minBookingServiceIds: Array.isArray(row.min_booking_service_ids) ? row.min_booking_service_ids.map(text).filter(Boolean) : [],
       } : {}),
+      ...(number(row.min_booking_party_size)>0 || number(row.max_booking_party_size)>0 ? {
+        minBookingPartySize: number(row.min_booking_party_size), maxBookingPartySize: number(row.max_booking_party_size)
+      } : {}),
       ...(Array.isArray(row.required_service_groups) && row.required_service_groups.length ? { requiredServiceGroups: row.required_service_groups } : {}),
     };
     const claimId = claimed ? (memberAvailableClaims.get(eventId) || "") : "";
-    if (claimId) offer.claimId = claimId;
     if (Boolean(row.requires_location)) offer.requiresLocation = true;
-    offers.push(offer);
+    if (showOrdinary) offers.push(claimId ? { ...offer, claimId } : offer);
+    for (const id of issued || []) offers.push({ ...offer, claimed:true, claimId:id, administratorIssued:true });
   }
 
   return offers;
@@ -208,7 +246,7 @@ export async function loadLatestPointOffers(
   if ((supabase as any).businessFeatures && (supabase as any).businessFeatures.points !== true) return [];
   const ticketsResult = await supabase
     .from("point_tickets")
-    .select("ticket_id,reward_id,point_card_id,ticket_template_id,threshold_stamps,requires_location")
+    .select("ticket_id,reward_id,point_card_id,ticket_template_id,threshold_stamps,requires_location" + (includeEveryTicket ? ",ticket_description" : ""))
     .eq("member_id", memberId)
     .eq("status", "available")
     .limit(200);
@@ -270,12 +308,14 @@ export async function loadLatestEventOffers(
   tierKey: string,
   strict: boolean,
   includeTierPreview = false,
-): Promise<Array<CurrentEventOffer & { eventTicketId: string; startsOn: string; endsOn: string; allowedTierKeys: string[]; description: string; accent: string; ticketType: string; quota: number | null; claimedCount: number; fixedTicketTemplateId: string }>> {
+  includeAdministratorClaims = false,
+): Promise<Array<CurrentEventOffer & { eventTicketId: string; startsOn: string; endsOn: string; allowedTierKeys: string[]; visibilityPolicy: string; description: string; accent: string; ticketType: string; quota: number | null; claimedCount: number; usedCount: number; fixedTicketTemplateId: string }>> {
   if ((supabase as any).businessFeatures && (supabase as any).businessFeatures.events !== true) return [];
+  const tiersEnabled = (supabase as any).businessEntitlements?.membershipTierEnabled !== false;
   const today = taipeiDate();
   const eventsResult = await supabase
     .from("event_tickets")
-    .select("id,event_ticket_id,title,description,accent,ticket_type,status,starts_on,ends_on,quota,allowed_tier_keys,fixed_ticket_template_id,requires_location,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids")
+    .select("id,event_ticket_id,title,description,accent,ticket_type,status,starts_on,ends_on,quota,allowed_tier_keys,visibility_policy,fixed_ticket_template_id,requires_location,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size")
     .eq("status", "active")
     .is("deleted_at", null);
   if (eventsResult.error) {
@@ -287,41 +327,61 @@ export async function loadLatestEventOffers(
     const allowed = Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [];
     return (!row.starts_on || text(row.starts_on) <= today) &&
       (!row.ends_on || text(row.ends_on) >= today) &&
-      (includeTierPreview || allowed.includes(tierKey));
+      (!tiersEnabled || includeTierPreview || allowed.includes(tierKey));
   });
   const ids = eligible.map((row: any) => row.id);
   if (!ids.length) return [];
 
-  const [claimsResult, countsResult] = await Promise.all([
+  const [claimsResult, countsResult, usedResult] = await Promise.all([
     supabase.from("event_ticket_claims")
-      .select("claim_id,event_ticket_id,member_id,status")
+      .select("claim_id,event_ticket_id,member_id,status,expires_at" + (includeAdministratorClaims ? ",administrator_issued" : ""))
       .eq("member_id", memberId)
       .in("event_ticket_id", ids),
     supabase.rpc("event_ticket_claim_counts", { p_event_ids: ids }),
+    supabase.rpc("event_ticket_used_counts", { p_event_ids: ids }),
   ]);
-  if (claimsResult.error || countsResult.error) {
-    if (strict) throw claimsResult.error || countsResult.error;
+  if (claimsResult.error || countsResult.error || usedResult.error) {
+    if (strict) throw claimsResult.error || countsResult.error || usedResult.error;
     return [];
   }
 
   const eventById = new Map(eligible.map((row: any) => [text(row.id), row]));
   const claimCountById = new Map<string, number>((countsResult.data || []).map((row: any) => [text(row.event_ticket_id), number(row.claimed_count)]));
+  const usedCountById = new Map<string, number>((usedResult.data || []).map((row: any) => [text(row.event_ticket_id), number(row.used_count)]));
+  let ordinarySlots = 8;
+  let administratorSlots = 200;
   return selectLatestEventOffers(
     eligible,
     claimsResult.data || [],
     memberId,
     countsResult.data || [],
-  ).slice(0, 8).map((offer) => {
+    includeTierPreview,
+    new Date(),
+    includeAdministratorClaims,
+  ).filter((offer) => {
+    if (offer.claimed) return true;
+    // A disabled tier feature must not invent an unissued claim or preview.
+    if (!tiersEnabled) return false;
+    // Higher-tier previews may be displayed when the preview policy allows,
+    // but no eligible, unissued ticket is ever actionable.
+    const event: any = eventById.get(offer.eventId);
+    if ((supabase as any).businessEntitlements?.disabledEventTicketTypes?.includes(event?.ticket_type)) return false;
+    return includeTierPreview && !(Array.isArray(event?.allowed_tier_keys) && event.allowed_tier_keys.includes(tierKey));
+  }).filter((offer) => offer.administratorIssued ? administratorSlots-- > 0 : ordinarySlots-- > 0).map((offer) => {
     const event: any = eventById.get(offer.eventId);
     return {
       ...offer,
       description: text(event?.description), accent: text(event?.accent), ticketType: text(event?.ticket_type),
       claimedCount: claimCountById.get(offer.eventId) || 0,
+      usedCount: usedCountById.get(offer.eventId) || 0,
       quota: event?.quota ?? null, fixedTicketTemplateId: text(event?.fixed_ticket_template_id),
       allowedTierKeys:Array.isArray(event?.allowed_tier_keys)?event.allowed_tier_keys:[],
+      visibilityPolicy: text(event?.visibility_policy) || 'eligible_only',
       eventTicketId: text(event?.event_ticket_id),
       startsOn: text(event?.starts_on),
       endsOn: text(event?.ends_on),
+      minBookingPartySize: number(event?.min_booking_party_size),
+      maxBookingPartySize: number(event?.max_booking_party_size),
       requiredServiceIds: Array.isArray(event?.required_service_ids)
         ? event.required_service_ids.map(text).filter(Boolean)
         : [],

@@ -1,0 +1,33 @@
+/* Inline status leaves keyboard focus and the selected controls in place. */
+.booking-required-scroll-notice {
+  margin: .35rem 0 .4rem;
+  padding: .75rem .85rem;
+  border: 2px solid #9a500b;
+  border-inline-start-width: .4rem;
+  border-radius: .65rem;
+  color: #542800;
+  background-color: #fff1ce;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+:root[data-theme="dark"] .booking-required-scroll-notice {
+  color: #ffecb8;
+  background-color: #382509;
+  border-color: #ffbc62;
+}
+
+/* Keep the reminder on the missed field, without shifting its layout. */
+.booking-required-field-outline {
+  outline: 2px solid var(--theme-danger,#9c3d31);
+  outline-offset: 2px;
+  animation: booking-required-field-pulse 800ms ease-in-out 2;
+}
+@keyframes booking-required-field-pulse {
+  0%, 100% { outline-color: var(--theme-danger,#9c3d31); }
+  50% { outline-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .booking-required-field-outline { animation: none; }
+}

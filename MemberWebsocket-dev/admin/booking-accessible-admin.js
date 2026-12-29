@@ -1,11 +1,16 @@
 (() => {
   'use strict';
   const state = { submissions: [], records: [], filter: 'pending', selected: null, busy: false, generation: 0, options: null };
+  let recordsGeneration = 0, queueGeneration = 0, modeEpoch = 0, verifyBeforeWrite = false;
+  let requiredScroll = null;
   const el = id => document.getElementById(id);
   async function request(action, payload = {}) {
     const session = window.MemberSystem?.getSession?.('admin');
     if (!session) throw new Error('管理端登入已失效，請重新登入。');
-    return window.MemberSystem.request(session.config, 'admin', session.idToken, action, session.config?.pricePublishing === true ? window.BookingPricePublishing.payload(session.config,payload,(state.options?.services || []).map(s=>({serviceId:s.id,priceAmount:s.price_amount,priceVersion:s.price_version}))) : payload);
+    const quote = session.config?.pricePublishing === true &&
+      (!window.NativeAdminWorkbench || action === 'admin.booking.receipt.register');
+    return window.MemberSystem.request(session.config, 'admin', session.idToken, action, quote
+      ? window.BookingPricePublishing.payload(session.config,payload,(state.options?.services || []).map(s=>({serviceId:s.id,priceAmount:s.price_amount,priceVersion:s.price_version}))) : payload);
   }
   function message(text, error = false) {
     const target = el('accessibleAdminMessage');
@@ -37,10 +42,15 @@
         <button class="accessible-admin-history-tab" type="button" role="tab" aria-selected="false" data-accessible-filter="completed">已完成 <b id="accessibleAdminCompletedFilterCount">0</b></button>
         <button class="accessible-admin-history-tab" type="button" role="tab" aria-selected="false" data-accessible-filter="all">全部 <b id="accessibleAdminAllFilterCount">0</b></button>
       </nav>
+      <p id="accessibleAdminQueueStatus" role="status" hidden></p>
+      <button id="accessibleAdminQueueReload" type="button" class="text-button" hidden>重新讀取快照</button>
       <div id="accessibleAdminQueueList" class="accessible-admin-queue-list"></div>`;
     panel.append(section);
+    el('accessibleAdminQueueReload').addEventListener('click', () => void refresh());
     section.querySelectorAll('[data-accessible-filter]').forEach(button => button.addEventListener('click', () => {
-      state.filter = ['pending','completed','all'].includes(button.dataset.accessibleFilter) ? button.dataset.accessibleFilter : 'pending';
+      const next = ['pending','completed','all'].includes(button.dataset.accessibleFilter) ? button.dataset.accessibleFilter : 'pending';
+      if (state.filter !== next) modeEpoch++;
+      state.filter = next;
       renderQueue();
     }));
     syncQueueMode();
@@ -131,6 +141,12 @@
     if (Number.isNaN(date.getTime())) return '';
     return date.toLocaleString('zh-TW',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',...options});
   }
+  function correctionEligible(record) {
+    return record.reviewStatus === 'completed' && record.bookingStatus === 'completed' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(record.bookingId || '') &&
+      typeof record.bookingUpdatedAt === 'string' && Number.isFinite(Date.parse(record.bookingUpdatedAt)) &&
+      Number.isInteger(record.bookingPartySize) && record.bookingPartySize >= 1 && record.bookingPartySize <= 10;
+  }
   function renderQueue() {
     ensureQueue();
     const list = el('accessibleAdminQueueList');
@@ -213,7 +229,34 @@
         if (receipt.reviewStatus === 'pending') void open(receipt);
         else void openRecord(receipt);
       });
-      card.append(info,button); list.append(card);
+      card.append(info,button);
+      if (correctionEligible(receipt)) {
+        const correct = document.createElement('button');
+        correct.type = 'button'; correct.className = 'button button-outline accessible-admin-review-button';
+        correct.textContent = '更正已完成訂單';
+        const feedback = document.createElement('small'); feedback.setAttribute('role','status');
+        const scope = window.BusinessContext?.generation;
+        correct.addEventListener('click',async () => {
+          const epoch=modeEpoch;
+          const selected = () => epoch===modeEpoch && scope === window.BusinessContext?.generation &&
+            el('bookingAdminQueuePanel')?.getAttribute('data-queue-mode') === 'accessible';
+          const current = () => selected() && state.records.some(row => correctionEligible(row) &&
+            row.receiptId === receipt.receiptId && row.bookingId === receipt.bookingId &&
+            row.bookingUpdatedAt === receipt.bookingUpdatedAt && row.bookingPartySize === receipt.bookingPartySize);
+          if (correct.disabled || !current()) return;
+          correct.disabled=true; feedback.textContent='';
+          try {
+            if (!window.BookingCompletedCorrection?.openFromReceipt) throw Error('目前無法開啟更正，請重新讀取。');
+            await window.BookingCompletedCorrection.openFromReceipt({bookingId:receipt.bookingId,
+              updatedAt:receipt.bookingUpdatedAt,partySize:receipt.bookingPartySize}, {
+              current,selected,refresh:()=>refresh(),invalidate:()=>{if(selected())void refresh();}
+            });
+          } catch (error) { if (current()) feedback.textContent=error?.message || '無法開啟更正，請重新讀取。'; }
+          finally { if(correct.isConnected) correct.disabled=false; }
+        });
+        card.append(correct); info.append(feedback);
+      }
+      list.append(card);
     });
   }
   function ensureRecordModal() {
@@ -247,6 +290,7 @@
     return modal;
   }
   function closeRecord() {
+    recordsGeneration++;
     el('accessibleAdminRecordModal')?.classList.add('hidden');
     el('accessibleAdminRecordImage')?.removeAttribute('src');
   }
@@ -258,6 +302,7 @@
     item.append(small,strong); root.append(item);
   }
   async function openRecord(record) {
+    const generation = ++recordsGeneration;
     const modal = ensureRecordModal();
     const statusInfo = recordStatus(record);
     el('accessibleAdminRecordMember').textContent = `${record.memberName || '會員'} · ${record.memberCode || '無會員編號'}`;
@@ -299,12 +344,12 @@
     modal.classList.remove('hidden');
     try {
       const image = await request('admin.booking.receipt.url',{receiptId:record.receiptId});
-      if (el('accessibleAdminRecordModal')?.classList.contains('hidden')) return;
+      if (generation !== recordsGeneration || modal.classList.contains('hidden')) return;
       el('accessibleAdminRecordImage').src = image.signedUrl;
       el('accessibleAdminRecordImage').classList.remove('hidden');
       el('accessibleAdminRecordImageLoading').classList.add('hidden');
     } catch {
-      el('accessibleAdminRecordImageLoading').textContent = '目前無法載入收據快照。';
+      if (generation === recordsGeneration) el('accessibleAdminRecordImageLoading').textContent = '目前無法載入收據快照。';
     }
   }
   function ensureModal() {
@@ -331,30 +376,25 @@
           <p class="accessible-admin-receipt-help">請先確認收據內容與本次服務一致，再進行右側審核。</p>
         </aside>
         <form id="accessibleAdminForm" class="accessible-admin-review-form">
-          <section class="accessible-admin-review-section">
-            <div class="accessible-admin-step-heading"><span>1</span><div><strong>確認預約來源</strong><small>可連結既有預約，避免重複登記。</small></div></div>
-            <label class="accessible-admin-field">預約來源<select id="accessibleAdminExisting"><option value="">新增已完成的服務紀錄</option></select></label>
-            <p class="accessible-admin-section-note">既有預約會沿用原服務項目；已完成的預約只補綁收據，不會再次集點或核銷。</p>
-          </section>
-
           <fieldset id="accessibleAdminNewFields" class="accessible-admin-review-section"><legend class="sr-only">本次實際完成的服務</legend>
-            <div class="accessible-admin-step-heading"><span>2</span><div><strong>核對實際服務</strong><small>填寫實際完成日期、時間與服務分鐘數。</small></div></div>
+            <div class="accessible-admin-step-heading"><span>1</span><div><strong>核對實際服務</strong><small>依序設定每位預約人的技師、項目與實際分鐘數。</small></div></div>
             <div class="accessible-admin-date-grid">
               <label class="accessible-admin-field">服務日期（營業日）<input id="accessibleAdminDate" type="date" required></label>
               <label class="accessible-admin-field">開始時間<input id="accessibleAdminTime" type="time" step="60" required></label>
             </div>
-            <div id="accessibleAdminItems" class="accessible-admin-service-list"></div>
+            <div id="accessibleAdminParticipants" class="accessible-admin-participants"></div>
+            <div id="accessibleAdminPartyActions" class="participant-count-actions accessible-admin-party-actions"></div>
           </fieldset>
 
           <fieldset id="accessibleAdminBenefitFields" class="accessible-admin-review-section"><legend class="sr-only">本次票券審核</legend>
-            <div class="accessible-admin-step-heading"><span>3</span><div><strong>審核票券與點數</strong><small>只允許仍可用且符合本次服務項目的票券。</small></div></div>
+            <div class="accessible-admin-step-heading"><span>2</span><div><strong>審核票券與點數</strong><small>只允許仍可用且符合本次服務項目的票券。</small></div></div>
             <div id="accessibleAdminBenefits" class="accessible-admin-benefit-list"></div>
             <div id="accessibleAdminPointSummary" class="accessible-admin-point-summary" aria-live="polite"></div>
             <p id="accessibleAdminBenefitHint" class="accessible-admin-section-note"></p>
           </fieldset>
 
           <section class="accessible-admin-review-section accessible-admin-final-section">
-            <div class="accessible-admin-step-heading"><span>4</span><div><strong>確認並完成</strong><small>可加入管理端備註，再送出完整結算。</small></div></div>
+            <div class="accessible-admin-step-heading"><span>3</span><div><strong>確認並完成</strong><small>可加入管理端備註，再送出完整結算。</small></div></div>
             <label class="accessible-admin-field">核對備註<textarea id="accessibleAdminNote" maxlength="500" rows="2" placeholder="例如：收據已核對、現場補登原因…"></textarea></label>
             <p id="accessibleAdminMessage" class="accessible-admin-message" role="status" aria-live="polite"></p>
           </section>
@@ -369,28 +409,219 @@
     document.body.append(modal);
     el('accessibleAdminClose').addEventListener('click', close);
     modal.addEventListener('click', event => { if (event.target === modal) close(); });
-    el('accessibleAdminExisting').addEventListener('change', () => { void handleExistingBookingChange(); });
     el('accessibleAdminForm').addEventListener('submit', submit);
+    el('accessibleAdminForm').addEventListener('input',refreshSnapshotRequired);
+    el('accessibleAdminForm').addEventListener('change',refreshSnapshotRequired);
+    el('accessibleAdminForm').addEventListener('invalid',event=>{
+      // Preserve the browser's ordinary date/time inputs and validation.
+      if(!event.target.closest('[data-snapshot-participant]') ||
+          !el('accessibleAdminDate').validity.valid || !el('accessibleAdminTime').validity.valid)return;
+      if(requiredScroll?.focusFirst())event.preventDefault();
+    },true);
     el('accessibleAdminDismiss').addEventListener('click', dismiss);
     return modal;
   }
+
+  function snapshotDesignationIds(options) {
+    return [...new Set((Array.isArray(options.primaryTechnicianIds) ? options.primaryTechnicianIds : [options.primaryTechnicianId]).map(value=>String(value||'')).filter(Boolean))];
+  }
+  const snapshotDesignationLabel = '活動專屬技師';
+
+  const snapshotParticipantLabels = ['第一','第二','第三','第四','第五','第六','第七','第八','第九','第十'];
+  function collectSnapshotParticipants() {
+    const root = el('accessibleAdminParticipants');
+    if (!root) return [];
+    return [...root.querySelectorAll('[data-snapshot-participant]')].map(card => ({
+      technicianId: String(card.querySelector('[data-technician-select]')?.value || ''),
+      memberNote: String(card.querySelector('[data-member-note]')?.value || '').trim(),
+      items: [...card.querySelectorAll('[data-snapshot-service]')]
+        .filter(row => row.querySelector('[data-service-check]')?.checked)
+        .sort((a,b)=>Number(a.querySelector('[data-service-check]').dataset.editableOrder)-Number(b.querySelector('[data-service-check]').dataset.editableOrder))
+        .map(row => ({
+          serviceId: String(row.dataset.serviceId || ''),
+          minutes: Number(row.querySelector('[data-minutes]')?.value),
+          quantity: Number(row.querySelector('[data-quantity]')?.value),
+        })),
+    }));
+  }
+  function renderSnapshotParticipants(count = 1) {
+    const root = el('accessibleAdminParticipants');
+    if (!root) return;
+    const options = state.options || {};
+    const limit = snapshotPartyLimit();
+    if (!Number.isInteger(count) || count < 1 || count > limit) return;
+    const designations = snapshotDesignationIds(options);
+    // Only add/remove the final card; existing editor DOM, drafts and controls
+    // remain untouched, including partially entered numeric values.
+    while (root.children.length > count) root.lastElementChild.remove();
+    for (let index = root.children.length; index < count; index++) {
+      const card = document.createElement('details');
+      card.className = 'accessible-admin-participant participant-card';
+      card.dataset.snapshotParticipant = String(index+1);
+      card.dataset.participantIndex = String(index);
+      const summary = document.createElement('summary');
+      const heading = document.createElement('span');
+      heading.className='participant-heading';
+      const title = document.createElement('strong'); title.textContent=snapshotParticipantLabels[index]+'位預約';
+      const meta = document.createElement('span'); meta.dataset.snapshotSummary='';
+      heading.append(title,meta);
+      const chevron = document.createElement('span'); chevron.className='participant-chevron'; chevron.textContent='⌄'; chevron.setAttribute('aria-hidden','true');
+      summary.append(heading,chevron);
+      summary.addEventListener('click',event=>{event.preventDefault();requiredScroll?.clear();activateSnapshotCard(card);});
+      const body = document.createElement('div'); body.className='participant-card-body';
+      const techField = document.createElement('label');
+      techField.className = 'accessible-admin-field';
+      techField.textContent = '預約技師';
+      const tech = document.createElement('select');
+      tech.dataset.technicianSelect = '';
+      tech.append(new Option('現場安排', ''));
+      (options.technicians || []).forEach(item => {
+        const id = String(item.technicianId || '');
+        if (id) tech.append(new Option(String(item.name || '技師') + (designations.includes(id) ? '（'+snapshotDesignationLabel+'）' : ''), id));
+      });
+      // Legacy single selection is unchanged; multiple designations require an
+      // explicit choice and manual review may designate any participant.
+      const desired = index === 0 && designations.length === 1 ? designations[0] : '';
+      tech.value = [...tech.options].some(option => option.value === desired) ? desired : '';
+      techField.append(tech);
+      const itemsRoot = document.createElement('div');
+      itemsRoot.className = 'accessible-admin-service-list booking-participant-items-form';
+      const editableRows = [];
+      (options.services || []).forEach(service => {
+        const row = document.createElement('div'); row.className = 'accessible-admin-item'; row.dataset.snapshotService = ''; row.dataset.serviceId = service.id;
+        const choice = document.createElement('div'); choice.className = 'accessible-admin-service-choice';
+        const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.serviceCheck = ''; check.checked = false;
+        const rule = (options.rewardRules || []).find(rule => String(rule.serviceType).trim().toLowerCase() === String(service.service_type || '').trim().toLowerCase());
+        const copy = document.createElement('span'); copy.className = 'accessible-admin-service-copy';
+        const title = document.createElement('strong'); title.textContent = service.title || '服務項目';
+        const meta = document.createElement('small');
+        meta.dataset.businessRequires='booking membership points';
+        meta.textContent = `${service.service_type || '未分類'} · ${service.counts_toward_membership === false ? '不累計會員時間與點數' : rule ? `每 ${rule.minutesPerPoint} 分鐘集 1 點 · ${rule.cardTitle}` : '未設定集點規則，只記錄服務時間'}`;
+        copy.append(title,meta); choice.append(copy);
+        const minutesLabel = document.createElement('label'); minutesLabel.textContent = '每次實際分鐘';
+        const minutes = document.createElement('input'); minutes.type='number'; minutes.min='1'; minutes.max='720'; minutes.step='1'; minutes.value=String(service.duration_minutes ?? 30); minutes.dataset.minutes=''; minutes.disabled=!check.checked; minutesLabel.append(minutes);
+        const quantityLabel = document.createElement('label'); quantityLabel.textContent = '次數';
+        const quantity = document.createElement('input'); quantity.type='number'; quantity.min='1'; quantity.max='2'; quantity.step='1'; quantity.value='1'; quantity.dataset.quantity=''; quantity.disabled=!check.checked; quantityLabel.append(quantity);
+        check.addEventListener('change', () => {
+          minutes.disabled=!check.checked; quantity.disabled=!check.checked; minutes.required=check.checked; quantity.required=check.checked;
+          renderBenefits();
+        });
+        row.append(check,choice,minutesLabel,quantityLabel);
+        editableRows.push({category:service.service_type,title:title.textContent,service:{title:service.title,serviceId:service.id,priceAmount:service.price_amount},row,check});
+      });
+
+      window.BookingServiceCategoryPicker.mountEditableRows(itemsRoot,editableRows,index,options.serviceTypes);
+
+      const noteField = document.createElement('label');
+      noteField.className = 'accessible-admin-field';
+      noteField.textContent = '個別備註（選填）';
+      const note = document.createElement('textarea');
+      note.rows = 2; note.maxLength = 500; note.dataset.memberNote = '';
+      noteField.append(note);
+      body.append(techField,itemsRoot,noteField);card.append(summary,body);
+      root.append(card);
+    }
+    const actions=el('accessibleAdminPartyActions');
+    actions.replaceChildren();
+    const addAction=(delta,label,aria,kind)=>{
+      const button=document.createElement('button');button.type='button';
+      button.className='button button-outline participant-'+kind+'-button';
+      button.textContent=label;button.setAttribute('aria-label',aria);
+      button.addEventListener('click',()=>{
+        if(state.busy||!state.selected||!state.options)return;
+        requiredScroll?.clear();renderSnapshotParticipants(root.children.length+delta);
+        const target=root.lastElementChild?.querySelector('summary');
+        target?.scrollIntoView({block:'nearest',behavior:'instant'});
+        target?.focus({preventScroll:true});
+      });actions.append(button);
+    };
+    if(count<limit)addAction(1,'增加預約人','增加'+snapshotParticipantLabels[count]+'位預約人','add');
+    if(count>1)addAction(-1,'移除預約人','移除'+snapshotParticipantLabels[count-1]+'位預約人','remove');
+    activateSnapshotCard(root.lastElementChild);
+    updateSnapshotSummaries();
+    renderBenefits();
+  }
+  function snapshotPartyLimit() {
+    return Math.max(1,Math.min(10,Number(state.options?.maxPartySize||1)));
+  }
+  function activateSnapshotCard(active) {
+    for(const card of el('accessibleAdminParticipants')?.querySelectorAll('[data-snapshot-participant]')||[])
+      card.open=card===active;
+  }
+  function updateSnapshotSummaries() {
+    for(const card of el('accessibleAdminParticipants')?.querySelectorAll('[data-snapshot-participant]')||[]){
+      const target=card.querySelector('[data-snapshot-summary]');
+      const technician=card.querySelector('[data-technician-select]');
+      const count=card.querySelectorAll('[data-service-check]:checked').length;
+      if(target)target.textContent=(technician?.selectedOptions[0]?.textContent||'現場安排')+' · '+(count?count+' 項服務':'還未選擇預約項目');
+    }
+  }
+  function missingSnapshotFields() {
+    if (!state.selected || !state.options || state.busy) return [];
+    const root = el('accessibleAdminParticipants');
+    if (!root) return [];
+    const missing = [];
+    for (const card of root.querySelectorAll('[data-snapshot-participant]')) {
+      const number = card.dataset.snapshotParticipant;
+      const addMissing=field=>{
+        if(card.open){missing.push(field);return;}
+        const summary=card.querySelector('summary');
+        if(summary)missing.push({element:summary,reveal:()=>{activateSnapshotCard(card);return field;}});
+      };
+      const services = card.querySelector('.accessible-admin-service-list');
+      const selected = [...card.querySelectorAll('[data-snapshot-service]')]
+        .filter(row => row.querySelector('[data-service-check]')?.checked);
+      if (!selected.length && services) {
+        addMissing({element:services,message:'請選擇第 '+number+' 位預約人的服務項目',focusNotice:true});
+      } else {
+        for (const row of selected) {
+          const invalid = [...row.querySelectorAll('[data-minutes],[data-quantity]')]
+            .find(input => !input.value || !input.validity.valid);
+          if (invalid) {
+            addMissing({element:invalid.closest('label') || row,message:'請填寫第 '+number+' 位預約人的有效分鐘與次數',focusNotice:true});
+            break;
+          }
+        }
+      }
+    }
+    return missing;
+  }
+  function refreshSnapshotRequired() { updateSnapshotSummaries(); requiredScroll?.refresh(); }
+  function disposeRequiredScroll() {
+    requiredScroll?.dispose();
+    requiredScroll = null;
+  }
   function selectedServiceIds() {
-    const bookingId = el('accessibleAdminExisting')?.value || '';
-    if (bookingId) return new Set((state.options?.currentBookingServiceIds || []).map(String));
-    return new Set([...el('accessibleAdminItems').children]
-      .filter(row => row.querySelector('[data-service-check]')?.checked)
-      .map(row => String(row.dataset.serviceId || ''))
-      .filter(Boolean));
+    return new Set(collectSnapshotParticipants().flatMap(person => person.items.map(item => item.serviceId)).filter(Boolean));
   }
   function benefitLimit(kind) {
     const catalog = state.options?.benefitCatalog || {};
     const raw = kind === 'event' ? catalog.eventTicketMaxPerDay : catalog.pointTicketMaxPerRedemption;
     const value = Number(raw ?? 0);
-    return Number.isInteger(value) && value >= 0 ? value : 1;
+    const remaining = kind === 'event' ? catalog.eventTicketRemaining : catalog.pointTicketRemaining;
+    if (Number.isInteger(remaining)) return Math.max(0, Math.min(remaining, value || remaining));
+    return Number.isInteger(value) && value >= 0 ? value || null : 1;
   }
   function benefitAllowed(kind) {
     const feature=kind==='points'?'points':kind==='event'?'events':null;
     return feature&&window.BusinessWorkspace?.allows('booking',feature)!==false;
+  }
+  function excessBenefitChecks(kind) {
+    const limit = benefitLimit(kind);
+    if (limit === null || !benefitAllowed(kind)) return [];
+    const checked = [...el('accessibleAdminBenefits').querySelectorAll(`[data-benefit-check][data-kind="${kind}"]:checked`)];
+    if (checked.length <= limit) return [];
+    // A snapshot request is not a reservation. Only the booking's own
+    // pending tickets can settle above a subsequently lowered daily cap.
+    const reserved = new Set((state.options.currentBenefits || [])
+      .filter(item => item.kind === kind && item.status === 'pending').map(item => String(item.id)));
+    const additions = checked.filter(input => !reserved.has(input.dataset.selectionId));
+    const reservedCount = checked.length - additions.length;
+    return additions.slice(Math.max(0, limit - reservedCount));
+  }
+  function showBenefitLimit(kind) {
+    const label = kind === 'event' ? '活動票券' : '集點卡票券';
+    message(`${label}今日可選 ${benefitLimit(kind)} 張，請減少勾選。`, true);
   }
   function collectBenefits() {
     return [...el('accessibleAdminBenefits').querySelectorAll('[data-benefit-check]:checked')]
@@ -538,11 +769,9 @@
       label.append(check,copy); row.append(label); root.append(row);
       check.addEventListener('change', () => {
         if (check.checked) {
-          const limit = benefitLimit(item.kind);
-          const selected = [...root.querySelectorAll(`[data-benefit-check][data-kind="${item.kind}"]:checked`)].length;
-          if (limit > 0 && selected > limit) {
+          if (excessBenefitChecks(item.kind).length) {
             check.checked = false;
-            message(item.kind === 'event' ? `活動票券本次最多可審核 ${limit} 張。` : `集點卡票券本次最多可審核 ${limit} 張。`, true);
+            showBenefitLimit(item.kind);
           } else if (item.kind === 'points' && pointBudgetExceeded()) {
             const cardKey = String(check.dataset.pointCard || check.dataset.pointCardTitle || '未分類集點卡');
             const cost = Math.max(0, Number(check.dataset.pointCost || 0));
@@ -568,38 +797,17 @@
 
     const eventLimit = benefitLimit('event');
     const pointLimit = benefitLimit('points');
+    const excess = [...excessBenefitChecks('points'), ...excessBenefitChecks('event')];
+    for (const input of excess) input.checked = false;
     hint.dataset.businessRequires='booking points events';
-    hint.textContent = `活動票券：${eventLimit === 0 ? '張數不限' : `最多 ${eventLimit} 張`}；集點卡票券：${pointLimit === 0 ? '張數不限' : `最多 ${pointLimit} 張`}。管理員不可代替會員領取尚未領取的活動票券。`;
+    hint.textContent = `活動票券：${eventLimit === null ? '張數不限' : `今日可選 ${eventLimit} 張`}；集點卡票券：${pointLimit === null ? '張數不限' : `今日可選 ${pointLimit} 張`}。管理員不可代替會員領取尚未領取的活動票券。`;
+    if (excess.length) hint.textContent += `會員登記的票券中有 ${excess.length} 張超過今日額度，未自動勾選，請核對。`;
     updatePointBudgetSummary();
-  }
-  async function handleExistingBookingChange() {
-    const bookingId = el('accessibleAdminExisting')?.value || '';
-    el('accessibleAdminNewFields').disabled = Boolean(bookingId);
-    if (!state.selected || state.busy) return;
-    const generation = ++state.generation;
-    el('accessibleAdminSubmit').disabled = true;
-    el('accessibleAdminBenefitFields').disabled = true;
-    message('正在重新核對這筆預約的票券…');
-    try {
-      const options = await request('admin.booking.receipt.options',{receiptId:state.selected.receiptId,bookingId});
-      if (generation !== state.generation) return;
-      state.options = options;
-      renderBenefits();
-      el('accessibleAdminSubmit').disabled = false;
-      message(options.currentBookingStatus === 'completed'
-        ? '這筆預約已完成；請核對既有票券紀錄後補綁收據。'
-        : '請核對收據、實際服務與本次使用票券後送出。');
-      return true;
-    } catch (error) {
-      if (generation === state.generation) message(error.message || '目前無法載入票券審核資料。',true);
-      return false;
-    } finally {
-      if (generation === state.generation) el('accessibleAdminBenefitFields').disabled = false;
-    }
   }
   function close(force = false) {
     if (state.busy && force !== true) return;
     state.generation++;
+    disposeRequiredScroll();
     const modal = el('accessibleAdminModal');
     modal?.classList.add('hidden');
     if (modal) {
@@ -608,26 +816,28 @@
     }
     el('accessibleAdminImage')?.removeAttribute('src');
     state.selected = null;
+    if (!force && verifyBeforeWrite) void refresh();
   }
   async function open(receipt) {
-    if (state.busy) return;
+    if (state.busy || verifyBeforeWrite) return;
     const modal = ensureModal();
     el('accessibleAdminForm').reset(); el('accessibleAdminNewFields').disabled = false;
     state.selected = receipt; state.options = null;
     modal.dataset.receiptId = String(receipt.receiptId || '');
     modal.dataset.memberCode = String(receipt.memberCode || '');
     const generation = ++state.generation;
+    disposeRequiredScroll();
     modal.classList.remove('hidden');
     el('accessibleAdminMember').textContent = `${receipt.memberName || '會員'} · ${receipt.memberCode || '無會員編號'}`;
     el('accessibleAdminReceiptMeta').textContent = `上傳時間：${new Date(receipt.createdAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})}`;
     el('accessibleAdminImageLoading').classList.remove('hidden');
     el('accessibleAdminImage').removeAttribute('src'); el('accessibleAdminImage').classList.add('hidden');
     el('accessibleAdminSubmit').disabled = true; el('accessibleAdminDismiss').disabled = true;
-    el('accessibleAdminItems').replaceChildren();
+    el('accessibleAdminParticipants').replaceChildren();
     el('accessibleAdminBenefits').replaceChildren();
     el('accessibleAdminPointSummary').replaceChildren();
     el('accessibleAdminBenefitHint').textContent = '';
-    el('accessibleAdminExisting').replaceChildren(new Option('新增已完成的服務紀錄',''));
+    el('accessibleAdminPartyActions').replaceChildren();
     message('正在載入收據與登記選項…');
     try {
       const [image, options] = await Promise.all([
@@ -637,45 +847,22 @@
       if (generation !== state.generation) return;
       state.options = options;
       el('accessibleAdminImage').src = image.signedUrl; el('accessibleAdminImage').classList.remove('hidden'); el('accessibleAdminImageLoading').classList.add('hidden');
-      (options.bookings || []).forEach(booking => {
-        el('accessibleAdminExisting').append(new Option(`${booking.bookingDate} ${booking.startTime} ${booking.status === 'completed' ? '已完成' : '已確認'} · ${booking.title}`,booking.bookingId));
-      });
-      if (options.requestedBookingId) el('accessibleAdminExisting').value = options.requestedBookingId;
       if (options.requestedBenefits?.length) {
         const requested=document.createElement('span');requested.dataset.businessRequires='booking points events';
         requested.textContent=` · 會員登記：${options.requestedBenefits.map(item => item.title || item.id).join('、')}`;el('accessibleAdminReceiptMeta').append(requested);
       }
-      (options.services || []).forEach(service => {
-        const row = document.createElement('div'); row.className = 'accessible-admin-item'; row.dataset.serviceId = service.id;
-        const choice = document.createElement('label'); choice.className = 'accessible-admin-service-choice';
-        const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.serviceCheck = '';
-        const rule = (options.rewardRules || []).find(rule => String(rule.serviceType).trim().toLowerCase() === String(service.service_type || '').trim().toLowerCase());
-        const copy = document.createElement('span'); copy.className = 'accessible-admin-service-copy';
-        const title = document.createElement('strong'); title.textContent = service.title || '服務項目';
-        const meta = document.createElement('small');
-        meta.dataset.businessRequires='booking membership points';
-        meta.textContent = `${service.service_type || '未分類'} · ${service.counts_toward_membership === false ? '不累計會員時間與點數' : rule ? `每 ${rule.minutesPerPoint} 分鐘集 1 點 · ${rule.cardTitle}` : '未設定集點規則，只記錄服務時間'}`;
-        copy.append(title,meta); choice.append(check,copy);
-        const minutesLabel = document.createElement('label'); minutesLabel.textContent = '每次實際分鐘';
-        const minutes = document.createElement('input'); minutes.type='number'; minutes.min='1'; minutes.max='720'; minutes.step='1'; minutes.value=String(service.duration_minutes || 30); minutes.dataset.minutes=''; minutes.disabled=true; minutesLabel.append(minutes);
-        const quantityLabel = document.createElement('label'); quantityLabel.textContent = '次數';
-        const quantity = document.createElement('input'); quantity.type='number'; quantity.min='1'; quantity.max='20'; quantity.step='1'; quantity.value='1'; quantity.dataset.quantity=''; quantity.disabled=true; quantityLabel.append(quantity);
-        check.addEventListener('change', () => {
-          minutes.disabled=!check.checked; quantity.disabled=!check.checked; minutes.required=check.checked; quantity.required=check.checked;
-          renderBenefits();
-        });
-        row.append(choice,minutesLabel,quantityLabel); el('accessibleAdminItems').append(row);
-      });
-      if (el('accessibleAdminExisting').value && !await handleExistingBookingChange()) return;
+      renderSnapshotParticipants();
+      requiredScroll = window.BookingRequiredScroll?.install(modal.querySelector('.accessible-admin-review-layout'),missingSnapshotFields,()=>!modal.classList.contains('hidden') && Boolean(state.selected&&state.options) && !state.busy);
+
       if (!state.selected || state.selected.receiptId !== receipt.receiptId) return;
-      else renderBenefits();
+      renderBenefits();
       el('accessibleAdminDate').value = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
       el('accessibleAdminSubmit').disabled = false; el('accessibleAdminDismiss').disabled = false;
-      if(options.requirePrimaryTechnician !== false && !options.primaryTechnicianConfigured)message('尚未設定主要技師；請先設定，或連結已有預約。',true);
+      if(options.requirePrimaryTechnician !== false && !options.primaryTechnicianConfigured)message('尚未設定'+snapshotDesignationLabel+'；請先至一般預約設定新增'+snapshotDesignationLabel+'。',true);
       else {
-        message('請核對收據與實際服務後完成審核。');
+        message(options.requirePrimaryTechnician !== false && snapshotDesignationIds(options).length > 1 ? '請至少選擇一位活動專屬技師，並核對收據與實際服務。' : '請核對收據與實際服務後完成審核。');
         const help=document.createElement('span');help.dataset.businessRequires='booking membership points';
-        help.textContent=options.requirePrimaryTechnician === false && !options.primaryTechnicianConfigured ? '目前不必預約主要技師也能成立預約；此收據可登記為現場安排，依現有規則不新增主要技師集點與會員服務時間。' : options.rewardRules?.length ? '請依序核對收據、實際服務、票券與點數後完成審核。' : '目前未設定服務集點規則，這次只記錄服務時間；請先在服務類型設定集點卡與每點分鐘數，才會自動發點。';
+        help.textContent=options.requirePrimaryTechnician === false && !options.primaryTechnicianConfigured ? '目前不必預約'+snapshotDesignationLabel+'也能成立預約；此收據可登記為現場安排，依現有規則不新增'+snapshotDesignationLabel+'集點與會員服務時間。' : options.rewardRules?.length ? '請依序核對收據、實際服務、票券與點數後完成審核。' : '目前未設定服務集點規則，這次只記錄服務時間；請先在服務類型設定集點卡與每點分鐘數，才會自動發點。';
         el('accessibleAdminMessage').append(help);
       }
     } catch (error) { if (generation === state.generation) message(error.message || '目前無法載入登記選項。',true); }
@@ -685,56 +872,143 @@
     el('accessibleAdminClose').disabled = value;
     el('accessibleAdminSubmit').disabled = value;
     el('accessibleAdminDismiss').disabled = value;
+    for(const button of el('accessibleAdminPartyActions')?.querySelectorAll('button')||[])button.disabled=value;
     el('accessibleAdminForm').setAttribute('aria-busy',String(value));
   }
   async function refresh() {
+    const native = Boolean(window.NativeAdminWorkbench);
+    const generation = ++queueGeneration;
+    const current = () => generation === queueGeneration &&
+      (!native || el('bookingAdminQueuePanel')?.getAttribute('data-queue-mode') === 'accessible');
+    const status = el('accessibleAdminQueueStatus'), reload = el('accessibleAdminQueueReload');
+    if (native && status && reload) {
+      status.hidden = false; status.textContent = '正在讀取快照審核…'; reload.hidden = true;
+    }
     try {
       const data = await request('admin.booking.receipt.list');
+      if (!current()) return;
+      if (native && status && reload) { status.hidden = true; reload.hidden = true; }
+      verifyBeforeWrite = false;
       state.submissions = Array.isArray(data.submissions) ? data.submissions : [];
       state.records = Array.isArray(data.accessibleRecords) ? data.accessibleRecords : state.submissions.map(receipt => ({...receipt,status:'awaiting_review',reviewStatus:'pending'}));
-      renderQueue();
-    } catch { /* Existing receipt refresh reports read errors. */ }
+      if (native) window.dispatchEvent(new CustomEvent('admin:accessible-receipts-updated',{
+        detail:{submissions:state.submissions,records:state.records},
+      }));
+      else renderQueue();
+      return true;
+    } catch {
+      if (native && current() && status && reload) {
+        status.textContent = '目前無法讀取快照審核。'; reload.hidden = false;
+      }
+    }
   }
   async function submit(event) {
     event.preventDefault();
     if (state.busy || !state.selected || !state.options) return;
     const receipt = state.selected;
-    const bookingId = el('accessibleAdminExisting').value;
-    const items = [...el('accessibleAdminItems').children].filter(row => row.querySelector('[data-service-check]').checked)
-      .map(row => ({serviceId:row.dataset.serviceId,minutes:Number(row.querySelector('[data-minutes]').value),quantity:Number(row.querySelector('[data-quantity]').value)}));
-    if (!bookingId && !items.length) { message('請勾選至少一個實際完成的服務項目。',true); return; }
+    const participants = collectSnapshotParticipants();
+    if (!participants.length || participants.some(person => !person.items.length ||
+      person.items.some(item => !item.serviceId || !Number.isInteger(item.minutes) ||
+        item.minutes < 1 || item.minutes > 720 || !Number.isInteger(item.quantity) ||
+        item.quantity < 1 || item.quantity > 2))) {
+      message('每位預約人都須選擇有效服務，分鐘數為 1～720、次數為 1～2。', true);
+      requiredScroll?.focusFirst(); return;
+    }
+    const minutesByService = new Map();
+    for (const person of participants) for (const item of person.items) {
+      if (minutesByService.has(item.serviceId) && minutesByService.get(item.serviceId) !== item.minutes) {
+        message('同一預約項目如由多人使用，實際分鐘數須一致，才能正確計算結算明細。', true); return;
+      }
+      minutesByService.set(item.serviceId,item.minutes);
+    }
+    if (participants.length > Math.max(1,Math.min(10,Number(state.options.maxPartySize||1)))) {
+      message('超過商家一般預約設定的預約人數上限。',true); return;
+    }
+    const techIds = participants.map(person => person.technicianId).filter(Boolean);
+    if (new Set(techIds).size !== techIds.length) {
+      message('同一筆多人預約不能重複指定同一位技師。', true); return;
+    }
+    if (state.options.requirePrimaryTechnician !== false &&
+        !snapshotDesignationIds(state.options).some(id=>techIds.includes(id))) {
+      message('每筆預約至少需要一位指定'+snapshotDesignationLabel+'。', true); return;
+    }
+    for (const kind of ['points','event']) {
+      if (excessBenefitChecks(kind).length) return showBenefitLimit(kind);
+    }
     const benefits = collectBenefits();
     if (pointBudgetExceeded()) { message('會員目前可用點數不足，請取消部分集點卡票券後再完成審核。',true); updatePointBudgetSummary(); return; }
-    lock(true); message('正在審核票券、登記服務並結算，請稍候…');
+    const generation = state.generation;
+    let uncertainWrite = false;
+    lock(true); const finishPending = window.AdminBookingUX?.begin?.(); message('正在審核票券、登記服務並結算，請稍候…');
     try {
       const result = await request('admin.booking.receipt.register',{
-        receiptId:receipt.receiptId,expectedUpdatedAt:receipt.updatedAt,bookingId,
-        bookingDate:el('accessibleAdminDate').value,startTime:el('accessibleAdminTime').value,items,benefits,adminNote:el('accessibleAdminNote').value,
+        receiptId:receipt.receiptId,expectedUpdatedAt:receipt.updatedAt,
+        bookingDate:el('accessibleAdminDate').value,startTime:el('accessibleAdminTime').value,participants,benefits,adminNote:el('accessibleAdminNote').value,
       });
+      if (generation !== state.generation) return;
       const settlement = result.settlement || {};
       const points = (settlement.rewards || []).reduce((sum,reward) => sum+Math.max(0,Number(reward.points || 0)),0);
       const redemptions = Array.isArray(settlement.redemptions) ? settlement.redemptions.length : 0;
       message(`已登記完成：會員服務 ${Number(settlement.serviceMinutes || 0)} 分鐘，獲得 ${points} 點，核銷 ${redemptions} 張票券${result.alreadyApplied ? '（原登記已完成，未重複結算）' : ''}。`);
+      if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:booking-committed'));
       state.selected = null;
       state.filter = 'completed';
       await refresh();
+      if (generation !== state.generation) return;
+      disposeRequiredScroll();
       el('accessibleAdminModal')?.classList.add('hidden');
       el('accessibleAdminImage')?.removeAttribute('src');
       window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot-request'));
       window.dispatchEvent(new CustomEvent('member-admin:booking-registration-completed',{detail:{bookingId:result.bookingId}}));
-    } catch (error) { message(error.code === 'FEATURE_DISABLED' ? '這筆預約含有目前未開通的功能，請聯絡總管理員確認開通後再結算。' : error.code === 'API_RESPONSE_UNCERTAIN' ? '結果尚未確認。請用同一張收據重試；系統不會重複集點。' : error.message || '登記未完成。',true); }
-    finally { lock(false); if (!state.selected) { el('accessibleAdminSubmit').disabled=true; el('accessibleAdminDismiss').disabled=true; } }
+    } catch (error) {
+      if (generation !== state.generation) return;
+      uncertainWrite = Boolean(window.NativeAdminWorkbench && error.code === 'API_RESPONSE_UNCERTAIN');
+      message(uncertainWrite ? '結果尚未確認，請關閉視窗並回快照清單核對，不要直接重送。' :
+        error.code === 'FEATURE_DISABLED' ? '這筆預約含有目前未開通的功能，請聯絡總管理員確認開通後再結算。' :
+        error.code === 'API_RESPONSE_UNCERTAIN' ? '結果尚未確認。請用同一張收據重試；系統不會重複集點。' :
+        error.message || '登記未完成。',true);
+    } finally { finishPending?.(); finishWrite(generation,uncertainWrite); }
+  }
+  function finishWrite(generation,uncertainWrite) {
+    if (generation !== state.generation) return;
+    lock(false);
+    if (uncertainWrite || !state.selected) {
+      el('accessibleAdminSubmit').disabled=true; el('accessibleAdminDismiss').disabled=true;
+    }
+    if (uncertainWrite) { state.options=null; verifyBeforeWrite=true; }
   }
   async function dismiss() {
-    if (state.busy || !state.selected || !window.confirm('退回這張收據，請會員重新拍攝？本次不會新增點數與服務時間。')) return;
+    if (state.busy || !state.selected || !state.options || !window.confirm('退回這張收據，請會員重新拍攝？本次不會新增點數與服務時間。')) return;
+    const generation = state.generation;
+    let uncertainWrite = false;
     lock(true);
+    const finishPending = window.AdminBookingUX?.begin?.();
     try {
       await request('admin.booking.receipt.dismiss',{receiptId:state.selected.receiptId,expectedUpdatedAt:state.selected.updatedAt});
+      if (generation !== state.generation) return;
+      if (window.NativeAdminWorkbench) window.dispatchEvent(new Event('native-admin:booking-committed'));
       state.selected=null; state.filter='all'; await refresh();
+      if (generation !== state.generation) return;
+      disposeRequiredScroll();
       el('accessibleAdminModal')?.classList.add('hidden'); el('accessibleAdminImage')?.removeAttribute('src');
-    }
-    catch(error) { message(error.message || '目前無法退回收據。',true); }
-    finally { lock(false); if (!state.selected) { el('accessibleAdminSubmit').disabled=true; el('accessibleAdminDismiss').disabled=true; } }
+    } catch(error) {
+      if (generation !== state.generation) return;
+      uncertainWrite = Boolean(window.NativeAdminWorkbench && error.code === 'API_RESPONSE_UNCERTAIN');
+      message(uncertainWrite ? '結果尚未確認，請關閉視窗並回快照清單核對，不要直接重送。' :
+        error.message || '目前無法退回收據。',true);
+    } finally { finishPending?.(); finishWrite(generation,uncertainWrite); }
+  }
+  function clearNativeQueue() {
+    if (!window.NativeAdminWorkbench) return;
+    queueGeneration++; verifyBeforeWrite=false;
+    close(true); closeRecord();
+    if (el('accessibleAdminForm')) lock(false);
+    state.options=null; state.submissions=[]; state.records=[]; state.filter='pending';
+    // Remove private record text, not only image sources or visible rows.
+    el('accessibleAdminModal')?.remove(); el('accessibleAdminRecordModal')?.remove();
+    renderQueue();
+    if (el('accessibleAdminQueueStatus')) el('accessibleAdminQueueStatus').hidden=true;
+    if (el('accessibleAdminQueueReload')) el('accessibleAdminQueueReload').hidden=true;
   }
   document.addEventListener('business-access-revoked',event=>{
     if(event.target.id==='accessibleAdminModal')close(true);
@@ -745,7 +1019,15 @@
     state.records = Array.isArray(event.detail?.records) ? event.detail.records : state.submissions.map(receipt => ({...receipt,status:'awaiting_review',reviewStatus:'pending'}));
     renderQueue();
   });
-  window.addEventListener('member-admin:booking-queue-mode-changed', syncQueueMode);
+  window.addEventListener('member-admin:booking-queue-mode-changed', event => {
+    if(event.detail?.mode!== 'accessible')modeEpoch++;
+    syncQueueMode();
+    if (!window.NativeAdminWorkbench) return;
+    if (event.detail?.mode === 'accessible') void refresh();
+    else clearNativeQueue();
+  });
+  for (const name of ['native-admin:access-ended','member-admin-session-cleared','pagehide'])
+    window.addEventListener(name,clearNativeQueue);
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     if (!el('accessibleAdminRecordModal')?.classList.contains('hidden')) closeRecord();

@@ -12,18 +12,20 @@ async function page(surface){
  return d;
 }
 function nodes(w){
- w.eval(read('user-test-control.js').replace('  window.MemberUserTestControl =','  window.qaNodes={memberCodeCopyCase,memberQrControlsCase,pointsTransferRecipientControlsCase};\n  window.MemberUserTestControl ='));
+ w.eval(read('user-test-control.js').replace('  window.MemberUserTestControl =','  window.qaNodes={memberCodeCopyCase,memberQrControlsCase,pointsTransferRecipientControlsCase,finishBookingAfterBenefitReview};\n  window.MemberUserTestControl ='));
  return w.qaNodes;
 }
 
-test('member code runner uses the production copy handler and fails denied clipboard',async()=>{
+test('member code runner exercises QR dialog copy and fails denied clipboard',async()=>{
  const d=await page('member'),w=d.window;let clipboard='';
  try{
   Object.defineProperty(w,'isSecureContext',{value:true});
   Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async value=>{clipboard=value;}}});
   w.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=> 'isolated',initials:()=> 'QA',formatDate:value=>value,subscribeRealtime:()=>()=>{},request:async()=>({profile:{memberCode:'QA-CODE',displayName:'QA',profileComplete:true,membershipRequired:false,joinedAt:'2026-01-01'}})};
   w.MembershipProgress={render(){}};
-  w.eval(read('member/app.js'));w.dispatchEvent(new w.Event('DOMContentLoaded'));await tick();
+  w.FriendQRCode={toCanvas:async()=>{}};
+  for(const file of ['qr-scan-dialog.js','member/member-growth.js','member/app.js'])w.eval(read(file));
+  w.dispatchEvent(new w.Event('DOMContentLoaded'));await tick();
   const n=nodes(w),result=await n.memberCodeCopyCase();
   assert.equal(result.status,'passed',JSON.stringify(result));assert.equal(clipboard,'QA-CODE');
   w.navigator.clipboard.writeText=async()=>{throw new Error('denied');};w.document.execCommand=()=>false;
@@ -31,16 +33,16 @@ test('member code runner uses the production copy handler and fails denied clipb
  }finally{w.close();}
 });
 
-test('QR control runner verifies both production tabs, never binds, and rejects a missing parser',async()=>{
+test('manual member-code runner retains reward controls without friendship or QR',async()=>{
  const d=await page('member'),w=d.window,calls=[];
  try{
   w.MemberSystem={getSession:()=>({config:{},idToken:'isolated'}),formatDate:value=>value,request:async(c,t,k,action)=>{calls.push(action);return {friends:[]};}};
-  for(const file of ['member/member-growth.js','friend-qr-scanner.js','qr-scan-dialog.js','friends.js'])w.eval(read(file));
+  for(const file of ['member/member-growth.js','qr-scan-dialog.js'])w.eval(read(file));
   w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:{memberCode:'AAAA',inviteCode:'AAAA000000',lineUserId:'QA'}}}));await tick();
   const n=nodes(w),result=await n.memberQrControlsCase();assert.equal(result.status,'passed',JSON.stringify(result));
   assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),true);
-  assert.ok(calls.every(action=>action==='member.friend.list'));
-  delete w.FriendQRScanner.parseInvitation;assert.equal((await n.memberQrControlsCase()).status,'failed');
+  assert.deepEqual(calls,[]);
+  assert.equal(typeof w.FriendQRScanner,'undefined');assert.equal((await n.memberQrControlsCase()).status,'passed');for(const id of ['scanFriendQr','scanMemberReferralQr','friendQrFile','memberReferralQrFile'])assert.equal(w.document.getElementById(id),null);
  }finally{w.close();}
 });
 
@@ -100,7 +102,16 @@ test('uncertain transfer double-click locks recipients and reuses the same reque
   get('pointTransferButton').click();fill('pointTransferAmount','2');fill('pointTransferMemberCode','BBBB');get('pointTransferLookup').click();await tick();
   q.uncertain=true;get('pointTransferSubmit').click();get('pointTransferSubmit').click();await tick();
   assert.match(get('pointTransferMessage').textContent,/結果尚未確認/);assert.equal(get('pointTransferMemberCode').disabled,true);
-  get('pointTransferClose').click();get('pointTransferButton').click();get('pointTransferSubmit').click();await tick();
+  get('pointTransferClose').click();
+  assert.equal(get('pointTransferModal').classList.contains('hidden'),true);
+  assert.equal(get('pointTransferButton').disabled,true,'ordinary transfer cannot reopen an uncertain transaction');
+  get('pointTransferForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
+  assert.equal(q.calls.filter(call=>call.action==='points.transfer.create').length,1,'hidden direct submit cannot dispatch');
+  assert.equal(get('pointTransferPendingButton').disabled,false);
+  get('pointTransferPendingButton').click();
+  assert.equal(get('pointTransferModal').classList.contains('hidden'),false);
+  assert.equal(get('pointTransferMemberCode').value,'BBBB');
+  get('pointTransferSubmit').click();await tick();
   const writes=q.calls.filter(call=>call.action==='points.transfer.create');assert.equal(writes.length,2);assert.equal(writes[0].payload.requestId,writes[1].payload.requestId);
   assert.deepEqual([q.sender,q.receiver],[3,2]);assert.equal(q.results.size,1);
  }finally{w.close();}
@@ -115,5 +126,47 @@ test('recipient runtime cancels without debit, fails friend fetch, and blocks se
   get('pointTransferButton').click();fill('pointTransferMemberCode','AAAA');get('pointTransferLookup').click();await tick();
   assert.match(get('pointTransferMessage').textContent,/不可轉贈給自己/);assert.equal(q.calls.filter(call=>call.action==='points.transfer.create').length,0);
   assert.deepEqual([q.sender,q.receiver],[5,0]);
+ }finally{w.close();}
+});
+
+test('Human E2E booking runner completes either final-benefits choice after review',async()=>{
+ const d=await page('booking'),w=d.window;
+ try{
+  const get=id=>w.document.getElementById(id);
+  const dialog=get('bookingBenefitModal'),review=get('confirmBookingButton');
+  assert.ok(dialog && review && get('useBookingBenefitsButton') && get('skipBookingBenefitsButton'));
+  const group=w.document.createElement('div');
+  group.className='booking-benefit-group';
+  group.dataset.benefitKind='points';
+  const checkbox=w.document.createElement('input');
+  checkbox.type='checkbox';
+  checkbox.dataset.bookingBenefitKind='points';
+  checkbox.dataset.bookingBenefitId='PT-QA';
+  group.append(checkbox);
+  get('bookingBenefitsList').append(group);
+
+  let chosen=false;
+  const submitted=[];
+  w.BookingBenefits={selectionPayload:()=>chosen?[{kind:'points',id:'PT-QA'}]:[]};
+  review.disabled=false;
+  review.addEventListener('click',()=>dialog.classList.remove('hidden'));
+  const use=get('useBookingBenefitsButton'),skip=get('skipBookingBenefitsButton');
+  use.disabled=true;
+  checkbox.addEventListener('change',()=>{chosen=checkbox.checked;use.disabled=!chosen;});
+  use.addEventListener('click',()=>submitted.push({used:true,benefits:w.BookingBenefits.selectionPayload()}));
+  skip.addEventListener('click',()=>submitted.push({used:false,benefits:[]}));
+
+  const runner=nodes(w);
+  const skipped=await runner.finishBookingAfterBenefitReview();
+  assert.equal(skipped.benefitSelected,false);
+  assert.deepEqual(submitted,[{used:false,benefits:[]}]);
+  dialog.classList.add('hidden');
+  const selected=await runner.finishBookingAfterBenefitReview({
+   selector:'input[data-booking-benefit-kind="points"][data-booking-benefit-id="PT-QA"]',
+   kind:'points',id:'PT-QA'
+  });
+  assert.equal(selected.groupedSectionVisible,true);
+  assert.equal(selected.benefitSelected,true);
+  assert.deepEqual(submitted[1],{used:true,benefits:[{kind:'points',id:'PT-QA'}]});
  }finally{w.close();}
 });

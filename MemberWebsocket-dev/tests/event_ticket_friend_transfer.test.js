@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
@@ -40,18 +41,55 @@ test('AC-003: do not transfer a used, expired, fixed or reserved ticket', () => 
   assert.match(migration, /EVENT_TICKET_TRANSFER_RESERVED/);
 });
 
-test('AC-004: idempotent transaction and no reclaim or duplicate receiving', () => {
+test('AC-004: legacy transfer preserves idempotency and single physical-claim ownership', () => {
   assert.match(migration, /unique \(sender_member_id, request_id\)/);
   assert.match(migration, /pg_advisory_xact_lock/);
   assert.match(migration, /alreadyTransferred/);
   assert.match(migration, /TICKET_TRANSFER_REQUEST_CONFLICT/);
   assert.match(migration, /prevent_event_ticket_reclaim_after_transfer/);
   assert.match(migration, /EVENT_TICKET_RECEIVER_ALREADY_OWNED/);
-  assert.match(api, /transferredOutEventIds/);
-  assert.match(api, /canClaim: !transferredOut/);
+  assert.match(api, /transferHistoryRes/);
+  assert.match(api, /transferredTickets/);
+  assert.match(api, /ticketHistory/);
+  assert.doesNotMatch(api, /transferredOutEventIds/);
+  assert.match(api, /canClaim: false,/);
+  assert.match(read("supabase/migrations/20261123120000_event_ticket_automatic_issuance.sql"), /EVENT_TICKET_ISSUANCE_ONLY/);
 });
 
-test('AC-005: UI exposes friend-only selection and does not retry transfer as read', () => {
+
+test('AC-REPEAT-001: a historical recipient may receive new physical claims without loosening gift ownership checks', () => {
+  const repeat = read('supabase/migrations/20261126093000_repeatable_event_ticket_gifts.sql');
+  assert.match(repeat, /drop constraint if exists event_ticket_claims_event_ticket_id_member_id_key/);
+  assert.match(repeat, /where t\.claim_id = new\.claim_id/);
+  assert.match(repeat, /REPEAT_GIFT_TRANSFER_GUARD_NOT_FOUND_IN_SCHEMA/);
+  assert.match(repeat, /event_claims_campaign_member_idx/);
+  assert.match(repeat, /business_templates/);
+  assert.match(repeat, /on conflict do nothing/);
+  assert.doesNotMatch(repeat, /(^|\n)commit;|(^|\n)begin;/m);
+  assert.match(api, /claimsByEvent/);
+  assert.match(api, /giftFromDisplayName/);
+  assert.match(api, /giftTransferredAt/);
+  assert.match(api, /sender:members!event_ticket_transfers_sender_member_id_fkey\(display_name\)/);
+  assert.match(eventApp, /function offerKey\(offer\)/);
+  assert.match(eventApp, /data-ticket-gift-info/);
+});
+
+test('AC-GIFT-HISTORY: transferred claims are read from sender-only ledger and never returned as active offers', () => {
+  assert.match(api, /sender_member_id",member\.id\)\.order\("created_at"/);
+  assert.match(api, /receiver:members!event_ticket_transfers_receiver_member_id_fkey\(display_name\)/);
+  assert.match(api, /claim: \{ claimId:String\(row\.claim_id\),eventTicketId:String\(row\.event_ticket_id\),status:"transferred" \}/);
+  assert.match(api, /transferredOut:true/);
+  const policy = read('supabase/functions/_shared/tier-visibility.ts');
+  assert.match(policy, /row\.referral_source_event_ticket_id/);
+  assert.match(api, /history:true/);
+  assert.match(api, /if \(!claimRow && !shouldPreviewUnissuedHigherTierTicket\(row,profile\.tierKey,today\)\) return \[\];/);
+  assert.match(api, /usedTickets:ticketHistory/);
+  assert.match(eventApp, /\.filter\(\(offer\) => !offer\.transferredOut\)/);
+  assert.match(eventApp, /offer\.transferredOut \? '已轉贈 · 點擊查看紀錄'/);
+  assert.match(eventPage, /id="usedTicketHistoryTitle">票券紀錄/);
+});
+
+test('AC-005: UI exposes friend-only selection and does not retry transfer as read', async () => {
   for (const id of ['ticketTransferPanel','ticketTransferFriendSelect','ticketTransferButton']) {
     assert.match(eventPage, new RegExp('id="' + id + '"'));
     assert.ok(eventApp.includes(id));
@@ -59,7 +97,14 @@ test('AC-005: UI exposes friend-only selection and does not retry transfer as re
   assert.match(eventApp, /loadTransferFriends/);
   assert.match(eventApp, /transferTicketToFriend/);
   assert.match(eventApp, /window\.confirm/);
-  assert.match(client, /'user\.event\.ticket\.transfer'/);
+  let calls = 0;
+  const window = { setTimeout, clearTimeout };
+  vm.runInNewContext(client, { window, document: {}, URL, AbortController,
+    fetch: async () => { calls++; throw new TypeError('connection lost'); } });
+  const config = { supabaseUrl: 'https://fixture.supabase.co', supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api',
+    supabasePublishableKey: 'public-fixture', eventLiffId: 'event' };
+  await assert.rejects(window.MemberSystem.request(config, 'event', 'identity-A', 'user.event.ticket.transfer', { claimId: 'CLAIM', requestId: 'same-transfer' }), { code: 'API_RESPONSE_UNCERTAIN' });
+  assert.equal(calls, 1, 'a transfer with an uncertain result is never automatically replayed');
   assert.match(api, /"user\.event\.ticket\.transfer"/);
 });
 

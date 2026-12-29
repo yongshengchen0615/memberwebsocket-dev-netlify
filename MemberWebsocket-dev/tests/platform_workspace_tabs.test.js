@@ -21,7 +21,7 @@ function createFixture(granted) {
       addEventListener(k, fn) { this.listeners[k] = fn; },
       focus() { focused = id; } };
   }
-  const context = { state: { features: { booking: '預約' }, merchant: { features: { booking: granted, testing: true, usage: true } } },
+  const context = { state: { features: { booking: '預約' }, merchant: { features: { booking: granted, frontdesk: granted, testing: true, usage: true } } },
     merchantEntry:true,merchantWorkspaceTab: 'overview', el: id => nodes[id] };
   const declaration=prefix=>script.slice(script.indexOf(prefix),script.indexOf('\n',script.indexOf(prefix)));
   vm.runInNewContext(declaration('  const featureKeys=')+'\n'+declaration('  const visibleFeatureKeys=')+'\n'+declaration('  const featureLiffNames=')+'\n'+declaration('  const hasFeatureLine =')+'\n'+script.slice(start, end) + '\nthis.chooseTab = selectMerchantWorkspaceTab;', context);
@@ -49,6 +49,7 @@ test('AC-ADM-UX-006: Arrow keys and Home/End select the visible panel, focus it 
   assert.equal(view.focus(), 'merchantOverviewTab');
   assert.equal(view.press('merchantOverviewTab', 'End'), true);
   assert.equal(view.focus(), 'merchantLineSettingsTab');
+  assert.equal(n.merchantLineSettingsPanel.hidden, false);
   assert.equal(view.press('merchantLineSettingsTab', 'ArrowLeft'), true);
   assert.equal(n.merchantOverviewTab.attrs['aria-selected'], 'true');
   assert.equal(view.press('merchantOverviewTab', 'Escape'), false);
@@ -56,6 +57,8 @@ test('AC-ADM-UX-006: Arrow keys and Home/End select the visible panel, focus it 
 
 test('AC-ADM-UX-002: withheld features stay hidden and disabled even with forged tab selection or keyboard input', () => {
   const view = createFixture(false), n = view.nodes;
+  view.context.chooseTab('frontdesk');
+  assert.equal(n.merchantOverviewPanel.hidden, false, 'removed frontdesk tab cannot be selected by key');
   view.context.chooseTab('line');
   assert.equal(n.merchantOverviewTab.attrs['aria-selected'], 'true');
   assert.equal(n.merchantLineSettingsTab.hidden, true);
@@ -73,4 +76,5 @@ test('AC-ADM-UX-006: existing accessible tab labels and controlled panel associa
     assert.match(html, new RegExp('id="' + panel + '"[^>]*role="tabpanel"[^>]*aria-labelledby="' + id + '"'));
   }
   assert.match(html, /id="merchantWorkspaceNav"[^>]*role="tablist"/);
+  assert.doesNotMatch(html,/merchantFrontdeskSettingsTab|merchantFrontdeskSettingsPanel/);
 });

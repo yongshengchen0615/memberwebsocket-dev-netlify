@@ -15,7 +15,7 @@ test('AC-RISK-UX-005: grouped settings, live summary and empty states without au
  const {dom,w,root}=setup(sample,async()=>{throw Error('unexpected request');});
  try{
   assert.equal(root.querySelectorAll('.booking-risk-metric').length,3);
-  assert.equal(root.querySelectorAll('.booking-risk-field-group').length,4);
+  assert.equal(root.querySelectorAll('.booking-risk-field-group').length,3);
   assert.equal(root.querySelectorAll('.booking-risk-record-section').length,2);
   assert.equal(root.querySelectorAll('.booking-risk-record-tools label').length,1);
   assert.equal(root.querySelectorAll('.booking-risk-record-section .booking-risk-record-list').length,2);
@@ -24,7 +24,7 @@ test('AC-RISK-UX-005: grouped settings, live summary and empty states without au
   assert.equal(root.querySelector('[name=threshold_count]').value,'');
   assert.match(root.querySelector('.booking-risk-preview').textContent,/限制未啟用/);
   root.querySelector('[name=enabled]').click();
-  for(const [key,value] of Object.entries({lookback_days:'90',threshold_count:'3',grace_minutes:'15',duration_count:'2',duration_unit:'weeks',contact_text:'測試客服'})){
+  for(const [key,value] of Object.entries({lookback_days:'90',threshold_count:'3',grace_minutes:'15',duration_count:'2',duration_unit:'weeks'})){
    const input=root.querySelector('[name='+key+']');input.value=value;input.dispatchEvent(new w.Event('input',{bubbles:true}));
   }
   assert.match(root.querySelector('.booking-risk-preview').textContent,/90 天內達到 3 次/);
@@ -42,7 +42,7 @@ test('AC-RISK-UX-006: unsaved data survives refresh attempt and failed save; ran
   root.querySelector('[name=enabled]').click();
   [...root.querySelectorAll('button')].find(b=>b.textContent==='更新紀錄').click();
   assert.equal(calls.length,0);assert.match(root.querySelector('[role=status]').textContent,/未儲存/);
-  for(const [key,value] of Object.entries({lookback_days:'90',threshold_count:'101',grace_minutes:'15',duration_count:'2',duration_unit:'weeks',contact_text:'測試客服'}))root.querySelector('[name='+key+']').value=value;
+  for(const [key,value] of Object.entries({lookback_days:'90',threshold_count:'101',grace_minutes:'15',duration_count:'2',duration_unit:'weeks'}))root.querySelector('[name='+key+']').value=value;
   root.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   assert.equal(calls.length,0);assert.match(root.querySelector('[role=status]').textContent,/有效範圍/);
   root.querySelector('[name=threshold_count]').value='3';
