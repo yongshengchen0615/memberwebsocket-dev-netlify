@@ -372,6 +372,32 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .root-mobilerun-settings .mobilerun-quota-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .root-mobilerun-settings .mobilerun-quota-actions button{min-width:0;min-height:44px;white-space:normal}
 
+.root-mobilerun-settings .mobilerun-hourly-section [role="status"]{margin:0;font-size:.9rem}
+.root-mobilerun-settings .mobilerun-hourly-section [role="status"]:empty{display:none}
+.root-mobilerun-settings .mobilerun-schedule{display:grid;gap:12px;border:0;margin:0;padding:0;min-inline-size:0}
+.mobilerun-schedule button{min-height:44px;justify-self:start}
+.mobilerun-schedule button:disabled{cursor:default}
+.mobilerun-schedule-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.2rem),1fr));gap:8px}
+.mobilerun-schedule-modes label{min-height:44px;flex-direction:row;align-items:center;gap:8px;cursor:pointer;padding:8px 10px;border:1px solid var(--platform-border-strong,#bfcdbf);border-radius:9px}
+.mobilerun-schedule-modes input{margin:0;width:18px;min-height:18px;flex:none;accent-color:var(--platform-primary,#1e5941)}
+.mobilerun-schedule-modes label:has(:checked){border-color:var(--platform-positive,#26804a);background:var(--platform-positive-soft,#edf7ef);color:var(--platform-positive-text,#1b5034)}
+.mobilerun-windows{display:grid;gap:8px;min-width:0}
+.root-mobilerun-settings .mobilerun-window{padding:4px 12px 12px;border:1px solid var(--platform-border-strong,#bfcdbf)}
+.mobilerun-window>div:first-child{display:flex;justify-content:space-between;align-items:center;font-size:.9rem}
+.mobilerun-window button.secondary{background:transparent;color:var(--platform-danger-text,#b42318);padding:6px 8px}
+.mobilerun-window>div:last-child{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.mobilerun-window label{gap:4px;min-width:0}
+.mobilerun-window input{min-width:0;min-height:44px;font-size:1rem;padding:8px;font-variant-numeric:tabular-nums}
+.mobilerun-schedule-preview{display:grid;min-width:0;gap:4px;padding:12px;background:var(--platform-surface-muted,#e9eee7);border-radius:8px;font-size:.9rem}
+.mobilerun-schedule-preview strong{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px}
+.mobilerun-schedule-preview output{font-variant-numeric:tabular-nums;line-height:1.75;max-height:9rem;overflow:auto}
+.mobilerun-schedule-preview[data-invalid="true"]{color:var(--platform-danger-text,#b42318)}
+@media(max-width:560px){
+  .mobilerun-window>div:last-child{grid-template-columns:1fr}
+  .mobilerun-window label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px}
+  .mobilerun-schedule>button,.mobilerun-windows>button{width:100%}
+}
+
 /* Existing root resource form: ordered, touchable activity-exclusive choices. */
 #rootMerchantActivityExclusiveChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:8px;min-width:0}
 #rootMerchantSettings #rootMerchantActivityExclusiveChoices label{display:flex;flex-direction:row;align-items:center;gap:10px;min-width:0;min-height:44px;padding:10px;border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:8px}

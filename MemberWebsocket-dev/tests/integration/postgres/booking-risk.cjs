@@ -98,3 +98,49 @@ test('PostgreSQL 17: existing-tenant upgrade and pg_dump/pg_restore preserve row
   assert.equal((await client.query(`select enabled from ${restored.runtime_schema}.booking_no_show_policy`)).rows[0].enabled,false);
  }finally{await h.db.close();}
 });
+
+test('PostgreSQL 17 AC509-004: pending cancellation and confirmation serialize, release seats only for the winner and never mark a no-show',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',name+'.sql'),'utf8');
+ const h=await setup({fullPlatform:true});
+ try{
+  await h.db.exec(migration('20261211092000_merchant_owner_operation_grants').split('create function public.platform_root_merchant_owner_permissions')[0]);
+  await h.db.exec(migration('20261211094600_merchant_owner_central_permissions').split('do $patch$')[0]);
+  await h.db.exec(migration('20261213001500_root_native_booking_confirmation').split('DO $patch$')[0]);
+  await h.db.exec(migration('20261221010000_root_native_booking_cancel'));
+  // The separate technician notice suite covers enabled delivery routes.
+  await h.q(`update platform_private.tenants set features=features||'{"technician":false}'::jsonb where id=$1`,[h.t.id]);
+  const x=await helpers(h),a=await h.db.connect(),c=await h.db.connect(),blocked=await waitForLock(h,c);
+  const reserved=async id=>(await h.q('select count(*)::int n from S.booking_participant_reservations where booking_id=$1 and is_active',[id]))[0].n;
+  for(const cancelFirst of [true,false]){
+   const id=(await h.q("select (S.create_group_booking_request_v2($1,$2,current_date+3,'10:00',$3,'')).id id",
+    ['BOOK-'+crypto.randomUUID(),h.m,[{technicianId:h.tech,items:[{serviceId:h.svc,quantity:1}]}]]))[0].id;
+   // A valid confirmation can only win before start. The live-clock trigger
+   // stays enabled for both contenders, including the overdue cancellation.
+   if(cancelFirst)await x.past(id);
+   const version=(await h.state(id)).updated_at;
+   assert.equal(await reserved(id),1);
+   const cancel=client=>client.query("select public.platform_admin_cancel_booking($1,$2,clock_timestamp(),$3,$4,'來電取消',null)",[h.t.id,h.owner,id,version]);
+   const confirm=client=>client.query("select platform_private.confirm_authorized_merchant_booking($1,$2,$3,$4,'確認',null)",[h.s,h.owner,id,version]);
+   await a.query('begin');
+   await (cancelFirst?cancel:confirm)(a);
+   const loser=(cancelFirst?confirm:cancel)(c);loser.catch(()=>{});
+   await blocked();await a.query('commit');await assert.rejects(loser,/BOOKING_CONFLICT/);
+   await assert.rejects(cancel(c),/BOOKING_CONFLICT/);
+   const row=await h.state(id);
+   assert.equal(row.status,cancelFirst?'cancelled':'confirmed');
+   assert.equal(row.admin_note,cancelFirst?'來電取消':'確認');
+   assert.equal(await reserved(id),cancelFirst?0:1);
+   if(cancelFirst){
+    assert.equal(row.cancelled_by,h.owner);assert.ok(row.cancelled_at);assert.equal(row.confirmed_at,null);
+   }
+   const notices=await h.q("select recipient,message_text from S.notice_outbox where booking_id=$1 and channel='member'",[id]);
+   assert.equal(notices.length,1);
+   assert.equal(notices[0].recipient,h.memberLine);
+   assert.equal(notices[0].message_text.startsWith('【預約取消】'),cancelFirst);
+   const audit=await h.q("select action,metadata->>'previousStatus' from_status from S.booking_audit_events where target_id=$1 and action in ('BOOKING_CANCELLED','BOOKING_CONFIRMED')",[id]);
+   assert.deepEqual(audit,[{action:cancelFirst?'BOOKING_CANCELLED':'BOOKING_CONFIRMED',from_status:'pending'}]);
+  }
+  assert.equal((await h.q('select count(*)::int n from S.booking_no_show_events'))[0].n,0);
+ }finally{await h.db.close();}
+});
