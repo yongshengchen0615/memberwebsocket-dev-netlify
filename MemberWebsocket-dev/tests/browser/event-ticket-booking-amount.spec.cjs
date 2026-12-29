@@ -79,6 +79,8 @@ test('AC451: only regular coupons and lottery tickets expose the transfer contro
   const type=page.locator('#eventTicketType');
   const policy=page.locator('#eventTicketAllowTransfer');
   await expect(policy).toBeVisible();
+  expect((await policy.boundingBox()).width).toBeLessThanOrEqual(32);
+  await expect(page.locator('.event-ticket-note')).not.toContainText('只影響新領取');
   await policy.uncheck();
   for(const option of ['referral','membership_join','fixed']){
     await type.selectOption(option);

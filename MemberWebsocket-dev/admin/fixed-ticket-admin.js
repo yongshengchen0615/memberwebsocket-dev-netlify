@@ -473,7 +473,7 @@
     const note = document.querySelector('.event-ticket-note');
     if (note) note.textContent = fixed
       ? '固定票券由系統依週期自動發放；同一會員在同一週期只會取得一張，使用期限依固定票券設定。'
-      : '已領取的會員會保留當下的票券說明；之後修改設定只影響新領取的票券。';
+      : '已發放的票券會保留原有說明。好友轉贈以目前設定為準，已完成的轉贈仍有效。';
 
     const run=document.getElementById('fixedTicketRunButton');
     run.hidden=Boolean(window.NativeAdminWorkbench?.getSession());
