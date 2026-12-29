@@ -68,7 +68,8 @@ function exactNativeAnchor(scope,observation){
 }
 
 const completeNativeAnchor=(scope,o)=>o.anchor?.originalOutgoing===true&&exactNativeAnchor(scope,o);
-const positiveWording=(o,text)=>o.classification==='success'&&!veto.test(text)&&!acknowledgement.test(text);
+export const hasReplyContradiction=text=>veto.test(text)||acknowledgement.test(text);
+const positiveWording=(o,text)=>o.classification==='success'&&!hasReplyContradiction(text);
 
 export function verifiedReplyDecisions(scope,result){
   if(!validScope(scope)||result?.outcome!=='observed'||result.chat!==scope.chat||result.chatUnique!==true||
