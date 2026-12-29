@@ -442,6 +442,7 @@
     section?.classList.toggle('hidden', !fixed);
     document.querySelector('#eventTicketForm .date-range-control')?.classList.toggle('hidden', fixed);
     if (fixed) {
+      document.getElementById('eventTicketTransferRule')?.classList.add('hidden');
       const schedule=document.getElementById('fixedTicketScheduleType');
       if (!selectedFixedTicketId && schedule?.selectedOptions?.[0]?.disabled) {
         const option=Array.from(schedule.options).find(item=>!item.disabled);

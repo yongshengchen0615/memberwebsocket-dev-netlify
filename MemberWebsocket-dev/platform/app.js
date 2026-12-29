@@ -1690,6 +1690,7 @@
   function updateRootEventFields(){
     const f=el('rootMerchantEventTicketsForm').elements,referral=f.ticketType.value==='referral',
       locations=el('rootMerchantEventLocations'),prizes=el('rootMerchantEventPrizes');
+    el('rootMerchantEventTransferToggle').hidden=f.allowTransfer.disabled=!['coupon','lottery'].includes(f.ticketType.value);
     el('rootMerchantEventGeoToggle').hidden=f.requiresLocation.disabled=referral;
     locations.hidden=locations.disabled=referral||!f.requiresLocation.checked;
     prizes.hidden=prizes.disabled=f.ticketType.value!=='lottery';
@@ -1707,6 +1708,7 @@
       f[key].value=t?.definition[key]??({ticketType:'coupon',status:'draft'}[key]??'');
     for(const key of ['startsOn','endsOn','validityMode','validityDays','quota','linkUrl','linkLabel'])
       f[key].value=t?.[key]??({validityMode:'fixed',quota:0}[key]??'');
+    f.allowTransfer.checked=t?.definition.allowTransfer!==false;
     f.requiresLocation.checked=t?.definition.requiresLocation===true;
     el('rootMerchantEventLocationRows').replaceChildren();el('rootMerchantEventPrizeRows').replaceChildren();
     for(const site of t?.definition.redemptionLocations??[])addRootReceiptLocation(site,'event');
@@ -1726,6 +1728,7 @@
       const row=snap.eventTickets.tickets.find(item=>item.id===preferred);
       if(preferred&&!row)return;
       const definition={requiresLocation:f.ticketType.value!=='referral'&&f.requiresLocation.checked};
+      if(!f.allowTransfer.disabled)definition.allowTransfer=f.allowTransfer.checked;
       for(const key of ['title','ticketType','description','usageMethod','usageInstructions','status'])definition[key]=f[key].value;
       const rows=id=>[...el(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-key]')]
         .map(input=>[input.dataset.key,input.type==='number'?input.valueAsNumber:input.value.trim()])));
