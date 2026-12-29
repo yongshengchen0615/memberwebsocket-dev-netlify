@@ -1,5 +1,6 @@
 import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import {classifyNativeReplyIntents,nativeSemanticModelTask,nativeSemanticModelResult} from './llm-reply-classifier.mjs';
+import {nativeChatInputIdle,nativeFullCitationDigest,nativeSourceFailure} from './native-reply.mjs';
 import { replyScanSpec, pendingNativeJump, verifiedReplyDecisions, nativeReviewCandidates, nativeReplyReview } from './reply.mjs';
 import { nativeOaPairDigests, nativeOaJumpTarget, nativeOaJumpDigests, nativeQuoteProof, nativeJumpProof, nativeRoomMatches, nativeDiagnosticTarget, nativeDiagnosticOriginal, nativeLlmReplyCandidates, nativeLlmPairDigests, nativeFutureSentOriginalDigest, nativeFutureReplyPairDigest, nativeFutureReplyJumpTarget, nativeFutureReplyJumpDigest, nativeConfiguredChatHeader, nativeConversationIdentity, nativeConversationNavTarget } from './native-reply.mjs';
 import { validRelayDestination } from '../_shared/mobilerun-route-input.mjs';
@@ -286,7 +287,12 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         };
         // For adjacent views, the idle check after the first also precedes
         // the second. No check is shared across a tap or another operation.
-        const readAfterIdle=async stage=>{const state=await request(stage,route+'/ui-state');await idle();return state;};
+        const readAfterIdle=async stage=>{
+          const state=await request(stage,route+'/ui-state');await idle();
+          // The first header has its own precise input diagnostics below.
+          if(stage!=='native_ui_first'&&!nativeChatInputIdle(state))throw Error('SOURCE_CONTINUITY_INPUT_UNSAFE');
+          return state;
+        };
         const read=async stage=>{await idle();return readAfterIdle(stage);};
         const tap=async(point,freshUntil=deadline)=>{
           const ack=await request('native_tap',route+'/tap','POST',point,freshUntil);
@@ -304,33 +310,34 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
           // A cold managed phone can be on its launcher. This hint is never
           // evidence. Do not tap, handle an editor, or act on a wrong chat.
           if(outsideLine&&expected&&fixed.allowConfiguredNavigation===true&&
-            first.phone_state.keyboardVisible===false&&first.phone_state.isEditable===false&&
+            nativeChatInputIdle(first)&&
             await authorize(fixed)===true&&deadline-now()>=replyPostBudgetMs)return 'configured_navigation_required';
           return null;
         }
+        if(!nativeChatInputIdle(first))return rejectView('input_or_tree_unsafe');
         const second=await readAfterIdle('native_ui_second'),secondOpening=nativeConversationNavTarget(second,fixed.chat,'open');
         if(!same(opening,secondOpening))return rejectView('header_changed');
         const reference=fixed.references[0];
         // Before navigating require a valid exact outgoing original or
         // co-visible genuine reply pair, never a title-only eligible target.
-        const digest=async(a,b)=>{
-          if(replyProof)return nativeFutureReplyPairDigest(a,b,fixed.chat,reference,fixed.replyText);
-          const original=await nativeFutureSentOriginalDigest(a,b,fixed.chat,reference);
-          if(original)return original;
-          const rows=nativeLlmReplyCandidates(a,fixed.chat,[reference]);
-          return rows.length===1&&rows[0].reference===reference
-            ?nativeFutureReplyPairDigest(a,b,fixed.chat,reference,rows[0].replyText):null;
-        };
-        const original=await digest(first,second);
-        // For a previously submitted original the authenticated GET can
-        // also anchor a jump. Never treat the preview as the original.
-        let quoteText=fixed.replyText;
-        if(!original&&expected){
-          const rows=nativeLlmReplyCandidates(first,fixed.chat,[reference]);
-          if(rows.length===1&&rows[0].reference===reference)quoteText=rows[0].replyText;
+        const rows=nativeLlmReplyCandidates(first,fixed.chat,[reference]);
+        const quoteText=replyProof?fixed.replyText:rows.length===1?rows[0].replyText:null;
+        // Repeat the SAME proof after returning. A switch from a quote to
+        // an outgoing-only view must not hide a changed or missing reply.
+        const proofs=[];
+        if(!replyProof)proofs.push(nativeFutureSentOriginalDigest);
+        if(quoteText){
+          proofs.push(nativeFutureReplyPairDigest);
+          if(expected||replyProof)proofs.push(nativeFullCitationDigest);
         }
-        const offscreen=!original&&quoteText?await nativeFutureReplyJumpTarget(first,second,fixed.chat,reference,quoteText):null;
-        if(!original&&!offscreen){emitSource('original_view','no_unique_original_or_quote');return null;}
+        let original=null,digest=null;
+        for(const proof of proofs){
+          original=await proof(first,second,fixed.chat,reference,quoteText);
+          if(original){digest=proof;break;}
+        }
+        const offscreen=!original&&quoteText&&(expected||replyProof)
+          ?await nativeFutureReplyJumpTarget(first,second,fixed.chat,reference,quoteText):null;
+        if(!original&&!offscreen){emitSource('original_view',nativeSourceFailure(first,second,fixed.chat,reference));return null;}
         if(expected&&(original??offscreen).messageSha256!==expected){emitSource('original_view','digest_mismatch');return null;}
         await tap(secondOpening);
         const detail1=await read('native_ui_detail'),identity=nativeConversationIdentity(detail1,fixed.chat);
@@ -345,8 +352,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         await tap(secondClosing);
         const returned=await read('native_ui_return');
         const replyFields=replyProof?{replySha256:await relayTextSha256(fixed.replyText)}:{};
-        const final=original?await digest(first,returned):null;
         if(original){
+          const final=await digest(first,returned,fixed.chat,reference,quoteText);
           if(!final||final.messageSha256!==original.messageSha256||await authorize(fixed)!==true||deadline-now()<margin)return rejectView('return_changed');
           return {...(observeOnly?{reference}:final),conversationSha256,...replyFields};
         }
@@ -377,6 +384,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         return {...landed,conversationSha256,...replyFields};
       }catch(error){
         if(!reported)emitSource(failureStage,error?.message==='SOURCE_CONTINUITY_DEVICE_BUSY'?'device_not_idle':
+          error?.message==='SOURCE_CONTINUITY_INPUT_UNSAFE'?'input_or_tree_unsafe':
           error?.message==='SOURCE_CONTINUITY_SCOPE_INACTIVE'?'scope_inactive':
           error?.message==='SOURCE_CONTINUITY_ACTION_UNCERTAIN'?'action_uncertain':'read_failed');
         return null;
@@ -433,7 +441,17 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
     async observeConfiguredReplyCandidates(scope,authorize){
       const page=await readLlmReplyView(scope,authorize);
-      return nativeConfiguredChatHeader(page,scope.chat)?nativeLlmReplyCandidates(page,scope.chat,scope.references):[];
+      // Only a safe, idle screen outside the configured chat can request
+      // navigation. An empty array means the chat was already in front.
+      const note=reason=>{try{onSourceDiagnostic?.({stage:'reply_window',reason});}catch{/* no effect on observation */}};
+      if(!nativeChatInputIdle(page)){
+        note(page?.truncated||page?.byteTruncated||page?.deadTree||page?.hasMore?'incomplete_native_page':'input_or_tree_unsafe');
+        return null;
+      }
+      if(!nativeConfiguredChatHeader(page,scope.chat))return false;
+      const rows=nativeLlmReplyCandidates(page,scope.chat,scope.references);
+      if(!rows.length)note('no_unique_visible_citation');
+      return rows;
     },
     // Independent quote/original proof in the already configured chat.
     // Exactly one bounded quote jump, never model-selected coordinates.
@@ -731,9 +749,6 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       await permitted();
       return result;
     },
-    async configuredForeground(scope,authorize){
-      return Boolean(nativeConfiguredChatHeader(await readLlmReplyView(scope,authorize),scope.chat));
-    },
     async submitConfiguredNavigation(scope,authorize,reserve){
       const fixed=Object.freeze({...scope}),spec=configuredNavigationSpec(fixed.chat,fixed.recoverOriginal===true);
       if(!spec||typeof fixed.ownerId!=='string'||!fixed.ownerId.trim()||fixed.ownerId.length>200||
@@ -783,9 +798,10 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(await authorize(fixed)!==true||task?.id!==fixed.taskId||task.deviceId!==deviceId||
         task.ownerId!==fixed.ownerId||task.source!=='api'||task.task!==spec.task)return null;
       if(task.terminal!==true)return {state:'running'};
-      if(task.status!=='completed'||task.succeeded!==true)return null;
+      if(task.status!=='completed'||task.succeeded!==true)return {state:'rejected'};
       const result=nativeSemanticModelResult(fixed.reference,fixed.replyText,task.output);
-      if(!result||await authorize(fixed)!==true)return null;
+      if(!result)return {state:'rejected'};
+      if(await authorize(fixed)!==true)return null;
       return {state:'completed',intent:result.intent,bookingCode:result.bookingCode,replySha256:await relayTextSha256(fixed.replyText)};
     },
     async submitReplyScan(entry){

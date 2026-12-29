@@ -26,11 +26,18 @@ export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic}){
       // Capture only fresh, exact terminal evidence from the already authenticated
       // ordinary inspect GET. DB independently checks the same ongoing job and
       // prepared fingerprint. Failure leaves the original native path unchanged.
+      let witnessed=null;
       if(typeof recordWitness==='function'){
         if(terminalSource?.chat===scope.chat&&terminalSource.reference==='TEST-'+job.replaceAll('-','').slice(0,16).toUpperCase()&&
           terminalSource.displayCode===scope.references[0].replaceAll('-','').slice(0,10)&&validDigest(terminalSource.messageSha256)){
-          try{if(await current())observeWitness(await recordWitness(lease,job,task,scope.references[0],terminalSource.messageSha256,
-            terminalSource.createdAt,terminalSource.finishedAt)===true?'recorded':'rejected');else observeWitness('scope_inactive');}
+          try{
+            if(await current()){
+              const expected=terminalSource.messageSha256;
+              if(await recordWitness(lease,job,task,scope.references[0],expected,terminalSource.createdAt,terminalSource.finishedAt)===true)
+                witnessed=expected;
+              observeWitness(witnessed?'recorded':'rejected');
+            }else observeWitness('scope_inactive');
+          }
           catch{observeWitness('record_failed');}
         }else{
           const reason=!terminalSource?'proof_missing':terminalSource.chat!==scope.chat?'chat_mismatch':
@@ -40,7 +47,9 @@ export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic}){
           observeWitness('unavailable');
         }
       }
-      const evidence=await phone.verifySentConversationContinuity(scope,async()=>Boolean(await current()),async()=>(await current())?.remainingMs??null);
+      const observed=witnessed?Object.freeze({...scope,expectedMessageSha256:witnessed}):scope;
+      const evidence=await phone.verifySentConversationContinuity(observed,async()=>Boolean(await current()),async()=>(await current())?.remainingMs??null);
+      if(witnessed&&evidence?.messageSha256!==witnessed)return false;
       if(evidence?.reference!==scope.references[0]||!validDigest(evidence.messageSha256)||!validDigest(evidence.conversationSha256)||!await current())return false;
       return await call('seal',lease,job,task,evidence.reference,evidence.messageSha256,evidence.conversationSha256)===true;
     }
