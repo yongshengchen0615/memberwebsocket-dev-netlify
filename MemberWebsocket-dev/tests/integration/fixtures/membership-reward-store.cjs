@@ -16,7 +16,7 @@ async function prepareStores({db}){
 async function installStoreRpcs({db}){
   await db.exec(sql('20261205164554_member_friend_accept_rewards'));
   await db.exec(sql('20261211055200_friend_coupon_line_notice'));
-  await db.exec(sql('20261229152143_membership_reward_settings'));
+  await db.exec(sql('20261229173143_membership_reward_settings'));
 }
 
 async function store(h,number){

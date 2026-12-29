@@ -781,7 +781,7 @@ test('AC449-LEGACY: omitting the retired activity rate never zeroes a merchant t
     assert.equal(before.length,1);
     const existing=await root(active,setup(await root(active)));
     const uncommitted=await draft(setup(await draft()));
-    await db.exec(migration('20261229152147_preserve_legacy_activity_rates.sql'));
+    await db.exec(migration('20261229173147_preserve_legacy_activity_rates.sql'));
     assert.deepEqual(await root(active),existing);
     assert.deepEqual(await draft(),uncommitted);
     await t.test('AC449-LEGACY-01 native owner retains all four rates and direct browser RPC stays disabled',async()=>{
@@ -844,7 +844,7 @@ test('AC449-POINTS: locked activity points on merchant and both root tier forms 
     const drafts=migration('20261205164529_root_preconfigure_membership_tiers.sql');
     await db.exec(drafts.slice(drafts.indexOf('DO $patch$')));
     await db.exec(migration('20261226010700_tier_daily_ticket_settings.sql'));
-    await db.exec(migration('20261229152147_preserve_legacy_activity_rates.sql'));
+    await db.exec(migration('20261229173147_preserve_legacy_activity_rates.sql'));
 
     const issued=new Date().toISOString(),session='a'.repeat(64),handoff='b'.repeat(64);
     const api=usePostgres?await db.connect():db;
@@ -874,7 +874,7 @@ test('AC449-POINTS: locked activity points on merchant and both root tier forms 
     const seed=async()=>root(input(await root()).map((row,i)=>({...row,activityBonusPoints:original[i]})));
     const initial=await seed();
     await enable('points',false);
-    await db.exec(migration('20261229152152_guard_root_activity_bonus_points.sql'));
+    await db.exec(migration('20261229173152_guard_root_activity_bonus_points.sql'));
     assert.deepEqual(await root(),initial);
     t.beforeEach(async()=>{
       await enable('points',true);

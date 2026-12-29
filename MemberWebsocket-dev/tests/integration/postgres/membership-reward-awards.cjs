@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const database=require('./database.cjs');
 const fixture=require('../business-runtime-fixture.cjs');
 const {store,line,key,sql,hook,gate,prepareStores,installStoreRpcs}=require('../fixtures/membership-reward-store.cjs');
-const target='20261229152145_membership_reward_awards';
+const target='20261229173145_membership_reward_awards';
 const grants='platform_private.membership_reward_receipts';
 const notices='platform_private.membership_reward_notices';
 
@@ -28,7 +28,7 @@ test('AC449 PG17 bind receipt, actual ledgers and private notification to a sing
   await prepareStores(h);
   const shop=await store(h,1);
   await installStoreRpcs(h);
-  await db.exec(sql('20261229152144_membership_reward_first_events'));
+  await db.exec(sql('20261229173144_membership_reward_first_events'));
   const {id,s,one,pending,join,action,accept,proof}=shop;
   const enable=on=>db.exec(`create or replace function ${gate}() returns boolean language sql stable
     set search_path='' as $$select ${on?'true':'false'}$$`);

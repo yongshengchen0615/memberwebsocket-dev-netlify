@@ -5,7 +5,7 @@ const database=require('./database.cjs');
 const fixture=require('../business-runtime-fixture.cjs');
 const file=name=>path.join(__dirname,'../../../supabase/migrations/'+name+'.sql');
 const sql=name=>fs.readFileSync(file(name),'utf8');
-const target='20261229152142_offer_batch_use_guard';
+const target='20261229173142_offer_batch_use_guard';
 const user='U'+'9'.repeat(32);
 const gps={latitude:25,longitude:121,accuracy:5};
 
@@ -26,7 +26,7 @@ async function setup(h,s){
  // This fixture supplies the tier reader and the 032000 column contract.
  // Synthetic lists can be seeded without enabling the admin date writer.
  await db.exec(sql('20261204204600_booking_roster_internal_base_writers').split('create function platform_private.install_')[0]);
- await db.exec(sql('20261229152140_offer_usable_dates').split('CREATE FUNCTION platform_private.guard_offer_usable_dates')[0]);
+ await db.exec(sql('20261229173140_offer_usable_dates').split('CREATE FUNCTION platform_private.guard_offer_usable_dates')[0]);
  await db.exec(`
   create function platform_private.install_offer_usable_dates(s text) returns void language plpgsql as $body$
   begin
@@ -36,14 +36,14 @@ async function setup(h,s){
   end $body$;
   select platform_private.install_offer_usable_dates('public'),platform_private.install_offer_usable_dates('${s}');
  `);
- const dates=sql('20261229152140_offer_usable_dates');
+ const dates=sql('20261229173140_offer_usable_dates');
  await db.exec('CREATE FUNCTION platform_private.provision_offer_usable_dates()'+dates
    .split('CREATE FUNCTION platform_private.provision_offer_usable_dates()')[1].split('REVOKE ALL')[0]);
  await db.exec('CREATE TRIGGER zzzz_offer_usable_dates'+dates
    .split('CREATE TRIGGER zzzz_offer_usable_dates')[1].split('-- Root settings')[0]);
  await db.exec(sql('20261205164552_tier_ticket_category_limits').split('CREATE OR REPLACE FUNCTION public.platform_root_merchant_membership_tiers')[0]);
  await db.exec(sql('20261212204500_root_native_member_direct_event_ticket').split('CREATE FUNCTION public.platform_root_native_member_event_ticket_catalog')[0]);
- await db.exec(sql('20261229152141_offer_use_guard'));
+ await db.exec(sql('20261229173141_offer_use_guard'));
 }
 
 const day="(clock_timestamp() at time zone 'Asia/Taipei')::date";

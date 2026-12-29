@@ -271,7 +271,7 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
   });
 
   await t.test('AC449-DAY-04 release replay installs a single date restriction for prior and new shops with writes off', async () => {
-    const throughDates=migrations.filter(m=>m.version<='20261229152149');
+    const throughDates=migrations.filter(m=>m.version<='20261229173149');
     const migrate=migrationSQL({migrations:throughDates},'5'.repeat(40),{verifiedThrough:'20261227123300'});
     await db.exec(migrate);
     await db.exec(migrate);
@@ -315,8 +315,8 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
   });
 
   await t.test('AC449-LIVE-04 release replay permits original offer dates in registered shops only, leaving all new rewards off',async()=>{
-    const throughActivation=migrations.filter(m=>m.version<='20261229152150');
-    const applyLive=migrationSQL({migrations:throughActivation},'6'.repeat(40),{verifiedThrough:'20261229152149'});
+    const throughActivation=migrations.filter(m=>m.version<='20261229173150');
+    const applyLive=migrationSQL({migrations:throughActivation},'6'.repeat(40),{verifiedThrough:'20261229173149'});
     await db.exec(applyLive);
     await db.exec(applyLive);
     assert.deepEqual(await one(`select platform_private.offer_usable_dates_enabled() dates,
@@ -340,8 +340,8 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
   });
 
   await t.test('AC449-LIVE-08 final release denies all new reward settings and notice RPCs, preserving the legacy activity path',async()=>{
-    const throughLock=migrations.filter(m=>m.version<='20261229152151');
-    const applyLock=migrationSQL({migrations:throughLock},'7'.repeat(40),{verifiedThrough:'20261229152150'});
+    const throughLock=migrations.filter(m=>m.version<='20261229173151');
+    const applyLock=migrationSQL({migrations:throughLock},'7'.repeat(40),{verifiedThrough:'20261229173150'});
     await db.exec(applyLock);
     await db.exec(applyLock);
     for(const name of ['platform_admin_membership_reward_settings(uuid,text,timestamptz,integer,jsonb)',

@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const template=require('../fixtures/business-template.cjs');
 const read=name=>fs.readFileSync(path.join(__dirname,'../../../supabase/migrations',name+'.sql'),'utf8');
-const migration='20261229152140_offer_usable_dates';
+const migration='20261229173140_offer_usable_dates';
 const tenant=crypto.randomUUID(), second=crypto.randomUUID(), tech=crypto.randomUUID(), alternate=crypto.randomUUID();
 const schema=id=>'business_'+id.replaceAll('-','');
 const s=schema(tenant);
@@ -103,7 +103,7 @@ test('AC449 PG17: original offer dates stay scoped and atomic through activation
    }
    await assert.rejects(db.exec("select platform_private.install_offer_usable_dates('other')"),/PLATFORM_INVALID_BUSINESS_SCHEMA/);
   });
-  const activate=()=>db.exec(read('20261229152150_enable_offer_usable_dates'));
+  const activate=()=>db.exec(read('20261229173150_enable_offer_usable_dates'));
   await activate();
   await t.test('AC449-01 bulk save and bonus wrapper round-trip. Omission keeps dates and explicit null removes them',async()=>{
    await batch({...event,usableDates:selected});
@@ -252,7 +252,7 @@ test('AC449 PG17: original offer dates stay scoped and atomic through activation
 // The SQL release applies every still-pending file inside a single transaction.
 // Start at each possible pending version so no migration depends on a lock
 // that only an earlier, already recorded release would have acquired.
-const datesPlan=[migration,'20261229152141_offer_use_guard','20261229152142_offer_batch_use_guard'];
+const datesPlan=[migration,'20261229173141_offer_use_guard','20261229173142_offer_batch_use_guard'];
 async function redemptionDefinitions(db,scope){
  // Only %rowtype declarations are needed to compile the original functions.
  // The two companion PG17 suites execute these RPCs against the full fixture.
