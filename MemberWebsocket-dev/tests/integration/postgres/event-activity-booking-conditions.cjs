@@ -530,6 +530,47 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       assert.deepEqual((await get('select '+created.runtime_schema+'.booking_owner_rewards_preview($1,$2,$3,1,$4,30,null) result',[member,tech,next,JSON.stringify([draft(ids[0],1,150)])])).result,{});
 
     });
+    await scopeTest.test('AC449-DAY: the legacy tier bonus uses the selected booking day in both quote and completion',async dayTest=>{
+      // This small fixture includes neither root admin nor leave management.
+      // Seed the column contract only. Full rollout and future provisioning
+      // run in provisioning-contract.cjs, with the real writer still off.
+      await h.db.exec(sql('20261229150100_offer_use_guard.sql').split('CREATE FUNCTION platform_private.install_offer_use_guard')[0]);
+      const shops=(await h.db.query("select 'public' as name union all select runtime_schema from platform_private.tenants where runtime_schema is not null")).rows;
+      for(const {name} of shops)await h.db.exec('alter table '+name+'.calendar_items add column usable_dates jsonb');
+      const {excluded,selected}=await get('select ($1::date+3)::text excluded,($1::date+4)::text selected',[date]);
+      const original=async()=>get('select * from '+s+'.booking_completion_settlements where booking_id=$1',[booking]);
+      const history=await original();
+      await h.db.exec(sql('20261229150800_activity_usable_service_day.sql'));
+      await h.db.query('update '+s+".point_cards set expiry_mode='unlimited',expires_on=null where title='Tier activity QA'");
+      await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=25,activity_bonus_points=2 where tier_key='general'");
+      await h.db.query('insert into '+s+".calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,allowed_tier_keys,created_by,updated_by) values($1,'QA selected day','event','active',$2,$3,$4,'{general}','system','system')",
+        ['CAL-'+uuid(),excluded,selected,[selected]]);
+      const draft=JSON.stringify([{service_id:ids[0],quantity:1,unit_price:150,duration_minutes:30,service_type:'Activity rule QA',counts_toward_membership:true}]);
+      const quote=async(day,staff=tech)=>(await get('select '+s+'.booking_owner_activity_reward_preview($1,$2,$3,2,$4) result',[member,staff,day,draft])).result;
+      const complete=async(day)=>{
+        const id=await create('11:00',tech,ordinary,day);
+        const {version}=await get('update '+s+".bookings set status='confirmed' where id=$1 returning updated_at::text version",[id]);
+        await get('select '+s+'.complete_booking_with_benefits_request($1,$2,$3,$4)',[id,version,'U'+'8'.repeat(32),'QA selected day']);
+        return get(`select service_minutes,
+          (select coalesce(sum(minutes),0)::int from ${s}.service_time_entries where request_id=$2 and member_id=$3) bonus,
+          (select coalesce(sum(amount),0)::int from ${s}.point_entries where request_id=$2 and member_id=$3) points
+          from ${s}.booking_completion_settlements where booking_id=$1`,[id,'booking-tier-activity:'+id,member]);
+      };
+      await dayTest.test('AC449-DAY-01 unselected service day cannot advertise minutes or points',async()=>{
+        assert.deepEqual(await quote(excluded),{});
+      });
+      await dayTest.test('AC449-DAY-02 unselected service day keeps ordinary time but credits no bonus',async()=>{
+        assert.deepEqual(await complete(excluded),{service_minutes:30,bonus:0,points:0});
+      });
+      await dayTest.test('AC449-DAY-03 selected day preserves rounding, card, designation, and historical entries',async()=>{
+        assert.deepEqual(await quote(selected,ordinary),{});
+        const result=await quote(selected);
+        assert.equal(result.activityMinutes,8);
+        assert.deepEqual(result.activityPoints,[{pointCardTitle:'Tier activity QA',points:2}]);
+        assert.deepEqual(await complete(selected),{service_minutes:30,bonus:8,points:2});
+        assert.deepEqual(await original(),history);
+      });
+    });
   });
  }finally {await h.db.close();}
 });
