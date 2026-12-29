@@ -4633,6 +4633,7 @@ test('native root member 360 saves status on mobile without changing member deta
  await page.locator('#closeGrantModal').click();
  expect(calls.filter(call=>call.action==='admin.member-grants.add')).toHaveLength(0);
  await grantButton.click();
+ await expect(page.locator('#grantMessagePreset')).toBeEnabled();
  await page.locator('#grantServiceTimeEnabled').check();
  await page.locator('#grantServiceTimeMinutes').fill('40');
  await page.locator('#saveGrantButton').click();

@@ -10,7 +10,7 @@ const online={member:'user.member.presence.online',points:'user.pointcard.presen
 function gate(){
  let done;const wait=new Promise(resolve=>{done=resolve;});return {wait,open:done};
 }
-async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false}={}){
+async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false,modernIdle=false,includeSubviews=false}={}){
  const calls=[],requestScopes=[],settings=gate(),presence=gate(),sdk=gate(),sdkRequests=[],merchantContext=gate(),merchantContextRequests=[];
  await page.route(base+'/**',async route=>{
   const req=new URL(route.request().url());
@@ -39,11 +39,24 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   if(action==='member.settings.get'&&pauseSettings)await settings.wait;
   if(action==='member.settings.get'&&denySettings)return route.fulfill({status:403,json:{ok:false,error:{code:'CONFIG_ERROR',message:'測試票券設定無法讀取'}}});
   let data={};
-  if(action==='platform.business.public')data={business:'synthetic-shop',name:'Fixture',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:lif};
+  if(surface==='admin'&&action==='platform.admin-login.public')data={adminLiffId:lif.adminLiffId,version:1};
+  if(surface==='admin'&&action==='admin.bootstrap')data={
+   profile:{displayName:'Fixture Admin'},role:'Admin',business:{slug:'synthetic-shop',name:'Fixture'},
+   features:{membership:true,points:true,events:true,calendar:true,booking:true},
+   memberPage:{page:1,pageSize:100,total:0,totalPages:1},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[],stats:{}};
+  if(action==='platform.business.public')data={business:'synthetic-shop',...(modernIdle?{portalIdlePolicy:{member:15,...(surface==='admin'?{admin:15}:{})}}:{}),name:'Fixture',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:lif};
   if(action==='user.member.bootstrap')data={profile};
   if(action==='member.settings.get')data={maxTicketsPerRedemption:2};
   if(action===goal[surface]){
    data={profile,cards:[],offers:[],items:[],usedTickets:[],today:'2026-12-03',settings:{},services:[],bookings:[],bookingSelections:[]};
+  }
+  if(includeSubviews&&action==='user.member.bootstrap')data.profile={...profile,lineUserId:'synthetic-member'};
+  if(includeSubviews&&action==='member.friend.list')data={friends:[]};
+  if(includeSubviews&&action==='user.pointcard.bootstrap'){
+    data.cards=[{cardId:'card-a',title:'測試集點卡',availableStamps:10,status:'active',
+      rewards:[{rewardDbId:'reward-a',rewardTitle:'合成票券',thresholdStamps:5,rewardType:'coupon'}]}];
+    data.cardDetails={'card-a':{card:data.cards[0],tickets:[{ticketId:'ticket-a',rewardId:'reward-a',ticketTitle:'合成票券',thresholdStamps:5,
+      ticketType:'coupon',eligibleBookings:[{bookingId:'booking-a'}],status:'available'}]}};
   }
   return route.fulfill({json:{ok:true,data}});
  });
@@ -258,4 +271,156 @@ for (const actor of ['root','manager']) test('AC-455-PLATFORM-SHELL: '+actor+' s
    expect(calls.some(action=>action.startsWith('platform.root.'))).toBe(false);
   }
  }finally{context.open();await page.close();await fixture.db.close();}
+});
+
+
+for(const surface of ['member','booking','points','event','calendar']){
+  test('AC442 '+surface+': foreground tap resumes an expired page exactly once without a visibility transition',async({page})=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+    const h=await open(page,surface,{pausePresence:false,modernIdle:true});
+    const view=page.locator('#'+surface+'View'), lock=page.locator('#memberIdleView');
+    const claims=()=>h.requestScopes.filter(([action])=>action?.endsWith('.session.claim'));
+    await expect(view).toBeVisible();
+    await expect.poll(()=>h.calls.includes(online[surface])).toBe(true);
+    await page.clock.fastForward(15*60*1000);
+    await expect(lock.getByRole('heading')).toContainText('自動重新登入');
+    await expect(view).toBeHidden();
+    await expect(lock.getByRole('button')).toHaveCount(0);
+    await lock.dispatchEvent('click');
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    expect(claims()).toHaveLength(1);
+    expect(await page.evaluate(s=>s==='booking'?window.BookingSystem.getSession():window.MemberSystem.getSession(s),surface)).toBeNull();
+    await lock.getByRole('heading').click();
+    await expect(view).toBeVisible();
+    await expect(lock).toHaveCount(0);
+    expect(claims()).toHaveLength(2);
+    expect(claims()[1]).toEqual(claims()[0]);
+    expect(new URL(page.url()).searchParams.get('business')).toBe('synthetic-shop');
+    expect(await page.evaluate(()=>window.fixtureLineLogout||0)).toBe(0);
+  });
+}
+
+for(const revoked of [true,false])test('AC442 member: '+(revoked?'revocation closes the page':'a transient failure waits for another deliberate gesture'),async({page})=>{
+  await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+  const h=await open(page,'member',{pausePresence:false,modernIdle:true});
+  const view=page.locator('#memberView'),lock=page.locator('#memberIdleView');
+  await expect(view).toBeVisible();
+  await expect.poll(()=>h.calls.includes(online.member)).toBe(true);
+  await page.clock.fastForward(15*60*1000);
+  await expect(lock).toBeVisible();
+  let attempts=0;
+  await page.route(api+'/**',async route=>{
+    if(route.request().method()==='POST'&&route.request().postDataJSON()?.action?.endsWith('.session.claim')){
+      attempts++;
+      if(attempts===1)return route.fulfill({status:revoked?403:503,json:{ok:false,error:revoked
+        ?{code:'SESSION_REVOKED',message:'已撤銷'}:{code:'UNAVAILABLE',message:'暫時無法登入'}}});
+    }
+    return route.fallback();
+  });
+  await page.keyboard.press('Tab');
+  await expect.poll(()=>attempts).toBe(1);
+  if(revoked){
+    await expect(page).toHaveURL('about:blank');
+    await expect(view).toHaveCount(0);
+    expect(attempts).toBe(1);
+    return;
+  }
+  await expect(lock).toBeVisible();
+  await expect(view).toBeHidden();
+  expect(await page.evaluate(()=>window.MemberSystem.getSession('member'))).toBeNull();
+  await page.clock.fastForward(30_000);
+  expect(attempts).toBe(1);
+  await lock.getByRole('heading').click();
+  await expect(view).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+for (const surface of ['member','booking','points','event','calendar']) {
+  test('AC442 '+surface+': native window focus alone revalidates the original store when the WebView missed blur',async({page})=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+    // Chromium delivers native window blur/focus when switching frames.
+    // Drop only the blur to reproduce a host missing the outgoing signal.
+    await page.addInitScript(()=>{
+      addEventListener('blur',event=>{
+        if(event.target===window && window.dropIdleBlur)event.stopImmediatePropagation();
+      },true);
+    });
+    const h=await open(page,surface,{pausePresence:false,modernIdle:true,includeSubviews:true});
+    const view=page.locator('#'+surface+'View'),lock=page.locator('#memberIdleView');
+    const claims=()=>h.requestScopes.filter(([action])=>action?.endsWith('.session.claim'));
+    await expect(view).toBeVisible();
+    await expect.poll(()=>h.calls.includes(online[surface])).toBe(true);
+    if(surface==='member'){
+      await page.locator('#openMemberFriends').click();
+      await expect(page.locator('#memberFriendsModal')).toBeVisible();
+      await expect.poll(()=>h.calls.includes('member.friend.list')).toBe(true);
+    } else if(surface==='points'){
+      await page.locator('[data-ticket-select="ticket-a"]').check();
+      await page.locator('.ticket-overview-use').click();
+      await expect(page.locator('#ticketBatchModal')).toBeVisible();
+    }
+    await page.clock.fastForward(15*60*1000);
+    await expect(lock).toBeVisible();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await expect(view).toBeHidden();
+    expect(await page.evaluate(s=>s==='booking'?window.BookingSystem.getSession():window.MemberSystem.getSession(s),surface)).toBeNull();
+    await page.evaluate(()=>{
+      dispatchEvent(new Event('online'));
+      dispatchEvent(new Event('focus'));
+      window.dropIdleBlur=true;
+      const frame=document.createElement('iframe');
+      document.getElementById('memberIdleView').append(frame);
+      frame.contentWindow.focus();
+    });
+    expect(claims()).toHaveLength(1);
+    const href=page.url();
+    await page.evaluate(()=>window.focus());
+    await expect(view).toBeVisible();
+    await expect(lock).toHaveCount(0);
+    expect(page.url()).toEqual(href);
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    expect(h.calls.some(action=>action==='member.redeem'||action==='member.friend.request')).toBe(false);
+    expect(claims()).toHaveLength(2);
+    expect(claims()[1]).toEqual(claims()[0]);
+    expect(claims()[1][1]).toBe('synthetic-shop');
+    expect(await page.evaluate(()=>window.fixtureLineLogout||0)).toBe(0);
+  });
+}
+
+test('AC442 admin: cached return while offline leaves the expired page locked until one fresh login',async({page,context})=>{
+ await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+ const h=await open(page,'admin',{modernIdle:true,pausePresence:false});
+ const bootCount=()=>h.calls.filter(action=>action==='admin.bootstrap').length;
+ const view=page.locator('#adminView');
+ await expect(view).toBeVisible();
+ const before=bootCount(),attempts=[];
+ expect(before).toBeGreaterThan(0);
+ let offline=true;
+ await page.route('**/*',route=>{
+  if(!offline)return route.fallback();
+  const request=route.request();
+  if(request.url().includes('/config/config.json')||request.postDataJSON()?.action==='admin.bootstrap')attempts.push(request.url());
+  return route.abort('internetdisconnected');
+ });
+ await page.evaluate(()=>{
+  window.fixtureHidden=true;
+  Object.defineProperty(document,'hidden',{get:()=>window.fixtureHidden});
+  Object.defineProperty(document,'visibilityState',{get:()=>window.fixtureHidden?'hidden':'visible'});
+  document.dispatchEvent(new Event('visibilitychange'));
+  dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+ });
+ await context.setOffline(true);
+ await page.clock.setFixedTime(new Date('2026-12-12T03:17:00Z'));
+ await page.evaluate(()=>{
+  window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'));
+  dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+ });
+ await expect(page.locator('#memberIdleView')).toBeVisible();
+ await expect(view).toBeHidden();
+ offline=false;await context.setOffline(false);
+ await expect(view).toBeVisible();
+ expect(bootCount()).toBe(before+1);
+ expect(attempts).toEqual([]);
 });

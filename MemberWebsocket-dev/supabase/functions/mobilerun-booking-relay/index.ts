@@ -133,7 +133,11 @@ Deno.serve(async request => {
       rpc('mobilerun_llm_recovery_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_job,p_task,p_reference,p_digest,p_conversation_digest})}):null;
     const scanRunner=semanticRunner&&recovery?{
       pending:async(l:string)=>await recovery.pending(l)||await semanticRunner.pending(l),
-      tick:async(scope:{lease:string,snapshot:{phase:string,enabled:boolean,queued:number,active:unknown},device:{state:string,busy:boolean}})=>await recovery.tick(scope)??await semanticRunner.tick(scope)
+      // Callbacks can keep an eligible cycle alive, but they must not
+      // consume an original recovery attempt or start its navigation.
+      tick:async(scope:{lease:string,snapshot:{phase:string,enabled:boolean,queued:number,active:unknown},device:{state:string,busy:boolean}})=>
+        (workerHeader!==null?await recovery.tick(scope):
+          await recovery.pending(scope.lease)?'llm_recovery_wait':null)??await semanticRunner.tick(scope)
     }:semanticRunner;
     const hourlyCall=(p_action:string,p_lease:string)=>rpc('mobilerun_llm_hourly_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action});
     const hourlyRunner=scanEnabled?{requested:work.llmHourly===true||work.llmExternal===true,

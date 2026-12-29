@@ -4,9 +4,9 @@ const features=Object.fromEntries(featureKeys.map(k=>[k,k]));
 const qualification=(status='approved',version=2)=>({id:'q-1',status,version,displayName:'Owner',applicantLineUserId:'owner',reviewReason:'補充證明'});
 const application=(id,status='approved',overrides={})=>({id,businessName:'商家 '+id,slug:'merchant-'+id,status,version:3,requestedAt:'2026-10-01T00:00:00Z',reviewReason:status==='rejected'?'資料不足':'',tenant:status==='approved'?{id:'tenant-'+id,name:'商家 '+id,slug:'merchant-'+id,status:'active',expired:false,runtimeReady:true,onboarding:{adminReady:true},features:{points:true}}:null,...overrides});
 async function settle(){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}
-async function mount({merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false,includeIdle=false,idleMinutes=null}={}){
+async function mount({virtualConsole,merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false,includeIdle=false,idleMinutes=null}={}){
  const html=fs.readFileSync(path.join(root,merchant?'admin/workspace.html':'platform/index.html'),'utf8');
- const dom=new JSDOM(html,{url:'https://fixture.test/'+(merchant?'admin/workspace.html':'platform/')+(business?'?business='+business:''),runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,calls=[];
+ const dom=new JSDOM(html,{virtualConsole,url:'https://fixture.test/'+(merchant?'admin/workspace.html':'platform/')+(business?'?business='+business:''),runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,calls=[];
  const observers=[],Observer=w.MutationObserver;w.MutationObserver=class extends Observer{constructor(callback){super(callback);observers.push(this);}};
  const intervals=[];w.setInterval=(fn,delay)=>{const id=intervals.length+1;intervals.push({id,fn,delay,active:true});return id;};
  w.clearInterval=id=>{const timer=intervals.find(item=>item.id===id);if(timer)timer.active=false;};
@@ -761,3 +761,74 @@ test('AC-IDLE-FLP-ADMIN-RACE: a late idle rejection cannot lock the newly select
   assert.equal(h.d.getElementById('qualificationWorkspace').hidden,false);
  }finally{release?.({active:true});await settle();h.close();}
 });
+
+async function mountDeskSettings(virtualConsole,minutes){
+ const load=name=>fs.readFileSync(path.join(root,name),'utf8');
+ const dom=new JSDOM(load('admin/frontdesk-settings/index.html'),{
+  virtualConsole,url:'https://fixture.test/admin/frontdesk-settings/?business=shop-a',runScripts:'outside-only',pretendToBeVisual:true
+ });
+ const w=dom.window,d=w.document,business='shop-a';
+ w.AbortSignal.timeout=AbortSignal.timeout;
+ w.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'fixture-operator'};
+ w.BusinessContext={slug:business};
+ w.MemberSystem={
+  loadConfig:async()=>({business,supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   adminLiffId:'2010999999-desk',supabasePublishableKey:'fixture',portalIdlePolicyVersion:2,portalIdleMinutes:minutes}),
+  validateConfig(){},initializeLine:async liffId=>w.liff.init({liffId})
+ };
+ w.FrontdeskSettings={clear(){},mount(){},refresh:async()=>{}};
+ const data={application:{status:'approved'},tenant:{slug:business,status:'active',features:{booking:true,frontdesk:true},onboarding:{adminReady:true},name:'Synthetic'}};
+ w.fetch=async(url,opt)=>Response.json({ok:true,data:JSON.parse(opt.body).action==='platform.admin.idle'?{active:true}:data});
+ w.eval(load('member-surface-idle.js'));
+ w.eval(load('admin/frontdesk-settings/frontdesk-settings-page.js'));await settle();
+ assert.equal(d.getElementById('frontdeskPageContent').hidden,false,d.getElementById('frontdeskPageStatus').textContent);
+ return {w,d,close:()=>w.close()};
+}
+
+for(const role of ['merchant','settings','root'])for(const mode of ['expired','valid','no-policy','online','away']){
+ test('AC442-ADMIN: cached return '+role+' '+mode,async()=>{
+  const virtualConsole=new (require('jsdom').VirtualConsole)(),nav=[];
+  virtualConsole.on('jsdomError',e=>nav.push(e.message));
+  const minutes=mode==='no-policy'?null:3;
+  const expired=role!=='root'&&minutes!==null&&mode!=='valid';
+  const h=role==='settings'?await mountDeskSettings(virtualConsole,minutes):await mount({
+   virtualConsole,merchant:role!=='root',business:role==='merchant'?'merchant-a':'',
+   includeIdle:role!=='root',idleMinutes:minutes,handler(input){
+    if(input.action==='platform.admin.idle')return {active:true};
+    if(input.action==='platform.application.bootstrap')return {application:application('a'),tenant:application('a').tenant,features,profile:{displayName:'Owner'}};
+   }
+  });
+  const {w,d}=h;
+  try{
+   if(role==='merchant')assert.equal(h.calls.some(b=>b.action==='platform.admin.idle'),minutes!==null);
+   const fetch=w.fetch,init=w.liff.init;
+   let online=mode==='online',hidden=true,attempts=0,signins=0;
+   w.fetch=async(...args)=>{if(!online){attempts++;throw TypeError('offline');}return fetch(...args);};
+   w.liff.init=async(...args)=>{signins++;return init(...args);};
+   Object.defineProperty(w.navigator,'onLine',{get:()=>online});
+   Object.defineProperty(d,'hidden',{get:()=>hidden});
+   Object.defineProperty(d,'visibilityState',{get:()=>hidden?'hidden':'visible'});
+   d.dispatchEvent(new w.Event('visibilitychange'));
+   w.dispatchEvent(new w.PageTransitionEvent('pagehide',{persisted:true}));
+   if(!online)w.dispatchEvent(new w.Event('offline'));
+   const now=w.Date.now();w.Date.now=()=>now+(mode==='valid'?1:181000);
+   hidden=false;d.dispatchEvent(new w.Event('visibilitychange'));
+   w.dispatchEvent(new w.PageTransitionEvent('pageshow',{persisted:true}));
+   await settle();assert.equal(attempts,0,'no offline requests');
+   if(!online){
+    assert.equal(nav.length+signins,0,'do not navigate offline');
+    if(mode==='away')w.dispatchEvent(new w.Event('blur'));
+    online=true;w.dispatchEvent(new w.Event('online'));await settle();
+    if(mode==='away'){
+     assert.equal(nav.length+signins,0,'wait for foreground');
+     w.dispatchEvent(new w.Event('focus'));await settle();
+    }
+   }
+   // JSDOM reports a navigation request without actually reloading the page.
+   assert.ok(nav.every(message=>/navigation/i.test(message)),JSON.stringify(nav));
+   assert.equal(nav.length,Number(expired||role==='settings'),'one reload owned by the idle lock or settings');
+   assert.equal(signins,Number(!expired&&role!=='settings'),'no parallel SDK login');
+   if(role==='root')assert.ok(h.calls.every(b=>!b.portalIdle&&b.action!=='platform.admin.idle'));
+  }finally{h.close();}
+ });
+}
