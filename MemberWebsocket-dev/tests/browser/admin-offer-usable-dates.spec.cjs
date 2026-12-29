@@ -295,10 +295,25 @@ test('AC-D449-8 a UUID-only ticket mirror never gets an independent activity dat
 });
 
 async function syncAdmin(page) {
-  await page.evaluate(() => new Promise(resolve => {
-    window.addEventListener('member-admin-data-refreshed', () => resolve(), {once:true});
-    document.getElementById('refreshButton').click();
-  }));
+  // Observe the actual refresh without keeping an evaluated promise alive
+  // across bootstrap, which also replaces parts of the admin workspace.
+  const button = page.locator('#refreshButton');
+  await expect(button).toBeEnabled();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url() === host.base + '/functions/v1/api' &&
+      r.request().postDataJSON()?.action === 'admin.bootstrap'),
+    button.evaluate(element => {
+      delete element.dataset.qaRefreshed;
+      window.addEventListener('member-admin-data-refreshed', () => {
+        element.dataset.qaRefreshed = 'true';
+      }, {once:true});
+      element.click();
+    }),
+  ]);
+  expect(response.ok()).toBe(true);
+  await expect(button).toHaveAttribute('data-qa-refreshed','true');
+  await expect(button).toBeEnabled();
+  await expect(page.locator('#syncStatus')).toContainText('已完整同步');
 }
 
 for (const [kind,feature] of [['calendarItem','booking'],['eventTicket','technician']]) {
@@ -349,24 +364,36 @@ for (const [kind,feature] of [['calendarItem','booking'],['eventTicket','technic
 }
 
 test('AC-D449-10 a date editor that finished loading without access can resume in the same open form', async ({page},info) => {
-  let release;
-  const hold = new Promise(resolve => { release = resolve; });
-  await page.route('**/offer-usable-dates.js?*', async route => { await hold; await route.continue(); });
   const shop = await openAdmin(page, info);
+  await expect(page.locator('html')).toHaveAttribute('data-member-admin-ready','true');
+  const navigations = [];
+  page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations.push(frame.url()); });
+  let capture;
+  const pendingScript = new Promise(resolve => { capture = resolve; });
+  await page.route('**/offer-usable-dates.js?*', route => capture(route), {times:1});
   await edit(page,'calendarItem');
-  await expect.poll(() => shop.assets.length).toBe(2);
+  const script = await pendingScript;
+  await page.waitForFunction(() => Boolean(document.querySelector('link[href*="offer-usable-dates.css"]')?.sheet));
+  expect(shop.assets).toHaveLength(2);
+  expect(await page.evaluate(() => Boolean(window.MemberAdminOfferDates))).toBe(false);
   shop.features.technician = false;
   await syncAdmin(page);
-  release();
+  const hasAccess = () => page.evaluate(() => window.BusinessWorkspace.allowsTechnicianCalendar('fixture-merchant'));
+  expect(await hasAccess()).toBe(false);
+  await script.continue();
   await page.waitForFunction(() => Boolean(window.MemberAdminOfferDates));
   await expect(toggle(page)).toBeHidden();
+  expect(shop.requests).toHaveLength(0);
   shop.features.technician = true;
   await syncAdmin(page);
+  expect(await hasAccess()).toBe(true);
+  await expect(page.locator('#calendarItemTitle')).toHaveValue('測試日期');
   await expect(toggle(page)).toBeVisible({timeout:1500});
   await toggle(page).check();
   await expect(cell(page,1)).toBeEnabled();
   expect(shop.requests).toHaveLength(1);
   expect(shop.assets).toHaveLength(2);
+  expect(navigations).toHaveLength(0);
 });
 
 test('AC-D449-11 restored root dates reject late leave results and do not follow a store change', async ({page},info) => {
