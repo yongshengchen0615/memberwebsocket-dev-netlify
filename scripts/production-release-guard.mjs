@@ -9,7 +9,7 @@ const isReleaseRepository = value => value?.id === 1421733212 && value.full_name
 const site = '196e1d2c-8216-4ba8-aeb9-1706660adc2b';
 // #511 only: the owner can attest to the UI state for this specific baseline.
 // Never infer an unlocked deploy from an absent or null value alone.
-const reviewedBaseline = '6b11380270da9761b186eadd';
+const reviewedBaseline = '6b33b41a716020189f352497';
 const workflow = '.github/workflows/publish-netlify.yml';
 const deployId = value => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
 const validId = value => Number.isSafeInteger(value) && value > 0;

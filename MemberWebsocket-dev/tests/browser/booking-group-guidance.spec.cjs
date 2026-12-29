@@ -817,6 +817,7 @@ test('member onsite option requires the right service, guest and merchant settin
  await expect(tech.locator('option')).toHaveText('無法預約');
  const before=await page.evaluate(()=>window.groupCalls.length);
  expect(await page.evaluate(()=>BookingGroupUI.missingItemsHint())).toContain('沒有可服務的女性技師，無法預約');
+ expect(await page.evaluate(()=>BookingGroupUI.practiceGuide())).toMatchObject({index:0,field:'technician',status:'unavailable',reason:expect.stringContaining('沒有可服務的女性技師，無法預約')});
  await page.evaluate(()=>window.askSlots('restricted'));
  expect(await page.evaluate(()=>window.tryCreate('restricted'))).toBe('BOOKING_ONSITE_UNAVAILABLE');
  expect(await page.evaluate(()=>window.groupCalls.length)).toBe(before);
@@ -1313,8 +1314,16 @@ test('AC-COMPANION-UI-001 — mobile attendee choice shows only names and preven
   await expect(page.locator('[data-participant-index="1"] summary')).toContainText('LongSyntheticCompanionNameWithoutSpaces');
   await page.locator('.participant-add-button').click();
   const duplicate=page.locator('[data-participant-friend="2"] option[value="'+f2+'"]');
-  await expect(duplicate).toHaveJSProperty('disabled',true);
-  await expect(duplicate).toHaveAttribute('disabled','');
+  await expect(duplicate).toHaveCount(0);
+  const third=page.locator('[data-participant-friend="2"]');
+  await expect(third.locator('option')).toHaveText(['一般同行者','合成測試同行好友甲']);
+  await third.selectOption(f1);
+  await expect(second.locator('option')).toHaveText(['一般同行者','LongSyntheticCompanionNameWithoutSpaces']);
+  await page.locator('.participant-remove-button').click();
+  await expect(second.locator('option')).toHaveText(['一般同行者','合成測試同行好友甲','LongSyntheticCompanionNameWithoutSpaces']);
+  await expect(second).toHaveValue(f2);
+  await second.selectOption(f1);
+  await expect(page.locator('[data-participant-index="1"] summary')).toContainText('合成測試同行好友甲');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await expect(page.locator('body')).not.toContainText(f2);
   expect(errors).toEqual([]);

@@ -749,6 +749,19 @@
     if (note.textContent!==text) note.textContent=text;
   }
 
+  // Native focus scrolls the checkbox, which can leave its name off-screen.
+  // Move only this row, using its padding to keep the label outline visible.
+  function revealDateStaffLabel(event) {
+    const track=event.currentTarget, input=event.target;
+    if(input.type!=='checkbox'||track.scrollWidth<=track.clientWidth)return;
+    const row=track.getBoundingClientRect();
+    const label=input.closest('label').getBoundingClientRect();
+    const padding=parseFloat(getComputedStyle(track).paddingInlineStart)||0;
+    const left=label.left-row.left-padding, right=label.right-row.right+padding;
+    if(left < -1)track.scrollLeft+=left;
+    else if(right > 1)track.scrollLeft+=right;
+  }
+
   function renderDateFilter() {
     if (!els.bookingDateTechnicianFilter || !els.bookingDateTechnicianChoices) return;
     const roster=visibleDateFilterRoster();
@@ -800,6 +813,18 @@
           heading.textContent=title;
           const track=document.createElement('div');
           track.className='booking-date-technician-track';
+          if(window.CSS?.supports?.('selector(:focus-visible)')){
+            track.addEventListener('focusin',event=>{
+              if(event.target.matches(':focus-visible'))revealDateStaffLabel(event);
+            });
+          }else{
+            track.addEventListener('keyup',event=>{
+              if(event.key==='Tab')revealDateStaffLabel(event);
+            });
+          }
+          track.addEventListener('keydown',event=>{
+            if(event.key===' ')revealDateStaffLabel(event);
+          });
           track.append(...rows.map(makeLabel));
           section.append(heading,track);
           return section;

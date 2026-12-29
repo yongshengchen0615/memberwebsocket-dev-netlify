@@ -389,7 +389,15 @@
     "20261228173344_line513_prepared_source_recovery.sql",
     "20261228192731_line513_live_terminal_witness.sql",
     "20261228231034_line513_exhausted_task_diagnostic.sql",
-    "20261229001056_line513_diagnostic_activation_handoff.sql"
+    "20261229001056_line513_diagnostic_activation_handoff.sql",
+    "20261229011750_line513_clock_recheck.sql",
+    "20261229030530_line513_recovery_navigation.sql",
+    "20261229083710_line513_screenshot_reader.sql",
+    "20261229115900_line513_managed_scan_cycle.sql",
+    "20261229121400_line513_direct_recheck.sql",
+    "20261229141600_line516_scheduled_windows.sql",
+    "20261229143000_line516_relay_cycle_recheck.sql",
+    "20261229162000_line513_room_scan.sql"
   ],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [

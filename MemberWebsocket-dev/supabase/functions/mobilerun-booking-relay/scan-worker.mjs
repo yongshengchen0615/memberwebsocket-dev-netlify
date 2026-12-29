@@ -1,7 +1,8 @@
 // Two-phase future-only semantic scan, isolated from ordinary sends. The
 // database chooses the exact sealed source under the shared live lease.
-// The provider model only classifies observed text; independent native
-// evidence and canonical database checks are required for confirmation.
+// The direct provider read is bound before waiting for its callback.
+// A verified decision is bound and finished under the resumed lease.
+import {readRoom} from './room-scan.mjs';
 import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import {nativeSemanticModelTask} from './llm-reply-classifier.mjs';
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
@@ -16,7 +17,7 @@ const valid=s=>uuid.test(s?.scanId??'')&&validRelayDestination(s?.chat)&&Boolean
  typeof s.expiresAt==='string'&&Number.isFinite(Date.parse(s.expiresAt))&&
  Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000;
 const same=(a,b)=>valid(b)&&['scanId','chat','reference','status','taskId','navTaskId','expiresAt','conversationSha256'].every(key=>a[key]===b[key]);
-export function createLlmScanRunner({call,phone,ownerId,dispatchNotice}){
+export function createLlmScanRunner({call,roomCall=/** @type {Function|null} */(null),phone,ownerId,dispatchNotice,reader=/** @type {ReturnType<typeof import('./direct-line.mjs').createDirectLineReader>|ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
   const configured=typeof ownerId==='string'&&Boolean(ownerId.trim())&&ownerId.length<=200;
   const rpc=(action,lease,scan=null,task=null,intent=null,rh=null,mh=null,ch=null)=>call(action,lease,scan,task,intent,rh,mh,ch);
   return {
@@ -26,8 +27,16 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice}){
         device?.state!=='ready'||device.busy!==false)return null;
       let row=null,claimed=false,submissionAttempted=false;
       try{
+        if(roomCall&&reader?.kind==='mobilerun'){
+          if(snapshot.externalReadyOwner!==false)return null;
+          const batch=await roomCall('take',lease,null,null,null);
+          if(batch?.legacy!==true)return await readRoom({row:batch,call:roomCall,lease,reader,ownerId,phone,dispatchNotice});
+        }
         row=await rpc('scope',lease);
+        // A rolling upgrade may resume an existing single task only.
+        if(roomCall&&row===null)return null;
         if(row!==null&&!valid(row))return null;
+        if(reader&&snapshot.externalReadyOwner!==false&&row?.status!=='running')return null;
         if(row===null){row=await rpc('claim',lease);claimed=true;if(!valid(row)||row.status!=='claimed')return null;}
         else if(!['running','navigating'].includes(row.status))return null;
         let fixed=Object.freeze({...row});
@@ -39,33 +48,64 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice}){
         const authorize=async()=>Boolean(await current());
         const reserve=async()=>(await current())?.remainingMs??null;
         const discard=()=>rpc('discard',lease,fixed.scanId,fixed.status==='navigating'?fixed.navTaskId:fixed.taskId);
-        const navScope=()=>({chat:fixed.chat,ownerId,taskId:fixed.navTaskId});
-        if(fixed.status==='navigating'){
+        async function confirm(task,hash,proof){
+          const accepted=await rpc('finish',lease,fixed.scanId,task,'confirmed',hash,proof.messageSha256,proof.conversationSha256);
+          // A definite rejection must not keep the device re-reading and
+          // tapping this same quote. An uncertain transport still reconciles.
+          if(accepted===false)await discard();
+          if(accepted!==true)return null;
+          // Dispatch only after the canonical transaction commits. Failure of
+          // this hint leaves the existing durable notification outbox intact.
+          try{await dispatchNotice?.();}catch{/* durable scheduler recovers */}
+          return 'llm_scan_confirmed';
+        }
+        // Decision digests are not pollable provider task IDs. Never
+        // recreate a result if the earlier finish was interrupted.
+        if(fixed.status==='running'&&/^(?:vision|direct)-/.test(fixed.taskId)){await discard();return null;}
+        const useReader=reader&&fixed.status!=='running';
+        const direct=useReader&&reader.kind==='mobilerun';
+        const navScope=()=>({chat:fixed.chat,ownerId,taskId:fixed.navTaskId,...(useReader?{recoverOriginal:true}:{})});
+        if(fixed.status==='navigating'&&!direct){
           const result=await phone.inspectConfiguredNavigation(navScope(),authorize);
           if(result?.state==='running')return 'llm_navigation_wait';
-          if(result?.state!=='ready'||await phone.configuredForeground(scope,authorize)!==true){
-            await discard();return null;
-          }
+          if(result?.state!=='ready'){await discard();return null;}
+        }
+        const decision=useReader?await reader.reply({fixed,ownerId,lease,authorize,reserve}):null;
+        if(decision==='direct_wait')return 'llm_navigation_wait';
+        const rows=useReader?null:await phone.observeConfiguredReplyCandidates(scope,authorize);
+        if((decision==='configured_navigation_required'||rows===false)&&claimed&&fixed.navTaskId==null&&snapshot.externalReadyOwner!==true){
+          submissionAttempted=true;
+          const task=direct
+            ?await phone.submitDirectRead({chat:fixed.chat,scanId:fixed.scanId,ownerId,reference:fixed.reference},authorize,reserve)
+            :await phone.submitConfiguredNavigation(navScope(),authorize,reserve);
+          if(!taskId.test(task??'')||await rpc('bind_navigation',lease,fixed.scanId,task)!==true)return 'llm_navigation_uncertain';
+          return 'llm_navigation_submitted';
+        }
+        if(useReader?decision?.reference!==fixed.reference:!Array.isArray(rows)){await discard();return null;}
+        if(fixed.status==='navigating'){
           // Only a recorded terminal task can resume the local claim. The
-          // next steps still require independent native conversation proof.
+          // next steps still require evidence for the exact original.
           const resumed=await rpc('complete_navigation',lease,fixed.scanId,fixed.navTaskId);
           if(!valid(resumed)||resumed.status!=='claimed'||resumed.navTaskId!==fixed.navTaskId||
             ['scanId','chat','reference','expiresAt','conversationSha256'].some(k=>resumed[k]!==fixed[k]))return null;
           fixed=Object.freeze({...resumed});claimed=true;
-        }else if(claimed){
-          const foreground=await phone.configuredForeground(scope,authorize);
-          if(foreground!==true){
-            if(foreground!==false||fixed.navTaskId!=null){await discard();return null;}
-            submissionAttempted=true;
-            const task=await phone.submitConfiguredNavigation(navScope(),authorize,reserve);
-            if(!taskId.test(task??'')||await rpc('bind_navigation',lease,fixed.scanId,task)!==true)return 'llm_navigation_uncertain';
-            return 'llm_navigation_submitted';
-          }
         }
-        // The current configured route is already authorized. Read only its
-        // native chat and exact booking reference; no account-profile check.
-        const rows=await phone.observeConfiguredReplyCandidates(scope,authorize);
-        if(!Array.isArray(rows)||rows.length!==1||rows[0]?.reference!==fixed.reference||
+        if(useReader){
+          const {task,intent,replySha256,messageSha256,conversationSha256}=decision;
+          if(!claimed||!['confirmed','not_confirmed','uncertain'].includes(intent)||!(direct?/^direct-[0-9a-f]{64}$/:/^vision-[0-9a-f]{64}$/).test(task)||
+             !digest.test(replySha256)||!digest.test(messageSha256)||conversationSha256!==fixed.conversationSha256||
+             !await authorize()){await discard();return null;}
+          submissionAttempted=true;
+          if(await rpc('bind',lease,fixed.scanId,task,null,replySha256)!==true)return 'llm_scan_uncertain';
+          fixed=Object.freeze({...fixed,status:'running',taskId:task});
+          if(!await authorize())return null;
+          if(intent!=='confirmed'){
+            await rpc('finish',lease,fixed.scanId,task,intent,replySha256);
+            return null;
+          }
+          return await confirm(task,replySha256,decision);
+        }
+        if(rows.length!==1||rows[0]?.reference!==fixed.reference||
           rows[0].source!=='native_quote_preview'||!nativeSemanticModelTask(fixed.reference,rows[0].replyText)){
           await discard();return null;
         }
@@ -106,11 +146,7 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice}){
         if(!evidence){
           await discard();return null;
         }
-        if(await rpc('finish',lease,fixed.scanId,fixed.taskId,'confirmed',replySha256,evidence.messageSha256,evidence.conversationSha256)!==true)return null;
-        // Dispatch only after the canonical transaction commits. Failure of
-        // this hint leaves the existing durable notification outbox intact.
-        try{await dispatchNotice?.();}catch{/* durable scheduler recovers */}
-        return 'llm_scan_confirmed';
+        return await confirm(fixed.taskId,replySha256,evidence);
       }catch{
         // An ambiguous POST/record or finalization is never replayed from
         // this lease. A bound task may be reconciled next tick; unbound

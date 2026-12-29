@@ -262,7 +262,8 @@
   padding-block-start: 10px;
   border-block-start: 1px solid var(--theme-border, #d8d6dd);
 }
-.member-friends-dialog .member-friend-code,
+.member-friends-dialog #memberFriendList strong { min-width: 0; overflow-wrap: anywhere; }
+.member-friends-dialog .member-friend-state,
 .member-friends-dialog #friendAutoRewardHint { color: var(--theme-text-muted, #49454f); font-size: .875rem; }
 .member-friends-dialog .member-friend-actions { gap: 6px; margin: 0; }
 .member-friends-dialog .member-friend-actions button { margin: 0; }

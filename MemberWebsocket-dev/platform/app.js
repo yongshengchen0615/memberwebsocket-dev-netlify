@@ -1690,6 +1690,7 @@
   function updateRootEventFields(){
     const f=el('rootMerchantEventTicketsForm').elements,referral=f.ticketType.value==='referral',
       locations=el('rootMerchantEventLocations'),prizes=el('rootMerchantEventPrizes');
+    el('rootMerchantEventTransferToggle').hidden=f.allowTransfer.disabled=!['coupon','lottery'].includes(f.ticketType.value);
     el('rootMerchantEventGeoToggle').hidden=f.requiresLocation.disabled=referral;
     locations.hidden=locations.disabled=referral||!f.requiresLocation.checked;
     prizes.hidden=prizes.disabled=f.ticketType.value!=='lottery';
@@ -1707,6 +1708,7 @@
       f[key].value=t?.definition[key]??({ticketType:'coupon',status:'draft'}[key]??'');
     for(const key of ['startsOn','endsOn','validityMode','validityDays','quota','linkUrl','linkLabel'])
       f[key].value=t?.[key]??({validityMode:'fixed',quota:0}[key]??'');
+    f.allowTransfer.checked=t?.definition.allowTransfer!==false;
     f.requiresLocation.checked=t?.definition.requiresLocation===true;
     el('rootMerchantEventLocationRows').replaceChildren();el('rootMerchantEventPrizeRows').replaceChildren();
     for(const site of t?.definition.redemptionLocations??[])addRootReceiptLocation(site,'event');
@@ -1726,6 +1728,7 @@
       const row=snap.eventTickets.tickets.find(item=>item.id===preferred);
       if(preferred&&!row)return;
       const definition={requiresLocation:f.ticketType.value!=='referral'&&f.requiresLocation.checked};
+      if(!f.allowTransfer.disabled)definition.allowTransfer=f.allowTransfer.checked;
       for(const key of ['title','ticketType','description','usageMethod','usageInstructions','status'])definition[key]=f[key].value;
       const rows=id=>[...el(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-key]')]
         .map(input=>[input.dataset.key,input.type==='number'?input.valueAsNumber:input.value.trim()])));
@@ -2298,13 +2301,22 @@
       el('platformStatus').textContent='無法啟動 LINE 登入，請重新開啟此頁。';
     }
   }
+  // The root console has no idle policy. Both entry points must freshly
+  // verify credentials on restore. The merchant idle lock owns an expired
+  // session's navigation, including any pending offline return.
+  let cachedReturn=false;
+  function restoreWorkspace(){
+    if(!cachedReturn||document.hidden||navigator.onLine===false)return;
+    cachedReturn=false;
+    if(merchantEntry&&document.body.hasAttribute('data-member-idle-locked'))return;
+    adminIdleScope?.stop();adminIdleScope=null;
+    void start();
+  }
   window.addEventListener('pageshow',event=>{
-    if(event.persisted && !merchantEntry) {
-      // Restoring a cached Platform page must re-verify LINE, not strand the user
-      // on a gate without a login button or expose a stale privileged workspace.
-      showLoginGate('正在確認 LINE 身分…');
-      void start();
-    }
+    if(!event.persisted)return;
+    showLoginGate('正在重新確認 LINE 身分…');
+    cachedReturn=true;
+    restoreWorkspace();
   });
   function message(text) { el('tenantFormStatus').textContent=text; }
   function uncertainError() { return Object.assign(new Error('儲存結果尚未確認。請重試同一操作，避免重複建立。'),{uncertain:true}); }
@@ -5054,15 +5066,33 @@
   el('reloadMerchantSettings')?.addEventListener('click',()=>{
     if(latestMine&&window.confirm('捨棄尚未儲存的設定，載入最新版本？')){renderMine(latestMine);void syncAssignedAdminLine();}
   });
+  let restorePaused=false;
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){platformReentryGeneration++;return;}
+    restorePaused=false;
+    if(cachedReturn){restoreWorkspace();return;}
     if(merchantEntry)void refreshMine();else void refreshRoot();
   });
   window.addEventListener('offline',()=>{platformReentryGeneration++;});
-  window.addEventListener('online',()=>{if(!document.hidden){if(merchantEntry)void refreshMine();else void refreshRoot();}});
-  window.addEventListener('focus',()=>{if(!merchantEntry&&!document.hidden)void refreshRoot();});
-  window.addEventListener('pagehide',()=>{if(refreshTimer)clearInterval(refreshTimer);});
-  window.addEventListener('pageshow',event=>{if(event.persisted&&merchantEntry){showLoginGate('正在重新確認 LINE 身分…');void start();}});
+  window.addEventListener('online',()=>{
+    if(document.hidden)return;
+    if(cachedReturn){if(!restorePaused)restoreWorkspace();return;}
+    if(merchantEntry)void refreshMine();else void refreshRoot();
+  });
+  window.addEventListener('blur',()=>{if(cachedReturn)restorePaused=true;});
+  window.addEventListener('focus',()=>{
+    restorePaused=false;
+    if(cachedReturn){restoreWorkspace();return;}
+    if(!merchantEntry&&!document.hidden)void refreshRoot();
+  });
+  window.addEventListener('pagehide',event=>{
+    cachedReturn=false;restorePaused=false;
+    if(refreshTimer)clearInterval(refreshTimer);
+    if(event.persisted){
+      platformReentryGeneration++;
+      showLoginGate('正在重新確認 LINE 身分…');
+    }
+  });
   async function start() {
     try {
       try {
