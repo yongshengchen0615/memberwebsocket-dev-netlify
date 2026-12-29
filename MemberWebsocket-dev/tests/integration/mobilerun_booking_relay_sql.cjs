@@ -3068,6 +3068,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229030530_line513_recovery_navigation.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229083710_line513_screenshot_reader.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229115900_line513_managed_scan_cycle.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229121400_line513_direct_recheck.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
@@ -3556,6 +3557,52 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     assert.equal(await recover('claim'),null,'a past exhausted attempt cannot restart');
     assert.notEqual(await recover('reserve_navigation',lease,job),true);
     assert.notEqual(await recover('bind_navigation',lease,job,nav),true);
+   });
+   await t.test('AC513-DIRECT-RECHECK: only a nominated witnessed receipt may use the new reader on a scheduled lease after the legacy opt-in was consumed',async()=>{
+    await branch(async()=>{
+     const arm=(tenant=A,delta='0 seconds')=>q('select platform_private.mobilerun_llm_arm_direct_recheck($1,job_id,prepared_at+$2::interval) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$3',[tenant,delta,job]);
+     for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_arm_direct_recheck(uuid,uuid,timestamptz)','execute') v",[role]),false);
+     await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true,next_due_at=clock_timestamp()+interval '1 hour'");
+     await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null");
+     await db.query(`insert into platform_private.mobilerun_llm_backend_original_receipts
+      (job_id,route_identity_id,reference,prepared_fingerprint,prepared_at,expires_at,recovery_attempts,recovery_attempted_at,terminal_observed_at,terminal_task_id,navigation_recheck_armed_at,navigation_recheck_claimed_at)
+      select $1,route_identity_id,$2,prepared_fingerprint,prepared_at,expires_at,2,now(),now(),'old-task',now(),now()
+      from platform_private.mobilerun_llm_backend_original_receipts where job_id=$3`,[oldJob,oldRef,job]);
+     const historical=()=>q("select to_jsonb(r) v from platform_private.mobilerun_llm_backend_original_receipts r where job_id=$1",[oldJob]);
+     const untouched=await historical();
+     assert.equal(await arm(),false,'an ordinary source must not consume the handoff');
+     await db.query("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempts=2,recovery_attempted_at=clock_timestamp() where job_id=$1",[job]);
+     const before=await attempt();
+     assert.equal(await q('select platform_private.mobilerun_llm_arm_navigation_recheck(job_id,prepared_at) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),false,'keep the original limit');
+     assert.equal(await arm(B),false);assert.equal(await arm(A,'1 microsecond'),false);
+     for(const change of [
+      'update platform_private.mobilerun_llm_hourly_policy set enabled=false',
+      "update platform_private.mobilerun_booking_relay_lanes set phase='owned'",
+      "update platform_private.mobilerun_llm_backend_original_receipts set terminal_observed_at=null,terminal_task_id=null where navigation_recheck_armed_at is null",
+      "update platform_private.mobilerun_llm_backend_original_receipts set navigation_recheck_claimed_at=null",
+      'update platform_private.mobilerun_booking_relay_jobs set authorized=false',
+      `update ${shop}.bookings set status='cancelled'`
+     ])await branch(async()=>{await db.exec(change);assert.equal(await arm(),false,change);});
+     assert.equal(await q('select next_due_at>clock_timestamp() v from platform_private.mobilerun_llm_hourly_policy where singleton'),true,'no action just from deployment or failed requests');
+     assert.equal(await arm(),true);assert.equal(await arm(),false);
+     const nextWork=()=>q('select public.mobilerun_llm_hourly_next_work($1,false) v',[device]);
+     assert.equal(await q('select (enabled and next_due_at<=clock_timestamp()) v from platform_private.mobilerun_llm_hourly_policy where singleton'),true,'explicit request advances the next worker tick');
+     assert.equal((await nextWork()).tenantId,A);
+     const warm=readFileSync(resolve(__dirname,'../../supabase/migrations/20261224120100_mobilerun_reply_warm_cycle.sql'),'utf8');
+     await db.exec(warm.slice(warm.indexOf('create function platform_private.mobilerun_reply_cycle_start()'),warm.indexOf('-- Only previously authorized exact tenant/room/epoch')));
+     await rotate(lease);
+     const scheduled=action=>q('select public.mobilerun_llm_hourly_worker($1,$2,$3,$4) v',[A,lease,device,action]);
+     assert.equal(await scheduled('reserve'),true);assert.equal(await scheduled('ready'),true);
+     const once=await recover('claim');
+     assert.equal(once.jobId,job);assert.equal(once.terminalWitness,true);
+     assert.equal(await finish(lease),true);assert.deepEqual(await attempt(),before);
+     await rotate(last);assert.equal(await recover('claim',last),null);
+     const scan=await q("select public.mobilerun_llm_scan_worker($1,$2,$3,'claim') v",[A,last,device]);
+     assert.equal(scan.reference,ref);
+     assert.deepEqual(await historical(),untouched);
+     assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
+     assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox`),0);
+    });
    });
    // Only an explicit, exact private opt-in can recheck one exhausted
    // witnessed job. Use the scheduled lifecycle, not an arbitrary warm lease.
