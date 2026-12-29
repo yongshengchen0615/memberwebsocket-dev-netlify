@@ -4,7 +4,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 
-const source = readFileSync(join(__dirname, '../member/app.js'), 'utf8');
+const source = readFileSync(join(__dirname, '../member/profile-birthday-edit.js'), 'utf8')
+  + readFileSync(join(__dirname, '../member/app.js'), 'utf8');
 const turns = () => new Promise(resolve => setImmediate(resolve));
 
 function start({ profile, consentRequired = false, failure, decoded = { name: '初始名稱', picture: 'https://example.test/old.png' } } = {}) {

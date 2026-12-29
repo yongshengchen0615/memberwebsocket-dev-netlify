@@ -1,3 +1,4 @@
+import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -223,6 +224,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["EVENT_TICKET_FRIEND_REQUIRED",403,"EVENT_TICKET_FRIEND_REQUIRED","只能轉贈給已互相加入且接受邀請的好友。"],
     ["EVENT_TICKET_TRANSFER_NOT_OWNED",403,"EVENT_TICKET_TRANSFER_NOT_OWNED","這張票券不屬於目前登入的會員。"],
     ["EVENT_TICKET_TRANSFER_NOT_AVAILABLE",409,"EVENT_TICKET_TRANSFER_NOT_AVAILABLE","這張票券已使用、過期或無法轉贈。"],
+    ["EVENT_TICKET_TRANSFER_DISABLED",409,"EVENT_TICKET_TRANSFER_DISABLED","此票券已停止轉贈，請重新整理。"],
     ["EVENT_TICKET_TRANSFER_RESTRICTED",409,"EVENT_TICKET_TRANSFER_RESTRICTED","這類系統發放的票券不開放轉贈。"],
     ["EVENT_TICKET_TRANSFER_RESERVED",409,"EVENT_TICKET_TRANSFER_RESERVED","票券已選入一般預約或快照，請先取消使用意願再轉贈。"],
     ["EVENT_TICKET_RECEIVER_ALREADY_OWNED",409,"EVENT_TICKET_RECEIVER_ALREADY_OWNED","好友已領取或曾持有這張活動票券，不能重複取得。"],
@@ -629,12 +631,12 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
     memberCode: member.member_code,
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
-    birthday: member.birthday || "",
+    birthday: memberBirthdayValue(member.birthday),
     phone: member.phone || "",
     surname,
     salutation,
     salutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    profileComplete: member.membership_status === "active" && Boolean(member.birthday && member.phone && surname && ["mr","ms"].includes(salutation)),
+    profileComplete: member.membership_status === "active" && Boolean(member.phone && surname && ["mr","ms"].includes(salutation)),
     membershipRequired: member.membership_status !== "active",
     serviceMinutesTotal,
     tierKey: current.tier_key,
@@ -722,7 +724,7 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
       memberCode: member.member_code,
       status: member.status,
       membershipStatus: member.membership_status,
-      birthday: member.birthday || "",
+      birthday: memberBirthdayValue(member.birthday),
       phone: member.phone || "",
       surname: member.surname || "",
       salutation: member.salutation || "",
@@ -1293,6 +1295,7 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount 
     quota: Number(row.quota || 0),
     claimedCount,
     usedCount,
+    allowTransfer: row.allow_transfer !== false,
     requiresLocation: Boolean(row.requires_location),
     redemptionLocationNames: Boolean(row.requires_location) && Array.isArray(row.redemption_locations)
       ? row.redemption_locations.map((location:any) => String(location.name || "")).filter(Boolean) : [],
@@ -1443,7 +1446,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const friendCouponProvenance = (row: any): Json => {
     if (row?.ticket_type !== "referral" || row?.member_id !== member.id
       || !Object.hasOwn(friendCouponSources,String(row?.claim_id || ""))) return {};
-    const label = String(friendCouponSources[String(row.claim_id)] || "").trim();
+    // Older tenant RPCs appended the member code to the masked label.
+    const label = String(friendCouponSources[String(row.claim_id)] || "").trim().replace(/（[A-Za-z0-9_-]{4,40}）$/u,"");
     return label ? {friendCouponSource:label} : {};
   };
   // This private lookup only returns gifts received by the signed-in member.
@@ -2059,6 +2063,8 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   if (startsOn && endsOn && endsOn < startsOn) throw new ApiError(400,"INVALID_DATE_RANGE","活動結束日不可早於開始日。");
   const quota = Number(input.quota || 0);
   if (!Number.isInteger(quota) || quota < 0 || quota > 1_000_000) throw new ApiError(400,"INVALID_QUOTA","使用數量上限必須是 0–1,000,000。");
+  if (input.allowTransfer !== undefined && typeof input.allowTransfer !== "boolean")
+    throw new ApiError(400,"INVALID_TRANSFER_POLICY","請確認好友轉贈設定。");
   const requiresLocation = ticketType === "referral" ? false : input.requiresLocation === true;
   // Older admin tabs still send the original single-site fields during rollout.
   const rawLocations = Array.isArray(input.redemptionLocations) ? input.redemptionLocations
@@ -2120,6 +2126,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     validity_mode: validityMode,
     validity_days: validityDays,
     quota,
+    ...(input.allowTransfer === undefined ? {} : { allow_transfer: input.allowTransfer }),
     requires_location: requiresLocation,
     redemption_locations: locations,
     // Ignore client-supplied colours: tickets always inherit the minimum permitted tier.
@@ -2167,7 +2174,11 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     if (current.error) throw new ApiError(404,"EVENT_TICKET_NOT_FOUND","找不到指定活動票券。");
     const expected = asText(body.expectedUpdatedAt,100);
     if (expected && expected !== current.data.updated_at) throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
-    const result = await supabase.from("event_tickets").update(payload).eq("id",current.data.id).select("*").single();
+    // An older editor may omit the field, but cannot overwrite a newer policy.
+    if (input.allowTransfer !== undefined && !expected) throw new ApiError(409,"CONFLICT","請重新載入票券再修改轉贈設定。");
+    const update = supabase.from("event_tickets").update(payload).eq("id",current.data.id);
+    const result = await (expected ? update.eq("updated_at",expected) : update).select("*").single();
+    if (result.error?.code === "PGRST116") throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
     if (result.error) throw mapDatabaseError(result.error);
     row = result.data;
   } else {
@@ -2581,18 +2592,20 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       throw new ApiError(403, "MEMBER_PROFILE_CONFIRMATION_REQUIRED",
         "請由會員卡使用「一次修改會員資料」，再次修改需間隔 14 天並填寫原因。");
     }
-    const birthday = asText(body.birthday,20);
+    const birthday = body.birthday === undefined ? "" : body.birthday;
     const phone = asText(body.phone,30).replace(/[()\s-]/g,"");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請填寫正確的生日。");
+    if (!isMemberBirthdayInput(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請選擇正確的生日月、日，或兩欄都留空。");
     if (!/^\+?\d{8,15}$/.test(phone)) throw new ApiError(400,"INVALID_PHONE","請填寫正確的電話。");
     if (member.membership_status !== "active") {
       if (body.accepted !== true) throw new ApiError(400,"TERMS_CONSENT_REQUIRED","請閱讀並勾選同意會員條款。");
       // Rollback to pre-OA-enforcement join behavior; verified LINE identity and terms remain required.
     }
-    const joined = await supabase.rpc("accept_membership_terms",{
-      p_line_user_id:identity.lineUserId,p_terms_id:body.termsId,p_version:body.termsVersion,
-      p_accepted:body.accepted === true,p_birthday:birthday,p_phone:phone,
-      p_surname:asText(body.surname,40),p_salutation:asText(body.salutation,10),
+    const joined = await supabase.rpc("accept_membership_terms_api", {
+      p_payload: {
+        lineUserId:identity.lineUserId,termsId:body.termsId,termsVersion:body.termsVersion,
+        accepted:body.accepted === true,birthday,phone,
+        surname:asText(body.surname,40),salutation:asText(body.salutation,10),
+      },
     });
     if (joined.error) throw mapDatabaseError(joined.error);
     // The canonical consent transaction already saved the complete profile.
@@ -3024,7 +3037,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const totals = await serviceMinutesForMembers(supabase,[updated.data.id]);
     const minutes = totals.get(updated.data.id) || 0;
     const tier = tierForMinutes(settings,minutes);
-    return { member:{ lineUserId:updated.data.line_user_id,displayName:updated.data.display_name,memberCode:updated.data.member_code,status:updated.data.status,membershipStatus:updated.data.membership_status,birthday:updated.data.birthday || "",phone:updated.data.phone || "",surname:updated.data.surname || "",salutation:updated.data.salutation || "",isTestAccount:updated.data.is_test_account === true,testAccountSequence:updated.data.test_account_sequence || null,joinedAt:updated.data.joined_at || updated.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:updated.data.updated_at } };
+    return { member:{ lineUserId:updated.data.line_user_id,displayName:updated.data.display_name,memberCode:updated.data.member_code,status:updated.data.status,membershipStatus:updated.data.membership_status,birthday:memberBirthdayValue(updated.data.birthday),phone:updated.data.phone || "",surname:updated.data.surname || "",salutation:updated.data.salutation || "",isTestAccount:updated.data.is_test_account === true,testAccountSequence:updated.data.test_account_sequence || null,joinedAt:updated.data.joined_at || updated.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:updated.data.updated_at } };
   }
 
   if (action === "admin.member-tiers.save") {
@@ -3327,7 +3340,7 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
     }
 
     return {
-      member:{ lineUserId,displayName:memberRow.data.display_name,memberCode:memberRow.data.member_code,status:memberRow.data.status,membershipStatus:memberRow.data.membership_status,birthday:memberRow.data.birthday || "",phone:memberRow.data.phone || "",surname:memberRow.data.surname || "",salutation:memberRow.data.salutation || "",isTestAccount,testAccountSequence:memberRow.data.test_account_sequence || null,joinedAt:memberRow.data.joined_at || memberRow.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:memberRow.data.updated_at },
+      member:{ lineUserId,displayName:memberRow.data.display_name,memberCode:memberRow.data.member_code,status:memberRow.data.status,membershipStatus:memberRow.data.membership_status,birthday:memberBirthdayValue(memberRow.data.birthday),phone:memberRow.data.phone || "",surname:memberRow.data.surname || "",salutation:memberRow.data.salutation || "",isTestAccount,testAccountSequence:memberRow.data.test_account_sequence || null,joinedAt:memberRow.data.joined_at || memberRow.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:memberRow.data.updated_at },
       notification,
       ...(serviceGrantRpc ? { grant:grantResult } : {}),
     };
