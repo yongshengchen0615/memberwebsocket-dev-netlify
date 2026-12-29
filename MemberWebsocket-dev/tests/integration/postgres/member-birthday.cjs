@@ -49,7 +49,7 @@ before(async () => {
   await legacy.join(line,'1990-07-13');
   await legacy.issue(id,legacy.birth,'2025-07-13');
   beforeMigration = {member:await legacy.read(line), grants:await legacy.grants(id,legacy.birth)};
-  await migrate('20261229143000_optional_member_birthday.sql');
+  await migrate('20261229152047_optional_member_birthday.sql');
   fresh = await setup(h, 3);
 });
 after(async () => { await db?.close(); });
