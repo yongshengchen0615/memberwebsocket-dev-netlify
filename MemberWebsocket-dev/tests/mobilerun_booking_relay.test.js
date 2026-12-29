@@ -1289,3 +1289,35 @@ test('AC513-CLOCK-01 paired provider wall clocks require a server-bound interval
  }
  assert.ok(calls.every(m=>m==='GET'));
 });
+
+test('AC513-HANDOFF-02 legacy and prepared prompts keep identical message evidence and reject altered handoffs',async()=>{
+ const {formatRelayBooking}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
+ const booking={...seed,eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,eventKind:'created',ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯',reference:seed.reference};
+ const body=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ const payloads=[];let task;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,fetchImpl:async(_u,o)=>{
+  if(o.method==='POST'){payloads.push(JSON.parse(o.body));return Response.json({id:taskId});}
+  return Response.json({task:{id:taskId,deviceId,ownerId,source:'api',terminal:true,status:'completed',succeeded:true,
+   createdAt:'2030-01-20T00:01:00',finishedAt:'2030-01-20T00:02:00',task,output:{chat:entry.destination,reference:entry.reference,outcome:'sent_observed'}}});
+ }});
+ await phone.submit(entry,body);
+ await phone.submit(entry,body,true);
+ const [{task:legacy,...before},{task:prepared,...after}]=payloads;
+ assert.deepEqual(before,after);
+ assert.doesNotMatch(legacy,/dismiss.*keyboard/i);
+ assert.match(prepared,/dismiss.*keyboard/i);
+ assert.equal(prepared.split('\n').slice(0,-1).join('\n'),legacy);
+ const digest=require('node:crypto').createHash('sha256').update(body).digest('hex');
+ const scope={taskId,ownerId,destination:entry.destination,reference:entry.reference,replyReference:booking.replyReference,
+   bookingDate:booking.bookingDate,startTime:booking.startTime,jobCreatedAt:'2030-01-20T00:00:00Z',jobSentAt:'2030-01-20T00:03:00Z',
+   terminalWitness:true,terminalObservedAt:'2030-01-20T00:02:30Z'};
+ for(const text of [legacy,prepared,prepared+'\nextra',prepared.replace('dismiss','ignore'),prepared+'\n'+prepared.split('\n').at(-1)]){
+  task=text;
+  const expected=[legacy,prepared].includes(text)?digest:undefined;
+  assert.equal((await phone.inspect(taskId)).terminalSource?.messageSha256,expected);
+  assert.equal((await phone.readProviderSubmissionCorroboration(scope,async()=>true))?.messageSha256,expected);
+ }
+});

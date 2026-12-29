@@ -127,13 +127,14 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{tick:(scope:
       // Future-only source capture is separate from delivery. Record the
       // exact outgoing digest before submit; a missing approved identity or
       // evidence storage failure cannot replay or block ordinary forwarding.
+      let prepared=false;
       if(typeof queue.prepareSource==='function'&&entry.dispatchLease===lease&&
         entry.eventKind==='created'&&entry.booking.eventKind==='created'&&
         entry.frontdeskFormat===true&&entry.ordinaryFormat===true&&entry.booking.replyReference){
-        try{await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body));}
+        try{prepared=await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body))===true;}
         catch{/* not eligible for automated confirmation */}
       }
-      const taskId=await phone.submit(entry,body);
+      const taskId=await phone.submit(entry,body,prepared);
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
       const recorded=submission?await queue.recordTask(lease,entry.id,taskId,submission)
         :await queue.recordTask(lease,entry.id,taskId);
