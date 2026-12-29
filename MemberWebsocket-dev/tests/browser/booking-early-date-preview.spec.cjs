@@ -16,6 +16,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
  const monthEnd=new Date(Date.UTC(Number(nextMonth.slice(0,4)),Number(nextMonth.slice(5)),0)).toISOString().slice(0,10);
  const extraStaff=manyDateStaff?Array.from({length:11},(_,i)=>({technicianId:'tech-extra-'+i,name:i===10?'50號｜完整長名稱的合成測試技師':String(10+i)+'號技師',isActive:true,allowedServiceIds:null})):[];
+ if(multiPrimaryDateStaff&&manyDateStaff)extraStaff[4].name='37號｜活動專屬長名稱的合成測試技師';
  let syncRevision=0,calendarUnavailable=false,sharedCoworker=true,featureOverride={};
  let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:2,recordDates:[pendingDate,open,otherMonthConfirmed],records:[
   {date:pendingDate,status:'pending',startTime:'10:00',endTime:'11:00'},
@@ -135,6 +136,8 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    ],
   };
   if(companionFriends.length && input.action==='user.booking.group.bootstrap' && input.view!=='day-history') data.companionFriends = companionFriends;
+  if(multiPrimaryDateStaff&&manyDateStaff&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')
+   data.settings.primaryTechnicianIds.push(...extraStaff.slice(0,5).map(t=>t.technicianId));
   if(primaryDateStaffFilter&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')data.technicians=data.technicians.filter(t=>t.technicianId!=='tech-none');
   if((limitedDateStaff||requiredEmptyWorkingScoped)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history')data.technicians=data.technicians.filter(t=>['tech-foot','tech-body'].includes(t.technicianId));
   if(input.action==='user.booking.group.bootstrap' && input.view==='day-history')data={
@@ -175,6 +178,13 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       workingTechniciansByDate:{[open]:['腳底技師','指壓技師',...extraStaff.map(t=>t.name)],[secondOpen]:['腳底技師','全項目技師']},
       workingTechnicianIdsByDate:{[open]:['tech-foot','tech-body',...extraStaff.map(t=>t.technicianId)],[secondOpen]:['tech-foot','tech-all']},
       selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body',...extraStaff.map(t=>t.technicianId)],[secondOpen]:['tech-foot','tech-all']}}}});
+   if(input.view==='technician-leave'&&multiPrimaryDateStaff&&manyDateStaff){
+    const first=extraStaff.filter((_,i)=>i!==4),second=[extraStaff[4],extraStaff[10]];
+    const names={[open]:['腳底技師','全項目技師',...first.map(t=>t.name)],[secondOpen]:['指壓技師','全項目技師',...second.map(t=>t.name)]};
+    const ids={[open]:['tech-foot','tech-all',...first.map(t=>t.technicianId)],[secondOpen]:['tech-body','tech-all',...second.map(t=>t.technicianId)]};
+    return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],bookableTechniciansByDate:names,
+      workingTechniciansByDate:names,workingTechnicianIdsByDate:ids,selectableTechnicianIdsByDate:ids}}});
+   }
    if(input.view==='technician-leave'&&multiPrimaryDateStaff)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['腳底技師','全項目技師'],[secondOpen]:['指壓技師','全項目技師']},
@@ -1326,6 +1336,57 @@ for (const width of [320,1280]) test('AC505-031: multi-activity technician date 
   await expect(c).not.toBeChecked();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  }finally{h.hold.release();}
+});
+
+for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigation reveals complete grouped technician labels '+width+'x'+scale,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true,manyDateStaff:true});
+ h.hold.release();
+ const tracks=page.locator('#bookingDateTechnicianChoices .booking-date-technician-track');
+ const boxes=i=>tracks.nth(i).locator('input');
+ for(const i of [0,1])await expect(boxes(i)).toHaveCount(7);
+ if(scale===2)await tracks.locator('label span').evaluateAll(names=>{
+  for(const name of names)name.style.fontSize=parseFloat(getComputedStyle(name).fontSize)*2+'px';
+ });
+ async function visible(box){
+  await expect(box).toBeFocused();
+  // Do not scroll the locator into view. Include the 2px focus outline and 2px offset.
+  const margin=await box.evaluate(el=>{
+   const label=el.closest('label').getBoundingClientRect();
+   const track=el.closest('.booking-date-technician-track').getBoundingClientRect();
+   return Math.min(label.left-track.left,track.right-label.right);
+  });
+  expect(margin).toBeGreaterThanOrEqual(3); // Allow subpixel rounding.
+ }
+ const left=i=>tracks.nth(i).evaluate(el=>el.scrollLeft);
+ await boxes(0).first().focus();
+ for(const i of [0,1]){
+  const other=await left(1-i);
+  if(i===1){
+   await page.keyboard.press('Tab');
+   // Firefox puts the scrollable row itself before its first checkbox in the tab order.
+   if(await tracks.nth(i).evaluate(el=>el===document.activeElement))await page.keyboard.press('Tab');
+  }
+  await visible(boxes(i).first());
+  for(let n=1;n<7;n++){
+   await page.keyboard.press('Tab');
+   await visible(boxes(i).nth(n));
+  }
+  const last=boxes(i).last();
+  // User pans the list while the checkbox retains keyboard focus.
+  await tracks.nth(i).evaluate(el=>{el.scrollLeft=0;});
+  await page.keyboard.press('Space');
+  await expect(last).toBeChecked();
+  await visible(last);
+  expect(await left(1-i)).toBe(other);
+ }
+ await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
+ await expect(page.locator('#calendarGrid [data-date]')).toHaveAttribute('data-date',h.secondOpen);
+ await page.keyboard.press('Space');
+ await page.keyboard.press('Shift+Tab');
+ await visible(boxes(1).nth(5));
+ await expect(boxes(0).last()).toBeChecked();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
 for (const [width,optional,mode] of [[320,false,'all'],[1280,true,'all'],[390,false,'points'],[768,false,'none'],[390,true,'unconfigured']]) test('AC505-HINT: qualification notice '+width+' '+mode+(optional?' optional':''),async({page})=>{

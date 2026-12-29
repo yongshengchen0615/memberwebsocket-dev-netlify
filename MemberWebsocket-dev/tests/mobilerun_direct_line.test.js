@@ -177,3 +177,122 @@ test('AC513-DIRECT-08: check for competing native replies before jumping, only f
  h.patch={output:{...output,replies:[quote,{...quote,replyText:'取消這一筆',intent:'not_confirmed'}]}};
  await h.tick();assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
 });
+
+test('AC513-ROOM-01: one prompt starts at latest, opens all matching quotes, and returns to latest after each one',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ const references=[reference,'10ff00ff-0022-4f00-8000-001122334455','23456789-abcd-4234-9234-123456789012'];
+ for(const refs of [[reference],references]){
+  const request=directLineSpec({chat,scanId,ownerId,references:refs});
+  assert.ok(request,'room prompt missing');
+  assert.match(request.task,/回到最新訊息.*向下箭頭/);
+  assert.match(request.task,/最近 20 則/);
+  assert.match(request.task,/逐一.*必須點開.*引用.*即使.*十碼/);
+  assert.match(request.task,/只從.*原件.*完整十碼/);
+  assert.match(request.task,/每次.*回到最新訊息.*下一則/);
+  assert.match(request.task,/結束前.*最新訊息/);
+  assert.match(request.task,/同碼多則.*uncertain/);
+  assert.doesNotMatch(request.task,/立即回傳|不需返回/);
+  for(const r of refs)assert.ok(!request.task.includes(r.replaceAll('-','').slice(0,10)));
+  assert.deepEqual(request.outputSchema.properties.replies.items.properties.source.enum,['opened_incoming_quote']);
+ }
+ for(const refs of [[],[reference,'invalid'],Array.from({length:11},()=>crypto.randomUUID())]){
+  assert.equal(directLineSpec({chat,scanId,ownerId,references:refs}),null);
+ }
+});
+
+async function roomFixture(n){
+ const {h,phone}=await setup();
+ const {createLlmScanRunner}=await import(root+'scan-worker.mjs');
+ const {createDirectLineReader}=await import(root+'direct-line.mjs');
+ const reader=createDirectLineReader({phone,deviceId,onDiagnostic:d=>h.logged.push(d),origin:()=>assert.fail('no per-booking RPC')});
+ const items=[];
+ for(let i=0;i<n;i++){
+  const reference=crypto.randomUUID(),taskId=crypto.randomUUID();
+  const source={...original,reference,taskId};
+  const {conversationSha256}=await reader.sent({scope:{chat,references:[reference],sourceTaskId:taskId,expectedMessageSha256:msg},authorize:async()=>true});
+  items.push({scanId:i?crypto.randomUUID():scanId,reference,conversationSha256,source});
+ }
+ h.candidates=items.map(({reference})=>({...quote,bookingCode:reference.replaceAll('-','').slice(0,10)}));
+ h.patch={output:{...output,replies:[...h.candidates].reverse()}};
+ h.row={batchId:scanId,items,chat,navTaskId:null,remainingMs:h.ms};
+ h.probes=[];
+ phone.readProviderSubmissionCorroboration=async({taskId,replyReference},authorize)=>{
+  h.probes.push(taskId);
+  if(!await authorize()||taskId===h.badSend)return null;
+  return {reference:replyReference,messageSha256:msg};
+ };
+ const roomCall=async(action,l,id,task,results)=>{
+  h.events.push(action);
+  if(!h.active)return null;
+  if(action==='take'||action==='scope')return structuredClone({...h.row,remainingMs:h.ms});
+  assert.equal(id,scanId);
+  if(action==='bind'){assert.equal(task,navId);h.row.navTaskId=task;return true;}
+  if(action==='discard'){h.active=false;return true;}
+  if(action==='finish'){
+   assert.equal(task,navId);h.active=false;
+   h.finishes.push(...results);return h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
+  }
+  assert.fail(action);
+ };
+ const runner=createLlmScanRunner({phone,ownerId,reader,roomCall,call:async()=>assert.fail('legacy worker'),
+  dispatchNotice:async()=>{h.notices++;if(h.hintLost)throw Error('outbox retained');}});
+ h.tick=()=>runner.tick({lease:crypto.randomUUID(),snapshot:h.snapshot,device:h.device});
+ return h;
+}
+
+test('AC513-ROOM-02: N independently verified originals share one provider navigation, terminal result and post-commit dispatch',async()=>{
+ for(const n of [1,3,5,10]){
+  const h=await roomFixture(n);
+  assert.equal(await h.tick(),'llm_navigation_submitted');
+  assert.equal(h.probes.length,n);assert.equal(h.posts.length,1);assert.equal(h.notices,0);
+  assert.ok(h.candidates.every(r=>!h.posts[0].task.includes(r.bookingCode)));
+  h.patch.terminal=false;assert.equal(await h.tick(),'llm_navigation_wait');
+  assert.equal(h.probes.length,n,'waiting does not refetch originals');
+  h.patch.terminal=true;h.hintLost=true;
+  assert.equal(await h.tick(),'llm_scan_confirmed');
+  assert.equal(h.probes.length,2*n);assert.equal(h.finishes.length,n);
+  assert.equal(new Set(h.finishes.map(d=>d.task)).size,n);
+  assert.equal(h.notices,1);assert.equal(await h.tick(),null);assert.equal(h.posts.length,1);
+  assert.equal(h.notices,1);
+  assert.doesNotMatch(JSON.stringify([h.finishes,h.logged]),/我幫您|合成|fixture|replyText|bookingCode/);
+ }
+});
+
+test('AC513-ROOM-03: conflicting replies, late cancellation and invalid proof cannot affect the other matching code',async()=>{
+ const h=await roomFixture(5);
+ await h.tick();
+ const [a,b,c,d,e]=h.candidates;
+ h.row.items[0].source=null;
+ h.badSend=h.row.items[3].source.taskId;
+ h.patch.output.replies=[b,{...quote,bookingCode:'0000000000'},a,e,d,{...b,intent:'not_confirmed',replyText:'取消'}, {...c,intent:'uncertain'}];
+ assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.deepEqual(h.finishes.map(x=>x.scanId).sort(),[2,4].map(i=>h.row.items[i].scanId).sort());
+ assert.equal(h.finishes.filter(d=>d.intent==='confirmed').length,1);
+ assert.equal(h.notices,1);
+});
+
+test('AC513-ROOM-04: external, busy, queued, low budget, stale task or lease, wrong room and uncertain submission fail closed',async()=>{
+ for(const mode of ['external','busy','queued','budget','disabled','invalid','revoked','wrong','task','empty','reject','lost']){
+  const h=await roomFixture(3);
+  if(mode==='external')h.snapshot.externalReadyOwner=true;
+  if(mode==='busy')h.device.busy=true;
+  if(mode==='queued')h.snapshot.queued=1;
+  if(mode==='budget')h.ms=17000;
+  if(mode==='disabled')h.snapshot.enabled=false;
+  if(mode==='invalid')h.row.items[1].reference=h.row.items[0].reference;
+  if(mode==='lost')h.lost=true;
+  await h.tick();
+  if(['revoked','wrong','task','reject','empty'].includes(mode)){
+   assert.equal(h.posts.length,1);
+   if(mode==='revoked')h.onRead=()=>{h.active=false;};
+   if(mode==='wrong')h.patch.output.chat='其他';
+   if(mode==='task')h.patch.task='foreign';
+   if(mode==='reject')h.accepted=false;
+   if(mode==='empty')h.patch.output.replies=[];
+   await h.tick();
+   if(mode==='empty')assert.equal(h.probes.length,3);
+  }else assert.equal(h.posts.length,mode==='lost'?1:0,mode);
+  assert.equal(h.notices,0,mode);
+  if(mode!=='reject')assert.equal(h.finishes.length,0,mode);
+ }
+});

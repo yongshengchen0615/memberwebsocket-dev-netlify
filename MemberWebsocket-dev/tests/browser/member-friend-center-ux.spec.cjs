@@ -50,6 +50,9 @@ for(const width of [320,390])test('friend center opens without raising the mobil
  const {trigger,dialog}=await start(page,{width});
  await expect(dialog).toBeVisible();
  await expect(dialog.locator('li')).toHaveCount(2);
+ const rows=await dialog.locator('li').allInnerTexts();
+ expect(rows[1]).toContain('已加入的朋友');
+ expect(rows.join(' ')).not.toContain('MEMBER-');
  if(process.env.FRIEND_UI_CAPTURE==='1')await page.screenshot({path:info.outputPath('friend-center-'+width+'-large.png')});
  await expect(dialog.getByRole('heading',{name:'好友中心',exact:true})).toBeFocused();
  await expect(dialog.getByRole('listitem').first()).toContainText('收到好友邀請');
@@ -69,6 +72,7 @@ test('friend center retries the list in place without clearing the lookup draft 
  await input.press('Enter');
  await expect(dialog.getByRole('status').filter({hasText:'找到的好友'})).toBeVisible();
  await expect(dialog.getByRole('button',{name:'送出邀請',exact:true})).toBeFocused();
+ expect(await dialog.locator('#friendStatus').innerText()).not.toContain(memberCode);
  expect(await page.evaluate(()=>window.friendCalls.map(x=>x.action))).toEqual(['member.friend.list','member.friend.list','member.friend.lookup']);
  await page.keyboard.press('Enter');
  await expect(dialog.getByRole('status').filter({hasText:'邀請已送出'})).toBeVisible();
@@ -87,14 +91,15 @@ test('R3 original friend center practices lookup, send, accept, remove, block an
  await expect(dialog.getByRole('button',{name:'送出邀請',exact:true})).toBeVisible();
  await dialog.getByRole('button',{name:'送出邀請',exact:true}).click();
  await expect(dialog.locator('#friendStatus')).toContainText('邀請已送出');
- const outgoing=dialog.locator('li').filter({hasText:'PRACTICE-NEW'});
+ await expect(dialog.locator('#memberFriendList')).not.toContainText('PRACTICE-');
+ const outgoing=dialog.locator('li').filter({has:page.getByText('練習好友',{exact:true})});
  await expect(outgoing).toContainText('等待對方接受');
  await outgoing.getByRole('button',{name:'取消邀請'}).click();await expect(outgoing).toHaveCount(0);
- const incoming=dialog.locator('li').filter({hasText:'PRACTICE-IN'});
+ const incoming=dialog.locator('li').filter({hasText:'練習好友（收到邀請）'});
  await incoming.getByRole('button',{name:'接受',exact:true}).click();await expect(incoming).toContainText('已加好友');
  await incoming.getByRole('button',{name:'封鎖',exact:true}).click();await expect(incoming).toContainText('已封鎖');
  await incoming.getByRole('button',{name:'解除封鎖'}).click();await expect(incoming).toHaveCount(0);
- const existing=dialog.locator('li').filter({hasText:'PRACTICE-EXISTING'});
+ const existing=dialog.locator('li').filter({hasText:'練習好友（已加入）'});
  await existing.getByRole('button',{name:'移除',exact:true}).click();await expect(existing).toHaveCount(0);
  expect(await page.evaluate(()=>window.friendCalls)).toEqual([]);
  await page.keyboard.press('Escape');await expect(dialog).toBeHidden();await expect(trigger).toBeFocused();
