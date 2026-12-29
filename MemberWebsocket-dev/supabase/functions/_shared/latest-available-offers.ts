@@ -1,3 +1,4 @@
+import { usableDatesEnabled } from './offer-usable-dates.mjs';
 import type { SupabaseClient } from './business-runtime.ts';
 
 type JsonRow = Record<string, any>;
@@ -413,7 +414,9 @@ export async function buildLatestAvailableOffersSection(
   const strict = options.strict === true;
   const [points, events] = await Promise.all([
     loadLatestPointOffers(supabase, memberId, strict),
-    loadLatestEventOffers(supabase, memberId, tierKey, strict),
+    // These summaries have no linked booking. Use the current Taipei date,
+    // never a caller-provided day or a future booking's eligibility.
+    loadLatestEventOffers(supabase, memberId, tierKey, strict, false, false, usableDatesEnabled ? taipeiDate() : ''),
   ]);
   const pointLines = points.map((offer) => `・${offer.cardTitle}｜${offer.ticketTitle}｜消耗 ${offer.thresholdStamps} 點`);
   const eventLines = events.map((offer) => `・${offer.title}${offer.claimed ? "（已領取）" : "（可領取）"}`);

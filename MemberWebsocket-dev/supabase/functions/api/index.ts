@@ -1568,7 +1568,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const bookingOptionsForClaim = Array.isArray(options) ? options : [];
     // The RPC appends no-booking only for direct-use tickets. A real booking
     // can coexist in the list, but cannot stand in for today's direct option.
-    const eligibleBookings = usableDatesEnabled && row.usable_dates != null
+    const bookingOptionsByDay = usableDatesEnabled && row.usable_dates != null
       ? bookingOptionsForClaim.filter((option:any) => option?.bookingId === "no-booking"
         ? !outsideUsableDates
         : Boolean(option?.bookingId && option?.bookingDate && Array.isArray(row.usable_dates)
@@ -1584,8 +1584,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       tierEligible,
       locked:receivedAsGift || administratorIssued ? false : visibility.locked, lockReason:receivedAsGift || administratorIssued ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
       canClaim: false,
-      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && eligibleBookings.length && !directUseDateBlocked),
-      eligibleBookings,
+      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && bookingOptionsByDay.length && !directUseDateBlocked),
+      eligibleBookings:bookingOptionsByDay,
       ...(directUseDateBlocked ? {directUseDateBlocked} : {}),
       usageDisabledReason: directUseDateBlocked ? "今天非指定使用日，暫時無法直接使用這張票券。"
         : claimExpired ? "這張票券已超過獲得後使用期限。" : soldOut ? "本活動使用名額已額滿；未使用的票券會保留在帳戶中。" : "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
