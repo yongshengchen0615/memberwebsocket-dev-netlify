@@ -507,3 +507,60 @@ test('AC513-RECOVERY-01 only a prepared, freshly leased sent task can be checked
   assert.deepEqual(diagnostics,reason?[{stage:'prepared_recovery',reason}]:[],scenario);
  }
 });
+
+test('AC513-CLOCK-02 native evidence budgets adjacent reads together and preserves idle checks around each view',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ for(const scenario of ['bounded','too-short','busy-middle','revoked','slow-before-menu']){
+  const calls=[];let taps=0,clock=0;
+  const phone=mobilerunPhone({key:'synthetic',deviceId,now:()=>clock,fetchImpl:async url=>{
+   if(url.endsWith('/tap')){calls.push('tap');taps++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    calls.push('view');
+    return Response.json((await sentNavigationPage(taps===1)).p);
+   }
+   calls.push('idle');return Response.json({id:deviceId,platform:'android',state:'ready',
+    activeTaskId:scenario==='busy-middle'&&calls.length===3?'other':null});
+  }});
+  const proof=await phone.verifySentConversationContinuity({chat:room,references:[f.reference]},
+   async()=>{if(scenario==='slow-before-menu')clock+=2300;return scenario!=='revoked'||calls.length<3;},async()=>scenario==='too-short'?34999:36000);
+  if(scenario==='bounded'){
+   assert.equal(proof?.messageSha256,f.expected);
+   assert.deepEqual(calls,['idle','view','idle','view','idle','tap','idle','view','idle','view','idle','tap','idle','view','idle']);
+  }else{
+   assert.equal(proof,null,scenario);assert.equal(taps,0,scenario);
+   if(scenario==='too-short')assert.deepEqual(calls,[]);
+  }
+ }
+});
+
+test('AC513-CLOCK-03 prepared recovery can follow one native quote only after validating the original task digest',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await futureReplyPage('quote'),deviceId='a1234567-1234-4234-8234-123456789012';
+ const scope={chat:room,references:[f.reference],expectedMessageSha256:f.expected};
+ for(const scenario of ['exact','wrong-digest','changed-quote','changed-original','no-provider','revoked','expired','wrong-header']){
+  let taps=0;
+  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async url=>{
+   if(url.endsWith('/tap')){taps++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    if(taps===1)return Response.json(officialNavigationPage(true).p);
+    const frame=taps===3?await sentNavigationPage(false,scenario==='changed-original'?'changed':null)
+     :await futureReplyPage('quote',taps===2&&scenario==='changed-quote'?'取消預約':'已幫您安排妥當');
+    if(scenario==='wrong-header')frame.p.a11y_tree.children[0].children[0].children[0].text='不同房';
+    return Response.json(frame.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  const expectedMessageSha256=scenario==='no-provider'?undefined:scenario==='wrong-digest'?'0'.repeat(64):f.expected;
+  const result=await phone.verifySentConversationContinuity({...scope,expectedMessageSha256},
+    async()=>scenario!=='revoked'||taps<2,async()=>scenario==='expired'?0:45000);
+  if(scenario==='exact'){
+   assert.equal(result?.messageSha256,f.expected);assert.equal(result.reference,f.reference);
+   assert.match(result.conversationSha256,/^[a-f0-9]{64}$/);assert.equal(taps,3);
+   assert.deepEqual(Object.keys(result).sort(),['conversationSha256','messageSha256','reference']);
+  }else{
+   assert.equal(result,null,scenario);
+   assert.equal(taps,scenario==='changed-original'?3:['changed-quote','revoked'].includes(scenario)?2:0,scenario);
+  }
+ }
+});

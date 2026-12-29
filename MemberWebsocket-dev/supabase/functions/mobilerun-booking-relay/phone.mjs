@@ -37,6 +37,25 @@ function timestamp(value){
 }
 const createdTime=value=>value===undefined?null:timestamp(value);
 const finishedTime=value=>value==null?null:timestamp(value);
+// Some completed API tasks have two wall-clock readings with no offset.
+// Compare the pair in the DB's UTC calendar, never the runtime's local zone.
+// These coordinates are constraints, not independent timestamps: the live
+// RPC checks BOTH against prepared_at..clock_timestamp(), and recovery must
+// reproduce a server-bounded window for the exact task.
+const wallClock=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?$/;
+function sourceTimes(task,allowWallPair){
+  const {createdAt,finishedAt}=task;
+  if(allowWallPair&&typeof createdAt==='string'&&typeof finishedAt==='string'){
+    const a=wallClock.exec(createdAt),b=wallClock.exec(finishedAt);
+    if(a&&b){
+      const coordinate=m=>m[1]+'.'+(m[2]??'').padEnd(9,'0');
+      const start=coordinate(a),end=coordinate(b);
+      if(end<start)return [NaN,NaN];
+      return [timestamp(start+'Z'),timestamp(end+'Z')];
+    }
+  }
+  return [createdTime(createdAt),finishedTime(finishedAt)];
+}
 // Diagnostic categories only: do not log actual provider timestamps or raw fields.
 function timeFieldDetail(field,value){
   if(value===undefined)return field+'_missing';
@@ -79,7 +98,7 @@ async function liveTerminalSource(task,ownerId,onDiagnostic){
   const body=exactSubmissionBody(task.task,chat,reference);
   if(body===null)return reject('task_prompt');
   const displayCode=body.match(/^預約識別碼：([a-f0-9]{10})\n\n預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n/)?.[1];
-  const created=createdTime(task.createdAt),finished=finishedTime(task.finishedAt);
+  const [created,finished]=sourceTimes(task,true);
   if(!displayCode||(body.match(/^預約識別碼[：:].*$/gm)??[]).length!==1||body.includes('-----取消預約-----'))return reject('message_contract');
   if(created!==null&&!Number.isFinite(created))return reject(timeFieldDetail('created',task.createdAt));
   if(finished!==null&&!Number.isFinite(finished))return reject(timeFieldDetail('finished',task.finishedAt));
@@ -219,15 +238,18 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         (scope.conversationSha256!=null&&!/^[0-9a-f]{64}$/.test(scope.conversationSha256)))return null;
       const fixed=Object.freeze({...scope,references:Object.freeze([...scope.references])});
       const replyProof=fixed.replyText!=null,observeOnly=fixed.observeOnly===true;
+      const expected=fixed.expectedMessageSha256;
+      if(expected!=null&&(replyProof||observeOnly||typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)))return null;
       if(replyProof&&(!/^[0-9a-f]{64}$/.test(fixed.conversationSha256??'')||!nativeSemanticModelTask(fixed.references[0],fixed.replyText)))return null;
       const start=now(),timeout=2000,margin=5000;
       const emitSource=(stage,reason)=>{try{onSourceDiagnostic?.({stage,reason});}catch{/* diagnostics never affect proof */}};
       try{
         const budget=await reserve(fixed);
-        if(!Number.isSafeInteger(budget)||budget>45000||budget-Math.ceil(now()-start)<17*timeout+margin){emitSource('lease_budget','insufficient');return null;}
+        // Two pairs of views (5 calls each), two taps and one final read (3).
+        if(!Number.isSafeInteger(budget)||budget>45000||budget-Math.ceil(now()-start)<15*timeout+margin){emitSource('lease_budget','insufficient');return null;}
         const deadline=start+budget;
-        const request=async(path,method='GET',payload)=>{
-          if(await authorize(fixed)!==true||deadline-now()<timeout+margin)throw Error('SOURCE_CONTINUITY_SCOPE_INACTIVE');
+        const request=async(path,method='GET',payload,remainingCalls=1)=>{
+          if(await authorize(fixed)!==true||deadline-now()<remainingCalls*timeout+margin)throw Error('SOURCE_CONTINUITY_SCOPE_INACTIVE');
           return call(path,method,payload,timeout);
         };
         const idle=async()=>{
@@ -235,16 +257,19 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
           if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||
             !Object.hasOwn(d,'activeTaskId')||d.activeTaskId!==null)throw Error('SOURCE_CONTINUITY_DEVICE_BUSY');
         };
-        const read=async()=>{await idle();const state=await request(route+'/ui-state');await idle();return state;};
-        const tap=async point=>{
-          const ack=await request(route+'/tap','POST',point);
+        // For adjacent views, the idle check after the first also precedes
+        // the second. No check is shared across a tap or another operation.
+        const readAfterIdle=async()=>{const state=await request(route+'/ui-state');await idle();return state;};
+        const read=async()=>{await idle();return readAfterIdle();};
+        const tap=async(point,remainingCalls)=>{
+          const ack=await request(route+'/tap','POST',point,remainingCalls);
           if(ack!==null&&(typeof ack!=='object'||Array.isArray(ack)||ack.error||
             ('success' in ack&&ack.success!==true)||('ok' in ack&&ack.ok!==true)))throw Error('SOURCE_CONTINUITY_ACTION_UNCERTAIN');
         };
         const same=(a,b)=>Boolean(a&&b&&a.x===b.x&&a.y===b.y);
         const first=await read(),opening=nativeConversationNavTarget(first,fixed.chat,'open',null,reason=>emitSource('first_native_header',reason));
         if(!opening)return null;
-        const second=await read(),secondOpening=nativeConversationNavTarget(second,fixed.chat,'open');
+        const second=await readAfterIdle(),secondOpening=nativeConversationNavTarget(second,fixed.chat,'open');
         if(!same(opening,secondOpening))return null;
         const reference=fixed.references[0];
         // Before navigating require a valid exact outgoing original or
@@ -258,19 +283,27 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
             ?nativeFutureReplyPairDigest(a,b,fixed.chat,reference,rows[0].replyText):null;
         };
         const original=await digest(first,second);
-        const offscreen=!original&&replyProof?await nativeFutureReplyJumpTarget(first,second,fixed.chat,reference,fixed.replyText):null;
-        if(!original&&!offscreen)return null;
-        await tap(secondOpening);
+        // For a previously submitted original the authenticated GET can
+        // also anchor a jump. Never treat the preview as the original.
+        let quoteText=fixed.replyText;
+        if(!original&&expected){
+          const rows=nativeLlmReplyCandidates(first,fixed.chat,[reference]);
+          if(rows.length===1&&rows[0].reference===reference)quoteText=rows[0].replyText;
+        }
+        const offscreen=!original&&quoteText?await nativeFutureReplyJumpTarget(first,second,fixed.chat,reference,quoteText):null;
+        if(!original&&!offscreen){emitSource('original_view','no_unique_original_or_quote');return null;}
+        if(expected&&(original??offscreen).messageSha256!==expected){emitSource('original_view','digest_mismatch');return null;}
+        await tap(secondOpening,10);
         const detail1=await read(),identity=nativeConversationIdentity(detail1,fixed.chat);
         if(!identity)return null;
-        const detail2=await read();
+        const detail2=await readAfterIdle();
         if(nativeConversationIdentity(detail2,fixed.chat)!==identity)return null;
         const closing=nativeConversationNavTarget(detail1,fixed.chat,'close',identity);
         const secondClosing=nativeConversationNavTarget(detail2,fixed.chat,'close',identity);
         if(!same(closing,secondClosing))return null;
         const conversationSha256=await relayTextSha256(JSON.stringify(['line-native-conversation-v1',deviceId,reference,fixed.chat,identity]));
         if(fixed.conversationSha256!=null&&fixed.conversationSha256!==conversationSha256)return null;
-        await tap(secondClosing);
+        await tap(secondClosing,4);
         const returned=await read();
         const replyFields=replyProof?{replySha256:await relayTextSha256(fixed.replyText)}:{};
         const final=original?await digest(first,returned):null;
@@ -282,21 +315,21 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         // the same exact native quote remains in the verified conversation.
         // The initial model input must leave the quote visible and may not
         // send its original body or a guess about the source.
-        const returnedTarget=await nativeFutureReplyJumpTarget(first,returned,fixed.chat,reference,fixed.replyText);
+        const returnedTarget=await nativeFutureReplyJumpTarget(first,returned,fixed.chat,reference,quoteText);
         if(!returnedTarget||returnedTarget.messageSha256!==offscreen.messageSha256||
           !same(offscreen.point,returnedTarget.point)||await authorize(fixed)!==true)return null;
         if(observeOnly)return deadline-now()>=margin?{reference,conversationSha256,...replyFields}:null;
-        // On the final verified task only, follow the actual native quote
-        // once, with two freshly read observations and sufficient lease.
+        // Follow the actual quote once for original recovery or final
+        // verification. The pre-model observation above never jumps.
         if(deadline-now()<10*timeout+margin)return null;
         const observed=now(),again=await read();
-        const target=await nativeFutureReplyJumpTarget(returned,again,fixed.chat,reference,fixed.replyText);
+        const target=await nativeFutureReplyJumpTarget(returned,again,fixed.chat,reference,quoteText);
         if(!target||target.messageSha256!==offscreen.messageSha256||!same(target.point,returnedTarget.point)||
           now()-observed>=2000||deadline-now()<7*timeout+margin||await authorize(fixed)!==true)return null;
         if(now()-observed>=2000||deadline-now()<7*timeout+margin)return null;
-        await tap(target.point);
+        await tap(target.point,7);
         const after1=await read(),after2=await read();
-        const landed=await nativeFutureReplyJumpDigest(returned,again,after1,after2,fixed.chat,reference,fixed.replyText);
+        const landed=await nativeFutureReplyJumpDigest(returned,again,after1,after2,fixed.chat,reference,quoteText);
         if(!landed||landed.messageSha256!==offscreen.messageSha256||await authorize(fixed)!==true||deadline-now()<margin)return null;
         return {...landed,conversationSha256,...replyFields};
       }catch(error){emitSource('native_read',error?.message==='SOURCE_CONTINUITY_DEVICE_BUSY'?'device_not_idle':error?.message==='SOURCE_CONTINUITY_SCOPE_INACTIVE'?'scope_inactive':error?.message==='SOURCE_CONTINUITY_ACTION_UNCERTAIN'?'action_uncertain':'read_failed');return null;}
@@ -625,12 +658,14 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       try{({task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{});}
       catch(error){reject('task_read_failed');throw error;}
       await permitted();
-      const began=createdTime(task?.createdAt),finished=finishedTime(task?.finishedAt);
       if(task?.id!==taskId||task.deviceId!==deviceId||task.ownerId!==ownerId)return reject('task_identity');
       if(task.source!=='api')return reject('task_source');
       if(task.terminal!==true||task.status!=='completed'||task.succeeded!==true)return reject('task_terminal');
-      // Historical recovery retains the original strict provider time requirement.
-      // Only the DB scope can supply a live, pre-sent immutable witness for this job.
+      // A single DB-selected diagnosed handoff can use the exact pre-send
+      // to sent interval. It has no live witness: BOTH readings are required.
+      const recheck=fixed.clockRecheck===true&&fixed.terminalWitness===false&&
+        fixed.terminalObservedAt===null&&sentAt-earliest<=300000;
+      const [began,finished]=sourceTimes(task,fixed.terminalWitness===true||recheck);
       if((fixed.terminalWitness!==true&&(began===null||finished===null))||
         (began!==null&&(!Number.isFinite(began)||began<earliest||began>latest))||
         (finished!==null&&(!Number.isFinite(finished)||finished<earliest||finished>latest))||
