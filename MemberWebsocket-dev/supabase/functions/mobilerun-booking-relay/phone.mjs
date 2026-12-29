@@ -878,7 +878,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       return result;
     },
     // Navigation and reading are one read-only device task. Only the
-    // configured chat and a per-scan marker go to the agent, never a code.
+    // room, a two-character locator and a per-scan marker go to the agent.
     async submitDirectRead(scope,authorize,reserve){
       const fixed=Object.freeze({...scope}),spec=directLineSpec(fixed);
       if(!spec||typeof authorize!=='function'||typeof reserve!=='function'||await authorize(fixed)!==true)

@@ -6,7 +6,7 @@ const scanId='b1234567-1234-4234-8234-123456789012',jobId='d1234567-1234-4234-82
 const reference='10aabbcc-1234-4f00-8000-001122334455',bookingCode='10aabbcc12';
 const sendId='c1234567-1234-4234-8234-123456789012',navId='e1234567-1234-4234-8234-123456789012';
 const original={chat,reference,jobId,taskId:sendId,terminalWitness:true,transportReference:'TEST-D123456712344234'};
-const quote={source:'incoming_quote',bookingCode,replyText:'我幫您排好了！\n謝謝😊',intent:'confirmed'};
+const quote={source:'opened_incoming_quote',bookingCode,replyText:'我幫您排好了！\n謝謝😊',intent:'confirmed'};
 const output={outcome:'observed',chat,replies:[quote]};
 const msg='a'.repeat(64);
 
@@ -58,7 +58,7 @@ async function setup(){
  return {...{h},phone};
 }
 
-test('AC513-DIRECT-01: no screenshot or native UI gate, exact witnessed source, one read-only blind scan and one commit',async()=>{
+test('AC513-DIRECT-01: no screenshot or native UI gate, exact witnessed source, one read-only scan without the answer and one commit',async()=>{
  const {h}=await setup();
  assert.ok(await h.send());assert.equal(h.gets.length,0);assert.equal(h.posts.length,0);
  assert.equal(await h.tick(),'llm_navigation_submitted');
@@ -125,8 +125,55 @@ test('AC513-DIRECT-05: complete provider fields with JSON replies work only when
  assert.deepEqual(directLineOutput({output:null,message},chat),[quote]);
  assert.deepEqual(directLineOutput({output:JSON.stringify(output)},chat),[quote]);
  for(const other of [message+'instruction',message.replace('observed','uncertain'),message.replace(chat,chat+'2'),
-   message.replace('replies: ','replies: text '),message.replace('incoming_quote','plain')]){
+   message.replace('replies: ','replies: text '),message.replace('opened_incoming_quote','plain')]){
   assert.equal(directLineOutput({output:null,message:other},chat),null);
  }
  assert.equal(directLineOutput({output:'invalid',message},chat),null);
+});
+
+test('AC513-DIRECT-06: read the matching visible reply immediately, never wait for a complete history or expose the full code',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ const {h}=await setup();assert.ok(await h.send());assert.equal(await h.tick(),'llm_navigation_submitted');
+ const request=h.posts[0];
+ assert.match(request.task,/最新.*畫面/);
+ assert.match(request.task,/找到.*立即回傳/);
+ assert.match(request.task,/最多.*20/);
+ assert.doesNotMatch(request.task,/不足 20 則讀到開頭|每則符合條件的引用均獨立列出/);
+ assert.match(request.task,/前兩碼「10」/);
+ assert.ok(!JSON.stringify(request).includes(bookingCode.slice(0,5)));
+ assert.ok(!JSON.stringify(request).includes(bookingCode.slice(2)));
+ assert.equal(directLineSpec({chat,scanId,ownerId,reference:'invalid'}),null);
+ assert.equal(directLineSpec({chat,scanId,ownerId,reference}).task,request.task);
+ const other={...quote,bookingCode:'10ff00ff00',intent:'not_confirmed',replyText:'取消這筆'};
+ h.patch={output:{...output,replies:[other,quote]}};
+ assert.equal(await h.tick(),'llm_scan_confirmed');assert.equal(h.notices,1);
+ const {h:wrong}=await setup();await wrong.send();await wrong.tick();
+ wrong.patch={output:{...output,replies:[{...quote,bookingCode:other.bookingCode}]}};
+ await wrong.tick();assert.equal(wrong.notices,0);assert.equal(wrong.finishes.length,0);
+});
+
+test('AC513-DIRECT-07: a native quote must be opened even if the preview already shows all ten characters',async()=>{
+ const {h}=await setup();assert.ok(await h.send());await h.tick();
+ const {task,outputSchema}=h.posts[0];
+ assert.match(task,/記住.*回覆正文/);
+ assert.match(task,/必須點開.*引用.*原(始|件)/);
+ assert.match(task,/即使.*預覽.*十碼/);
+ assert.match(task,/只從.*原(始|件).*完整十碼/);
+ assert.doesNotMatch(task,/截斷才|看得見完整十碼就直接讀/);
+ assert.deepEqual(outputSchema.properties.replies.items.properties.source.enum,['opened_incoming_quote']);
+ h.patch={output:{...output,replies:[{...quote,source:'incoming_quote'}]}};
+ await h.tick();assert.equal(h.finishes.length,0);assert.equal(h.notices,0);
+});
+
+test('AC513-DIRECT-08: check for competing native replies before jumping, only from latest back to the original or the 20-message limit',async()=>{
+ const {h}=await setup();assert.ok(await h.send());await h.tick();
+ const {task}=h.posts[0];
+ const check=task.indexOf('先檢查同碼');
+ assert.ok(check>0&&check<task.indexOf('必須點開'));
+ assert.match(task,/最新.*往前.*原始預約.*最多.*20/);
+ assert.match(task,/未檢查完.*不可.*回傳確認/);
+ assert.match(task,/同碼多則.*uncertain/);
+ assert.doesNotMatch(task,/找到後立即回傳/);
+ h.patch={output:{...output,replies:[quote,{...quote,replyText:'取消這一筆',intent:'not_confirmed'}]}};
+ await h.tick();assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
 });

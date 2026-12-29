@@ -68,7 +68,7 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice,reader=/*
         if((decision==='configured_navigation_required'||rows===false)&&claimed&&fixed.navTaskId==null&&snapshot.externalReadyOwner!==true){
           submissionAttempted=true;
           const task=direct
-            ?await phone.submitDirectRead({chat:fixed.chat,scanId:fixed.scanId,ownerId},authorize,reserve)
+            ?await phone.submitDirectRead({chat:fixed.chat,scanId:fixed.scanId,ownerId,reference:fixed.reference},authorize,reserve)
             :await phone.submitConfiguredNavigation(navScope(),authorize,reserve);
           if(!taskId.test(task??'')||await rpc('bind_navigation',lease,fixed.scanId,task)!==true)return 'llm_navigation_uncertain';
           return 'llm_navigation_submitted';

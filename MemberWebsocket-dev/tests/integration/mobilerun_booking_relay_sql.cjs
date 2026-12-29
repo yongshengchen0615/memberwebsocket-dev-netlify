@@ -3199,7 +3199,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    };
    for(const scenario of ['wrong-code','declined','confirmed']){
     const sent=crypto.randomUUID(),read=crypto.randomUUID(),posts=[],dispatches=[],unexpected=[];
-    const reply={source:'incoming_quote',bookingCode:code(scenario==='wrong-code'?oldRef:ref),
+    const reply={source:'opened_incoming_quote',bookingCode:code(scenario==='wrong-code'?oldRef:ref),
      replyText:scenario==='declined'?'這筆還沒確認':'已經幫您安排好了',intent:scenario==='declined'?'not_confirmed':'confirmed'};
     const fetchImpl=async(url,options)=>{
      const host='https://api.mobilerun.ai/v1';
