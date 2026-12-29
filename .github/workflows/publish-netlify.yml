@@ -19,13 +19,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Keep preflight alone at startup. While the recovery matrix is queued,
+  # GitHub may still report a queued run to the strict in_progress check.
   recovery_member:
+    needs: production_gate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     uses: ./.github/workflows/test-memberwebsocket-dev.yml
   recovery_netlify:
+    needs: production_gate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     uses: ./.github/workflows/test-netlify-build.yml
   recovery_ticket:
+    needs: production_gate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     uses: ./.github/workflows/test-memberwebsocket-ticket-policy.yml
   production_gate:
