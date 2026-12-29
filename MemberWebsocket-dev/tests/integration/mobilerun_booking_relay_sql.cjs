@@ -3340,7 +3340,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     assert.equal(await invoke('take',lease),null,'ordinary delivery has priority');
     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[oldJob]);
     await db.exec('savepoint originals');
-    for(const mode of ['mixed','conflict','leader-cancelled','revoked','outbox-conflict','wrong-binding','duplicate','all']){
+    for(const mode of ['mixed','conflict','leader-cancelled','revoked','outbox-conflict','wrong-binding','duplicate','registered','all']){
      read=crypto.randomUUID();posts=[];
      let completed=null;
      const dispatches=[];
@@ -3370,6 +3370,11 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      const quote=i=>({source:'opened_incoming_quote',bookingCode:code(jobs[i].r),replyText:'確認預約',intent:'confirmed'});
      replies=[quote(2),quote(3),quote(0)];
      let accepted=['wrong-binding','duplicate'].includes(mode)?[2]:[0,2];
+     if(mode==='registered'){
+      replies=[{...quote(2),replyText:'已登記',intent:'uncertain'},
+       {...quote(1),replyText:'已登記候補',intent:'confirmed'},
+       {...quote(0),replyText:'有幫您保留時段',intent:'uncertain'}];
+     }
      if(mode==='all'){replies.push(quote(1));accepted=[0,1,2];}
      if(mode==='conflict'){replies.push({...quote(0),replyText:'尚未確定',intent:'not_confirmed'});accepted=[2];}
      if(mode==='revoked'){await db.exec('update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()');accepted=[];}
