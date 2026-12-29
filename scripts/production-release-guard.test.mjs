@@ -10,7 +10,7 @@ const owner = () => ({ type: 'User', id: 26042202, login: 'yongshengchen0615' })
 const repository = () => ({ id: 1421733212, full_name: repo, owner: owner() });
 const created = '2026-01-01T00:00:00Z';
 
-function fixture(event = 'push', live = old) {
+function fixture(event = 'push', live = old, prior = old) {
   const env = { GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', GITHUB_SHA: sha, GITHUB_REPOSITORY: repo,
     GITHUB_REF: 'refs/heads/master', GITHUB_EVENT_NAME: event, GH_TOKEN: 'github-fixture',
     GITHUB_WORKFLOW_REF: repo + '/' + path + '@refs/heads/master', REVIEW_ENVIRONMENT_ID: '3',
@@ -22,7 +22,7 @@ function fixture(event = 'push', live = old) {
   const run = { id: 42, event, status: 'in_progress', run_attempt: 1, path, actor: owner(), triggering_actor: owner(),
     repository: repository(), head_repository: repository(), head_sha: sha, head_branch: 'master', created_at: created };
   const ref = { object: { sha } };
-  const review = { state: 'approved', user: owner(), comment: 'release 42 ' + sha + ' ' + old,
+  const review = { state: 'approved', user: owner(), comment: 'release 42 ' + sha + ' ' + prior,
     environments: [{ id: 3, name: 'production' }] };
   const approvals = [review];
   const deploy = { id: live, site_id: site, locked: false, state: 'ready', context: 'production', branch: 'master',
@@ -129,6 +129,63 @@ for (const [name, code, mutate] of [
     }
   });
 }
+
+const baseline511 = '6b11380270da9761b186eadd';
+function confirmed(event, stage) {
+  const f = fixture(event, stage === 'after' ? fresh : baseline511, baseline511);
+  f.review.comment += ' netlify-unlocked-confirmed';
+  f.deploy.locked = f.project.published_deploy.locked = null;
+  return f;
+}
+
+for (const event of ['push', 'workflow_dispatch']) {
+  for (const stage of ['before', 'after']) {
+    test(event + ' / ' + stage + ' requires the scoped owner confirmation for two explicit nulls', async () => {
+      const f = confirmed(event, stage);
+      assert.equal(await guardProduction(stage, f.options), stage === 'after' ? fresh : baseline511);
+      f.review.comment = f.review.comment.split(' ').slice(0, 4).join(' ');
+      await assert.rejects(guardProduction(stage, f.options), /STOP_PUBLISH_CONTROLS/);
+      f.deploy.locked = f.project.published_deploy.locked = false;
+      assert.equal(await guardProduction(stage, f.options), stage === 'after' ? fresh : baseline511);
+    });
+  }
+}
+
+test('confirmation never admits locked, mixed, malformed or absent lock values', async () => {
+  for (const stage of ['before', 'after']) {
+    for (const siteLock of [true, false, null, undefined, 'false', 0]) {
+      for (const deployLock of [true, false, null, undefined, 'false', 0]) {
+        if (siteLock === deployLock && (siteLock === false || siteLock === null)) continue;
+        const f = confirmed('push', stage);
+        f.project.published_deploy.locked = siteLock;
+        f.deploy.locked = deployLock;
+        await assert.rejects(guardProduction(stage, f.options), /STOP_PUBLISH_CONTROLS/);
+      }
+    }
+  }
+});
+
+test('owner confirmation cannot apply to another baseline, reviewer, run, SHA or release target', async () => {
+  for (const [code, change] of [
+    ['BINDING', f => f.review.comment = f.review.comment.replace(baseline511, old)],
+    ['BINDING', f => f.review.comment = f.review.comment.replace('42 ', '43 ')],
+    ['BINDING', f => f.review.comment = f.review.comment.replace(sha, 'd'.repeat(40))],
+    ['BINDING', f => f.review.comment += ' '],
+    ['REVIEW', f => f.review.user.id++],
+    ['EXPIRED', f => f.options.now = Date.parse(created) + 3600000],
+    ['DEPLOY_CHANGED', f => f.project.published_deploy.id = fresh],
+    ['PUBLISH_CONTROLS', f => f.project.build_settings.stop_builds = false],
+    ['PUBLISH_CONTROLS', f => delete f.project.build_settings.stop_builds],
+    ['PUBLISH_CONTROLS', f => f.project.build_settings.repo_branch = 'main'],
+  ]) {
+    const f = confirmed('workflow_dispatch', 'before');
+    change(f);
+    await assert.rejects(guardProduction('before', f.options), { message: 'RELEASE_STOP_' + code });
+  }
+  const f = confirmed('push', 'after');
+  f.options.receipt.deploy_id = baseline511;
+  await assert.rejects(guardProduction('after', f.options), /STOP_RECEIPT/);
+});
 
 test('post-publish needs CLI receipt, exact site, new deploy and matching live title even after CDN checks', async () => {
   for (const receipt of [undefined, { site_id: site, deploy_id: old }, { site_id: 'wrong', deploy_id: fresh }]) {

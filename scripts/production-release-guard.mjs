@@ -7,6 +7,9 @@ const repo = 'yongshengchen0615/memberwebsocket-dev-netlify';
 const isOwner = user => user?.id === 26042202 && user.type === 'User' && user.login === 'yongshengchen0615';
 const isReleaseRepository = value => value?.id === 1421733212 && value.full_name === repo && isOwner(value.owner);
 const site = '196e1d2c-8216-4ba8-aeb9-1706660adc2b';
+// #511 only: the owner can attest to the UI state for this specific baseline.
+// Never infer an unlocked deploy from an absent or null value alone.
+const reviewedBaseline = '6b11380270da9761b186eadd';
 const workflow = '.github/workflows/publish-netlify.yml';
 const deployId = value => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
 const validId = value => Number.isSafeInteger(value) && value > 0;
@@ -64,16 +67,28 @@ export async function guardProduction(stage, { env = process.env, fetchImpl = fe
   requireProof(review?.state === 'approved' && review.environments?.length === 1 &&
     review.environments[0].id === policy.id && review.environments[0].name === policy.name &&
     isOwner(review.user), 'REVIEW');
-  const prior = review.comment?.split(' ').at(-1);
-  requireProof(deployId(prior) && review.comment === ['release', id, sha, prior].join(' '), 'BINDING');
+  const prior = typeof review.comment === 'string' ? review.comment.split(' ')[3] : undefined;
+  const binding = ['release', id, sha, prior].join(' ');
+  const ownerConfirmed = prior === reviewedBaseline && review.comment === binding + ' netlify-unlocked-confirmed';
+  requireProof(deployId(prior) && (review.comment === binding || ownerConfirmed), 'BINDING');
   const expected = stage === 'after' ? receipt?.deploy_id : prior;
   requireProof(deployId(expected) && (stage !== 'after' || (receipt.site_id === site && expected !== prior)), 'RECEIPT');
   const [project, deploy] = await Promise.all([netlify('/sites/' + site), netlify('/deploys/' + expected)]);
   requireProof(project?.id === site && project.published_deploy?.id === expected &&
     deploy?.id === expected && deploy.site_id === site && deploy.branch === 'master' &&
     deploy.context === 'production' && deploy.state === 'ready', 'DEPLOY_CHANGED');
-  requireProof(deploy.locked === false && project.published_deploy.locked === false &&
-    project.build_settings?.repo_branch === 'master' && project.build_settings.stop_builds === true, 'PUBLISH_CONTROLS');
+  const published = project.published_deploy;
+  const locksAgree = Object.hasOwn(published, 'locked') && Object.hasOwn(deploy, 'locked') &&
+    published.locked === deploy.locked;
+  const lockVerified = locksAgree && (deploy.locked === false || (deploy.locked === null && ownerConfirmed));
+  const master = project.build_settings?.repo_branch === 'master';
+  const stopped = project.build_settings?.stop_builds === true;
+  if (!lockVerified || !master || !stopped) {
+    // Report only boolean decisions. No response bodies, credentials or reviewer text.
+    const error = new Error('RELEASE_STOP_PUBLISH_CONTROLS');
+    error.controls = { master, stopped, locksAgree, lockVerified };
+    throw error;
+  }
   requireProof(stage === 'after' ? deploy.title === 'verified-master-' + sha :
     deploy.title !== 'verified-master-' + sha && deploy.commit_ref !== sha, 'VERSION');
   return expected;
@@ -87,6 +102,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (stage === 'preflight') appendFileSync(process.env.GITHUB_OUTPUT, 'environment_id=' + proof + '\n');
     else console.log('Production ' + stage + ' deploy verified: ' + proof);
   } catch (error) {
+    if (error.message === 'RELEASE_STOP_PUBLISH_CONTROLS') console.error(JSON.stringify(error.controls));
     console.error(/^RELEASE_STOP_[A-Z_]+$/.test(error.message) ? error.message : 'RELEASE_STOP_INVALID_EVIDENCE');
     process.exitCode = 1;
   }
