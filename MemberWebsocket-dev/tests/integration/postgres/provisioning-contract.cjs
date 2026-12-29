@@ -271,7 +271,7 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
   });
 
   await t.test('AC449-DAY-04 release replay installs a single date restriction for prior and new shops with writes off', async () => {
-    const throughDates=migrations.filter(m=>m.version<='20261229150800');
+    const throughDates=migrations.filter(m=>m.version<='20261229150900');
     const migrate=migrationSQL({migrations:throughDates},'5'.repeat(40),{verifiedThrough:'20261227123300'});
     await db.exec(migrate);
     await db.exec(migrate);
@@ -294,6 +294,13 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
       assert.match(before,/booking_meets_activity_usage/);
       await db.query('select platform_private.install_activity_usable_day($1)',[shop]);
       assert.equal(await definition(bonus),before);
+      const matcher=shop+'.booking_ticket_matches_services(uuid,uuid,text,text)';
+      const original=await definition(matcher);
+      assert.match(original,/et.usable_dates.*to_char\(b.booking_date/s);
+      assert.match(await definition(shop+'.redeem_member_tickets_for_booking_request(text,uuid,text,text[],text,jsonb)'),/else v_booking.booking_date end/);
+      assert.match(await definition(shop+'.redeem_event_tickets_for_booking_request(text,text[],text,jsonb,uuid)'),/offer_usable_on\(v_event.usable_dates,v_booking.booking_date\)/);
+      await db.query('select platform_private.install_booking_coupon_service_day($1)',[shop]);
+      assert.equal(await definition(matcher),original);
       if(shop==='public')continue;
       const preview=shop+'.booking_owner_activity_reward_preview(uuid,uuid,date,integer,jsonb)';
       assert.equal((await definition(preview)).split('platform_private.offer_usable_on(c.usable_dates,p_date)').length,2);
@@ -302,6 +309,7 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
         {outsider:false,member:false,service:true});
     }
     for(const role of ['anon','authenticated','service_role']){
+      assert.equal((await one("select has_function_privilege($1,'platform_private.install_booking_coupon_service_day(text)','execute') ok",[role])).ok,false);
       assert.equal((await one("select has_function_privilege($1,'platform_private.install_activity_usable_day(text)','execute') ok",[role])).ok,false);
     }
   });

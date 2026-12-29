@@ -1,6 +1,7 @@
+import { usableDatesEnabled } from './offer-usable-dates.mjs';
 import { tierVisibility, loadVisibilityPolicy } from "./tier-visibility.ts";
 import type { SupabaseClient } from './business-runtime.ts';
-import { loadLatestPointOffers, loadLatestEventOffers } from './latest-available-offers.ts';
+import { loadLatestPointOffers, loadLatestEventOffers, matchesBookingOfferDay } from './latest-available-offers.ts';
 import { isEligibleTierActivity } from './activity-eligibility.ts';
 import { chooseBookingPointOffers } from './booking-point-offer-choice.ts';
 import { effectiveTicketCap, remainingTicketCount } from './tier-ticket-category-limits.mjs';
@@ -27,13 +28,14 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     return {asOf:new Date().toISOString(),items:[],eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1,pointTicketRemaining:null,eventTicketRemaining:null};
   }
   const empty={data:[],error:null};
+  const offerDay = usableDatesEnabled ? bookingDate : '';
   // Member and tier are resolved by the authenticated handler, never the body.
   // Fixed-size batched reads; no ticket issuance, claim or redemption occurs here.
   const [allPointOffers, events, calendar, eventSettings, pointSettings, pendingPointSelections, pendingSnapshotReceipts, receivedGiftRes, tierSettings, tierPaletteSettings] = await Promise.all([
     loadLatestPointOffers(db, String(member.id), true, true),
-    loadLatestEventOffers(db, String(member.id), tier, true, true, true),
+    loadLatestEventOffers(db, String(member.id), tier, true, true, true, offerDay),
     allowed('calendar')?db.from('calendar_items')
-      .select('calendar_item_id,title,description,item_type,starts_on,ends_on,status,allowed_tier_keys,visibility_policy,source_event_ticket_id,link_url,audience_type,audience_month,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size')
+      .select('calendar_item_id,title,description,item_type,starts_on,ends_on,status,allowed_tier_keys,visibility_policy,source_event_ticket_id,link_url,audience_type,audience_month,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size' + (offerDay ? ',usable_dates' : ''))
       .eq('item_type', 'event').in('status', ['active', 'targeted'])
       .is('source_event_ticket_id', null).lte('starts_on', today)
       .order('starts_on', { ascending: true }):Promise.resolve(empty),
@@ -243,7 +245,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   const isReceivedGift=(offer:any)=>Boolean(offer.claimId && receivedGiftClaimIds.has(String(offer.claimId)));
   const visibleEvents=events.filter(offer=>(tierEnabled || Boolean(offer.claimId)) && (tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled).visible || isReceivedGift(offer) || (offer.claimId && offer.administratorIssued === true)));
   const activities = (calendar.data || []).filter((item: any) =>
-    !isTicketBackedCalendarActivity(item) &&
+    !isTicketBackedCalendarActivity(item) && matchesBookingOfferDay(item.usable_dates, offerDay) &&
     (isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled) || (tierEnabled && tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).visible && isEligibleTierActivity(item,(item.allowed_tier_keys||[])[0],today,member.birthday,undefined,undefined,true,true)))
   ).slice(0, 8);
   return {
