@@ -26,8 +26,8 @@ async function open(page,options = {}) {
     assets.add(file);
     return route.fulfill({path:path.join(root,file)});
   });
-  await page.addInitScript(({calendar=true,capability=true,hold=false,fail=false}) => {
-    const config = {business:'shop-a',supabaseUrl:location.origin,grantedFeatures:{events:true,calendar,membership:true}};
+  await page.addInitScript(({calendar=true,capability=true,hold=false,fail=false,bookings=[]}) => {
+    const config = {business:'shop-a',supabaseUrl:location.origin,grantedFeatures:{events:true,calendar,membership:true,booking:bookings.length > 0}};
     const idToken = 'synthetic-event-session';
     const f = window.fixture = {actions:[],hold,fail,config};
     window.BusinessContext = {
@@ -35,10 +35,11 @@ async function open(page,options = {}) {
     };
     const profile = {lineUserId:'synthetic-user',memberCode:'QA-1',displayName:'測試會員',status:'active',tierKey:'general',profileComplete:true};
     const offer = (id,title,history) => ({
-      ticket:{eventTicketId:id,title,ticketType:'coupon',description:'票券內容'},
+      ticket:{eventTicketId:id,title,ticketType:'coupon',description:'票券內容',
+        ...(!history && bookings.length ? {minBookingAmount:300,minBookingAmountMode:'total'} : {})},
       claim:{claimId:'claim-'+id,eventTicketId:id,status:history ? 'used' : 'available',
         ...(history ? {usedAt:'2026-01-07T05:00:00Z',ticketTitle:title,ticketDescription:'核銷時的內容'} : {})},
-      history,tierEligible:true,availability:history ? 'used' : 'active',canClaim:false,canUse:false,eligibleBookings:[]
+      history,tierEligible:true,availability:history ? 'used' : 'active',canClaim:false,canUse:false,eligibleBookings:history ? [] : bookings
     });
     const item = {calendarItemId:'only-activity',title:'本月會員體驗',itemType:'event',
       description:'平日體驗說明',startsOn:'2031-05-01',endsOn:'2031-05-31',
@@ -157,5 +158,41 @@ test('AC-449-event-04 disconnected activity read retries only the member activit
   await panel.getByRole('button',{name:'重新載入'}).click();
   await expect(panel).toContainText('本月會員體驗');
   expect(await calls(page)).toEqual([bootstrap,activities,activities]);
+  expect(errors).toEqual([]);
+});
+
+for (const modal of ['closed','open']) test('AC-449-event-05 event revocation forgets a booking choice with the dialog '+modal,async ({page}) => {
+  const bookings = [
+    {bookingId:'first',bookingDate:'2031-05-01',startTime:'09:00'},
+    {bookingId:'second',bookingDate:'2031-05-02',startTime:'11:00'}
+  ];
+  const {errors} = await open(page,{bookings});
+  const bind = page.locator('#eventList [data-ticket-action="bind-booking"]');
+  const choice = page.locator('#ticketModal [data-ticket-booking-choice] select');
+  const setEvents = events => page.evaluate(events => {
+    const features = fixture.config.grantedFeatures;
+    features.events = events;
+    dispatchEvent(new CustomEvent('business:features-changed',{detail:{features}}));
+  },events);
+  await bind.click();
+  await choice.selectOption('second');
+  await page.locator('#closeTicketModal').click();
+  await bind.click();
+  await expect(choice).toHaveValue('second');
+  await expect(page.locator('#ticketModalAction')).toBeEnabled();
+  if (modal === 'closed') await page.locator('#closeTicketModal').click();
+  await setEvents(false);
+  await expect(page.locator('#ticketModal')).toBeHidden();
+  await expect(page.locator('#eventList')).toBeHidden();
+  await setEvents(true);
+  await page.evaluate(() => MemberClientQaHooks.refresh());
+  await bind.click();
+  await expect(choice).toBeVisible();
+  expect(await choice.inputValue()).toBe('');
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
+  await page.locator('#closeTicketModal').click();
+  await page.locator('#usedTicketHistoryDisclosure summary').click();
+  await expect(page.locator('#usedTicketList')).toContainText('歷史折抵券');
+  expect(await calls(page)).toEqual([bootstrap,bootstrap]);
   expect(errors).toEqual([]);
 });

@@ -78,6 +78,8 @@
     // Closing and reopening the feature cannot restore an earlier consent.
     const revokeTicketAccess = () => {
       ticketAccessVersion++;
+      // TicketBookingChoice keeps the draft by container, even after dismissal.
+      els.ticketModal.querySelector('[data-ticket-booking-choice]')?.remove();
       if (els.ticketModal.classList.contains('hidden')) return;
       if (state.processing) stopLiveLocation();
       else closeTicketModal();
