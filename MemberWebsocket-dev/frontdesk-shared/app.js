@@ -319,6 +319,20 @@
     message(portalStatus, error.message || '暫時無法確認共用櫃檯權限。', true);
   }
 
+  function handleAccessReadError(error, business) {
+    const transient = error.status >= 500 || error.status === 408 || error.status === 429 ||
+      (!error.status && error.uncertain === false);
+    if (business && idToken && !error.denied && transient) {
+      // Keep the requested store even on first entry. The next bootstrap and
+      // roster must still authorize every selection before any queue is read.
+      if (restoringView?.business !== business) restoringView = { business };
+      message(portalStatus, error.message + ' 請按「重新整理權限」再試。', true);
+      return;
+    }
+    restoringView = null;
+    handlePortalError(error);
+  }
+
   function normalizeStores(input) {
     const result = new Map(), duplicates = new Set();
     for (const raw of Array.isArray(input) ? input : []) {
@@ -414,6 +428,12 @@
     const permitted=[...stores.values()].filter(canRead);
     const all=await Promise.allSettled(permitted.map(store=>request('shared-frontdesk.booking.technicians',{workspaceStore:store.business})));
     if(generation!==rosterEpoch||token!==idToken||staff?.status!=='approved')return;
+    // A 401 invalidates this session across stores. A 403 is store-specific.
+    const unauthorized=all.find(result=>result.status==='rejected'&&result.reason?.status===401);
+    if(unauthorized){
+      handlePortalError(unauthorized.reason);
+      return;
+    }
     rosters=all.filter(x=>x.status==='fulfilled').map(x=>x.value).filter(r=>canRead(stores.get(r?.business)));
     if(selection&&!stores.has(selection))message(portalStatus,'這家商家目前沒有授權，請改選已開放的技師。',true);
     const selectedRoster=rosters.find(r=>r.business===selection);
@@ -421,7 +441,7 @@
       // A failed read is not a request to open a different merchant, even when
       // no prior preference exists (first visit or a change of permission).
       const reason=all[permitted.findIndex(store=>store.business===selection)]?.reason;
-      const denied=reason?.denied||[401,403].includes(reason?.status);
+      const denied=reason?.denied||reason?.status===403;
       const retry=denied?null:(currentViewPreference(selection)||preferred||{business:selection});
       clearScope();
       restoringView=retry;
@@ -589,10 +609,10 @@
       renderPortal(data,currentSelection,sameStaff?preference:null);
     } catch (error) {
       if (marker === portalEpoch&&(readGeneration===reentryGeneration||error.status===401||error.status===403)) {
-        restoringView=null;
+        const retryBusiness = draftScope ? scope?.store.business : selection;
         if (draftScope) clearPortal();
         else tabAlert?.clear();
-        handlePortalError(error);
+        handleAccessReadError(error, token === idToken && denialMarker === accessDenialEpoch ? retryBusiness : '');
       }
     } finally {
       if (marker === portalEpoch) {
@@ -731,7 +751,7 @@
       renderPortal(data, requestedBusiness);
       autoApply = data.staff === null;
     } catch (error) {
-      if (marker === portalEpoch) handlePortalError(error);
+      if (marker === portalEpoch) handleAccessReadError(error, requestedBusiness);
     } finally {
       if (marker === portalEpoch) {
         portalBusy = false;

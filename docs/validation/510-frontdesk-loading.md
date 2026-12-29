@@ -10,6 +10,10 @@
 | AC-002 版本、權限更新及首讀失敗 | 輕量版本檢查仍可聚焦。清單重載時停用，完成後不從其他控制搶回焦點。遇 503 可重新整理、同步及換頁。撤回權限不能讀取受保護的清單。 | AC510-SYNC、AC-FD-VIEW-GRANTS-007、FRONTDESK_PENDING_PAGES、frontdesk_sync_lifecycle.test.js |
 | AC-003 共用櫃檯重新核對授權 | 同一店選第二位技師及已確認或待審核修改。回前景及重新整理權限時，原版會回到首位技師的新預約。重新核准且名單仍有效才保留所選，重讀第一頁。 | shared-frontdesk-staff.spec.cjs 的 AC510-SHARED |
 | AC-004 清單未完成時再次離線、授權或技師改變 | 分別延遲身分及技師名單，離線後恢復。檢查只有最新讀取生效。名單暫時讀不到時，顯示重試，不能靜默打開另一家。技師移除、權限改變或撤權時丟棄失效選擇。 | AC510-SHARED 的 slow-bootstrap、slow-roster、changed-grants 與 roster outage |
+| AC-005 共用櫃檯讀取資格遇到 503 | 從乙店進入、手動重整或回前景失敗時清空舊清單，提示重試。重新核准後只取乙店。換人或授權失效時不得恢復舊技師與狀態。 | AC510-BOOT 的 entry、refresh、foreground、staff-change、denied |
+| AC-006 在多家店讀取技師名單時登入過期 | 任一店回 401 都清空人員、分頁與預約，不得再用其他店的結果開啟清單。單一商家的 403 沿用原授權處理。 | AC510-SHARED 的 expired-selected、expired-other |
+
+合流 `64683d15` 後，`eedf42fe` 的既有三輪 87 項通過。另以兩家合成商家重現權限讀取失敗。原來在重試前清除了選擇，導致四種 503 案例改讀第一家，403 對照正常。技師名單的兩個 401 案例則未顯示過期訊息。修正後以 `shared-frontdesk-staff.spec.cjs` 的上述七例檢查實際請求、清空及重試。重試不保留預約內容，也不自動送出寫入。
 
 ## 邊界與回退
 
