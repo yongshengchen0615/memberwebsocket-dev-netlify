@@ -12,6 +12,63 @@ const DESTINATION='櫃檯通知(測試)';
 const providerPostTimeoutMs=15000,priorityReadTimeoutMs=6000,bindReceiptMarginMs=5000;
 const replyPostBudgetMs=providerPostTimeoutMs+bindReceiptMarginMs;
 
+const linePackage='jp.naver.line.android';
+function foregroundApp(phone){
+  if(typeof phone?.keyboardVisible!=='boolean'||typeof phone.isEditable!=='boolean')return 'other';
+  if(phone.packageName===linePackage)return 'line';
+  const home=['com.android.launcher','com.android.launcher3','com.google.android.apps.nexuslauncher'];
+  return !phone.keyboardVisible&&!phone.isEditable&&home.includes(phone.packageName)?'launcher':'other';
+}
+
+// Filtered AndroidState can omit the title or composer. Never infer either
+// from a chat bubble, and never send tree text or input content to the model.
+function filteredNodes(root){
+  const nodes=Array.isArray(root)?root.slice():root==null?[]:[root];
+  for(let i=0;i<nodes.length;i++){
+    const n=nodes[i];
+    if(!n||typeof n!=='object'||Array.isArray(n)||n.truncated||n.hasMore||
+      n.children!=null&&!Array.isArray(n.children)||nodes.length+(n.children?.length??0)>4000)return null;
+    if(n.children)nodes.push(...n.children);
+  }
+  return nodes;
+}
+
+function scopedForeground(frame,chat){
+  const phone=frame?.phone_state,app=foregroundApp(phone);
+  const keyboardVisible=phone?.keyboardVisible===true,blocked={state:'other',keyboardVisible};
+  if(app==='other'||frame.truncated||frame.byteTruncated||frame.deadTree||frame.hasMore)return blocked;
+  const nodes=filteredNodes(frame.a11y_tree),ime=filteredNodes(frame.ime_tree);
+  if(!nodes||!ime||nodes.some(n=>n.isPassword)||ime.some(n=>n.isPassword))return blocked;
+  const editor=n=>n?.isEditable===true||/(?:EditText|AutoCompleteTextView)$/.test(n?.className);
+  const inputs=nodes.filter(editor),focus=phone.focusedElement;
+  if(inputs.some(n=>n.text!==''||n.packageName&&n.packageName!==phone.packageName)||
+     focus&&(focus.isPassword||((editor(focus)||phone.isEditable||keyboardVisible)&&focus.text!=='')))return blocked;
+  const editing=keyboardVisible||phone.isEditable||editor(focus)||inputs.some(n=>n.isFocused);
+  if(app==='launcher')return editing?blocked:{state:'launcher',keyboardVisible};
+  const titles=nodes.filter(n=>/(?:^|:id\/)header_title$/.test(n.resourceId));
+  const [title]=titles;
+  if(titles.length>1||title&&(title.packageName!==linePackage||title.isVisibleToUser===false||
+      !['header_title',linePackage+':id/header_title'].includes(title.resourceId)||
+      typeof title.text!=='string'||!validRelayDestination(title.text.trim())))return blocked;
+  const outside=nodes.some(n=>/(?:^|:id\/)(?:chat_?(?:room_?)?list(?:_item|_row)?|search_input|search_edit_text)$/.test(n.resourceId));
+  if(outside||title&&title.text!==chat)return editing?blocked:{state:'different_room',keyboardVisible};
+  // A keyboard flag alone is not evidence of a draft or of a trusted room.
+  const missingEditor=phone.isEditable&&!inputs.length&&!focus;
+  if(missingEditor&&!keyboardVisible)return blocked;
+  const state=title&&!missingEditor?'line':'unknown_room';
+  const {width,height}=frame.device_context?.screen_bounds??{};
+  let top=height;
+  if(Number.isSafeInteger(height)&&height>0){
+    for(const n of keyboardVisible?[...inputs,...ime]:inputs){
+      const b=n.boundsInScreen;
+      if(n.isVisibleToUser===false||!b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||
+          b.left<0||b.right<=b.left||width!=null&&b.right>width||b.top<=0||b.bottom<=b.top||b.bottom>height)continue;
+      top=Math.min(top,b.top);
+    }
+  }
+  return {state,keyboardVisible,...(top<height?{keyboardTopRatio:top/height}:{})};
+}
+
 // Only a prepared new original gets the handoff. Keep the original version
 // byte-for-byte for ordinary jobs and authenticated in-flight task receipts.
 const previousSourceHandoff='After verifying the new outgoing bubble and before returning, stay in the same exact chat. Only if the composer is empty and your own keyboard is still visible, dismiss that keyboard once. If there is a draft, other user activity or any doubt, stop without further actions. Leave the normal chat with no focused editor, the new original and full header visible. Never change any text, leave the chat or send again. Keep the verified delivery outcome even if the handoff cannot be completed.';
@@ -171,7 +228,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
   }
   async function call(path,method='GET',payload,timeoutMs=providerPostTimeoutMs,diagnosticStage=undefined,report=diagnostic) {
     const signal=AbortSignal.timeout(timeoutMs);
-    const timedOut=error=>signal.aborted||error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError');
+    const timedOut=error=>diagnosticStage==='vision_foreground'
+      ?signal.reason?.name==='TimeoutError'||error instanceof DOMException&&error.name==='TimeoutError'
+      :signal.aborted||error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError');
     let res;
     try{res=await fetchImpl(HOST+path,{
       method,redirect:'error',signal,
@@ -181,7 +240,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     if(!res.ok){report(diagnosticStage,'http_error',res.status);throw Error('RELAY_PROVIDER_HTTP_'+res.status);}
     let raw;
     try{raw=await res.text();}catch(error){report(diagnosticStage,timedOut(error)?'timeout':'body_error',res.status);throw error;}
-    if(path.endsWith('/ui-state')&&raw.length>2000000){report(diagnosticStage,'body_limit',res.status);throw Error('RELAY_UI_STATE_TOO_LARGE');}
+    if((path.endsWith('/ui-state')||path===filteredState)&&raw.length>2000000){report(diagnosticStage,'body_limit',res.status);throw Error('RELAY_UI_STATE_TOO_LARGE');}
     let value;
     try{value=raw?JSON.parse(raw):null;}catch(error){report(diagnosticStage,'invalid_json',res.status);throw error;}
     report(diagnosticStage,'ok',res.status);
@@ -209,7 +268,27 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     if(!sample||sample(result))emit(stage,started,'ok');
     return result;
   }
-  const route='/devices/'+deviceId;
+  const route='/devices/'+deviceId,filteredState=route+'/ui-state?filter=true';
+  const idleAndroid=d=>d?.id===deviceId&&d.platform==='android'&&d.state==='ready'&&
+    Object.hasOwn(d,'activeTaskId')&&d.activeTaskId===null;
+  // One GET per hint. Only a provider timeout under a still-current grant
+  // returns null. A denied scope, partial response or bad payload fails closed.
+  async function visionRead(path,authorize,timeoutMs,stage=undefined){
+    if(typeof authorize!=='function'||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>priorityReadTimeoutMs)return;
+    try{
+      if(await authorize()!==true)return;
+      let result,ok=false,timedOut=false;
+      try{
+        result=await call(path,'GET',undefined,timeoutMs,stage,(_,outcome,status)=>{
+          timedOut=outcome==='timeout';
+          ok=outcome==='ok'&&status===200;
+        });
+      }catch{if(!timedOut)return;}
+      if(await authorize()!==true)return;
+      if(timedOut)return null;
+      if(ok&&result&&typeof result==='object'&&!Array.isArray(result))return result;
+    }catch{/* No grant or provider details leave this boundary. */}
+  }
   async function inspectTask(id,stage='terminal_inspect_api'){
     if(typeof id!=='string'||!TASK_ID.test(id))throw Error('RELAY_TASK_ID_INVALID');
     return await observe(stage,async()=>{
@@ -233,8 +312,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     const get=async path=>{await authorized();return call(path,'GET',undefined,priorityReadTimeoutMs);};
     const idle=async()=>{
       const d=await get(route);
-      if(d?.id!==deviceId||d.platform!=='android'||d.state!=='ready'||
-        !Object.hasOwn(d,'activeTaskId')||d.activeTaskId!==null)throw Error('REPLY_OBSERVATION_DEVICE_NOT_IDLE');
+      if(!idleAndroid(d))throw Error('REPLY_OBSERVATION_DEVICE_NOT_IDLE');
     };
     await idle();
     const state=await get(route+'/ui-state');
@@ -243,6 +321,18 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     return state;
   }
   return {
+    async verifyVisionIdle(authorize,timeoutMs=2000){
+      return idleAndroid(await visionRead(route,authorize,timeoutMs));
+    },
+    // A filtered frame is a foreground hint only. Never read its tree as
+    // chat evidence or use keyboard visibility to infer a booking decision.
+    async visionForeground(authorize,timeoutMs=2000,chat=undefined){
+      const scoped=arguments.length>=3;
+      if(scoped&&!validRelayDestination(chat))return {state:'other',keyboardVisible:false};
+      const state=await visionRead(filteredState,authorize,timeoutMs,scoped?'vision_foreground':undefined);
+      if(state===null)return null;
+      return scoped?scopedForeground(state,chat):foregroundApp(state?.phone_state);
+    },
     // Observe a supported native conversation's continuity across the exact
     // outgoing original. The digest is scoped to this reference/device, not
     // a public identifier, and never authorizes a send or booking by itself.

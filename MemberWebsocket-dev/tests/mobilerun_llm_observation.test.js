@@ -667,6 +667,159 @@ test('AC513-READ-02 native request failures report only the failed stage and bou
  }
 });
 
+const visionDevice={id:'a1234567-1234-4234-8234-123456789012',platform:'android',state:'ready',activeTaskId:null};
+const visionRoute='https://api.mobilerun.ai/v1/devices/'+visionDevice.id;
+const visionState={packageName:'jp.naver.line.android',keyboardVisible:false,isEditable:false};
+async function visionPhone(fetchImpl,logs=[]){
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const log=entry=>logs.push(entry);
+ return mobilerunPhone({key:'synthetic',deviceId:visionDevice.id,fetchImpl,onSourceDiagnostic:log,onNativeDiagnostic:log});
+}
+
+test('AC513-VIEW-01 one authorized GET verifies an exact idle Android device with explicit null task',async()=>{
+ for(const patch of [{},{id:'another'},{platform:'ios'},{state:'starting'},{activeTaskId:'other'},{activeTaskId:''},
+    {activeTaskId:undefined},{activeTaskId:false}]){
+  const calls=[];
+  const phone=await visionPhone(async(url,options)=>{
+   calls.push([url,options.method,options.redirect]);
+   return Response.json({...visionDevice,...patch});
+  });
+  const result=await phone.verifyVisionIdle(async()=>{calls.push('grant');return true;},1700);
+  assert.equal(result,Object.keys(patch).length===0);
+  assert.deepEqual(calls,['grant',[visionRoute,'GET','error'],'grant']);
+ }
+});
+
+test('AC513-VIEW-02 only filtered phone_state identifies LINE or a known idle launcher, never a booking',async t=>{
+ const timeout=AbortSignal.timeout.bind(AbortSignal),limits=new WeakMap();
+ t.mock.method(AbortSignal,'timeout',ms=>{const signal=timeout(ms);limits.set(signal,ms);return signal;});
+ for(const [patch,expected] of [[{},'line'],[{keyboardVisible:true,isEditable:true},'line'],[{isEditable:true},'line'],
+   [{packageName:'com.android.launcher'},'launcher'],[{packageName:'com.android.launcher3'},'launcher'],
+   [{packageName:'com.android.launcher3',isEditable:true},'other'],[{packageName:'com.android.launcher',keyboardVisible:true},'other'],
+   [{packageName:'com.android.launcher.untrusted'},'other'],[{packageName:'jp.naver.line.android.other'},'other'],
+   [{keyboardVisible:'false'},'other'],[{isEditable:undefined},'other'],[{packageName:undefined},'other']]){
+  const calls=[],logs=[];
+  const phone=await visionPhone(async(url,options)=>{
+   calls.push([url,options.method,options.redirect,limits.get(options.signal)]);
+   return Response.json({phone_state:{...visionState,...patch},
+     a11y_tree:{packageName:'jp.naver.line.android',text:'確認預約'},ime_tree:{text:'private'}});
+  },logs);
+  const result=await phone.visionForeground(async()=>{calls.push('grant');return true;},1234);
+  assert.equal(result,expected);
+  assert.deepEqual(calls,['grant',[visionRoute+'/ui-state?filter=true','GET','error',1234],'grant']);
+  assert.deepEqual(logs,[]);
+ }
+});
+
+test('AC513-VIEW-03 invalid budgets, denied, throwing and revoked grants cannot release a vision hint',async()=>{
+ for(const [method,denied] of [['verifyVisionIdle',false],['visionForeground','other']]){
+  let calls=0;
+  const phone=await visionPhone(async()=>{calls++;return Response.json({...visionDevice,phone_state:visionState});});
+  for(const ms of [0,-1,1.2,6001,NaN])assert.equal(await phone[method](()=>true,ms),denied);
+  for(const grant of [undefined,async()=>false,()=>1,()=>{throw new DOMException('private','TimeoutError');}]){
+   assert.equal(await phone[method](grant),denied);
+  }
+  assert.equal(calls,0);
+  assert.equal(await phone[method](()=>calls===0),denied);
+  assert.equal(calls,1);
+ }
+});
+
+test('AC513-VIEW-04 reserve null for an authorized filtered read timeout, never retry or disclose response data',async()=>{
+ for(const [failure,timedOut] of [
+   [()=>{throw new DOMException('private','TimeoutError');},true],
+   [()=>({ok:true,status:200,text:async()=>{throw new DOMException('private','AbortError');}}),true],
+   [()=>{throw Error('private');},false],[()=>Response.json(null),false],[()=>new Response('private'),false],
+   [()=>new Response('private',{status:429}),false],
+   [()=>Response.json({...visionDevice,phone_state:visionState},{status:206}),false],
+   [()=>Response.json({phone_state:visionState,private:'x'.repeat(2000000)}),false]
+ ]){
+  const logs=[],calls=[];
+  const phone=await visionPhone(async url=>{calls.push(url);return failure();},logs);
+  assert.equal(await phone.visionForeground(()=>true),timedOut?null:'other');
+  assert.equal(await phone.verifyVisionIdle(()=>true),false);
+  assert.deepEqual(calls,[visionRoute+'/ui-state?filter=true',visionRoute]);
+  if(timedOut)assert.equal(await phone.visionForeground(()=>calls.length===2),'other');
+  assert.deepEqual(logs,[]);
+ }
+});
+
+async function roomHint(nodes,phoneState={},extra={}){
+ const calls=[],logs=[];
+ const phone=await visionPhone(async(url,options)=>{
+  calls.push([options.method,url]);
+  return Response.json({...screen([],room),a11y_tree:nodes,phone_state:{...visionState,...phoneState},...extra});
+ },logs);
+ const result=await phone.visionForeground(()=>true,1800,room);
+ assert.deepEqual(calls,[['GET',visionRoute+'/ui-state?filter=true']]);
+ assert.deepEqual(logs,[]);
+ return result;
+}
+const roomTitle=native('header_title',room,[100,75,900,170]);
+const composer=native('chat_input','',[90,1320,900,1430],[],{className:'android.widget.EditText'});
+const keyboard={keyboardVisible:true,isEditable:true};
+
+test('AC513-VIEW-05 scoped filtered hints require a unique exact LINE header or explicitly report its absence',async()=>{
+ for(const [nodes,state] of [[{children:[roomTitle]},'line'],[[{...roomTitle,resourceId:'header_title'}],'line'],
+  [[], 'unknown_room'],[[native('chat_ui_message_text',room,[10,200,500,300])],'unknown_room'],
+  [[{...roomTitle,text:'另一房'}],'different_room'],[[{...roomTitle,text:room+' '}],'different_room'],
+  [[roomTitle,roomTitle],'other'],[[roomTitle,{...roomTitle,text:'另一房'}],'other'],
+  [[{...roomTitle,packageName:'foreign'}],'other'],[[{...roomTitle,isVisibleToUser:false}],'other'],
+  [{children:'malformed'},'other']]){
+  assert.deepEqual(await roomHint(nodes),{state,keyboardVisible:false});
+ }
+ assert.deepEqual(await roomHint([],{packageName:'com.android.launcher3'}),{state:'launcher',keyboardVisible:false});
+});
+
+test('AC513-VIEW-06 empty input does not block LINE and only measured geometry supplies a crop boundary',async()=>{
+ const ime={boundsInScreen:{left:0,top:1440,right:1080,bottom:2400}};
+ assert.deepEqual(await roomHint([roomTitle,composer],keyboard,{ime_tree:ime}),
+   {state:'line',keyboardVisible:true,keyboardTopRatio:1320/2400});
+ assert.deepEqual(await roomHint([composer],keyboard),{state:'unknown_room',keyboardVisible:true,keyboardTopRatio:1320/2400});
+ assert.deepEqual(await roomHint([], {keyboardVisible:true},{ime_tree:[ime]}),
+   {state:'unknown_room',keyboardVisible:true,keyboardTopRatio:1440/2400});
+ assert.deepEqual(await roomHint([roomTitle],{...keyboard,focusedElement:{text:''}}),
+   {state:'line',keyboardVisible:true});
+ assert.deepEqual(await roomHint(undefined,keyboard),{state:'unknown_room',keyboardVisible:true});
+ assert.deepEqual(await roomHint([roomTitle],keyboard),{state:'unknown_room',keyboardVisible:true});
+ assert.deepEqual(await roomHint([roomTitle],{keyboardVisible:true},{ime_tree:{boundsInScreen:{...ime.boundsInScreen,top:-1}}}),
+   {state:'line',keyboardVisible:true});
+ assert.deepEqual(await roomHint([roomTitle,composer],keyboard,{device_context:{}}),{state:'line',keyboardVisible:true});
+});
+
+test('AC513-VIEW-07 drafts, password fields, unsafe editing and other rooms with a keyboard cannot be sent or navigated',async()=>{
+ for(const [nodes,flags] of [
+  [[roomTitle,{...composer,text:'private'}],{}],[[roomTitle,{...composer,text:' '}],keyboard],
+  [[roomTitle,{...composer,text:undefined}],keyboard],[[roomTitle,{...composer,isPassword:true}],{}],
+  [[roomTitle,composer],{...keyboard,focusedElement:{text:'private'}}],
+  [[roomTitle],{isEditable:true}],[[roomTitle],{focusedElement:{className:'android.widget.EditText',text:'private'}}],
+  [[{...roomTitle,text:'另一房'},composer],keyboard],[[{...roomTitle,text:'另一房'}],{keyboardVisible:true}],
+  [[{...roomTitle,text:'另一房'},{...composer,isFocused:true}],{}],
+  [[native('chat_list_item','private',[0,200,1080,400])],{keyboardVisible:true}],
+  [[{...composer,resourceId:'search_input'}],keyboard],
+  [[],{packageName:'com.android.launcher3',keyboardVisible:true}],
+  [[{...composer,text:'private'}],{packageName:'com.android.launcher3'}]
+ ]){
+  assert.deepEqual(await roomHint(nodes,flags),{state:'other',keyboardVisible:flags.keyboardVisible===true});
+ }
+});
+
+test('AC513-VIEW-08 scoped timeout is distinct from a cancelled request, rejected grant, or invalid chat',async()=>{
+ let calls=0;
+ const denied={state:'other',keyboardVisible:false};
+ for(const name of ['AbortError','TimeoutError']){
+  for(const body of [true,false]){
+   const fail=()=>{throw new DOMException('private',name);};
+   const phone=await visionPhone(async()=>{calls++;return body?{status:200,ok:true,text:fail}:fail();});
+   assert.deepEqual(await phone.visionForeground(()=>true,2000,room),name==='TimeoutError'?null:denied);
+  }
+ }
+ const phone=await visionPhone(async()=>{calls++;return Response.json(screen([],room));});
+ assert.deepEqual(await phone.visionForeground(()=>false,2000,room),denied);
+ assert.deepEqual(await phone.visionForeground(()=>true,2000,''),denied);
+ assert.equal(calls,4);
+});
+
 test('AC513-HANDOFF-03 unresolved keyboard, focused editor or missing state cannot prove a source or authorize a tap',async()=>{
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const deviceId='a1234567-1234-4234-8234-123456789012';
