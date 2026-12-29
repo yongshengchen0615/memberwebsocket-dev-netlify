@@ -323,9 +323,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         }
         if(!nativeChatInputIdle(first))return rejectView('input_or_tree_unsafe');
         const second=await readAfterIdle('native_ui_second'),secondOpening=nativeConversationNavTarget(second,fixed.chat,'open');
-        const mainAccount=nativeConversationIdentity(first,fixed.chat);
-        if(!same(opening,secondOpening)||nativeConversationIdentity(second,fixed.chat)!==mainAccount)
-          return rejectView('header_changed');
+        if(!same(opening,secondOpening))return rejectView('header_changed');
         const reference=fixed.references[0];
         // Before navigating require a valid exact outgoing original or
         // co-visible genuine reply pair, never a title-only eligible target.
@@ -351,7 +349,6 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         await tap(secondOpening);
         const detail1=await read('native_ui_detail'),identity=nativeConversationIdentity(detail1,fixed.chat);
         if(!identity)return rejectView('identity_unavailable');
-        if(mainAccount!==null&&mainAccount!==identity)return rejectView('identity_changed');
         const detail2=await readAfterIdle('native_ui_detail_repeat');
         if(nativeConversationIdentity(detail2,fixed.chat)!==identity)return rejectView('identity_changed');
         const closing=nativeConversationNavTarget(detail1,fixed.chat,'close',identity);
@@ -361,7 +358,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         if(fixed.conversationSha256!=null&&fixed.conversationSha256!==conversationSha256)return rejectView('conversation_changed');
         await tap(secondClosing);
         const returned=await read('native_ui_return');
-        if(!same(opening,nativeConversationNavTarget(returned,fixed.chat,'open',identity)))return rejectView('header_changed');
+        if(!same(opening,nativeConversationNavTarget(returned,fixed.chat,'open')))return rejectView('header_changed');
         const replyFields=replyProof?{replySha256:await relayTextSha256(fixed.replyText)}:{};
         if(original){
           const final=await digest(first,returned,fixed.chat,reference,quoteText);
@@ -807,7 +804,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         typeof authorize!=='function'||await authorize(fixed)!==true)return null;
       const {task}=await call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs)??{};
       if(await authorize(fixed)!==true||task?.id!==fixed.taskId||task.deviceId!==deviceId||
-        task.ownerId!==fixed.ownerId||task.source!=='api'||task.task!==spec.task)return null;
+        task.ownerId!==fixed.ownerId||task.source!=='api')return null;
+      if(task.task!==spec.task&&task.task!==nativeSemanticModelTask(fixed.reference,fixed.replyText,{forLegacyReceipt:true}).task)return null;
       if(task.terminal!==true)return {state:'running'};
       if(task.status!=='completed'||task.succeeded!==true)return {state:'rejected'};
       const result=nativeSemanticModelResult(fixed.reference,fixed.replyText,task.output);
