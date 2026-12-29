@@ -196,3 +196,75 @@ for (const modal of ['closed','open']) test('AC-449-event-05 event revocation fo
   expect(await calls(page)).toEqual([bootstrap,bootstrap]);
   expect(errors).toEqual([]);
 });
+
+test('AC-449-event-06 merchant revisions refresh the visible activity list only while authorized',async ({page}) => {
+  const api = 'https://fixture.supabase.co', business = 'shop-a';
+  const features = {events:true,calendar:true,membership:true};
+  const profile = {lineUserId:'synthetic-member',displayName:'測試會員',status:'active',tierKey:'general'};
+  const item = {calendarItemId:'A',itemType:'event',title:'會員體驗',startsOn:'2031-05-01'};
+  const reads = [], errors = [], changes = [];
+  const {syncRevision} = await import('../../supabase/functions/_shared/sync-revision.mjs');
+  const db = {businessFeatures:features,from(table) {
+    let scopes = [];
+    return {
+      select(){return this;}, eq(){return this;}, order(){return this;}, limit(){return this;},
+      in(field,values){scopes = values;return this;},
+      maybeSingle(){return {data:table === 'members' ? {status:'active'} : changes.findLast(row=>scopes.includes(row.scope))};}
+    };
+  }};
+  page.on('pageerror',error => errors.push(error.message));
+  await page.clock.install({time:new Date('2031-04-20T04:00:00Z')});
+  // Keep the native MemberSystem, BusinessContext, polling and event page.
+  await page.addInitScript(() => {
+    window.liff = {init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>'synthetic'};
+    window.probes = [];
+    addEventListener('member-system:sync-metrics',e=>probes.push(e.detail.changed));
+  });
+  await page.route('**/*',async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin === site) {
+      if (url.pathname === '/config/config.json') return route.fulfill({json:{
+        supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'synthetic'
+      }});
+      const file = url.pathname === '/event/' ? '/event/index.html' : url.pathname;
+      if (!/^\/[a-z0-9/-]+\.(?:css|js|html)$/.test(file)) return route.abort();
+      return route.fulfill({path:path.join(root,file)});
+    }
+    if (url.origin !== api) return route.abort();
+    const {action,operation} = request.postDataJSON();
+    const send = data => route.fulfill({json:{ok:true,data}});
+    if (action === 'platform.business.public') return send({business,features,name:'QA',line:{eventLiffId:'2010787602-Event'}});
+    if (action === 'user.event.sync.status') return send(await syncRevision(db,'event',profile.lineUserId));
+    if (action === 'user.event.session.claim' || action?.startsWith('user.event.presence.')) return send({state:'claimed'});
+    if (operation === 'member.today-usable') return send({todayUsableCount:0,maxTicketsPerDay:2});
+    reads.push(action);
+    if (action === bootstrap) return send({profile,offers:[],usedTickets:[],bookingSelections:[],memberActivitiesAvailable:features.calendar});
+    if (action === activities) return send({items:[item]});
+    return route.abort();
+  });
+  await page.goto(site+'/event/?business='+business);
+  const probes = () => page.evaluate(()=>window.probes);
+  await expect.poll(probes).toEqual([true]);
+  const advance = async changed => {
+    const prior = await probes();
+    await page.clock.runFor(30001);
+    await expect.poll(probes).toEqual([...prior,changed]);
+  };
+  expect(reads).toEqual([bootstrap,bootstrap]);
+  await choose(page,'會員活動').click();
+  const panel = page.getByRole('tabpanel',{name:'會員活動'});
+  await expect(panel).toContainText('2031-05-01');
+  await advance(false);
+  expect(reads).toEqual([bootstrap,bootstrap,activities]);
+  item.startsOn = '2031-05-12';
+  changes.push({scope:'calendar',id:2,created_at:'2031-04-20T04:00:30Z'});
+  await advance(true);
+  await expect(panel).toContainText('2031-05-12');
+  await expect(panel).not.toContainText('2031-05-01');
+  features.calendar = false;
+  await advance(true);
+  await expect(choose(page,'會員活動')).toHaveCount(0);
+  await expect(page.locator('#eventView')).not.toContainText('2031-05-12');
+  expect(reads).toEqual([bootstrap,bootstrap,activities,bootstrap,activities,bootstrap]);
+  expect(errors).toEqual([]);
+});
