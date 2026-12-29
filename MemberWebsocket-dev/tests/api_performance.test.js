@@ -20,6 +20,7 @@ function api(scopedBusiness = null) {
     return identity;
   };
   const context = vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),
     Deno: { serve() {}, env: { get() { return ''; } } },
     Date, Intl, Set, Map, console, crypto: require('node:crypto').webcrypto, TextEncoder,
     requireActiveAdminContract, verifyLineIdTokenContract,

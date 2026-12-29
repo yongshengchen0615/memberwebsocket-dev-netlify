@@ -83,6 +83,7 @@ async function start(consentRequired, options = {}) {
   if (options.asyncFeedback) w.AsyncActionFeedback = options.asyncFeedback;
   if (options.liff) w.liff = options.liff;
   w.eval(memberPhone);
+  w.eval(fs.readFileSync(path.join(root,'member/profile-birthday-edit.js'),'utf8'));
   if (options.loadProfileExtension) w.eval(profileExtension);
   if(options.loadTour){
     Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});
@@ -309,7 +310,7 @@ test('pending member submits terms through canonical app flow even with profile 
     const saves = calls.filter((call) => call.action === 'user.member.profile.save');
     assert.equal(saves.length, 1);
     assert.deepEqual(JSON.parse(JSON.stringify(saves[0].payload)), {
-      birthday: '1990-01-01',
+      birthday: '01-01',
       phone: '+886912345678',
       surname: '林',
       salutation: 'mr',
@@ -387,9 +388,9 @@ test('R3 native signup practice uses original birthday, phone, terms and submit 
   get('profileSurname').value='練習';get('profileSurname').dispatchEvent(new w.Event('input',{bubbles:true}));
   get('profileSalutation').value='mr';get('profileSalutation').dispatchEvent(new w.Event('change',{bubbles:true}));
   get('profileBirthdayPickerButton').click();assert.equal(get('profileBirthdayPickerModal').classList.contains('hidden'),false,'original picker opened');
-  assert.equal(get('confirmProfileBirthdayPicker').disabled,true);
-  for(const [id,value] of [['profileBirthdayYear','1991'],['profileBirthdayMonth','02'],['profileBirthdayDay','03']]){get(id).value=value;get(id).dispatchEvent(new w.Event('change',{bubbles:true}));}
-  get('confirmProfileBirthdayPicker').click();assert.equal(get('profileBirthday').value,'1991-02-03');
+  assert.equal(get('profileBirthdayDay').disabled,true);
+  for(const [id,value] of [['profileBirthdayMonth','02'],['profileBirthdayDay','03']]){get(id).value=value;get(id).dispatchEvent(new w.Event('change',{bubbles:true}));}
+  get('confirmProfileBirthdayPicker').click();assert.equal(get('profileBirthday').value,'02-03');
   get('profileCountryCode').value='+886';get('profilePhone').value='0912000000';get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
   get('profilePhoneSendCodeButton').click();await tick();assert.match(get('profilePhoneVerificationMessage').textContent,/模擬/);
   get('profilePhoneCode').value='000000';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));
@@ -470,7 +471,8 @@ test('AC444-001 first missing signup field returns focus and highlights its enti
   submit();expectError('profileSurname','.profile-field',/姓氏/);
   change('profileSurname','王');assert.notEqual(el('profileSurname').getAttribute('aria-invalid'),'true');
   submit();expectError('profileSalutation','.profile-field',/稱謂/);
-  change('profileSalutation','mr');submit();expectError('profileBirthdayPickerButton','.profile-field',/生日/);
+  change('profileSalutation','mr');submit();expectError('profilePhone','.profile-field',/電話號碼/);
+  change('profileBirthday','02-30');submit();expectError('profileBirthdayPickerButton','.profile-field',/生日/);
   assert.ok(el('profileBirthdayPickerButton').getAttribute('aria-describedby').includes('profileBirthdayHint'));
   change('profileBirthday','1990-01-15');submit();expectError('profilePhone','.profile-field',/電話號碼/);
   change('profilePhone','0912345678');submit();expectError('joinTermsAccepted','.terms-box',/同意會員條款/);
@@ -508,21 +510,36 @@ async function startRegionalPractice(required = true, codes = ['+886', '+86', '+
     field.value = value;
     field.dispatchEvent(new w.Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   };
-  const open = () => {
+  const open = (withBirthday = true) => {
     get('profileSetupView').querySelector('[data-user-tour-open]').click();
     assert.equal(get('memberTourDialog').getAttribute('role'), 'region');
     assert.equal(get('memberPractice').hidden, true);
     enter('profileSurname', '練習');
     enter('profileSalutation', 'mr');
+    if (!withBirthday) return;
     get('profileBirthdayPickerButton').click();
-    enter('profileBirthdayYear', '1991');
     enter('profileBirthdayMonth', '02');
     enter('profileBirthdayDay', '03');
     get('confirmProfileBirthdayPicker').click();
-    assert.equal(get('profileBirthday').value, '1991-02-03');
+    assert.equal(get('profileBirthday').value, '02-03');
   };
   return { ...fixture, get, enter, open };
 }
+
+test('AC467-007: native signup practice can skip a birthday without bypassing terms or sending real requests', async () => {
+  const { dom, calls, get, enter, open } = await startRegionalPractice(false);
+  try {
+    open(false);
+    assert.equal(get('profileBirthday').value, '');
+    enter('profilePhone', '0912000000');
+    get('profileForm').requestSubmit();
+    assert.doesNotMatch(get('memberTourTitle').textContent, /模擬加入完成/);
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    assert.match(get('memberTourTitle').textContent, /模擬加入完成/);
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
 
 test('R3-REGION-001: signup practice only simulates enabled mobile regions and clears codes on a number change', async () => {
   const { dom, w, calls, get, enter, open } = await startRegionalPractice();

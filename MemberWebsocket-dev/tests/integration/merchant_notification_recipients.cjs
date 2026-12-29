@@ -453,7 +453,9 @@ test('AC961-444 native signup practice never commits a membership audit or notic
   await db.exec(`create schema net;create table net.join_calls(url text,body jsonb);
     create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer) returns bigint language plpgsql as $$begin insert into net.join_calls values(url,body);return 1;end$$;
     insert into vault.decrypted_secrets(name,decrypted_secret,updated_at) values('project_url','https://fixture.supabase.co',now()),('GRANT_MESSAGE_DISPATCH_SECRET','synthetic-fixture-only',now());`);
-  for(const f of filenames)await db.exec(fs.readFileSync(path.join(migrations,f),'utf8'));
+  for(const f of [...filenames,'20261104160600_member_verified_phone_binding.sql',
+    '20261201180500_member_profile_14_day_confirmation.sql','20261229143000_optional_member_birthday.sql'])
+    await db.exec(fs.readFileSync(path.join(migrations,f),'utf8'));
   const snapshot=()=>one(`select * from ${s}.members where id=$1`,[memberId]);
   const counts=async()=>({audit:(await one(`select count(*)::int n from ${s}.audit_logs where action='MEMBERSHIP_JOIN_CONSENT' and target_id=$1`,[memberId])).n,events:(await one('select count(*)::int n from platform_private.member_join_notice_events where tenant_id=$1 and member_id=$2',[tenant,memberId])).n,notices:(await one('select count(*)::int n from platform_private.member_join_admin_notices where tenant_id=$1 and member_id=$2',[tenant,memberId])).n});
   const before=await snapshot();assert.deepEqual(await counts(),{audit:0,events:0,notices:0});
@@ -470,11 +472,11 @@ test('AC961-444 native signup practice never commits a membership audit or notic
   }};
   w.MembershipProgress={render(){}};Object.defineProperty(w.crypto,'subtle',{value:webcrypto.subtle});w.TextEncoder=TextEncoder;
   w.MemberNativeSignupTutorialEnabled=true;
-  for(const f of ['member/member-phone.js','user-practice.js','user-tour.js'])w.eval(fs.readFileSync(path.join(root,f),'utf8'));
+  for(const f of ['member/member-phone.js','member/profile-birthday-edit.js','user-practice.js','user-tour.js'])w.eval(fs.readFileSync(path.join(root,f),'utf8'));
   w.document.dispatchEvent(new w.Event('DOMContentLoaded'));w.eval(fs.readFileSync(path.join(root,'member/app.js'),'utf8'));w.dispatchEvent(new w.Event('DOMContentLoaded'));
   const wait=async(fn)=>{const deadline=Date.now()+5000;while(!await fn()){if(Date.now()>deadline)throw Error('Native join fixture did not reach expected state');await new Promise(r=>setTimeout(r,15));}};
   const change=(id,value,type='input')=>{get(id).value=value;get(id).dispatchEvent(new w.Event(type,{bubbles:true}));};
-  const fill=()=>{change('profileSurname','QA');change('profileSalutation','mr','change');get('profileBirthdayPickerButton').click();for(const [id,val] of [['profileBirthdayYear','1991'],['profileBirthdayMonth','02'],['profileBirthdayDay','03']])change(id,val,'change');get('confirmProfileBirthdayPicker').click();change('profileCountryCode','+886','change');change('profilePhone','0912000000');get('joinTermsAccepted').checked=true;get('joinTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));};
+  const fill=()=>{change('profileSurname','QA');change('profileSalutation','mr','change');get('profileBirthdayPickerButton').click();for(const [id,val] of [['profileBirthdayMonth','02'],['profileBirthdayDay','03']])change(id,val,'change');get('confirmProfileBirthdayPicker').click();change('profileCountryCode','+886','change');change('profilePhone','0912000000');get('joinTermsAccepted').checked=true;get('joinTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));};
   const submit=()=>get('profileForm').requestSubmit();
   await wait(()=>get('memberTourDialog').dataset.storageKey?.startsWith('member-setup-tour:')&&!get('profileSetupView').classList.contains('hidden'));
   change('profileSurname','原草稿');get('profileSetupView').querySelector('[data-user-tour-open]').click();assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(Boolean(get('app').inert),false);assert.equal(get('memberPractice').hidden,true);
@@ -483,6 +485,7 @@ test('AC961-444 native signup practice never commits a membership audit or notic
   await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:0,events:0,notices:0});assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[]);
   get('memberTourDismiss').click();assert.equal(get('profileSurname').value,'原草稿');assert.equal(get('profileSetupView').classList.contains('hidden'),false);
   fill();submit();await wait(async()=>payloads.length===1&&(await snapshot()).membership_status==='active'&&!get('memberView').classList.contains('hidden'));
+  assert.equal(payloads[0].birthday,'02-03');
   assert.equal((await counts()).audit,1);
   await db.query('select public.platform_tick_businesses()');assert.deepEqual(await counts(),{audit:1,events:1,notices:1});
   assert.deepEqual((await db.query('select url,body from net.join_calls')).rows,[{url:'https://fixture.supabase.co/functions/v1/scheduled-grant-messages',body:{business:x.t.slug}}]);

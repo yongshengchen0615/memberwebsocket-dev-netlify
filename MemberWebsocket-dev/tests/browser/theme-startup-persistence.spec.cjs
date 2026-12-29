@@ -67,10 +67,10 @@ for(const mode of ['light','dark'])test('UI-456 member profile input boundaries 
   document.querySelector('#memberView').classList.remove('hidden');
   document.querySelector('#birthdayEditModal').classList.remove('hidden');
  });
- await expect(page.locator('#birthdayEditInput')).toBeVisible();
- expect(await contrast('#birthdayEditInput')).toBeGreaterThanOrEqual(3);
- await page.locator('#birthdayEditInput').focus();
- expect(await contrast('#birthdayEditInput')).toBeGreaterThanOrEqual(3);
+ await expect(page.locator('#birthdayEditMonth')).toBeVisible();
+ expect(await contrast('#birthdayEditMonth')).toBeGreaterThanOrEqual(3);
+ await page.locator('#birthdayEditMonth').focus();
+ expect(await contrast('#birthdayEditMonth')).toBeGreaterThanOrEqual(3);
  // No actual account, mutation, data, or authentication involved.
 });
 

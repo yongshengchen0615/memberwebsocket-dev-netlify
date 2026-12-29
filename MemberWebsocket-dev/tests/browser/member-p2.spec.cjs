@@ -25,7 +25,7 @@ test.beforeAll(async()=>{
     const events=document.getElementById('eventList');if(events){events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';events.querySelector('button').addEventListener('click',()=>document.getElementById('ticketModal').classList.remove('hidden'));}
     const profile={lineUserId:new URL(location.href).searchParams.get('account')||'QA-A',profileComplete:true,membershipRequired:false,memberCode:'AAAA',inviteCode:'AAAA000000'};
     window.dispatchEvent(new CustomEvent('${surface==='member'?'member-profile-ready':surface==='booking'?'booking:member-loaded':'p2-unused'}',{detail:{profile}}));window.dispatchEvent(new CustomEvent('user-tour:ready',{detail:{surface:'${surface}',profile}}));},0));`;
-   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-practice.js"></script><script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
+   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}${surface==='member'?'<script src="/member/profile-birthday-edit.js"></script>':''}<script src="/user-practice.js"></script><script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
   if(url.pathname==='/p2-fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fixtures.get(url.searchParams.get('surface')));return;}
@@ -44,10 +44,10 @@ async function advancePractice(page,visited=new Set(),limit=110){
   for(const field of await panel.locator('[data-field]').all()){
    if(!await field.isVisible())continue;
    if(await field.locator('[data-birthday-open]').count()){
-    await field.locator('[data-birthday-open]').click();for(const [part,value] of [['year','1990'],['month','06'],['day','15']])await field.locator('[data-date-part="'+part+'"]').selectOption(value);await field.locator('[data-birthday-confirm]').click();continue;
+    await field.locator('[data-birthday-open]').click();for(const [part,value] of [['month','06'],['day','15']])await field.locator('[data-date-part="'+part+'"]').selectOption(value);await field.locator('[data-birthday-confirm]').click();continue;
    }
    const c=field.locator('input');
-   if(await c.count()){if(await c.getAttribute('type')==='checkbox')await c.check();else await c.fill({surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習修改會員資料',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[await field.getAttribute('data-field')]||'sample');}
+   if(await c.count()){if(await c.getAttribute('type')==='checkbox')await c.check();else await c.fill({surname:'王',phone:'0912000000',reason:'練習修改會員資料',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[await field.getAttribute('data-field')]||'sample');}
    else if(await field.locator('select').count())await field.locator('select').selectOption({index:1});
    else await field.locator('button:not([hidden]):not(:disabled)').first().click();
   }

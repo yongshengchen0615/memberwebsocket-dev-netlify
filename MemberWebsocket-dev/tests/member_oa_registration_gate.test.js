@@ -16,9 +16,10 @@ test('RB-JOIN-001: restored profile enrollment keeps terms RPC and does not requ
 test('RB-JOIN-002: restored legacy enrollment keeps terms RPC and no OA gate',()=>{
  const s=read('supabase/functions/api/index.ts');
  const action=s.indexOf('if (action === "user.member.profile.save")');
- const rpc=s.indexOf('supabase.rpc("accept_membership_terms"',action);
+ const rpc=s.indexOf('supabase.rpc("accept_membership_terms_api"',action);
  const gate=s.indexOf('await requireMemberOaBeforeActivation(',action);
  assert.ok(action>0 && rpc>action && gate<0);
+ assert.match(s.slice(rpc,s.indexOf('if (joined.error)',rpc)),/lineUserId:identity\.lineUserId,termsId:body\.termsId,termsVersion:body\.termsVersion/);
  assert.match(s,/if \(body.accepted !== true\)/);
 });
 test('FJG02-RED: member write sends LINE user access token separately from ID token',()=>{

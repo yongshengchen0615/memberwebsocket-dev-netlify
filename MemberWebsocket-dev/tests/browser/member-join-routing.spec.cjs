@@ -118,7 +118,7 @@ for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_
   await expect(page.locator('#memberPractice')).toBeHidden();
   await page.locator('#profileSurname').fill('練習');await page.locator('#profileSalutation').selectOption('mr');
   await page.locator('#profileBirthdayPickerButton').click();await expect(page.locator('#profileBirthdayPickerModal')).toBeVisible();
-  await page.locator('#profileBirthdayYear').selectOption('1991');await page.locator('#profileBirthdayMonth').selectOption('02');await page.locator('#profileBirthdayDay').selectOption('03');
+  await page.locator('#profileBirthdayMonth').selectOption('02');await page.locator('#profileBirthdayDay').selectOption('03');
   await page.locator('#confirmProfileBirthdayPicker').click();await page.locator('#profileCountryCode').selectOption('+886');await page.locator('#profilePhone').fill('0912000000');await page.locator('#joinTermsAccepted').check();
   if (fallback === 'practice-revoked-after-submit') {
     await page.locator('#saveProfileButton').click();

@@ -1,3 +1,4 @@
+import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { currentTaipeiMonth, monthlyTierBounds, buildMonthlyTierOverview, collectAllMonthlyRows } from '../_shared/monthly-tier-benefits.mjs';
 import { requireMemberOaBeforeActivation, memberOaGuidance, strictLineAccessToken } from '../_shared/member-oa-registration-gate.mjs';
@@ -144,8 +145,8 @@ function ensureProfileEditable(member: any): void {
 }
 
 function memberProfileComplete(member: any): boolean {
-  return member.membership_status === "active" && Boolean(member.birthday
-    && isValidPhone(normalizePhone(member.phone)) && asText(member.surname,40)
+  return member.membership_status === "active" && Boolean(
+    isValidPhone(normalizePhone(member.phone)) && asText(member.surname,40)
     && ["mr","ms"].includes(asText(member.salutation,10).toLowerCase()));
 }
 async function profileFor(supabase: SupabaseClient, member: any, includeTierPresentations = false): Promise<Json> {
@@ -164,7 +165,7 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     referralRewardsEnabled: typeof businessContext !== "function" || !businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral"),
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
-    birthday: member.birthday || "",
+    birthday: memberBirthdayValue(member.birthday),
     phone: normalizePhone(member.phone) || member.phone || "",
     phoneVerified: Boolean(member.phone_verified_at && member.phone_verified_e164 === normalizePhone(member.phone)),
     phoneVerificationRequired: requirePhoneOtp(),
@@ -662,20 +663,14 @@ serveBusiness('member-profile-api',async (request: Request) => {
       throw new ApiError(400, "PROFILE_FIELDS_REQUIRED", "請提供要修改的會員資料。");
     }
 
-    const birthday = hasBirthday ? asText(body.birthday, 20) : asText(member.birthday, 20);
+    const currentBirthday = memberBirthdayValue(member.birthday);
+    const birthday = hasBirthday ? body.birthday : currentBirthday;
     const phone = hasPhone ? normalizePhone(body.phone) : normalizePhone(member.phone);
     const surname = hasSurname ? asText(body.surname, 40) : asText(member.surname, 40);
     const salutation = hasSalutation ? asText(body.salutation, 10).toLowerCase() : asText(member.salutation, 10).toLowerCase();
 
-    if (hasBirthday) {
-      const parsedBirthday = /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? new Date(`${birthday}T00:00:00Z`) : null;
-      const today = new Date();
-      const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-      if (!parsedBirthday || Number.isNaN(parsedBirthday.getTime())
-          || parsedBirthday.toISOString().slice(0, 10) !== birthday
-          || parsedBirthday.getTime() > todayUtc || birthday < "1900-01-01") {
-        throw new ApiError(400, "INVALID_BIRTHDAY", "請選擇正確的出生年月日，生日不可晚於今天。");
-      }
+    if (!isMemberBirthdayInput(birthday)) {
+      throw new ApiError(400, "INVALID_BIRTHDAY", "請選擇正確的生日月、日，或兩欄都留空。");
     }
     if (hasPhone && !isValidPhone(phone)) throw new ApiError(400, "INVALID_PHONE", "請選擇國碼並填寫正確的電話號碼。");
     const phoneChanged = hasPhone && phone !== normalizePhone(member.phone);
@@ -690,8 +685,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
     if (hasSalutation) { patch.salutation = salutation; profileFields.push("salutation"); }
 
     const mergedComplete = Boolean(
-      birthday
-      && isValidPhone(phone)
+      isValidPhone(phone)
       && surname
       && ["mr", "ms"].includes(salutation)
     );
@@ -745,7 +739,9 @@ serveBusiness('member-profile-api',async (request: Request) => {
     // Active profile modifications are one confirmation: all four fields share
     // one cooldown, one reason and one DB transaction. Validate eligibility
     // before consuming an SMS code; recheck under the database row lock.
-    const changed = (hasBirthday && birthday !== String(member.birthday || ""))
+    const sameBirthday = birthday === currentBirthday
+      || (birthday.length === 5 && birthday === currentBirthday.slice(-5));
+    const changed = (hasBirthday && !sameBirthday)
       || (hasPhone && phoneChanged)
       || (hasSurname && surname !== asText(member.surname, 40))
       || (hasSalutation && salutation !== asText(member.salutation, 10).toLowerCase());

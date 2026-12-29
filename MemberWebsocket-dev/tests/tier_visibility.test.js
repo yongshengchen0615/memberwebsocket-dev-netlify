@@ -62,3 +62,16 @@ test('AC-EVENT-PREVIEW-003: event bootstrap only previews unclaimed higher-tier 
  assert.match(api,/canClaim: false,/);
  assert.match(api,/canUse: Boolean\(claim && claim\.status === "available"/);
 });
+
+test('AC467: targeted activity uses valid birthday month without changing other eligibility',async()=>{
+ const {isEligibleTierActivity:eligible}=await import('../supabase/functions/_shared/activity-eligibility.ts');
+ const item={item_type:'event',status:'targeted',audience_type:'birthday_month',audience_month:2,allowed_tier_keys:['gold']};
+ for (const birthday of ['02-29','0004-02-29','1996-02-29']) {
+   assert.equal(eligible(item,'gold','2025-02-12',birthday),true);
+   assert.equal(eligible(item,'general','2025-02-12',birthday),false);
+ }
+ for (const birthday of [null,'','02','02-30','01-31','1995-02-29','2999-02-28']) {
+   assert.equal(eligible(item,'gold','2025-02-12',birthday),false);
+ }
+ assert.equal(eligible({item_type:'event',status:'active'},'general','2025-02-12',''),true);
+});
