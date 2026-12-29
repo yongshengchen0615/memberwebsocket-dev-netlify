@@ -425,3 +425,67 @@ test('AC-895-R4-10 older DB can still return quota without inventing a switch st
   assert.deepEqual(a.calls.map(c=>c.name),['platform_mobilerun_route_settings','platform_mobilerun_delivery_controls','platform_mobilerun_quota_settings']);
 });
 }
+
+test('AC516-API: TEST root can round-trip a global schedule; no fallback save, stale success or silent all-day reset',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const tenantId='00000000-0000-4000-8000-000000000111',actor='U'+'1'.repeat(32);
+ const revision='00000000-0000-4000-8000-000000000222',next='00000000-0000-4000-8000-000000000333';
+ const testOrigin='https://bmwhojszsnxliekkhrka.supabase.co';
+ const action='platform.root.mobilerun.settings.hourly',rpc='platform_mobilerun_llm_window_settings';
+ const first={start:'09:00',end:'13:00',intervalHours:1},second={start:'13:00',end:'19:00',intervalHours:2};
+ const night={start:'22:30',end:'04:00',intervalHours:3};
+ const body={tenantId,revision,enabled:true,windows:[second,first,night]},calls=[];
+ let response={revision:next,enabled:true,intervalMinutes:60,windows:body.windows};
+ async function send(input,{root=true,origin=testOrigin,operation=action}={}){
+  const handler=createPlatformHandler({publicSupabaseUrl:origin,allowedOrigins:new Set(),
+   verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+   db:{rpc:async(name,args)=>{
+    if(name==='consume_api_rate_limit')return {data:true};
+    if(name==='platform_is_super_admin')return {data:root};
+    calls.push({name,args});
+    if(name==='platform_mobilerun_route_settings')return {data:{mode:'dedicated',names:['測試']}};
+    if(name==='platform_mobilerun_delivery_controls')return {data:{llmHourly:response}};
+    if(name===rpc)return {data:response};
+    throw Error('unexpected RPC');
+   }}});
+  return handler(new Request('https://fixture.test',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({action:operation,idToken:'synthetic',...input})}));
+ }
+ assert.equal((await send(body,{root:false})).status,403);
+ assert.equal((await send(body,{origin:'https://production.fixture.test'})).status,404);
+ for(const windows of [[],{},false,'', [null], [first,first], [first,{...second,start:'12:59'}],
+  [night,{...first,start:'03:59'}], [night,{...first,end:'23:00'}],
+  ...[{start:'9:00'},{end:'24:00'},{start:'00:60'},{end:'13:00\n'},{end:first.start},{intervalHours:0},
+   {intervalHours:25},{intervalHours:1.5},{intervalHours:'1'},{intervalHours:null},{enabled:false}].map(x=>[{...first,...x}])]){
+  assert.equal((await send({...body,windows})).status,400,JSON.stringify(windows));
+ }
+ for(const invalid of [{enabled:'true'},{tenantId:null},{revision:'bad'}])assert.equal((await send({...body,...invalid})).status,400);
+ assert.deepEqual(calls,[],'denied or invalid input never reaches either write RPC');
+ const result=await send(body);
+ assert.equal(result.status,200);
+ assert.deepEqual((await result.json()).data,response);
+ assert.deepEqual(calls,[{name:rpc,args:{p_actor:actor,p_enabled:true,p_revision:revision,p_windows:body.windows}}]);
+ const read=async()=> (await (await send({tenantId,includeQuota:true},{operation:'platform.root.mobilerun.settings.read'})).json()).data;
+ const valid=response;
+ response={...valid,privateValue:'hidden'};
+ assert.deepEqual((await read()).llmHourly,valid);
+ response={...valid,windows:[first,first]};
+ assert.equal(Object.hasOwn(await read(),'llmHourly'),false);
+ response={enabled:true,revision,intervalMinutes:60};
+ assert.deepEqual((await read()).llmHourly,response,'old API still renders the legacy switch');
+ for(const bad of [null,response,{...valid,windows:[first]},{...valid,enabled:false},{...valid,windows:null}]){
+  response=bad;assert.equal((await send(body)).status,409,'missing or mismatched save receipt');
+ }
+ response={...valid,windows:null,enabled:false};
+ assert.deepEqual((await (await send({...body,enabled:false,windows:null})).json()).data,response);
+ assert.deepEqual(calls.at(-1),{name:rpc,args:{p_actor:actor,p_enabled:false,p_revision:revision,p_windows:null}});
+ assert.equal(calls.filter(call=>call.name===rpc).length,7,'one write attempt per accepted input');
+});
+
+test('AC516-ASSETS: the platform entry invalidates both cached schedule assets',()=>{
+ const html=require('node:fs').readFileSync(require('node:path').join(__dirname,'../platform/index.html'),'utf8');
+ for(const asset of ['mobilerun-settings.js','platform.css']){
+  const line=html.split('\n').find(x=>x.includes('./'+asset+'?'));
+  assert.match(line,/recognition-windows=20261229-1/);
+ }
+});

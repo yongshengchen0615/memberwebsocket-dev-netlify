@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {store,line,key,sql,first,hook,gate,prepareStores,installStoreRpcs}=require('../fixtures/membership-reward-store.cjs');
 const database=require('./database.cjs');
 const fixture=require('../business-runtime-fixture.cjs');
-const target='20261229150400_membership_reward_first_events';
+const target='20261229152144_membership_reward_first_events';
 
 test('AC449 PG17 same-transaction membership and friendship evidence',async t=>{
  const h=await fixture(await database()),{db}=h;

@@ -534,13 +534,13 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       // This small fixture includes neither root admin nor leave management.
       // Seed the column contract only. Full rollout and future provisioning
       // run in provisioning-contract.cjs, with the real writer still off.
-      await h.db.exec(sql('20261229150100_offer_use_guard.sql').split('CREATE FUNCTION platform_private.install_offer_use_guard')[0]);
+      await h.db.exec(sql('20261229152141_offer_use_guard.sql').split('CREATE FUNCTION platform_private.install_offer_use_guard')[0]);
       const shops=(await h.db.query("select 'public' as name union all select runtime_schema from platform_private.tenants where runtime_schema is not null")).rows;
       for(const {name} of shops)await h.db.exec('alter table '+name+'.calendar_items add column usable_dates jsonb');
       const {excluded,selected}=await get('select ($1::date+3)::text excluded,($1::date+4)::text selected',[date]);
       const original=async()=>get('select * from '+s+'.booking_completion_settlements where booking_id=$1',[booking]);
       const history=await original();
-      await h.db.exec(sql('20261229150800_activity_usable_service_day.sql'));
+      await h.db.exec(sql('20261229152148_activity_usable_service_day.sql'));
       await h.db.query('update '+s+".point_cards set expiry_mode='unlimited',expires_on=null where title='Tier activity QA'");
       await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=25,activity_bonus_points=2 where tier_key='general'");
       await h.db.query('insert into '+s+".calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,allowed_tier_keys,created_by,updated_by) values($1,'QA selected day','event','active',$2,$3,$4,'{general}','system','system')",
@@ -576,7 +576,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
         (clock_timestamp() at time zone 'Asia/Taipei')::date::text today`);
       // Seed only synthetic lists, with the independent, unlinked date guard
       // already installed. No changes to the writer or its release switch.
-      await h.db.exec(sql('20261229150200_offer_batch_use_guard.sql').split('DO $apply$')[0]);
+      await h.db.exec(sql('20261229152142_offer_batch_use_guard.sql').split('DO $apply$')[0]);
       const scopes=(await h.db.query("select 'public' as name union all select runtime_schema from platform_private.tenants where runtime_schema is not null")).rows;
       for(const {name} of scopes){
         // The reduced October template installs the group matcher but omits
@@ -586,7 +586,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
           alter table ${name}.point_card_rewards add column if not exists required_service_groups jsonb not null default '[]'`);
         await h.db.query('select platform_private.install_offer_batch_use_guard($1)',[name]);
       }
-      await h.db.exec(sql('20261229150900_booking_coupon_service_day.sql'));
+      await h.db.exec(sql('20261229152149_booking_coupon_service_day.sql'));
       await h.db.exec('update '+s+'.event_ticket_settings set max_tickets_per_day=10');
       const line='U'+'7'.repeat(32);
       const booked=async(time,first=tech,guest=ordinary)=>{

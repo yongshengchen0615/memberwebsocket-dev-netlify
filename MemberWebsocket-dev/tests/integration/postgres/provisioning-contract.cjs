@@ -271,7 +271,7 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
   });
 
   await t.test('AC449-DAY-04 release replay installs a single date restriction for prior and new shops with writes off', async () => {
-    const throughDates=migrations.filter(m=>m.version<='20261229150900');
+    const throughDates=migrations.filter(m=>m.version<='20261229152149');
     const migrate=migrationSQL({migrations:throughDates},'5'.repeat(40),{verifiedThrough:'20261227123300'});
     await db.exec(migrate);
     await db.exec(migrate);

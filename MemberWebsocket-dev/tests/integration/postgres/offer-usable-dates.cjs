@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const template=require('../fixtures/business-template.cjs');
 const read=name=>fs.readFileSync(path.join(__dirname,'../../../supabase/migrations',name+'.sql'),'utf8');
-const migration='20261229150000_offer_usable_dates';
+const migration='20261229152140_offer_usable_dates';
 const tenant=crypto.randomUUID(), second=crypto.randomUUID(), tech=crypto.randomUUID(), alternate=crypto.randomUUID();
 const schema=id=>'business_'+id.replaceAll('-','');
 const s=schema(tenant);
@@ -227,7 +227,7 @@ test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant unti
 // The SQL release applies every still-pending file inside a single transaction.
 // Start at each possible pending version so no migration depends on a lock
 // that only an earlier, already recorded release would have acquired.
-const datesPlan=[migration,'20261229150100_offer_use_guard','20261229150200_offer_batch_use_guard'];
+const datesPlan=[migration,'20261229152141_offer_use_guard','20261229152142_offer_batch_use_guard'];
 async function redemptionDefinitions(db,scope){
  // Only %rowtype declarations are needed to compile the original functions.
  // The two companion PG17 suites execute these RPCs against the full fixture.
