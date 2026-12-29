@@ -3062,6 +3062,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228173344_line513_prepared_source_recovery.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228192731_line513_live_terminal_witness.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261228231034_line513_exhausted_task_diagnostic.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229001056_line513_diagnostic_activation_handoff.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
@@ -3187,6 +3188,44 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
    assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
    for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'public.mobilerun_llm_diagnostic_worker(uuid,text,uuid,uuid)']),role==='service_role');
+  }finally{await db.exec('rollback');}
+  // Rollout handoff is one HTTP wake only: an old Edge can acknowledge
+  // SQL's one-time dispatch before the new handler has claimed any task.
+  await db.exec('begin');
+  try{
+   const diagnose=(action,d=device,j=null,c=null)=>q('select public.mobilerun_llm_diagnostic_worker($1,$2,$3,$4) v',[d,action,j,c]);
+   const window=(await db.query("select clock_timestamp()-interval '15 seconds' a,clock_timestamp()-interval '5 seconds' b")).rows[0];
+   const {a,b}=window;
+   const handoff=(d=device,start=a,end=b)=>q('select platform_private.mobilerun_llm_diagnostic_activation_handoff_once($1,$2,$3) v',[d,start,end]);
+   await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[job]);
+   await db.query("update platform_private.mobilerun_llm_backend_original_receipts set recovery_attempts=2,recovery_attempted_at=clock_timestamp()-interval '30 seconds' where job_id=$1",[job]);
+   await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true where singleton");
+   assert.equal(await handoff(),false,'no previous dispatch cannot handoff');
+   await db.query("update platform_private.mobilerun_llm_backend_original_receipts set diagnostic_dispatched_at=$2::timestamptz+interval '1 second' where job_id=$1",[job,b]);
+   assert.equal(await handoff(),false,'a dispatch after activation cannot handoff');
+   await db.query("update platform_private.mobilerun_llm_backend_original_receipts set diagnostic_dispatched_at=$2::timestamptz-interval '1 second' where job_id=$1",[job,a]);
+   assert.equal(await handoff(),false,'unrelated older dispatch cannot handoff');
+   await db.query("update platform_private.mobilerun_llm_backend_original_receipts set diagnostic_dispatched_at=$2::timestamptz+interval '1 second' where job_id=$1",[job,a]);
+   const original=await q('select diagnostic_dispatched_at v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]);
+   assert.equal(await handoff(B),false,'wrong device never handoff');
+   assert.equal(await handoff(device,new Date(a.getTime()-120000),b),false,'arbitrary wide activation window rejected');
+   assert.equal(await handoff(device,a,new Date(Date.now()+60000)),false,'future activation rejected');
+   await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=false where singleton");
+   assert.equal(await handoff(),false,'disabled policy never handoff');
+   await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true where singleton");
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=false where id=$1',[job]);
+   assert.equal(await handoff(),false,'revoked route never handoff');
+   await db.query('update platform_private.mobilerun_booking_relay_jobs set authorized=true where id=$1',[job]);
+   assert.equal(await handoff(),true,'only the missed pre-activation wake may handoff once');
+   assert.equal(await handoff(),false,'cannot handoff twice');
+   assert.deepEqual(await q('select diagnostic_dispatched_at v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),original,'original wake marker is immutable');
+   assert.equal(await q('select recovery_attempts v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),2);
+   assert.equal(await q('select (diagnostic_claim_id is null and sealed_at is null and terminal_observed_at is null) v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),true,'handoff does not claim or fabricate observed proof');
+   const claim=await diagnose('claim');assert.equal(claim.jobId,job);assert.equal(await diagnose('claim'),null,'the distinct wake still allows at most one diagnostic claim');
+   assert.equal(await handoff(),false,'claimed tasks never handoff');
+   assert.equal(await q(`select status v from ${shop}.bookings where id=$1`,[first]),'pending');
+   assert.equal(await q(`select count(*)::int v from ${shop}.notice_outbox where booking_id=$1`,[first]),0);
+   for(const role of ['anon','authenticated','service_role'])assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'platform_private.mobilerun_llm_diagnostic_activation_handoff_once(uuid,timestamptz,timestamptz)']),false);
   }finally{await db.exec('rollback');}
   assert.equal(await worker('seal',job,lease,taskId,ref,digest,conversation),true);
   assert.equal(await seal(),false,'same receipt cannot be sealed again');
