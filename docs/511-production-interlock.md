@@ -21,6 +21,14 @@
 
 [環境規則](https://docs.github.com/en/rest/deployments/environments#get-an-environment) · [分支規則](https://docs.github.com/en/rest/deployments/branch-policies#list-deployment-branch-policies) · [審批紀錄](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run) · [Netlify API](https://github.com/netlify/open-api/blob/master/swagger.yml)
 
+## 正式 SQL 傳輸與停損
+
+若正式 SQL 的 JSON 大於 512 KiB，先檢查所有請求大小，再將文字分批送到既有私有 schema 中的 `deployment_private.release_upload_<40字元master-SHA>`。每批各自提交暫存文字，只有最後一筆交易能套用業務 SQL。每個寫入前都重查同一次批准、版本、建置與鎖定條件。暫存表啟用 RLS，撤除公開及應用角色權限，不得存入會員資料或金鑰。
+
+最後一筆交易取得原發布鎖，再鎖暫存表，核對完整版本集合、每筆執行文字的 SHA-256 以及原檔帳本。依現有順序執行、登帳、刪除本版暫存表及通知刷新 schema 後一起提交。帳本讀回相符才可發布服務。小型請求及 TEST 保留既有方式。
+
+任何上傳失敗、逾時或失去批准都不得重送。先以唯讀方式核對同版帳本、暫存表是否存在、版本數、函式與站台，勿回填 SQL 原文。最後交易失敗時，已提交的暫存表可能保留。先確認無在途寫入、表名與核准 SHA 完全相符、權限及相依狀態正常，再另行取得批准清理該表。不使用 CASCADE，不改既有帳本，不把殘留批次當作可續傳資料。
+
 ## 正式首頁與公開設定
 
 - 確認 checkout 等於完整 GITHUB_SHA 後才建置。保留成品前驗首頁標題、正式服務提示、七個入口順序、版本與測試字樣。兩份公開設定必須逐位元組符合這個提交的正式設定產生結果。將首頁和兩份設定的摘要與完整 SHA 一起綁定。執行線上檢查及上傳前各重核一次。

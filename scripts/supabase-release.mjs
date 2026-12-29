@@ -149,8 +149,71 @@ function dollar(sql, stem) {
   while (sql.includes(tag)) tag = tag.slice(0, -1) + '_x$';
   return tag + sql + tag;
 }
-export function migrationSQL(plan, sha, { verifiedThrough = null } = {}) {
+const queryBytes = query => Buffer.byteLength(JSON.stringify({ query }), 'utf8');
+const uploadTable = sha => 'deployment_private.release_upload_' + sha;
+const maxQueryBytes = 512 * 1024;
+
+// Upload inert SQL text, never a partial application release. The fixed SHA
+// table is created once. An interrupted upload must be reconciled, not reused.
+export function productionQueries(plan, sha) {
+  const direct = migrationSQL(plan, sha);
+  if (queryBytes(direct) <= maxQueryBytes) return [direct];
+  const table = uploadTable(sha);
+  const setup = `DO $baseline$ BEGIN
+  IF to_regnamespace('deployment_private') IS NULL OR to_regclass('public.members') IS NULL
+    OR to_regclass('platform_private.super_admins') IS NULL THEN
+    RAISE EXCEPTION 'APPLICATION_SCHEMA_BASELINE_REQUIRED';
+  END IF;
+END $baseline$;
+CREATE TABLE ${table} (version text PRIMARY KEY, body text NOT NULL);
+ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ${table} FROM PUBLIC, anon, authenticated, service_role;\n`;
+  const queries = [];
+  const batch = rows => `BEGIN;
+SET LOCAL standard_conforming_strings = on;
+SET LOCAL lock_timeout = '20s';
+SELECT pg_advisory_xact_lock(166838721, 1);
+${queries.length ? '' : setup}INSERT INTO ${table} (version,body) VALUES
+${rows.join(',\n')};
+COMMIT;`;
+  // Count escaped UTF-8 bytes in a single pass, including separators and envelope.
+  const encoded = text => Buffer.byteLength(JSON.stringify(text)) - 2;
+  const separator = encoded(',\n');
+  let rows = [], bytes = queryBytes(batch([]));
+  for (const m of plan.migrations) {
+    const row = '(' + literal(m.version) + ',' + dollar(m.sql, 'upload') + ')';
+    const size = encoded(row);
+    if (rows.length && bytes + separator + size > maxQueryBytes) {
+      queries.push(batch(rows));
+      rows = [];
+      bytes = queryBytes(batch([]));
+    }
+    bytes += size + (rows.length ? separator : 0);
+    rows.push(row);
+  }
+  queries.push(batch(rows), migrationSQL(plan, sha, { staged: true }));
+  // Compute and check the entire sequence before the first write.
+  if (queries.some(q => queryBytes(q) > maxQueryBytes)) fail('DATABASE_QUERY_TOO_LARGE');
+  return queries;
+}
+
+export function migrationSQL(plan, sha, { verifiedThrough = null, staged = false } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha || '')) fail('EXACT_COMMIT_REQUIRED');
+  if (staged && verifiedThrough !== null) fail('INVALID_STAGED_PREFIX');
+  const table = uploadTable(sha);
+  // Ledger checksums cover the original file. The transport covers the exact
+  // executable body, including the historical BEGIN/COMMIT normalization.
+  const payload = staged ? plan.migrations.map(m => ({ version: m.version, digest: checksum(m.sql) })) : [];
+  const verifyUpload = staged ? `LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE;
+  IF EXISTS (
+    SELECT 1 FROM ${table} u FULL JOIN
+      jsonb_to_recordset(${literal(JSON.stringify(payload))}::jsonb) AS p(version text, digest text)
+      ON p.version = u.version
+    WHERE p.version IS NULL OR u.version IS NULL OR
+      pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(u.body, 'UTF8')), 'hex') IS DISTINCT FROM p.digest
+  ) THEN RAISE EXCEPTION 'RELEASE_UPLOAD_MISMATCH'; END IF;` : '';
+  const body = m => staged ? `(SELECT body FROM ${table} WHERE version = ${literal(m.version)})`
+    : dollar(m.sql, 'migration_' + m.version);
   const entries = plan.migrations.map(({ version, filename, checksum }) => ({ version, filename, checksum }));
   const declared = literal(JSON.stringify(entries)) + '::jsonb';
   const offset = verifiedThrough === null ? 0 : entries.findIndex(m => m.version === verifiedThrough) + 1;
@@ -181,6 +244,7 @@ CREATE TABLE IF NOT EXISTS deployment_private.schema_releases (
 ALTER TABLE deployment_private.schema_releases ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON deployment_private.schema_releases FROM PUBLIC, anon, authenticated, service_role;
 DO $validate$ BEGIN
+${verifyUpload}
   IF EXISTS (
     SELECT 1 FROM deployment_private.schema_releases r
     LEFT JOIN jsonb_to_recordset(${declared}) AS l(version text, filename text, checksum text)
@@ -196,11 +260,12 @@ ${prefixGuard}
 END $validate$;
 ${plan.migrations.slice(offset).map(m => 'DO ' + dollar(`BEGIN
   IF NOT EXISTS (SELECT 1 FROM deployment_private.schema_releases WHERE version = ${literal(m.version)}) THEN
-    EXECUTE ${dollar(m.sql, 'migration_' + m.version)};
+    EXECUTE ${body(m)};
     INSERT INTO deployment_private.schema_releases (version,filename,checksum,source_sha)
       VALUES (${literal(m.version)},${literal(m.filename)},${literal(m.checksum)},${literal(sha)});
   END IF;
 END`, 'release_apply') + ';').join('\n')}
+${staged ? 'DROP TABLE ' + table + ';' : ''}
 -- Always synchronize the Data API signature cache, including releases whose
 -- migrations were already recorded. NOTIFY is delivered only on COMMIT; a
 -- failed migration cannot advertise a schema that was rolled back.
@@ -292,8 +357,12 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
       }
     }
   }
-  if (target.environment === 'production') await beforeProductionWrite(sha);
-  await request('POST', '/database/query', { query: migrationSQL(plan, sha, { verifiedThrough }) });
+  const queries = target.environment === 'production'
+    ? productionQueries(plan, sha) : [migrationSQL(plan, sha, { verifiedThrough })];
+  for (const query of queries) {
+    if (target.environment === 'production') await beforeProductionWrite(sha);
+    await request('POST', '/database/query', { query });
+  }
   const ledger = await request('POST', '/database/query', { query: ledgerQuery, read_only: true });
   if (!Array.isArray(ledger) || ledger.length !== plan.migrations.length || plan.migrations.some(m =>
     !ledger.some(row => row.version === m.version && row.filename === m.filename && row.checksum === m.checksum))) fail('DATABASE_LEDGER_NOT_COMMITTED');

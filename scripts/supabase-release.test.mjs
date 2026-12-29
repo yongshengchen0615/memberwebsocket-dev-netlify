@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { releaseTarget, loadReleasePlan, migrationSQL, deployBackend } from './supabase-release.mjs';
+import { releaseTarget, loadReleasePlan, migrationSQL, productionQueries, deployBackend } from './supabase-release.mjs';
 
 const sha = 'a'.repeat(40);
 const hash = sql => createHash('sha256').update(sql).digest('hex');
@@ -20,6 +20,43 @@ function fixture(t) {
   writeFileSync(path.join(dir, 'deployment-baseline.json'), JSON.stringify(baseline));
   return { root, dir, baseline, add: (name, sql) => writeFileSync(path.join(dir, 'migrations', name), sql) };
 }
+
+test('511 production request byte cap covers JSON escaping and all 447 migrations use one application transaction', () => {
+  const plan = loadReleasePlan(path.resolve(import.meta.dirname, '..'));
+  const queries = productionQueries(plan, sha);
+  assert.ok(queries.length > 2);
+  for (const query of queries) assert.ok(Buffer.byteLength(JSON.stringify({query})) <= 512 * 1024);
+  for (const q of queries.slice(0,-1)) assert.match(q, /INSERT INTO deployment_private\.release_upload_/);
+  const apply = queries.at(-1);
+  assert.equal((apply.match(/INSERT INTO deployment_private\.schema_releases/g) || []).length, plan.migrations.length);
+  assert.match(apply, /LOCK TABLE .* IN ACCESS EXCLUSIVE MODE/);
+  assert.ok(apply.indexOf('DROP TABLE deployment_private.release_upload_') < apply.indexOf('NOTIFY pgrst'));
+  assert.throws(() => productionQueries({migrations:[{...plan.migrations[0], sql: '"'.repeat(300000)}]},sha),
+    /DATABASE_QUERY_TOO_LARGE/);
+});
+
+test('511 partial transport or revoked approval stops before application, without retries or Edge writes', async t => {
+  const f = fixture(t);
+  for (const n of ['1','2']) f.add('20261116000' + n + '00_stage.sql', '--' + '中'.repeat(99000) + '\nSELECT 1;');
+  for (const mode of ['413','revoked','unknown']) {
+    const calls = [];
+    const fetchImpl = async (_url, {method, body}) => {
+      if (method === 'GET') return Response.json({ id: 'dbuquirnaskrwcamdxki', status: 'ACTIVE_HEALTHY' });
+      calls.push('upload');
+      if (!JSON.parse(body).query.includes('INSERT INTO deployment_private.release_upload_')) calls.push('unexpected');
+      if (calls.filter(x => x === 'upload').length === 1) return Response.json([]);
+      if (mode === 'unknown') throw new Error('response lost');
+      return new Response('', {status:413});
+    };
+    await assert.rejects(deployBackend({root:f.root, branch:'master',sha,token:'synthetic',fetchImpl,
+      beforeProductionWrite:async () => {
+        calls.push('guard');
+        if (mode === 'revoked' && calls.includes('upload')) throw new Error('RELEASE_STOP_REVIEW');
+      }, deployFunction:async () => calls.push('edge')}),
+    {message: {413:'DATABASE_HTTP_413', revoked:'RELEASE_STOP_REVIEW', unknown:'DATABASE_OUTCOME_UNKNOWN_INSPECT_LEDGER'}[mode]});
+    assert.deepEqual(calls, ['guard','guard','upload','guard',...(mode === 'revoked' ? [] : ['upload'])]);
+  }
+});
 
 test('AC-001 rejects untrusted/case-confused branches and selects only its own project', () => {
   assert.equal(releaseTarget('master').projectRef, 'dbuquirnaskrwcamdxki');

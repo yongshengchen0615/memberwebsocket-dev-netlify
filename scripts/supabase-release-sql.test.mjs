@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { migrationSQL } from './supabase-release.mjs';
+import { migrationSQL, productionQueries } from './supabase-release.mjs';
 const require = createRequire(new URL('../MemberWebsocket-dev/tests/integration/package.json', import.meta.url));
 const { PGlite } = require('@electric-sql/pglite');
 const sha = 'b'.repeat(40);
@@ -13,6 +13,41 @@ async function fixture(t) {
   await db.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE public.members(id int); INSERT INTO public.members VALUES (1); CREATE SCHEMA platform_private; CREATE TABLE platform_private.super_admins(id int);");
   return db;
 }
+test('511 uploads are inert, private, content-checked and consumed only on commit', async t => {
+  const db = await fixture(t);
+  const table = 'deployment_private.release_upload_' + sha;
+  const padding = '-- $upload$ ' + '繁體'.repeat(47000) + '\n';
+  const migrations = [
+    migration('20261116000100', padding + 'CREATE TABLE public.batch_event(id int);'),
+    migration('20261116000200', padding + 'INSERT INTO public.batch_event VALUES (41);'),
+  ];
+  const [a,b,apply] = productionQueries({migrations}, sha);
+  await assert.rejects(db.exec(a), /BASELINE_REQUIRED/);
+  await db.exec('ROLLBACK; CREATE SCHEMA deployment_private;');
+  await db.exec(a);
+  await assert.rejects(db.exec(a), /already exists/);
+  await db.exec('ROLLBACK');
+  await assert.rejects(db.exec(apply), /RELEASE_UPLOAD_MISMATCH/);
+  await db.exec('ROLLBACK');
+  await db.exec(b);
+  assert.equal((await db.query("SELECT to_regclass('public.batch_event')::text AS name")).rows[0].name, null);
+  for (const role of ['anon','authenticated','service_role']) {
+    assert.equal((await db.query("SELECT has_table_privilege($1, $2, 'SELECT, INSERT, UPDATE, DELETE') AS ok", [role, table])).rows[0].ok, false);
+  }
+  await db.exec("UPDATE " + table + " SET body = 'SELECT 1;' WHERE version = '20261116000200';");
+  await assert.rejects(db.exec(apply), /RELEASE_UPLOAD_MISMATCH/);
+  await db.exec('ROLLBACK');
+  await db.query('UPDATE ' + table + ' SET body=$1 WHERE version=$2', [migrations[1].sql, migrations[1].version]);
+  await db.exec('CREATE TABLE public.batch_event(id int)');
+  await assert.rejects(db.exec(apply), /already exists/);
+  await db.exec('ROLLBACK; DROP TABLE public.batch_event;');
+  await db.exec(apply);
+  assert.equal((await db.query('SELECT id FROM public.batch_event')).rows[0].id, 41);
+  assert.equal((await db.query('SELECT to_regclass($1)::text AS name', [table])).rows[0].name, null);
+  assert.deepEqual((await db.query('SELECT checksum FROM deployment_private.schema_releases ORDER BY version')).rows.map(r => r.checksum),
+    migrations.map(m => m.checksum));
+});
+
 test('AC-003 SQL executes real multi-statement DDL and does not repeat it', async t => {
   const db = await fixture(t);
   const migrations = [migration('20261116000100', 'CREATE TABLE public.release_fixture(id int); INSERT INTO public.release_fixture VALUES (1);')];
