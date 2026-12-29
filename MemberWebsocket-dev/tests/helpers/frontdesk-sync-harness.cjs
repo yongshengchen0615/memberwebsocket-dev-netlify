@@ -27,7 +27,7 @@ function frontdeskSyncHarness(source) {
       return true;
     },
     tabAlert: { clear() { alertClears.push(now); } },
-    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, idleExpired:false,idleWasHidden:false,idleWasBlurred:false,idleReturnPending:false,idleMessage:'synthetic idle', busy: false, pending: new Map(), pendingReads: new Map(), pendingAfterIdle: false, activeTech: null, historyLoaded: false, epoch: 0, status: {},
+    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, idleExpired:false,idleWasHidden:false,idleWasBlurred:false,idleReturnPending:false,cacheReturn:null,idleMessage:'synthetic idle', busy: false, pending: new Map(), pendingReads: new Map(), pendingAfterIdle: false, activeTech: null, historyLoaded: false, epoch: 0, status: {},
     setTimeout(fn, delay) { const key = ++timerId; timers.set(key, { fn, at: now + delay }); return key; },
     clearTimeout(key) { timers.delete(key); },
     request(action, options) { return new Promise((resolve, reject) => (action==='frontdesk.bootstrap'?stateReads:probes).push({ action, options, resolve, reject })); },

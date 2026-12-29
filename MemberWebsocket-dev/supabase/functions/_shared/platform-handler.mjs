@@ -3488,7 +3488,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // One-time supervised TEST authorization. The verified root chooses
       // exact already-sent references; no model output or recipient grants
       // authority. Subsequent execution uses the existing backend outbox.
-      if(body.action==='platform.root.mobilerun.llm-supervised.authorize'){
+      if(['platform.root.mobilerun.llm-supervised.authorize',
+        'platform.root.mobilerun.llm-supervised.execute'].includes(body.action)){
+        const executeApprovedBatch=body.action==='platform.root.mobilerun.llm-supervised.execute';
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','此測試僅在 TEST 開放。');
         const fields=new Set(['action','idToken','tenantId','business','room','codes']);
@@ -3524,11 +3526,38 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           !Number.isFinite(Date.parse(data.expiresAt))||Date.parse(data.expiresAt)<=Date.now()||
           Date.parse(data.expiresAt)>identity.expiresAtMs)
           throw new PlatformError(409,'BOOKING_CONFLICT','無法核定本次預約確認授權。');
-        return json({ok:true,data:{grantId:data.grantId,expiresAt:data.expiresAt,count:data.count}});
+        if(!executeApprovedBatch)
+          return json({ok:true,data:{grantId:data.grantId,expiresAt:data.expiresAt,count:data.count}});
+        // Explicit root-approved batch, never a permission supplied by the
+        // model or a client-chosen recipient. The existing server client
+        // runs the short-lived scoped transaction; every code is attempted
+        // at most once. Stop after any uncertain/unsuccessful outcome.
+        const results=[];
+        let stopped=false;
+        for(const code of codes){
+          if(stopped){results.push({code,status:'not_attempted'});continue;}
+          if(Date.parse(data.expiresAt)<=Date.now()){
+            results.push({code,status:'not_attempted'});stopped=true;continue;
+          }
+          try{
+            const receipt=await db.rpc('platform_mobilerun_llm_supervised_confirm',{
+              p_grant:data.grantId,p_code:code,
+            });
+            if(!receipt.error&&receipt.data?.status==='confirmed'&&receipt.data.noticeQueued===true){
+              results.push({code,status:'confirmed',noticeQueued:true});continue;
+            }
+            results.push({code,status:!receipt.error&&receipt.data===null?'not_confirmed':'unknown'});
+          }catch{
+            results.push({code,status:'unknown'});
+          }
+          stopped=true;
+        }
+        return json({ok:true,data:{results}});
       }
       if (['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.save',
         'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
         'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.settings.forceAllRooms',
+        'platform.root.mobilerun.settings.hourly',
         'platform.root.mobilerun.quota'].includes(body.action)) {
         if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
           throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
@@ -3541,6 +3570,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             !(validId(value.revision)||(value.revision===null&&!value.enabled)))return null;
           return {enabled:value.enabled,revision:value.revision,eligibleRooms:value.eligibleRooms};
         };
+        const hourlyView=value=>typeof value?.enabled==='boolean'&&validId(value.revision)&&value.intervalMinutes===60
+          ?{enabled:value.enabled,revision:value.revision,intervalMinutes:60}:null;
+        if(body.action==='platform.root.mobilerun.settings.hourly'){
+          const {enabled,revision}=body;
+          if(!tenantId||typeof enabled!=='boolean'||!validId(revision))throw invalid();
+          const result=await db.rpc('platform_mobilerun_llm_hourly_settings',{
+            p_actor:actor,p_action:'save',p_enabled:enabled,p_revision:revision});
+          if(result.error)throw databaseError(result.error);
+          const saved=hourlyView(result.data);
+          if(!saved||saved.enabled!==enabled)throw new PlatformError(409,'RELAY_ROUTE_CHANGED','無法確認每小時辨識設定，請重新讀取。');
+          return json({ok:true,data:saved});
+        }
         if(body.action==='platform.root.mobilerun.settings.forceAllRooms'){
           const {enabled,revision}=body;
           if(!tenantId||typeof enabled!=='boolean'||(revision!==null&&!validId(revision)))throw invalid();
@@ -3575,7 +3616,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return {...data,quota:quota.error?null:quota.data,forceAllRooms:null};
           }
           if(controls.error)throw databaseError(controls.error);
-          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms)};
+          return {...data,quota:controls.data?.quota??null,forceAllRooms:forceView(controls.data?.forceAllRooms),
+            ...(hourlyView(controls.data?.llmHourly)?{llmHourly:hourlyView(controls.data.llmHourly)}:{})};
         };
         if(body.action==='platform.root.mobilerun.reports'){
           const chat=body.chat??null,before=body.before??null,beforeId=body.beforeId??null;

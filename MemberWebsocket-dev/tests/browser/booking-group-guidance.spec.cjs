@@ -817,6 +817,7 @@ test('member onsite option requires the right service, guest and merchant settin
  await expect(tech.locator('option')).toHaveText('無法預約');
  const before=await page.evaluate(()=>window.groupCalls.length);
  expect(await page.evaluate(()=>BookingGroupUI.missingItemsHint())).toContain('沒有可服務的女性技師，無法預約');
+ expect(await page.evaluate(()=>BookingGroupUI.practiceGuide())).toMatchObject({index:0,field:'technician',status:'unavailable',reason:expect.stringContaining('沒有可服務的女性技師，無法預約')});
  await page.evaluate(()=>window.askSlots('restricted'));
  expect(await page.evaluate(()=>window.tryCreate('restricted'))).toBe('BOOKING_ONSITE_UNAVAILABLE');
  expect(await page.evaluate(()=>window.groupCalls.length)).toBe(before);
