@@ -51,12 +51,14 @@ export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic}){
 // seal on a fresh idle lease. The DB chooses the job; the original provider
 // task is re-read, never replayed. No booking or notification mutation here.
 const recoveryUuid=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
+const validNavigation=id=>typeof id==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(id);
 const recoveryScope=s=>recoveryUuid(s?.jobId)&&typeof s.taskId==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(s.taskId)&&
   validRelayDestination(s.chat)&&Boolean(relayHeading({eventKind:'created',replyReference:s.reference}))&&
   s.transportReference==='TEST-'+s.jobId.replaceAll('-','').slice(0,16).toUpperCase()&&
   Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000&&
   /^\d{4}-\d{2}-\d{2}$/.test(s.bookingDate??'')&&/^\d{2}:\d{2}$/.test(s.startTime??'')&&
   typeof s.jobCreatedAt==='string'&&typeof s.jobSentAt==='string'&&Number.isFinite(Date.parse(s.jobCreatedAt))&&Number.isFinite(Date.parse(s.jobSentAt))&&
+  (s.navTaskId==null||validNavigation(s.navTaskId)&&s.navTaskId!==s.taskId&&s.terminalWitness===true&&s.canNavigate===true)&&
   (s.clockRecheck!==true||s.terminalWitness===false&&s.terminalObservedAt===null)&&
   (s.terminalWitness!==true||typeof s.terminalObservedAt==='string'&&Number.isFinite(Date.parse(s.terminalObservedAt)));
 export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
@@ -66,12 +68,13 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
     async pending(lease){try{return configured&&await call('pending',lease)===true;}catch{return false;}},
     async tick({lease,snapshot,device}){
       if(!configured||snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.queued!==0||snapshot.active||device?.state!=='ready'||device.busy!==false)return null;
+      let submittingNavigation=false;
       try{
         const row=await call('claim',lease);if(row==null)return null;if(!recoveryScope(row))return note('claim_invalid');
         const fixed=Object.freeze({...row});
         const current=async()=>{
           const s=await call('scope',lease,fixed.jobId);
-          return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt','clockRecheck','terminalWitness','terminalObservedAt'].every(k=>s[k]===fixed[k])?s:null;
+          return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt','clockRecheck','terminalWitness','terminalObservedAt','navTaskId','canNavigate'].every(k=>s[k]===fixed[k])?s:null;
         };
         const authorize=async()=>Boolean(await current());
         if(!await authorize())return note('scope_inactive');
@@ -80,13 +83,47 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
           jobCreatedAt:fixed.jobCreatedAt,jobSentAt:fixed.jobSentAt,clockRecheck:fixed.clockRecheck===true,terminalWitness:fixed.terminalWitness===true,terminalObservedAt:fixed.terminalObservedAt},authorize);
         if(original?.reference!==fixed.reference||!validDigest(original.messageSha256))return note('provider_rejected');
         if(!await authorize())return note('scope_inactive');
-        const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference]),expectedMessageSha256:original.messageSha256});
-        const evidence=await phone.verifySentConversationContinuity(scope,authorize,async()=>(await current())?.remainingMs??null);
+        const canNavigate=fixed.canNavigate===true&&fixed.terminalWitness===true&&snapshot.externalReadyOwner!==true;
+        const reserve=async()=>(await current())?.remainingMs??null;
+        const navScope={chat:fixed.chat,ownerId,taskId:fixed.navTaskId,recoverOriginal:true};
+        if(fixed.navTaskId!=null){
+          if(!canNavigate)return note('navigation_inactive');
+          const status=await phone.inspectConfiguredNavigation(navScope,authorize);
+          if(status?.state==='running')return 'llm_recovery_navigation_wait';
+          if(status?.state!=='ready'){
+            await call('discard_navigation',lease,fixed.jobId,fixed.navTaskId);
+            return note('navigation_rejected');
+          }
+          if(!await authorize()||await call('complete_navigation',lease,fixed.jobId,fixed.navTaskId)!==true)
+            return note('navigation_inactive');
+        }
+        // Never reuse the pre-navigation view, the provider's navigation
+        // result or a prior lease as original evidence. Every tick checks
+        // the sent task above and reads fresh native views below.
+        const allowConfiguredNavigation=canNavigate&&fixed.navTaskId==null;
+        const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference]),
+          expectedMessageSha256:original.messageSha256,allowConfiguredNavigation});
+        const evidence=await phone.verifySentConversationContinuity(scope,authorize,reserve);
+        if(evidence==='configured_navigation_required'&&allowConfiguredNavigation){
+          // Persist intent before the only POST. A lost task id must never
+          // make another lease send the same navigation again.
+          if(!await authorize()||await call('reserve_navigation',lease,fixed.jobId)!==true)
+            return note('navigation_inactive');
+          submittingNavigation=true;
+          const id=await phone.submitConfiguredNavigation(navScope,authorize,reserve);
+          if(!validNavigation(id)||id===fixed.taskId||await call('bind_navigation',lease,fixed.jobId,id)!==true){
+            note('navigation_unbound');return 'llm_recovery_navigation_uncertain';
+          }
+          note('navigation_bound');return 'llm_recovery_navigation_submitted';
+        }
         if(evidence?.reference!==fixed.reference||evidence.messageSha256!==original.messageSha256||!validDigest(evidence.conversationSha256))return note('native_rejected');
         if(!await authorize())return note('scope_inactive');
         if(await call('seal',lease,fixed.jobId,fixed.taskId,fixed.reference,evidence.messageSha256,evidence.conversationSha256)!==true)return note('seal_rejected');
         note('sealed');return 'llm_source_recovered';
-      }catch{return note('worker_failed');}
+      }catch{
+        if(submittingNavigation){note('navigation_uncertain');return 'llm_recovery_navigation_uncertain';}
+        return note('worker_failed');
+      }
     }
   };
 }
