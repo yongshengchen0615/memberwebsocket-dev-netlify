@@ -84,11 +84,10 @@ END $sources$;
 
 -- Extend the existing root definition, versioned save, activation draft and
 -- both copy paths. Legacy clients omitting allowTransfer keep the saved value.
-DO $settings$
+DO $ticket_editor$
 DECLARE
   change record; src text;
   editor constant regprocedure:='public.platform_root_merchant_event_tickets(text,text,timestamptz,text,timestamptz,uuid,text,jsonb)';
-  draft constant regprocedure:='platform_private.root_closed_new_event_ticket(platform_private.tenants,jsonb,text,jsonb)';
 BEGIN
   FOR change IN SELECT * FROM (VALUES
     ('platform_private.normalize_root_ticket_definition(jsonb,boolean)'::regprocedure,
@@ -101,7 +100,22 @@ BEGIN
       $b$$1->>'status',coalesce(($1->>'allowTransfer')::boolean,true),($1->>'requiresLocation')$b$,1),
     (editor,$a$requires_location=($1->>'requiresLocation')$a$,
       $b$allow_transfer=coalesce(($1->>'allowTransfer')::boolean,allow_transfer),
-      requires_location=($1->>'requiresLocation')$b$,1),
+      requires_location=($1->>'requiresLocation')$b$,1)
+    ) AS v(fn,marker,replacement,occurrences)
+  LOOP
+    src:=pg_get_functiondef(change.fn);
+    IF length(src)-length(replace(src,change.marker,''))<>length(change.marker)*change.occurrences
+      THEN RAISE EXCEPTION 'GIFT_SETTINGS_CHANGED: % %',change.fn,change.marker; END IF;
+    EXECUTE replace(src,change.marker,change.replacement);
+  END LOOP;
+END $ticket_editor$;
+
+DO $settings$
+DECLARE
+  change record; src text;
+  draft constant regprocedure:='platform_private.root_closed_new_event_ticket(platform_private.tenants,jsonb,text,jsonb)';
+BEGIN
+  FOR change IN SELECT * FROM (VALUES
     ('public.platform_root_native_admin_offers(text,text,text,jsonb)'::regprocedure,
       'quota,requires_location,redemption_locations','quota,allow_transfer,requires_location,redemption_locations',1),
     ('platform_private.root_closed_event_ticket_settings(text,text)'::regprocedure,
