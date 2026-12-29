@@ -2,11 +2,11 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {JSDOM}=require('jsdom');const {fixture}=require('./platform-fixture.cjs');
 const root=path.resolve(__dirname,'../..');
 async function waitFor(check){const end=Date.now()+5000;while(Date.now()<end){if(check())return;await new Promise(r=>setTimeout(r,15));}assert.ok(check(),'UI did not reach expected state');}
-async function page(h,merchant=true,profile){
+async function page(h,merchant=true,profile,expectBlocked=false){
  const errors=[],calls=[];const dom=new JSDOM(fs.readFileSync(path.join(root,merchant?'admin/workspace.html':'platform/index.html'),'utf8'),{url:'https://allowed.test/'+(merchant?'admin/workspace.html':'platform/'),runScripts:'outside-only'});
  const w=dom.window;w.AbortController=AbortController;w.AbortSignal=AbortSignal;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
- w.liff={init:async({liffId})=>{calls.push(liffId);},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>merchant?'manager':'root'};
+ w.liff={init:async({liffId})=>{calls.push(liffId);},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>merchant?(expectBlocked?'manager-original':'manager'):'root'};
  w.sessionStorage.setItem('platform-line-login-return-v1',String(Date.now()));
  w.fetch=async(url,options)=>{
   // This suite pins the retained legacy portal contract. The coordinated v2
@@ -18,14 +18,45 @@ async function page(h,merchant=true,profile){
  w.eval(fs.readFileSync(path.join(root,'member-system.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/expiry-term.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/app.js'),'utf8'));
- await waitFor(()=>merchant?(calls.length===1&&!w.document.querySelector('#applicationForm').hidden&&w.document.querySelector('#platformStatus').textContent.includes('已登入')):!w.document.querySelector('#platformWorkspace').hidden);
+ if(expectBlocked)await waitFor(()=>w.document.querySelector('#platformStatus').textContent.includes('無法確認本環境 LINE 設定'));
+ else await waitFor(()=>merchant?(calls.length===1&&!w.document.querySelector('#applicationForm').hidden&&w.document.querySelector('#platformStatus').textContent.includes('已登入')):!w.document.querySelector('#platformWorkspace').hidden);
  return {dom,w,d:w.document,errors,calls};
 }
 for(const environment of ['production','testing'])test('AC-017/018 DOM + real handler/SQL ('+environment+'): admin applies, root checks only grants, legacy merchant cannot write root-owned admin Login after approval',async()=>{
  const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8'));
- const h=await fixture();let admin,platform;try{
+ const h=await fixture(1,true,undefined,environment);let admin,platform;try{
+  const seed=(await h.db.query('select public.platform_default_admin_login_get() login')).rows[0].login;
+  assert.deepEqual(seed,{adminLiffId:environment==='production'?'2011356226-8ztJZFaz':'2010791619-vhevCvvD',version:1});
+  assert.equal(seed.adminLiffId,profile.adminLiffId);
+  let expectedLogin=profile.adminLiffId;
+  if(environment==='production'){
+   const {independentLogin}=require('./fixtures/login-seed.cjs');
+   assert.equal(seed.adminLiffId.split('-')[0],profile.platformLiffId.split('-')[0]);
+   const blocked=await h.call({action:'platform.application.bootstrap'},'manager-original');
+   assert.equal(blocked.status,503);
+   assert.equal(blocked.body.error.code,'LINE_CONFIG_UNAVAILABLE');
+   admin=await page(h,true,profile,true);
+   assert.deepEqual(admin.calls,[profile.adminLiffId]);
+   assert.equal(admin.d.querySelector('#merchantWorkspace').hidden,true);
+   assert.equal(admin.d.querySelector('#applicationWorkspace').hidden,true);
+   assert.deepEqual(admin.errors,[]);admin.dom.window.close();admin=null;
+   const change={action:'platform.root.admin-login.save',expectedVersion:1,adminLiffId:independentLogin,requestId:crypto.randomUUID()};
+   const denied=await h.call(change,'manager-original');
+   assert.equal(denied.status,403);
+   assert.equal(denied.body.error.code,'PLATFORM_ADMIN_REQUIRED');
+   const conflict=await h.call({...change,adminLiffId:profile.adminLiffId,requestId:crypto.randomUUID()},'root');
+   assert.equal(conflict.status,400);
+   assert.equal(conflict.body.error.code,'PLATFORM_INVALID_INPUT');
+   assert.deepEqual((await h.call({action:'platform.admin-login.public'})).body.data,seed);
+   const saved=await h.call(change,'root');
+   assert.equal(saved.status,200,JSON.stringify(saved.body.error));
+   assert.deepEqual(saved.body.data,{adminLiffId:independentLogin,version:2});
+   assert.deepEqual((await h.call({action:'platform.admin-login.public'})).body.data,saved.body.data);
+   assert.equal((await h.call({action:'platform.application.bootstrap'},'manager-original')).status,401);
+   expectedLogin=independentLogin;
+  }
   admin=await page(h,true,profile);const d=admin.d;
-  assert.deepEqual(admin.calls,[profile.adminLiffId],'admin must initialize the configured role LIFF, including operator edits');
+  assert.deepEqual(admin.calls,[expectedLogin],'admin must initialize the configured role LIFF, including operator edits');
   // Verified LINE login reads status only; explicit submit owns the first write.
   assert.equal((await h.db.query('select count(*)::int n from platform_private.applications')).rows[0].n,0);
   assert.equal(d.querySelector('#applicationForm').hidden,false);

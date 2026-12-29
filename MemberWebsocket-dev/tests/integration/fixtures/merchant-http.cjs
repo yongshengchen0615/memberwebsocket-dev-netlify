@@ -31,14 +31,7 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
    // Real isolated PostgreSQL bootstrap for the shared unscoped admin LIFF.
    if (loginEnvironment !== undefined) {
-    // Use the actual release planner so the browser and database see the same
-    // environment. Never copy the expected LIFF from the browser into SQL.
-    const root=path.resolve(__dirname,'../../../..');
-    const {loadReleasePlan}=await import(pathToFileURL(path.join(root,'scripts/supabase-release.mjs')));
-    const seeds=loadReleasePlan(root,loginEnvironment).migrations
-      .filter(m=>m.filename.endsWith('_platform_default_admin_login.sql'));
-    if(seeds.length!==1)throw Error('ONE_ADMIN_LOGIN_SEED_REQUIRED');
-    await h.db.exec(seeds[0].sql);
+    await h.db.exec(await require('./login-seed.cjs')(loginEnvironment));
    } else {
     await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
    }
@@ -79,11 +72,14 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),
    catch(error){return{data:null,error};}
   };
   h.rpc=rpc;h.features=features;h.root=root;h.owner=owner;h.other=other;
-  h.handler=createPlatformHandler({db:{rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,fetchImpl:transport,
+  const identity=loginEnvironment!==undefined ? await require('./login-seed.cjs').deployment(loginEnvironment,{
+   rpc,root,manager:owner,onVerify:(url,body)=>h.providerCalls.push({url,body})
+  }) : {
    verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({idToken,fetchImpl:transport},channel),
    verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:transport}),
    // Mirror the deployment-pinned Login verifier: never infer trust from editable tenant data.
-   trustedAdminChannelId:async()=>loginEnvironment==='production'?'2011356226':'2010791619'});
+   trustedAdminChannelId:async()=>'2010791619'};
+  h.handler=createPlatformHandler({db:{rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,fetchImpl:transport,...identity});
   h.platformCall=async(body,token='manager')=>{
    const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...body,idToken:token})}));
    return{status:response.status,body:await response.json()};

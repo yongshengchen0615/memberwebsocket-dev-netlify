@@ -1282,12 +1282,32 @@ for(const environment of ['production','testing'])test('GLOBAL_LIFF_'+environmen
   expect(login.body.data).toEqual({adminLiffId:expected,version:1});
   await h.qualify();const slug='global-liff-'+environment,a=await h.submit(h.owner,slug,'商家 LINE 設定');
   await h.review(a,'approved',h.features(['membership','points','events','calendar','booking']));
+  // Block all traffic except the local site and the in-memory routes installed below.
+  await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
   const observed=await wire(page,h,'manager',{environment});
   await page.route('https://cdn.jsdelivr.net/**',route=>route.abort());
-  await page.goto(base+'/admin/');await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
   const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8'));
   expect(profile.adminLiffId).toBe(expected);
-  expect(await page.evaluate(()=>window.liffInitIds)).toEqual([profile.adminLiffId]);
+  await page.goto(base+'/admin/');
+  if(environment==='production'){
+   const {independentLogin}=require('../integration/fixtures/login-seed.cjs');
+   await expect(page.locator('#platformStatus')).toContainText('無法確認本環境 LINE 設定');
+   await expect(page.locator('#myMerchantsWorkspace')).toBeHidden();
+   expect(await page.evaluate(()=>window.liffInitIds)).toEqual([profile.adminLiffId]);
+   const change={action:'platform.root.admin-login.save',adminLiffId:independentLogin,requestId:crypto.randomUUID(),expectedVersion:1};
+   const denied=await h.platformCall(change,'manager-original');
+   expect(denied.status).toBe(403);
+   expect(denied.body.error.code).toBe('PLATFORM_ADMIN_REQUIRED');
+   const saved=await h.platformCall(change,'root');
+   expect(saved.status).toBe(200);
+   expect(saved.body.data).toEqual({adminLiffId:independentLogin,version:2});
+   await page.reload();
+   await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
+   expect(await page.evaluate(()=>window.liffInitIds)).toEqual([independentLogin]);
+  }else{
+   await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
+   expect(await page.evaluate(()=>window.liffInitIds)).toEqual([profile.adminLiffId]);
+  }
   for(const surface of ['member','points','event','calendar','booking']){
    await page.goto(base+'/'+surface+'/?business='+slug);
    await expect(page.locator('#errorMessage')).toContainText('商家的 LINE 設定');
