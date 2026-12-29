@@ -189,6 +189,12 @@ test('AC513-HANDOFF-01 only prepared new originals request a safe empty-editor h
  assert.ok(lines.indexOf(handoff[0])>lines.findIndex(line=>line.startsWith('Never send twice.')));
  assert.match(handoff[0],/same exact chat.*empty.*dismiss.*keyboard.*once/i);
  assert.match(handoff[0],/draft.*activity.*stop/i);
+ assert.match(handoff[0],/empty composer.*focused by this task alone.*keyboard you opened.*visible.*dedicated hide-keyboard control/i);
+ assert.match(handoff[0],/except for that one hide-keyboard action.*never.*button or other control/i);
+ assert.match(handoff[0],/recheck.*same chat.*keyboard is hidden.*empty composer.*focused by this task/i);
+ assert.match(handoff[0],/non-interactive blank chat background.*tap it once.*release focus.*do not retry/i);
+ assert.match(handoff[0],/never.*Back.*message.*link.*button/i);
+ assert.match(handoff[0],/keep the verified delivery outcome/i);
  assert.match(handoff[0],/no focused editor.*original.*visible/i);
  assert.match(handoff[0],/never.*send.*again/i);
  assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]);
@@ -196,6 +202,7 @@ test('AC513-HANDOFF-01 only prepared new originals request a safe empty-editor h
   const ordinary=await dispatch(input);
   assert.equal(ordinary.tasks.length,1);
   assert.doesNotMatch(ordinary.tasks[0],/dismiss.*keyboard/i);
+  assert.doesNotMatch(ordinary.tasks[0],/release focus|tap it once/i);
  }
  const blocked=await dispatch({flags,scenario:'denied'});
  assert.deepEqual(blocked.tasks,[]);

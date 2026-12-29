@@ -3091,11 +3091,16 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    const original=sources[0].original,code=ref.replaceAll('-','').slice(0,10);
    const preview=Array.from('回覆預約通知用的訊息。預約通知用的原始訊息：'+original).slice(0,119).join('')+'…';
    const ownerId='fixture-owner',modelId='fixture-classifier',reply='已經幫您留好位置了';
-   let details=false,hasReply=false,result,posted=[],reads=0;
+   const automatic='此官方帳號正在自動回覆訊息',staff='由專人回覆訊息',identity='@100synthetic';
+   const unrelated='取消預約 傳送失敗 確認預約 預約識別碼：'+code;
+   let details=false,hasReply=false,result,posted=[],reads=0,subtitle=automatic,detailReads=0;
+   let detailId=identity,changeDetail=false;
    function page(){
     const state=screen([],room);
     const title=native('header_title',room,[120,100,440,157]);
-    const status=native('header_oa_chat_status_bar',details?'@100synthetic':'此官方帳號正在自動回覆訊息',[120,160,400,210]);
+    if(details)detailReads++;
+    const label=details?(changeDetail&&detailReads===2?'@different':detailId):subtitle;
+    const status=native('header_oa_chat_status_bar',label,[120,160,400,210]);
     const control=details
      ?native('header_up_button_bg','',[0,100,120,200],[],{className:'android.widget.LinearLayout',contentDescription:'返回'})
      :native('header_button_layout','',[950,100,1060,200],[],{className:'android.widget.FrameLayout',contentDescription:'Menu 按鍵'});
@@ -3133,10 +3138,22 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    try{
     assert.equal(await capture.prepareSource(lease,job,ref,await relayTextSha256(original)),true);
     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id=$1,updated_at=clock_timestamp() where id=$2",[taskId,job]);
+    // Main-screen status is presentation. Even if it already shows a public
+    // ID, the independent detail screen must be checked before sealing.
+    for(const [label,valid] of [[staff,true],[identity,true],['@different',true],[null,true],[unrelated,true],[automatic,false]]){
+     await db.exec('savepoint before_subtitle');
+     subtitle=label;detailReads=0;details=false;changeDetail=!valid;
+     assert.equal(await capture.sealSource(lease,job,taskId),valid,'source with main subtitle '+label);
+     assert.equal(detailReads,2,'the main subtitle never replaces native detail reads');
+     assert.equal(await q('select sealed_at is not null v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),valid);
+     assert.equal(await notices(),0);
+     await db.exec('rollback to before_subtitle;release before_subtitle');
+    }
+    subtitle=automatic;details=false;changeDetail=false;
     assert.equal(await capture.sealSource(lease,job,taskId),true);
     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[job]);
     hasReply=true;
-    for(const scenario of ['uncertain','wrong-code','changed-original','confirmed']){
+    for(const scenario of ['uncertain','wrong-code','changed-original','confirmed','status-changed','unrelated-header','mismatched-id']){
      await db.exec('savepoint before_scan');
      const dispatches=[],finishes=[];
      const runner=createLlmScanRunner({phone,ownerId,
@@ -3146,7 +3163,9 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
        return accepted;
       },
       dispatchNotice:async()=>dispatches.push(await notices())});
-     sources[0].original=original;posted=[];reads=0;
+     sources[0].original=original;posted=[];reads=0;details=false;
+     detailId=identity;
+     subtitle=scenario==='status-changed'?staff:scenario==='unrelated-header'?unrelated:automatic;
      result={index:0,intent:scenario==='uncertain'?'uncertain':'confirmed',bookingCode:scenario==='wrong-code'?'8100000000':code};
      assert.equal(await runner.tick({...tick,lease}),'llm_scan_submitted',scenario);
      assert.equal(await notices(),0);
@@ -3154,12 +3173,16 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      const next=crypto.randomUUID();
      await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[next,A]);
      if(scenario==='changed-original')sources[0].original=original+'乙';
-     const ok=scenario==='confirmed';
+     if(scenario==='status-changed')subtitle='@different';
+     if(scenario==='unrelated-header')subtitle=null;
+     if(scenario==='mismatched-id')detailId='@different';
+     const ok=['confirmed','status-changed','unrelated-header'].includes(scenario);
      const outcome=await runner.tick({...tick,lease:next});
      assert.equal(await q('select status v from platform_private.mobilerun_llm_backend_scans where model_task_id=$1',[modelId]),
       ok?'completed':'discarded',scenario+' terminal result must release the scan');
      assert.equal(outcome,ok?'llm_scan_confirmed':null,scenario);
      assert.equal(reads,1,scenario);
+     if(scenario==='mismatched-id')assert.deepEqual(finishes,[],'conflicting native IDs must stop before the transaction');
      if(ok||scenario==='changed-original')assert.deepEqual(finishes,
       [{intent:'confirmed',messageDigest:await relayTextSha256(sources[0].original),accepted:ok}],scenario);
      if(ok){

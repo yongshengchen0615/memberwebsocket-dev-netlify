@@ -1314,9 +1314,14 @@ test('AC513-HANDOFF-02 legacy and prepared prompts keep identical message eviden
  const scope={taskId,ownerId,destination:entry.destination,reference:entry.reference,replyReference:booking.replyReference,
    bookingDate:booking.bookingDate,startTime:booking.startTime,jobCreatedAt:'2030-01-20T00:00:00Z',jobSentAt:'2030-01-20T00:03:00Z',
    terminalWitness:true,terminalObservedAt:'2030-01-20T00:02:30Z'};
- for(const text of [legacy,prepared,prepared+'\nextra',prepared.replace('dismiss','ignore'),prepared+'\n'+prepared.split('\n').at(-1)]){
+ const previous=legacy+'\nAfter verifying the new outgoing bubble and before returning, stay in the same exact chat. Only if the composer is empty and your own keyboard is still visible, dismiss that keyboard once. If there is a draft, other user activity or any doubt, stop without further actions. Leave the normal chat with no focused editor, the new original and full header visible. Never change any text, leave the chat or send again. Keep the verified delivery outcome even if the handoff cannot be completed.';
+ assert.notEqual(prepared,previous);
+ const valid=[legacy,previous,prepared];
+ for(const text of [...valid,prepared+'\nextra',prepared.replace('dismiss','ignore'),prepared+'\n'+prepared.split('\n').at(-1),
+  previous.replace('dismiss','ignore'),previous+'\n'+prepared.split('\n').at(-1),prepared+'\n'+previous.split('\n').at(-1),
+  prepared.replace('tap it once','tap it twice'),previous+' ',legacy+'\n']){
   task=text;
-  const expected=[legacy,prepared].includes(text)?digest:undefined;
+  const expected=valid.includes(text)?digest:undefined;
   assert.equal((await phone.inspect(taskId)).terminalSource?.messageSha256,expected);
   assert.equal((await phone.readProviderSubmissionCorroboration(scope,async()=>true))?.messageSha256,expected);
  }
