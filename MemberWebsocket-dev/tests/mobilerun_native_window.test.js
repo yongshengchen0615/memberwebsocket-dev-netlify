@@ -215,3 +215,37 @@ test('AC513-CITATION-07 a draft appearing during any proof read stops navigation
   assert.equal(outcome.taps,at<=2?0:at<5?1:2);
  }
 });
+
+test('AC513-HEADER-01 localized service text never supplies the identity, even when the main header displays an account',async()=>{
+ const f=await conversation();f.addSent(0);f.addQuote(0,6);
+ const {original,reference}=f.sources[0],scope={expectedMessageSha256:hash(original)};
+ const baseline=await inspect(f,scope);
+ const subtitle=p=>p.a11y_tree.children[0].children[0].children[1];
+ for(const label of ['由專人回覆訊息','Automatic replies are on','@100synthetic','',' ','現正\n回覆']){
+  const patch=(p,t)=>{if(t!==1)subtitle(p).text=label;};
+  const a=await inspect(f,scope,patch);
+  assert.deepEqual(a.result,baseline.result,label);
+  assert.equal(a.taps,2);assert.equal(a.reads,5);
+  const b=await inspect(f,{conversationSha256:a.result.conversationSha256,replyText},patch);
+  assert.equal(b.result?.reference,reference);assert.equal(b.taps,2);
+ }
+ for(const frame of [1,2,5]){
+  for(const change of [s=>s.text='@different',s=>s.text='@invalid id',
+   s=>s.text='\u200b@different',s=>s.text='@ab',s=>s.className='android.widget.EditText',s=>s.packageName='other',
+   s=>s.isVisibleToUser=false,s=>s.boundsInScreen.bottom=340,s=>s.isFocused=true,s=>s.children=[native('child','@other',[121,161,350,190])]]){
+   const a=await inspect(f,scope,(p,t,n)=>{if(n===frame)change(subtitle(p));});
+   assert.equal(a.result,null,frame+' '+change);
+   if(frame<5)assert.equal(a.taps,0,frame+' '+change);
+   assert.doesNotMatch(JSON.stringify(a.diagnostics),/different|invalid id|現正|100synthetic|合成/);
+  }
+ }
+ // The service caption can change on return. A displayed account ID
+ // still has to match the independently verified details page.
+ for(const [before,after] of [['@100synthetic',''],['自動回覆','@100synthetic']]){
+  const returned=await inspect(f,scope,(p,t)=>{if(t!==1)subtitle(p).text=t===0?before:after;});
+  assert.deepEqual(returned.result,baseline.result);
+ }
+ const swapped=await inspect(f,scope,(p,t)=>{if(t!==1)subtitle(p).text='@another';});
+ assert.equal(swapped.result,null);
+ assert.ok(swapped.taps<=1);
+});

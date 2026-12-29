@@ -534,7 +534,9 @@ export function nativeConfiguredChatHeader(state,chat){
 export function nativeConversationIdentity(state,chat){
   if(!validRelayDestination(chat)||state?.truncated===true||state?.byteTruncated===true||state?.deadTree===true)return null;
   const view=readScreen(state,chat);
-  if(!view)return null;
+  return view?headerAccount(view,chat):null;
+}
+function headerAccount(view,chat){
   const titles=view.nodes.filter(n=>resource(n,'header_title'));
   const identifiers=view.nodes.filter(n=>resource(n,'header_oa_chat_status_bar'));
   // A duplicate or hidden native identifier is not a unique observation.
@@ -569,8 +571,16 @@ export function nativeConversationNavTarget(state,chat,action,expectedAccount=nu
   if(titles.length!==1||statuses.length!==1)return reject('native_header_layout_unavailable');
   const title=titles[0],status=statuses[0];
   if(opening){
-    if(nativeConversationIdentity(state,chat)!==null||status.text!=='此官方帳號正在自動回覆訊息')return reject('native_oa_status_unrecognized');
-  }else if(!expectedAccount||nativeConversationIdentity(state,chat)!==expectedAccount)return reject('native_identity_mismatch');
+    // LINE can show service hours, a localized auto-reply notice or the
+    // account here. Service copy is never identity. An explicit account
+    // must also match the independent details reads in the caller.
+    if(status.className!=='android.widget.TextView'||status.isEditable||status.isFocused||status.children?.length||
+      typeof status.text!=='string')return reject('native_oa_status_unrecognized');
+    if(status.text.includes('@')){
+      const account=headerAccount(view,chat);
+      if(!account||(expectedAccount&&account!==expectedAccount))return reject('native_identity_mismatch');
+    }
+  }else if(!expectedAccount||headerAccount(view,chat)!==expectedAccount)return reject('native_identity_mismatch');
   const id=opening?'header_button_layout':'header_up_button_bg';
   const label=opening?'Menu 按鍵':'返回';
   const cls=opening?'android.widget.FrameLayout':'android.widget.LinearLayout';
