@@ -899,7 +899,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const {task}=await observe('direct_inspect_api',()=>call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs))??{};
       if(await authorize(fixed)!==true)return null;
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
-         task.ownerId!==fixed.ownerId||task.task!==spec.task)return reject('task_identity');
+         task.ownerId!==fixed.ownerId)return reject('task_identity');
+      if(task.task!==spec.task&&(!fixed.references||task.task!==directLineSpec(fixed,true)?.task))
+        return reject('task_identity');
       if(task.terminal!==true)return {state:'running'};
       if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
       const replies=directLineOutput(task,fixed.chat);
