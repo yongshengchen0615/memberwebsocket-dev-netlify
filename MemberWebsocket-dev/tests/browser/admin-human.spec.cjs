@@ -30,6 +30,10 @@ test.beforeEach(async({page},info)=>{
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
   await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
+  if(info.title.startsWith('AC509-009'))await page.route(host.base+'/functions/v1/booking-contact-api',async route=>{
+    await info.holdContacts?.();
+    return handleFixtureRoute(route);
+  });
   if (info.title.startsWith('AC-ADMIN-REGISTER-007')) await page.route(host.base+'/functions/v1/booking-group-api',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
@@ -1721,6 +1725,52 @@ test('AC509-006 — acknowledged cancellation survives a failed queue reload',as
   await expect(p.locator('#bookingAdminPendingCount')).toHaveText('0');
   await expect(p.locator('#bookingAdminQueueMessage')).toContainText('已取消預約');
   expect(await p.evaluate(()=>window.lastBookingSnapshot?.find(b=>b.bookingId==='booking-1')?.status)).toBe('cancelled');
+  expect(calls(s,'admin.booking.status.update')).toHaveLength(1);
+  expect(s.bookings[0].status).toBe('cancelled');
+});
+
+test('AC509-008 — pending cancellation leaves the other confirmed booking eligible for no-show review',async({page:p},info)=>{
+  const s=info.fixture;
+  seedBooking(s);
+  Object.assign(s.bookings[0],{bookingSource:'member',startAt:'2001-01-01T15:00:00+08:00'});
+  s.bookings.push({...s.bookings[0],bookingId:'booking-2',status:'confirmed'});
+  s.noShowRisk={policy:{enabled:true,grace_minutes:15}};
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="all"]').click();
+  const row=await expandGeneralBooking(p);
+  const other=await expandGeneralBooking(p,'booking-2');
+  await loadBookingConfirmation(p);
+  const noShow=other.locator('[data-no-show-id]');
+  await expect(noShow).toBeEnabled();
+  await row.getByRole('button',{name:'取消預約',exact:true}).click();
+  await expect(row).toContainText('已取消');
+  await expect(p.locator('body[data-admin-booking-pending]')).toHaveCount(0);
+  await expect(noShow).toBeEnabled();
+  expect(s.bookings[1].status).toBe('confirmed');
+  expect(calls(s,'admin.booking.status.update')).toHaveLength(1);
+});
+
+test('AC509-009 — a read started before cancellation cannot restore pending state if the next read fails',async({page:p},info)=>{
+  const s=info.fixture;
+  seedBooking(s);
+  Object.assign(s.bookings[0],{bookingSource:'member',startAt:'2001-01-01T15:00:00+08:00'});
+  await booking(p,'bookingAdminQueueSubtab');
+  const row=await expandGeneralBooking(p);
+  await loadBookingConfirmation(p);
+  let started,release;
+  const reading=new Promise(resolve=>{started=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  info.holdContacts=()=>{started();return gate;};
+  await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
+  await reading;
+  try{
+    s.fault={action:'admin.booking.bootstrap',code:'UNAVAILABLE',status:503,message:'暫時無法更新'};
+    await row.getByRole('button',{name:'取消預約',exact:true}).click();
+    await expect(row).toHaveCount(0);
+  }finally{release();}
+  await expect(p.locator('#bookingAdminSyncStatus')).toContainText('暫時無法更新');
+  await expect(row).toHaveCount(0);
+  await expect(p.locator('#bookingAdminPendingCount')).toHaveText('0');
   expect(calls(s,'admin.booking.status.update')).toHaveLength(1);
   expect(s.bookings[0].status).toBe('cancelled');
 });

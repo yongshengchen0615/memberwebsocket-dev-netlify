@@ -23,6 +23,7 @@
     technicianSubtab: 'technicians',
     catalogRevision: 0,
     acceptedCatalogRevision: 0,
+    pendingCancelRevision: 0,
     rootQueueRead: null,
     rootQueueGeneration: 0,
     snapshotCorrectionNavigationEpoch: 0,
@@ -1284,6 +1285,7 @@
     state.loading = true;
     if (rootBookingQueueVisible()) void refreshRootQueue();
     const catalogRevision = ++state.catalogRevision;
+    const cancelRevision = state.pendingCancelRevision;
     const scope = window.BusinessContext?.generation;
     const finishPending = showSuccess ? window.AdminBookingUX?.begin?.() : null;
     els.bookingAdminPhoneCreateButton.disabled = true;
@@ -1324,7 +1326,8 @@
         technicians: Array.isArray(resources.technicians) ? resources.technicians : [],
         primaryTechnicianId: String(resources.settings?.primaryTechnicianId ?? groupData?.primaryTechnicianId ?? booking.settings?.primaryTechnicianId ?? ''),
       };
-      if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
+      if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking() ||
+          cancelRevision !== state.pendingCancelRevision) return false;
       if (native) nextBooking.bookings = state.booking.bookings;
       const acceptCatalog = catalogRevision >= state.acceptedCatalogRevision;
       if (acceptCatalog) state.acceptedCatalogRevision = catalogRevision;
@@ -1389,7 +1392,8 @@
         els.bookingAdminPhoneCreateButton.disabled = false;
       }
     } catch (error) {
-      if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
+      if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking() ||
+          cancelRevision !== state.pendingCancelRevision) return false;
       setSyncStatus(error?.message || '預約資料同步失敗', true);
       if (!native) showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
     } finally {
@@ -5127,6 +5131,7 @@
         if(retryAllowed&&current())button.disabled=false;
         state.busy=false;
         finishPending?.();
+        if(pending && selected())updateNoShowButtons();
       }
     });
     if(pending)button.dataset.pendingCancelAt=String(start);
@@ -5546,9 +5551,11 @@
         throw error;
       }
     });
-    if (cancelled && current() && els.bookingAdminSyncStatus.classList.contains('error'))
-      showMessage(els.bookingAdminQueueMessage, `已取消預約。清單同步失敗，請重新讀取。
-${els.bookingAdminSyncStatus.textContent}`, 'error');
+    if (!current()) return;
+    // The reload runs while busy. Restore eligibility on the other cards.
+    updateNoShowButtons();
+    if (cancelled && els.bookingAdminSyncStatus.classList.contains('error'))
+      showMessage(els.bookingAdminQueueMessage, `已取消預約。清單同步失敗，請重新讀取。\n${els.bookingAdminSyncStatus.textContent}`, 'error');
   }
 
   function reconcilePendingCancellation(booking, result) {
@@ -5557,6 +5564,9 @@ ${els.bookingAdminSyncStatus.textContent}`, 'error');
     const rows = state.booking.bookings;
     const index = rows.findIndex(row => samePendingVersion(row, booking));
     if (index < 0) return;
+    // A prior bootstrap may still be fetching contacts. The normal queued
+    // refresh will replace it without reintroducing that stale pending row.
+    state.pendingCancelRevision++;
     if (result) rows[index] = { ...rows[index], ...result };
     else rows.splice(index, 1);
     renderBookings();
