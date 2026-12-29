@@ -42,6 +42,10 @@ test.beforeEach(async({page},info)=>{
   if(info.title.startsWith('BOOKING_SERVICE —')) {
     scenario.technicians.find(t=>t.technicianId==='tech-1').allowedServiceIds=['service-1'];
   }
+  if(info.title.startsWith('AC509-')){
+    scenario.features={booking:true,membership:true,points:true,events:true,calendar:true};
+    scenario.operatorCapabilities={bookingCancel:true};
+  }
   host.sessions.set(run,scenario);
   await page.goto(host.base+'/admin/?run='+run);
   await expect(page.locator('#adminView')).toBeVisible();
@@ -1602,6 +1606,100 @@ test('BOOKING_QUEUE_CHRONOLOGY — scheduled date and time determine visible que
     [...queue.children].filter(node=>node.hasAttribute('data-booking-id')).map(node=>node.dataset.bookingId)));
   await expect.poll(order).toBe(JSON.stringify(['earlier','later','date-second']));
 });
+test('AC509-001 — pending cancellation appears at the stored start, independently of no-show grace',async({page:p},info)=>{
+  const s=info.fixture;
+  seedBooking(s);
+  const startAt=p.clock?'2026-10-05T00:30:00':'2001-01-01T00:30:00';
+  if(p.clock){
+    await p.setViewportSize({width:390,height:844});
+    await p.clock.install({time:new Date('2026-10-05T00:29:00+08:00')});
+    await p.clock.pauseAt(new Date('2026-10-05T00:29:59+08:00'));
+  }
+  // A next-day slot belongs to the previous business date.
+  Object.assign(s.bookings[0],{bookingSource:'member',bookingDate:'2026-10-04',startTime:'00:30',endTime:'01:00',startAt});
+  s.noShowRisk={policy:{enabled:true,grace_minutes:15}};
+  await booking(p,'bookingAdminQueueSubtab');
+  const row=await expandGeneralBooking(p);
+  const cancel=row.getByRole('button',{name:'取消預約',exact:true});
+  if(p.clock){
+    const reads=calls(s,'admin.booking.bootstrap').length;
+    await p.clock.runFor(999);
+    await expect(cancel).toHaveCount(0);
+    await p.clock.runFor(1);
+    expect(calls(s,'admin.booking.bootstrap')).toHaveLength(reads);
+    await expect(row.locator('[data-no-show-id]')).toBeDisabled();
+  }
+  await expect(cancel).toBeEnabled();
+  await expect(row.getByRole('button',{name:'確認預約',exact:true})).toBeEnabled();
+  await row.locator('textarea').fill('預約人來電取消');
+  // Load the production confirmation guard omitted by the small fixture.
+  await p.evaluate(()=>new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.onload=()=>resolve();script.onerror=reject;
+    script.src='/admin/booking-admin-ux.js';document.head.append(script);
+  }));
+  const prompts=[];
+  p.removeAllListeners('dialog');
+  p.on('dialog',d=>{prompts.push(d.message());return prompts.length===1?d.dismiss():d.accept();});
+  await cancel.click();
+  expect(prompts[0]).toContain('取消預約');
+  expect(prompts[0]).toContain('QA booking member');
+  expect(calls(s,'admin.booking.status.update')).toHaveLength(0);
+  await cancel.click();
+  await expect(row).toHaveCount(0);
+  const writes=calls(s,'admin.booking.status.update');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload).toMatchObject({bookingId:'booking-1',status:'cancelled',expectedUpdatedAt:version,adminNote:'預約人來電取消'});
+  expect(s.bookings[0].status).toBe('cancelled');
+  await expect(p.locator('#bookingAdminPendingCount')).toHaveText('0');
+  await p.locator('[data-booking-filter="all"]').click();
+  await expect(row).toContainText('已取消');
+  await expect(row.locator('[data-pending-cancel-at]')).toHaveCount(0);
+});
+
+test('AC509-002 — no pending cancellation after revocation or for an ineligible row',async({page:p},info)=>{
+  const s=info.fixture;
+  seedBooking(s);
+  const eligible={...s.bookings[0],bookingSource:'member',startAt:'2001-01-01T15:00:00+08:00'};
+  const denied=[{startAt:'invalid'},{startAt:null},{bookingSource:'phone'},{receiptSubmissionId:'receipt'},
+    {requestId:'receipt-register:fake'},{cancellationRequestedAt:version},{updatedAt:null},{startAt:'2099-01-01T00:00:00Z'}];
+  s.bookings=[eligible,...denied.map((extra,i)=>({...eligible,bookingId:'denied-'+i,...extra}))];
+  await booking(p,'bookingAdminQueueSubtab');
+  const row=await expandGeneralBooking(p);
+  const cancel=row.getByRole('button',{name:'取消預約',exact:true});
+  await expect(cancel).toBeEnabled();
+  const blocked=p.locator('#bookingAdminQueue > details[data-booking-id^="denied-"]');
+  await expect(blocked).toHaveCount(denied.length);
+  await expect(blocked.locator('[data-pending-cancel-at]:not([hidden])')).toHaveCount(0);
+  const apply=allowed=>p.evaluate(bookingCancel=>window.BusinessWorkspace.apply({
+    business:{slug:'fixture-merchant'},features:{booking:true,membership:true,points:true,events:true,calendar:true},
+    operatorCapabilities:{bookingCancel},
+  }),allowed);
+  await apply(false);
+  await expect(cancel).toHaveCount(0);
+  await apply(true);
+  await expect(cancel).toBeEnabled();
+  expect(calls(s,'admin.booking.status.update')).toHaveLength(0);
+});
+
+test('AC509-005 — confirmation wins while an ordinary admin holds an older pending card',async({page:p},info)=>{
+  const s=info.fixture;
+  seedBooking(s);
+  Object.assign(s.bookings[0],{bookingSource:'member',startAt:'2001-01-01T15:00:00+08:00'});
+  await booking(p,'bookingAdminQueueSubtab');
+  const row=await expandGeneralBooking(p);
+  const cancel=row.getByRole('button',{name:'取消預約',exact:true});
+  await expect(cancel).toBeEnabled();
+  Object.assign(s.bookings[0],{status:'confirmed',updatedAt:'2026-12-29T08:00:00.123456Z'});
+  s.fault={action:'admin.booking.status.update',code:'BOOKING_CONFLICT',status:409,message:'預約已變更'};
+  await cancel.click();
+  await expect(p.locator('#bookingAdminQueueMessage')).toContainText('預約已變更');
+  await expect(row).toHaveCount(0);
+  await expect(p.locator('#bookingAdminConfirmedCount')).toHaveText('1');
+  expect(calls(s,'admin.booking.status.update')).toHaveLength(1);
+  expect(s.bookings[0].status).toBe('confirmed');
+});
+
 for(const [initial,label,status] of [['pending','確認預約','confirmed'],['pending','不通過','rejected'],['confirmed','取消預約','cancelled'],['confirmed','確認服務完成','completed']])test('BOOKING_STATUS_'+status+' — UI transition, note and readback',async({page:p},info)=>{
   seedBooking(info.fixture,initial);
   if (status === 'rejected') {

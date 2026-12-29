@@ -2147,7 +2147,7 @@
   window.addEventListener('member-admin:features-updated', () => {
     const benefitsForm=els.bookingAdminCrudModalBody?.querySelector('[data-native-booking-benefits]');
     if(benefitsForm && benefitsForm.dataset.nativeBookingBenefits!==nativeBookingBenefitsRights())closeModal(true);
-    if(window.NativeAdminWorkbench && els.bookingAdminQueue && rootBookingQueueVisible())renderBookings();
+    if(els.bookingAdminQueue && (window.NativeAdminWorkbench ? rootBookingQueueVisible() : state.booking.bookings.length))renderBookings();
     const riskAllowed=canUseBookingSetting('risk');
     if (riskSettingAllowed&&!riskAllowed) {
       riskAccessRevision++;
@@ -3681,6 +3681,7 @@
         .map((card) => [String(card.dataset.bookingId || ''), card])
         .filter(([bookingId]) => Boolean(bookingId))
     );
+    const mayCancel = window.BusinessWorkspace?.canCancelBooking?.() === true;
     const nextSignatures = new Map();
     const retainedCards = new Set();
 
@@ -3689,7 +3690,7 @@
       const storedGroup = (day ? day.groups : state.booking.groups)?.[bookingId];
       const hasStoredParticipants = Boolean(storedGroup && Array.isArray(storedGroup.participants) && storedGroup.participants.length);
       const group = groupForDisplay(storedGroup, booking);
-      const renderSignature = JSON.stringify({ booking, group, hasStoredParticipants, copyBusiness, nativeHistory, rootRejectionReasons:state.booking.rootRejectionReasons, rootBenefits:window.NativeAdminWorkbench?nativeBookingBenefitsRights():null });
+      const renderSignature = JSON.stringify({ booking, group, hasStoredParticipants, copyBusiness, nativeHistory, pendingCancel:booking.status==='pending'&&mayCancel, rootRejectionReasons:state.booking.rootRejectionReasons, rootBenefits:window.NativeAdminWorkbench?nativeBookingBenefitsRights():null });
       nextSignatures.set(bookingId, renderSignature);
       const existingCard = existingCards.get(bookingId);
       if (existingCard && state.bookingRenderSignatures.get(bookingId) === renderSignature) {
@@ -3767,6 +3768,7 @@
           };
           renderNativeBookingBenefitsAction(card,booking,origin,true);
           renderNativeNoShowAction(card,booking,origin,true);
+          renderNativeDirectCancelAction(card,booking,origin,true);
           if (decisions) {
             const actions = decisions[0].parentElement;
             actions.append(...decisions);
@@ -3858,6 +3860,17 @@
           }
         }
         if (booking.status === 'pending') {
+          const start = pendingCancelStart(booking);
+          if (Number.isFinite(start)) {
+            const generation = window.BusinessContext?.generation;
+            const cancel = actionButton('取消預約', 'button button-danger', () => {
+              if (!card.isConnected || !card.open || generation !== window.BusinessContext?.generation ||
+                  !(pendingCancelStart(booking) <= Date.now())) return;
+              return updateBookingStatus(booking, 'cancelled', textarea.value);
+            });
+            cancel.dataset.pendingCancelAt = String(start);
+            actions.append(cancel);
+          }
           actions.append(
             actionButton('不通過', 'button button-outline', () => openRejectionModal(booking, textarea.value)),
             actionButton('確認預約', 'button button-dark', () => updateBookingStatus(booking, 'confirmed', textarea.value)),
@@ -4934,23 +4947,35 @@
   }
 
   window.addEventListener('pagehide',()=>clearTimeout(state.noShowReviewTimer));
+  window.addEventListener('pageshow',updateNoShowButtons);
 
   function scheduleNoShowReviewBoundary() {
     clearTimeout(state.noShowReviewTimer);
     const policy=state.booking.noShowRisk?.policy;
-    if(policy?.enabled!==true||!Number.isInteger(policy.grace_minutes)||policy.grace_minutes<0)return;
     const now=Date.now();let next=Infinity;
-    const rows=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])];
-    for(const button of document.querySelectorAll('[data-no-show-id]')){
-      const booking=rows.find(row=>String(row.bookingId)===button.dataset.noShowId);
-      if(!booking)continue;
-      const raw=String(booking.startAt||'');
-      const start=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)?raw:raw+'+08:00');
-      const deadline=start+policy.grace_minutes*60000;
-      if(Number.isFinite(deadline)&&deadline>=now)next=Math.min(next,deadline);
+    // Cancellation starts at the stored appointment time, independently of
+    // the optional no-show grace period. Both use one queue deadline.
+    for(const button of document.querySelectorAll('[data-pending-cancel-at]')){
+      const start=Number(button.dataset.pendingCancelAt);
+      const early=now<start;
+      if(button.hidden!==early){
+        button.hidden=early;
+        button.disabled=early;
+        button.classList.toggle('hidden',early);
+      }
+      if(early)next=Math.min(next,start);
     }
-    // timer-policy: deadline; reason=refresh visible buttons only when an appointment crosses the configured grace; cleanup=next queue render or pagehide; test=admin-human.spec.cjs
-    if(Number.isFinite(next))state.noShowReviewTimer=setTimeout(updateNoShowButtons,Math.min(2147483647,Math.max(1,next-now+1)));
+    if(policy?.enabled===true&&Number.isInteger(policy.grace_minutes)&&policy.grace_minutes>=0){
+      const rows=[...(state.rootStatusResult?.bookings||[]),...(state.rootEditDay?.bookings||[]),...(state.booking.bookings||[])];
+      for(const button of document.querySelectorAll('[data-no-show-id]')){
+        const booking=rows.find(row=>String(row.bookingId)===button.dataset.noShowId);
+        if(!booking)continue;
+        const deadline=bookingStartMs(booking)+policy.grace_minutes*60000;
+        if(Number.isFinite(deadline)&&deadline>=now)next=Math.min(next,deadline+1);
+      }
+    }
+    // timer-policy: deadline; reason=refresh cancellation at appointment start and no-show after its grace; cleanup=next queue render or pagehide; test=admin-human.spec.cjs
+    if(Number.isFinite(next))state.noShowReviewTimer=setTimeout(updateNoShowButtons,Math.min(2147483647,Math.max(1,next-now)));
   }
 
   function updateNoShowButtons() {
@@ -4973,11 +4998,27 @@
     if (booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:')) return '快照請使用獨立審核流程。';
     if (!['pending', 'confirmed'].includes(booking.status)) return '只有待確認或已確認的一般預約可標記。';
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return '預約資料尚未更新，請重新讀取後再操作。';
-    const raw = String(booking.startAt || '');
-    const start = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+08:00`);
-    if (!raw || !Number.isFinite(start)) return '缺少有效預約開始時間，請先核對排程。';
+    const start = bookingStartMs(booking);
+    if (!Number.isFinite(start)) return '缺少有效預約開始時間，請先核對排程。';
     const grace = policy.enabled && Number.isInteger(policy.grace_minutes) && policy.grace_minutes >= 0 ? policy.grace_minutes : 0;
     return start + grace * 60000 >= Date.now() ? grace > 0 ? `超過預約時間 ${grace} 分鐘寬限後才能標記爽約。` : NO_SHOW_EARLY_REASON : '';
+  }
+
+  function bookingStartMs(booking) {
+    const raw = String(booking.startAt || '');
+    if (!raw) return NaN;
+    return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}+08:00`);
+  }
+
+  function pendingCancelStart(booking, verifiedPending=false) {
+    // Only the dedicated root pending queue omits the source and already
+    // restricts results to member bookings. All other views supply it.
+    if (booking.status !== 'pending' || !booking.updatedAt || !canEditBooking(booking) ||
+        (booking.rootReview && !canEditBooking(booking.rootReview)) ||
+        !(booking.bookingSource === 'member' || (verifiedPending && !booking.bookingSource)) ||
+        booking.frontdeskReplacement || booking.receiptSubmissionId || String(booking.requestId || '').startsWith('receipt-register:') ||
+        window.BusinessWorkspace?.canCancelBooking?.() !== true) return NaN;
+    return bookingStartMs(booking);
   }
 
   function nativeBookingBenefitsRights(){
@@ -5012,8 +5053,15 @@
     if(!card.contains(actions))card.append(actions);
   }
 
-  function renderNativeDirectCancelAction(card,booking,origin) {
-    if (booking.status!=='confirmed' || !canEditBooking(booking) || !booking.updatedAt ||
+  function cancellationNeedsRefresh(error) {
+    return ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_NOT_FOUND','BOOKING_CANCELLATION_PENDING','INVALID_BOOKING_TRANSITION'].includes(error?.code);
+  }
+
+  function renderNativeDirectCancelAction(card,booking,origin,verifiedPending=false) {
+    const pending=booking.status==='pending';
+    const start=pendingCancelStart(booking,verifiedPending);
+    if (pending ? !Number.isFinite(start) :
+        booking.status!=='confirmed' || !canEditBooking(booking) || !booking.updatedAt ||
         booking.receiptSubmissionId || !['member','phone'].includes(booking.bookingSource)) return;
     const note=nativeBookingNote(card,booking);
     const actions=card.querySelector(':scope > .booking-admin-actions') || document.createElement('div');
@@ -5024,8 +5072,19 @@
         rootStatusOrDateSelected();
       const rootStatusOrDateSelected=()=>rootBookingQueueVisible() && state.queueMode==='standard' &&
         origin.viewIsSelected() && Boolean(window.NativeAdminWorkbench?.getSession());
-      const current=()=>selected() && origin.current() && card.open && card.isConnected;
+      // An unchanged pending queue read retains its versioned card.
+      const current=()=>selected() && card.open && card.isConnected && (verifiedPending
+        ? state.booking.bookings.some(row=>row.bookingId===booking.bookingId && row.updatedAt===booking.updatedAt && row.status==='pending')
+        : origin.current());
       if (button.disabled || state.busy || !current()) return;
+      if (pending && !(pendingCancelStart(booking,verifiedPending)<=Date.now())) return;
+      const forgetPending=()=>{
+        invalidateRootRead();
+        state.booking.bookings=state.booking.bookings.filter(row=>row.bookingId!==booking.bookingId);
+        renderBookings();
+        renderStats();
+        window.dispatchEvent(new Event('member-admin:native-booking-day-invalidated'));
+      };
       const message=els.bookingAdminQueueMessage;
       const finishPending=window.AdminBookingUX?.begin?.();
       state.busy=true;
@@ -5040,15 +5099,20 @@
         if(result?.booking?.bookingId!==booking.bookingId||result.booking.status!=='cancelled')
           throw clientError('API_RESPONSE_UNCERTAIN','無法確認取消結果，請重新讀取預約，不要重送。');
         retryAllowed=false;
+        if(pending){
+          forgetPending();
+          window.dispatchEvent(new Event('native-admin:booking-committed'));
+        }
         const fresh=await origin.refresh();
         if(!selected())return;
         if(!fresh)origin.invalidate();
         showMessage(message,fresh?'已取消預約。':'已取消預約，請重新讀取目前的預約。',fresh?'success':'error');
       } catch(error) {
         if(!current()||rootQueueDenied(error))return;
-        if(['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_NOT_FOUND','BOOKING_CANCELLATION_PENDING','INVALID_BOOKING_TRANSITION'].includes(error?.code)){
+        if(cancellationNeedsRefresh(error)){
           retryAllowed=false;
-          origin.invalidate();
+          if(pending)forgetPending();
+          if(!verifiedPending)origin.invalidate();
         }
         showMessage(message,error?.message||'無法取消預約。','error');
       } finally {
@@ -5057,6 +5121,7 @@
         finishPending?.();
       }
     });
+    if(pending)button.dataset.pendingCancelAt=String(start);
     actions.append(button);
     if(!card.contains(actions))card.append(actions);
   }
@@ -5449,7 +5514,25 @@
       return;
     }
     await runPageAction(els.bookingAdminQueueMessage, async () => {
-      return bookingRequest('admin.booking.status.update', { bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, status, adminNote, ...(status==='rejected'?{rejectionReason}:{}) }, true);
+      const payload = { bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, status, adminNote, ...(status==='rejected'?{rejectionReason}:{}) };
+      if (booking.status !== 'pending' || status !== 'cancelled') return bookingRequest('admin.booking.status.update', payload, true);
+      const session = window.MemberAdminSession?.get?.();
+      const scope = { generation: window.BusinessContext?.generation, business: state.config?.business, idToken: session?.idToken };
+      try {
+        const result = await requestFunction('booking-api', 'admin.booking.status.update', payload, true, scope);
+        if (result?.booking?.bookingId !== booking.bookingId || result.booking.status !== 'cancelled')
+          throw clientError('API_RESPONSE_UNCERTAIN', '無法確認取消結果，請重新讀取預約，不要重送。');
+      } catch (error) {
+        if (scope.generation === window.BusinessContext?.generation && cancellationNeedsRefresh(error)) {
+          // Drop only the stale version. A newer realtime update wins.
+          state.booking.bookings = state.booking.bookings.filter(row =>
+            row.bookingId !== booking.bookingId || row.updatedAt !== booking.updatedAt);
+          renderBookings();
+          renderStats();
+          await refreshAll(false);
+        }
+        throw error;
+      }
     });
   }
   function setFilter(filter) {

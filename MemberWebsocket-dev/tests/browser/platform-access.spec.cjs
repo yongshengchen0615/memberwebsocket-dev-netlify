@@ -8989,6 +8989,55 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(settled?1:0);
 });
 
+for(const mode of ['pending','day','all','conflict','revoked','uncertain'])
+test('AC509-003 native pending cancellation at start uses the selected version: '+mode,async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000509',updatedAt='2026-12-29T02:00:00.123456Z';
+ const booking={bookingId,updatedAt,status:'pending',memberDisplayName:'合成預約人',
+  bookingDate:'2026-12-29',startTime:'15:00',endTime:'15:30',startAt:'2026-12-29T15:00:00'};
+ await page.clock.setFixedTime(new Date('2026-12-29T15:00:00+08:00'));
+ let cancelled=false;
+ const list=({ok})=>ok({bookings:cancelled?[]:[{...booking,bookingSource:'member'}],groups:{}});
+ const {queueTab,calls}=await openRootPending(page,{
+  onRead:({ok})=>ok({bookings:cancelled?[]:[booking],rejectionReasons:[]}),
+  onEditList:list,onStatusRecords:list,
+  onRecordDetail:({ok})=>ok({bookingId,updatedAt,frontdeskReplacement:false,contact:{bookingId},group:{participants:[],partySize:0}}),
+  onDirectCancel:({r,ok,body,shop})=>{
+    expect(body).toEqual({action:'admin.booking.status.cancel',business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
+      bookingId,expectedUpdatedAt:updatedAt,adminNote:'取消測試'});
+    if(mode==='uncertain')return r.abort();
+    if(mode==='conflict'||mode==='revoked')return r.fulfill({status:mode==='conflict'?409:403,
+      headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:mode==='conflict'?'BOOKING_CONFLICT':'PLATFORM_FEATURE_DISABLED',message:'請重新讀取'}}});
+    cancelled=true;
+    return ok({booking:{bookingId,status:'cancelled'}});
+  },
+ });
+ await queueTab.click();
+ if(mode==='day')await openRootCalendarDate(page,booking.bookingDate);
+ if(mode==='all')await page.locator('[data-booking-filter=all]').click();
+ const card=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
+ await card.locator('summary').click();
+ if(mode==='pending'){
+   await page.locator('[data-booking-filter=pending]').click();
+   await expect(page.locator('#bookingAdminQueueMessage')).toContainText('待確認預約已更新');
+ }
+ const action=card.getByRole('button',{name:'取消預約',exact:true});
+ await expect(action).toBeEnabled();
+ await card.getByLabel('管理端說明（選填）').fill('取消測試');
+ page.once('dialog',async d=>{expect(d.message()).toContain('取消預約');await d.dismiss();});
+ await action.click();
+ expect(calls.filter(c=>c.action==='admin.booking.status.cancel')).toHaveLength(0);
+ page.once('dialog',d=>d.accept());
+ await action.click();
+ await expect(card).toHaveCount(0);
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText(cancelled?'已取消預約':mode==='uncertain'?'無法確認':'請重新讀取');
+ if(mode==='all'||mode==='day'){
+   await page.locator('[data-booking-filter=pending]').click();
+   await expect(card).toHaveCount(0);
+ }
+ expect(calls.filter(c=>c.action==='admin.booking.status.cancel')).toHaveLength(1);
+ expect(calls.filter(c=>['admin.booking.status.update','admin.booking.status.no-show'].includes(c.action))).toHaveLength(0);
+});
+
 for (const mode of ['member','phone','dated','uncertain','revoked','ineligible'])
 test('native direct cancellation confirms and retains selected merchant: '+mode,async({page})=>{
  const bookingId='70000000-0000-4000-8000-000000000095', updatedAt='2099-01-08T02:00:00.123456Z';
