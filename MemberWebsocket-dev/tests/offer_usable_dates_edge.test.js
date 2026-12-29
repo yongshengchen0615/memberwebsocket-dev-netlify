@@ -48,3 +48,18 @@ test('AC449: generated, mirrored, join and referral rows never become independen
  assert.deepEqual(adminOfferDates({ticket_type:'coupon',usable_dates:dates},true),{usableDates:dates});
  assert.deepEqual(adminOfferDates({item_type:'event'},false),{usableDates:null});
 });
+
+test('AC449-read-11 calendar periods never expand corrupt dates or mutate the original offer',()=>{
+ const {calendarOfferPeriods:periods}=require('../supabase/functions/_shared/offer-usable-dates.mjs');
+ const item=Object.freeze({...event,locked:true});
+ for(const selection of [[],dates.toReversed(),[dates[0],dates[0]],['2028-02-30'],['2028-02-29',null],{},'2028-02-29'])
+  assert.deepEqual(periods(item,selection),[]);
+ for(const unset of [null,undefined])assert.equal(periods(item,unset)[0],item);
+ const holiday={...item,itemType:'holiday'};
+ assert.equal(periods(holiday,dates)[0],holiday);
+ assert.deepEqual(periods(item,['2028-02-25',...dates,'2028-03-04']),
+  dates.map(day=>({...item,startsOn:day,endsOn:''})));
+ const continuous=periods(item,['2028-02-29','2028-03-01','2028-03-02']);
+ assert.deepEqual(continuous,[item]);
+ assert.equal(continuous[0].locked,true);
+});

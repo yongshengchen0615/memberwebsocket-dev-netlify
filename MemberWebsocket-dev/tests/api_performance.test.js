@@ -977,3 +977,33 @@ test('AC449-REWARD: ordinary admin settings require a live admin, scope and rele
  response={data:{settings:[]}};
  await assert.rejects(h.handleAction(db,identity,save,input),{status:503,code:'API_RESPONSE_UNCERTAIN'});
 });
+
+test('AC449-read-10 core fallback groups eligible activity dates and reads linked ticket dates only once per list', async()=>{
+ const handler=api();
+ const dates=['2028-02-29','2028-03-01','2028-03-03'];
+ const common={item_type:'event',allowed_tier_keys:['general'],starts_on:'2028-02-27',ends_on:'2028-03-05'};
+ const activity=calendarRow('ACT',{...common,usable_dates:dates});
+ const linked=calendarRow('LINK',{...common,source_event_ticket_id:event.id});
+ const legacy=calendarRow('LEGACY',{...common,link_url:'?source=event-ticket-calendar&eventTicketId=EVENT'});
+ const ticket={...event,usable_dates:['2028-02-28']};
+ const load=async(calendar_items,action='user.calendar.bootstrap',extra={})=>{
+  const db=database({rows:{calendar_items,event_tickets:[ticket]}});
+  const result=await handler.handleAction(db,identity,action,extra);
+  return {periods:Array.from(result.items,i=>[i.calendarItemId,i.startsOn,i.endsOn]),
+    reads:db.calls.filter(c=>c.table==='event_tickets')};
+ };
+ const old=await load([activity,linked],'user.calendar.bootstrap',{usableDatesEnabled:true});
+ assert.equal(old.reads.length,0);
+ assert.deepEqual(old.periods,[['ACT',common.starts_on,common.ends_on],['LINK',common.starts_on,common.ends_on]]);
+ handler.usableDatesEnabled=true;
+ const manual=await load([activity]);
+ assert.deepEqual(manual.periods,[['ACT','2028-02-29','2028-03-01'],['ACT','2028-03-03','']]);
+ assert.equal(manual.reads.length,0);
+ const all=await load([activity,linked,legacy]);
+ assert.deepEqual(all.periods,[...manual.periods,['LINK','2028-02-28',''],['LEGACY','2028-02-28','']]);
+ assert.equal(all.reads.length,1);
+ assert.equal(all.reads[0].columns,'id,event_ticket_id,usable_dates');
+ assert.deepEqual((await load([activity,linked,legacy],'user.calendar.date.details',{date:'2028-03-02'})).periods,[]);
+ const error=database({rows:{calendar_items:[linked]},errorTable:'event_tickets'});
+ await assert.rejects(handler.handleAction(error,identity,'user.calendar.bootstrap',{}),{code:'DATABASE_ERROR'});
+});

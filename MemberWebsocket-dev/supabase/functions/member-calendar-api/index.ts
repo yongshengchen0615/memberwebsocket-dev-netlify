@@ -1,3 +1,4 @@
+import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
@@ -346,12 +347,14 @@ serveBusiness('member-calendar-api',async (request: Request) => {
           "required_service_match_mode", "required_service_groups", "min_booking_amount_mode",
           "min_booking_amount", "min_booking_service_ids", "min_booking_party_size", "max_booking_party_size",
           "created_at", "updated_at", "audience_type", "audience_month", "source_event_ticket_id",
+          ...(usableDatesEnabled ? ["usable_dates"] : []),
         ].join(","))
         .in("status", ["active", "targeted"])
         .order("starts_on", { ascending:true })
         .order("created_at", { ascending:true }),
-      activityTab ? {data:[],error:null} : db.from("event_tickets")
-        .select("id,event_ticket_id,allowed_tier_keys,visibility_policy")
+      activityTab ? {data:[],error:null,count:0} : db.from("event_tickets")
+        .select("id,event_ticket_id,allowed_tier_keys,visibility_policy" + (usableDatesEnabled ? ",usable_dates" : ""),
+          usableDatesEnabled ? {count:"exact"} : {})
         .eq("status", "active")
         .is("deleted_at", null)
         .is("referral_source_event_ticket_id", null)
@@ -360,7 +363,8 @@ serveBusiness('member-calendar-api',async (request: Request) => {
       db.from("membership_tier_settings").select("tier_key,style_key"),
       loadVisibilityPolicy(db),
     ]);
-    if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error) {
+    if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error ||
+        (usableDatesEnabled && eventTicketsResult.count !== eventTicketsResult.data?.length)) {
       return reply(origin, { ok:false,status:500,error:{ code:"DATABASE_ERROR",message:"營運日曆暫時無法讀取。" } }, 500);
     }
 
@@ -390,19 +394,13 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     const completeTypes = completeBookingServiceTypes(bookingServicesResult.data,bookingServicesResult.count);
     const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
     const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
-    const calendarEntries = rows.map((row: any) => {
+    const calendarEntries = rows.flatMap((row: any) => {
       const item = calendarClient(row, tierSettingsResult.data || []);
-      if (item.itemType !== 'event') return item;
+      if (item.itemType !== 'event') return [item];
       item.usageConditionLabels=activityUsageLabels(item,serviceTitles,completeTypes);
-      let linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''));
-      if (!linkedTicket) {
-        try {
-          const link = new URL(String(row.link_url || ''), 'https://calendar.invalid/');
-          if (link.searchParams.get('source') === 'event-ticket-calendar')
-            linkedTicket = eventByCode.get(String(link.searchParams.get('eventTicketId') || ''));
-        } catch { /* No ticket association: preserve the saved activity visibility rules. */ }
-      }
-      return linkedTicket ? {
+      const linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''))
+        || eventByCode.get(calendarTicketCode(row.link_url));
+      const entry = linkedTicket ? {
         ...item,
         accent: resolveOfferAccent(AUTO_ACCENT, linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
         accentMode: 'lowest_tier',
@@ -410,6 +408,9 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
         visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
       } : item;
+      return usableDatesEnabled
+        ? calendarOfferPeriods(entry, linkedTicket ? linkedTicket.usable_dates : row.usable_dates)
+        : [entry];
     });
     let items = calendarEntries.map((item) => decorateTierEligibility(item, profile));
     // Keep the response shape for existing clients, but never synthesize

@@ -1,5 +1,5 @@
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
-import { usableDatesEnabled, validOfferDates, adminOfferDates } from '../_shared/offer-usable-dates.mjs';
+import { usableDatesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -1690,7 +1690,28 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
   if (error) throw mapDatabaseError(error);
   const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event')
     ? await (sharedTierSettings || tierSettings(supabase)) : [];
-  return (data || []).map((row:any) => calendarClient(row,accentTierSettings,!activeOnly));
+  if (!activeOnly || !usableDatesEnabled) {
+    return (data || []).map((row:any) => calendarClient(row,accentTierSettings,!activeOnly));
+  }
+  // Legacy direct API clients need the same date boundaries as the calendar
+  // Edge. Only a calendar with ticket mirrors needs this single batched read.
+  const rows = data || [];
+  const byId = new Map(), byCode = new Map();
+  if (rows.some((row:any) => row.source_event_ticket_id || calendarTicketCode(row.link_url))) {
+    const tickets = await supabase.from("event_tickets").select("id,event_ticket_id,usable_dates",{count:"exact"})
+      .eq("status","active").is("deleted_at",null).is("referral_source_event_ticket_id",null)
+      .is("fixed_ticket_template_id",null);
+    if (tickets.error) throw mapDatabaseError(tickets.error);
+    if (tickets.count !== tickets.data?.length) throw new ApiError(503,"DATABASE_ERROR","無法確認活動可使用日期。");
+    for (const ticket of tickets.data || []) {
+      byId.set(ticket.id,ticket);
+      byCode.set(ticket.event_ticket_id,ticket);
+    }
+  }
+  return rows.flatMap((row:any) => {
+    const ticket = byId.get(row.source_event_ticket_id) || byCode.get(calendarTicketCode(row.link_url));
+    return calendarOfferPeriods(calendarClient(row,accentTierSettings),ticket ? ticket.usable_dates : row.usable_dates);
+  });
 }
 
 async function summaryStats(supabase: SupabaseClient): Promise<Json> {

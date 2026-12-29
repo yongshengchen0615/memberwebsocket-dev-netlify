@@ -19,19 +19,20 @@ function coreSlice({denied=false}={}){
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
 }
-async function edge({business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length,idlePolicy=null,idleRequest=null,idleLive=true}={}){
+async function edge({tickets=[],ticketCount=tickets.length,datesEnabled=false,business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length,idlePolicy=null,idleRequest=null,idleLive=true}={}){
  let run,release;const dbCalls=[],upstream=[],idleCalls=[],cols=new Map();
  const pending=new Promise(r=>{release=r;});
  const db={from(table){
   dbCalls.push(table);
   const api={select(x){cols.set(table,x);return api;},in(){return api;},eq(){return api;},order(){return api;},is(){return api;},
-   then(resolve,reject){return (async()=>{if(holdCalendar&&table==='calendar_items')await pending;return {data:table==='calendar_items'?calRows:table==='booking_services'?services:[],count:table==='booking_services'?catalogCount:null,error:null};})().then(resolve,reject);}};
+   then(resolve,reject){return (async()=>{if(holdCalendar&&table==='calendar_items')await pending;return {data:table==='calendar_items'?calRows:table==='booking_services'?services:table==='event_tickets'?tickets:[],count:table==='booking_services'?catalogCount:table==='event_tickets'?ticketCount:null,error:null};})().then(resolve,reject);}};
   return api;
  }};
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
  const {completeBookingServiceTypes,compactBookingConditionNames}=await import('../supabase/functions/_shared/booking-condition-category-labels.mjs');
  const {verifyPortalIdle}=await import('../supabase/functions/_shared/portal-idle-session.mjs');
- const ctx={completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
+ const ctx={...require('../supabase/functions/_shared/offer-usable-dates.mjs'),usableDatesEnabled:datesEnabled,
+  completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
   tierVisibility:vm.runInNewContext(stripTypeScriptTypes(source('_shared/tier-visibility.ts').replace(/^export /gm,''))+'\ntierVisibility'),businessContext:()=>idleRequest?{...business,portalIdleRequest:idleRequest}:business,
   businessEnv:key=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-only'})[key]||'',
   serveBusiness(_name,fn){run=fn;},createClient(){return db;},
@@ -213,7 +214,7 @@ test('AC-442-CALENDAR: a live idle marker never replaces the core authorization 
  assert.deepEqual(e.idleCalls,[]);
 });
 
-test('AC449-read-04 activity tab only forwards the original marker for its own action',async()=>{
+test('AC449-read-07 activity tab only forwards the original marker for its own action',async()=>{
  const stale=await edge({business:shop449,idleRequest:{action:a,input:marker},idlePolicy:15});
  const r=await stale.call(offerRead,{clientType:'event'});
  assert.equal(r.status,401);
@@ -225,4 +226,54 @@ test('AC449-read-04 activity tab only forwards the original marker for its own a
  assert.equal((await live.call(offerRead,{clientType:'event'})).status,200);
  assert.equal(live.idleCalls.length,1);
  assert.deepEqual(live.upstream[0].portalIdle,marker);
+});
+
+test('AC449-read-08 selected dates narrow the member calendar and activity tab before holidays and detail filters',async()=>{
+ const event={...row,calendar_item_id:'event',item_type:'event',starts_on:'2028-02-27',ends_on:'2028-03-07',
+  usable_dates:['2028-02-28','2028-02-29','2028-03-01','2028-03-02','2028-03-05']};
+ const holiday={...row,starts_on:'2028-03-01'};
+ const preview={...event,calendar_item_id:'preview',allowed_tier_keys:['platinum'],visibility_policy:'higher_preview',usable_dates:['2028-02-29']};
+ const hidden={...preview,calendar_item_id:'hidden',visibility_policy:'eligible_only'};
+ const invalid={...event,calendar_item_id:'invalid',usable_dates:['2028-02-30']};
+ const client={clientType:'event'};
+ const read=async(e,action,extra)=>(await (await e.call(action,extra)).json()).data.items;
+ const periods=items=>items.filter(i=>i.itemType==='event').map(i=>[i.calendarItemId,i.startsOn,i.endsOn]);
+ const expected=[['event','2028-02-28','2028-02-29'],['event','2028-03-02',''],['event','2028-03-05',''],['preview','2028-02-29','']];
+ for(const action of [a,offerRead]){
+  const e=await edge({business:shop449,calRows:[event,holiday,preview,hidden,invalid],datesEnabled:true});
+  const items=await read(e,action,action===a?{}:client);
+  assert.deepEqual(periods(items),expected);
+  assert.ok(items.find(i=>i.calendarItemId==='preview').locked);
+  assert.ok(items.every(i=>!('usableDates' in i)&&!('usable_dates' in i)));
+  assert.equal(items.some(i=>i.itemType==='holiday'),action===a);
+  assert.match(e.cols.get('calendar_items'),/\busable_dates\b/);
+  assert.equal(e.dbCalls.filter(t=>t==='calendar_items').length,1);
+  assert.equal(e.dbCalls.includes('event_tickets'),action===a);
+  assert.equal(e.upstream.length,1);
+ }
+ const details=await edge({calRows:[event,holiday],datesEnabled:true});
+ assert.deepEqual(periods(await read(details,d,{date:'2028-03-03'})),[]);
+ assert.deepEqual(periods(await read(details,d,{date:'2028-03-01'})),[]);
+ assert.deepEqual(periods(await read(details,d,{date:'2028-02-29'})),[expected[0]]);
+ const old=await edge({calRows:[event]});
+ assert.deepEqual(periods(await read(old,a,{usableDatesEnabled:true})),[['event',event.starts_on,event.ends_on]]);
+ assert.doesNotMatch(old.cols.get('calendar_items'),/\busable_dates\b/);
+ assert.doesNotMatch(old.cols.get('event_tickets'),/\busable_dates\b/);
+});
+
+test('AC449-read-09 opted-in ticket dates never widen the saved calendar window, even for legacy ticket links',async()=>{
+ const event={...row,item_type:'event',starts_on:'2028-02-27',ends_on:'2028-03-05'};
+ const calRows=[{...event,calendar_item_id:'mirror',source_event_ticket_id:'uuid'},
+  {...event,calendar_item_id:'legacy',link_url:'?source=event-ticket-calendar&eventTicketId=B'}];
+ const tickets=[{id:'uuid',event_ticket_id:'A',usable_dates:['2028-02-26','2028-03-01','2028-03-06']},
+  {id:'other',event_ticket_id:'B',usable_dates:['2028-02-29','2028-03-01']},
+  {id:'not-listed',event_ticket_id:'C',usable_dates:['2028-03-04']}];
+ const e=await edge({datesEnabled:true,calRows,tickets});
+ const {data}=await (await e.call()).json();
+ assert.deepEqual(data.items.map(i=>[i.calendarItemId,i.startsOn,i.endsOn]),
+  [['mirror','2028-03-01',''],['legacy','2028-02-29','2028-03-01']]);
+ assert.match(e.cols.get('event_tickets'),/\busable_dates\b/);
+ assert.equal(e.dbCalls.filter(t=>t==='event_tickets').length,1);
+ const partial=await edge({datesEnabled:true,calRows,tickets:[tickets[0]],ticketCount:tickets.length});
+ assert.equal((await partial.call()).status,500);
 });

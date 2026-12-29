@@ -22,7 +22,7 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
   const run = new Function(
     'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
     'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL', 'completeBookingServiceTypes',
-    'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey',
+    'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey', 'calendarTicketCode', 'usableDatesEnabled',
     // This fixture exercises the unchanged native calendar, including mirrors.
     'const activityTab = false;\n' + projection + '\nreturn { items, ongoingTickets };'
   );
@@ -46,7 +46,8 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     ? new Date(String(value) + 'T00:00:00Z') : null;
   return run({ data: calendarRows }, { data: tickets }, { data: [] }, tierSettingsResult, profile,
     () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL, completeBookingServiceTypes,
-    AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey);
+    AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey,
+    require('../supabase/functions/_shared/offer-usable-dates.mjs').calendarTicketCode, false);
 }
 
 const activeTicket = {
