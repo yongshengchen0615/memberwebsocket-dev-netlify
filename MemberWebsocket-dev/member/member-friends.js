@@ -113,16 +113,13 @@
       if (!code || !['accepted','pending','blocked'].includes(row.status)) continue;
       const item = document.createElement('li');
       const name = document.createElement('strong');
-      const codeLabel = document.createElement('span');
       const stateLabel = document.createElement('span');
       const state = row.status==='accepted' ? '已加好友' : row.status==='blocked' ? '已封鎖'
         : row.incoming===true ? '收到好友邀請' : '等待對方接受';
       name.textContent = row.displayName || '會員';
-      codeLabel.className = 'member-friend-code';
-      codeLabel.textContent = code;
       stateLabel.className = 'member-friend-state';
       stateLabel.textContent = state;
-      item.append(name,stateLabel,codeLabel);
+      item.append(name,stateLabel);
       const buttons = document.createElement('div');
       buttons.className = 'member-friend-actions';
       // Blocked relationships are returned only to the member who blocked.
@@ -203,7 +200,7 @@
       if (!current()) return;
       pending = codeFor(found?.memberCode);
       if (!pending) throw new Error('找不到這位會員。');
-      status.textContent = '找到 ' + (found?.displayName || '會員') + ' · ' + pending + '。送出邀請後，需等待對方接受。';
+      status.textContent = '找到 ' + (found?.displayName || '會員') + '。送出邀請後，需等待對方接受。';
       confirm.hidden = false;
       return confirm;
     });

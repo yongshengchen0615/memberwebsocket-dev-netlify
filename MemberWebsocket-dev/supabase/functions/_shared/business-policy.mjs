@@ -131,6 +131,8 @@ export function businessBootstrap(data,context){
    },
    bookingSettings:{shared:sharedBookingSettings,messages:sharedBookingSettings||(f.booking===true&&has('booking.messages')),
      risk:sharedBookingSettings||(f.booking===true&&has('booking.risk'))},
+   // Direct management cancellation requires booking.edit at the locked RPC.
+   bookingCancel:f.booking===true&&has('booking.edit'),
    serviceCatalog:f.booking===true&&has('booking.settings'),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster'),
