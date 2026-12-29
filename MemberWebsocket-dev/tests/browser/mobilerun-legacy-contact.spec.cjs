@@ -282,3 +282,56 @@ test('AC-513-GRANT-03 one-time TEST authorization uses selected merchant and exa
  }]);
  expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.includes('confirm')).length)).toBe(0);
 });
+
+test('AC-513-EXEC-03 explicit TEST batch uses same scope and displays a stopped uncertain result',async({page})=>{
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.execute'))return {results:[
+    {code:'0123456789',status:'confirmed',noticeQueued:true},{code:'a123456789',status:'unknown'}]};
+   return {mode:'dedicated',configured:true,names:['合成櫃檯'],epoch:'e1',revision:'r1',activation:{state:'active',enabled:true}};
+  },{id:'fixture-selected-shop',slug:'fixture-business',name:'測試商家'});
+ });
+ const execute=page.getByRole('button',{name:'授權並由後端確認與通知',exact:true});
+ await execute.click();
+ await expect(page.getByText('請填入聊天室及不重複的完整識別碼。')).toBeVisible();
+ await page.getByLabel('已授權聊天室完整名稱').fill('合成櫃檯');
+ await page.getByLabel('已核對的 10 碼預約識別碼（空格分隔）').fill('0123456789 a123456789');
+ await execute.click();
+ await expect(page.getByText(/已確認且通知已排入：1 筆/)).toBeVisible();
+ await expect(page.getByText(/先核對實際預約與通知紀錄/)).toBeVisible();
+ expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.endsWith('.execute')))).toEqual([{
+  action:'platform.root.mobilerun.llm-supervised.execute',
+  body:{tenantId:'fixture-selected-shop',business:'fixture-business',room:'合成櫃檯',codes:['0123456789','a123456789']}
+ }]);
+ await expect(execute).toBeDisabled();
+});
+
+test('AC513-HOURLY-BROWSER configured recognition displays one global hourly switch, no extra authorization, and preserves room settings',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.relayCalls=[];let hourly={enabled:false,revision:'r-hour-1',intervalMinutes:60};
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.relayCalls.push({action,body});
+   if(action.endsWith('.hourly')){hourly={...hourly,enabled:body.enabled,revision:'r-hour-2'};return hourly;}
+   return {configured:true,mode:'dedicated',names:['合成既有聊天室'],revision:'r-route',epoch:'e-route',testDispatchAvailable:true,activation:{state:'active',enabled:true},llmHourly:hourly};
+  },{id:'fixture-selected-shop',name:'測試商家',slug:'fixture'});
+ });
+ const toggle=page.getByRole('checkbox',{name:'每小時開機辨識（全站）'});
+ await expect(toggle).toBeVisible();
+ await expect(toggle).not.toBeChecked();
+ await expect(page.getByRole('heading',{name:'一次性後端確認授權（TEST）'})).toHaveCount(0);
+ await toggle.check();
+ await expect(toggle).toBeChecked();
+ await expect(page.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('合成既有聊天室');
+ expect(await page.evaluate(()=>window.relayCalls)).toEqual([
+  {action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}},
+  {action:'platform.root.mobilerun.settings.hourly',body:{tenantId:'fixture-selected-shop',enabled:true,revision:'r-hour-1'}}
+ ]);
+});

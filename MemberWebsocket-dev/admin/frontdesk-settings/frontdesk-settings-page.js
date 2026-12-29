@@ -315,8 +315,12 @@
   });
   window.addEventListener('pageshow', event => {
     if (event.persisted) {
-      dismiss('正在重新確認管理員身分…', false);
-      location.reload();
+      const verify=()=>{
+        dismiss('正在重新確認管理員身分…', false);
+        location.reload();
+      };
+      if(window.MemberSurfaceIdle?.resumeCached)window.MemberSurfaceIdle.resumeCached(verify);
+      else verify();
     }
   });
   window.addEventListener('pagehide', () => {

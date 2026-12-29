@@ -19,8 +19,8 @@ function coreSlice({denied=false}={}){
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
 }
-async function edge({business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length}={}){
- let run,release;const dbCalls=[],upstream=[],cols=new Map();
+async function edge({business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length,idlePolicy=null,idleRequest=null,idleLive=true}={}){
+ let run,release;const dbCalls=[],upstream=[],idleCalls=[],cols=new Map();
  const pending=new Promise(r=>{release=r;});
  const db={from(table){
   dbCalls.push(table);
@@ -30,19 +30,24 @@ async function edge({business=null,deny=false,holdCalendar=false,calRows=[row],s
  }};
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
  const {completeBookingServiceTypes,compactBookingConditionNames}=await import('../supabase/functions/_shared/booking-condition-category-labels.mjs');
+ const {verifyPortalIdle}=await import('../supabase/functions/_shared/portal-idle-session.mjs');
  const ctx={completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
-  tierVisibility:vm.runInNewContext(stripTypeScriptTypes(source('_shared/tier-visibility.ts').replace(/^export /gm,''))+'\ntierVisibility'),businessContext:()=>business,
+  tierVisibility:vm.runInNewContext(stripTypeScriptTypes(source('_shared/tier-visibility.ts').replace(/^export /gm,''))+'\ntierVisibility'),businessContext:()=>idleRequest?{...business,portalIdleRequest:idleRequest}:business,
   businessEnv:key=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-only'})[key]||'',
   serveBusiness(_name,fn){run=fn;},createClient(){return db;},
   loadVisibilityPolicy(){dbCalls.push('policy');return 'eligible_only';},
   fetch:async(url,opts)=>{
    assert.equal(url,'https://fixture.supabase.co/functions/v1/api');
-   upstream.push(JSON.parse(opts.body));
+   const body=JSON.parse(opts.body);upstream.push(body);
+   if(!deny){
+    try{await verifyPortalIdle({rpc:async(_name,args)=>{idleCalls.push(args);return idleLive;},tenantId:'fixture-tenant',role:'member',identity:profile,channel:'fixture-channel',configuredMinutes:idlePolicy,input:body.portalIdle});}
+    catch(error){return Response.json({ok:false,status:error.status,error:{code:error.code}},{status:error.status});}
+   }
    return deny?Response.json({ok:false,status:403,error:{code:'TERMS_RECONSENT_REQUIRED'}},{status:403})
     :Response.json({ok:true,data:{profile,items:[{title:'Old upstream list must be discarded'}]}});
   }};
  vm.runInNewContext(stripTypeScriptTypes(source('member-calendar-api/index.ts').replace(/^import .*\n/gm,'')),ctx);
- return {release,dbCalls,upstream,cols,call:(action=a,extra={})=>run(new Request('https://fixture.invalid',{
+ return {release,dbCalls,upstream,idleCalls,cols,call:(action=a,extra={})=>run(new Request('https://fixture.invalid',{
   method:'POST',body:JSON.stringify({action,clientType:'calendar',business:'fixture-shop',idToken:'synthetic',browserKey:'synthetic-key',date:'2026-12-03',...extra}),
  }))};
 }
@@ -108,7 +113,7 @@ test('AC449-read-01 both merchant grants are mandatory, the event channel stays 
 test('AC449-read-02 activity tab uses one authorized event profile and omits ticket mirrors and history', async()=>{
  const event={...row,item_type:'event',starts_on:'2026-12-04',calendar_item_id:'real',title:'會員活動'};
  const marker={operation:'check',key:'a'.repeat(64)};
- const e=await edge({business:{...shop449,portalIdleRequest:{input:marker}},calRows:[row,event,
+ const e=await edge({business:{...shop449,portalIdleRequest:{action:offerRead,input:marker}},calRows:[row,event,
   {...event,calendar_item_id:'mirror',source_event_ticket_id:'private'},
   {...event,calendar_item_id:'legacy',link_url:'?source=event-ticket-calendar'},
   {...event,calendar_item_id:'off',starts_on:row.starts_on},
@@ -147,4 +152,77 @@ test('AC449-read-03 failed authorization, stale shops and disabled features neve
  assert.equal((await e.call(offerRead,{clientType:'event'})).status,403);
  assert.equal(e.upstream.length,1);
  assert.deepEqual(e.dbCalls,[]);
+});
+
+// The business router retains the original session marker in request-local
+// context and removes it from the canonical body. Calendar delegates member
+// authentication to core, which must receive the same original marker.
+const marker={key:'a'.repeat(64),operation:'check'};
+for(const action of [a,d]){
+ test('AC-442-CALENDAR: a current authorized idle session reaches '+action,async()=>{
+  const e=await edge({idlePolicy:15,idleRequest:{action,input:marker}});
+  const r=await e.call(action);
+  assert.equal(r.status,200);
+  assert.deepEqual(e.upstream[0].portalIdle,marker);
+  assert.equal(e.idleCalls.length,1);
+  assert.equal(e.idleCalls[0].p_operation,'check');
+  assert.ok(e.dbCalls.includes('calendar_items'));
+ });
+}
+test('AC-442-CALENDAR: no configured policy preserves legacy reads but configured missing marker rejects before catalogue',async()=>{
+ const legacy=await edge();
+ assert.equal((await legacy.call()).status,200);
+ assert.equal(Object.hasOwn(legacy.upstream[0],'portalIdle'),false);
+ const liveWithoutPolicy=await edge({idleRequest:{action:a,input:marker}});
+ assert.equal((await liveWithoutPolicy.call()).status,200);
+ assert.deepEqual(liveWithoutPolicy.upstream[0].portalIdle,marker);
+ assert.equal(liveWithoutPolicy.idleCalls[0].p_operation,'check');
+ for(const idleRequest of [{action:a,input:undefined},{action:d,input:marker}]){
+  const e=await edge({idlePolicy:15,idleRequest});
+  const r=await e.call();
+  assert.equal(r.status,401);
+  assert.equal((await r.json()).error.code,'PORTAL_IDLE_REQUIRED');
+  assert.deepEqual(e.dbCalls,[]);
+  assert.deepEqual(e.idleCalls,[]);
+ }
+});
+test('AC-442-CALENDAR: invalid, expired and state-changing idle markers remain rejected',async()=>{
+ for(const [input,idleLive,status,code] of [
+  [{key:'invalid',operation:'check'},true,400,'PORTAL_IDLE_INVALID'],
+  [marker,false,401,'PORTAL_IDLE_EXPIRED'],
+  [{...marker,operation:'touch'},true,400,'PORTAL_IDLE_INVALID'],
+  [{...marker,operation:'end'},true,400,'PORTAL_IDLE_INVALID'],
+  [{...marker,operation:'begin'},true,400,'PORTAL_IDLE_INVALID']
+ ]){
+  const e=await edge({idlePolicy:15,idleRequest:{action:a,input},idleLive});
+  const r=await e.call();
+  assert.equal(r.status,status);
+  assert.equal((await r.json()).error.code,code);
+  assert.deepEqual(e.dbCalls,[]);
+  assert.equal(e.idleCalls.length,idleLive?0:1);
+ }
+});
+
+test('AC-442-CALENDAR: a live idle marker never replaces the core authorization result',async()=>{
+ const e=await edge({deny:true,idlePolicy:15,idleRequest:{action:a,input:marker}});
+ const r=await e.call();
+ assert.equal(r.status,403);
+ assert.equal((await r.json()).error.code,'TERMS_RECONSENT_REQUIRED');
+ assert.deepEqual(e.upstream[0].portalIdle,marker);
+ assert.deepEqual(e.dbCalls,[]);
+ assert.deepEqual(e.idleCalls,[]);
+});
+
+test('AC449-read-04 activity tab only forwards the original marker for its own action',async()=>{
+ const stale=await edge({business:shop449,idleRequest:{action:a,input:marker},idlePolicy:15});
+ const r=await stale.call(offerRead,{clientType:'event'});
+ assert.equal(r.status,401);
+ assert.equal((await r.json()).error.code,'PORTAL_IDLE_REQUIRED');
+ assert.equal(Object.hasOwn(stale.upstream[0],'portalIdle'),false);
+ assert.deepEqual(stale.idleCalls,[]);
+ assert.deepEqual(stale.dbCalls,[]);
+ const live=await edge({business:shop449,idleRequest:{action:offerRead,input:marker},idlePolicy:15});
+ assert.equal((await live.call(offerRead,{clientType:'event'})).status,200);
+ assert.equal(live.idleCalls.length,1);
+ assert.deepEqual(live.upstream[0].portalIdle,marker);
 });

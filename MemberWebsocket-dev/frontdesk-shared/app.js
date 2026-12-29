@@ -30,7 +30,7 @@
 
   let config, endpoint, idToken = '', staff = null;
   let idleSession = null, idleAlarm = null, idleTouch = null, idleExpired = false;
-  let idleVersion=1,idleWasHidden=false,idleWasBlurred=false,idleReturnPending=false,lastIdleTouchAt=-Infinity,routedBusiness=null,routedSelecting=false,routedQueued=null,idleReopenSelection='';
+  let idleVersion=1,idleWasHidden=false,idleWasBlurred=false,idleReturnPending=false,cacheReturn=null,lastIdleTouchAt=-Infinity,routedBusiness=null,routedSelecting=false,routedQueued=null,idleReopenSelection='';
   let idleMessage = '櫃檯已閒置 30 分鐘，請重新登入。';
   let portalEpoch = 0, accessDenialEpoch = 0, reentryGeneration = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null, resumeSelection = '';
@@ -102,17 +102,20 @@
     }
   }
 
-  function beginLineLogin(sdk, liffId) {
+  function beginLineLogin(sdk, liffId, requestedBusiness) {
+    // Only carry the selected slug to the original path. On callback the
+    // normal verifier and fresh staff grants still control all access.
+    const business=validSlug(requestedBusiness)?requestedBusiness:preferredBusiness;
     const target = new URL(location.href);
     target.hash = '';
     target.search = '';
-    if (preferredBusiness) target.searchParams.set('business', preferredBusiness);
+    if (business) target.searchParams.set('business', business);
     let nonce;
     try {
       nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
         byte.toString(16).padStart(2, '0')).join('');
       sessionStorage.setItem(loginStorage, JSON.stringify({
-        nonce, business: preferredBusiness, liffId, pathname: target.pathname, issued: Date.now(),
+        nonce, business, liffId, pathname: target.pathname, issued: Date.now(),
       }));
     } catch {
       throw asError('此瀏覽器不提供安全的工作階段儲存，請改從 LINE 開啟共用櫃檯入口。', { denied: true });
@@ -138,7 +141,7 @@
     throw asError('無法確認這次 LINE 登入，請重新從商家入口開啟。', { denied: true });
   }
 
-  async function signIn(liffId, stillCurrent) {
+  async function signIn(liffId, stillCurrent, requestedBusiness) {
     const sdk = window.liff;
     if (!sdk?.init) throw asError('LINE 登入元件未載入，請重新開啟商家共用櫃檯入口。');
     try { await sdk.init({ liffId }); }
@@ -155,7 +158,7 @@
           if (sdk.isLoggedIn())
             throw asError('無法清除上次 LINE 登入。請重新從商家 LINE 官方帳號開啟。', { denied: true });
         }
-        beginLineLogin(sdk, liffId);
+        beginLineLogin(sdk, liffId, requestedBusiness);
         return '';
       }
     }
@@ -614,7 +617,16 @@
     }, Math.min(2147483647,idleSession.remainingMs()));
   }
   function touchFrontdeskIdle(event) {
-    if (!event.isTrusted || document.hidden || navigator.onLine===false || !idToken || idleTouch || idleSession?.payload({interactive:true})?.operation !== 'touch') return;
+    if(!event.isTrusted||document.hidden)return;
+    // The WebView may resume without visibility events or a timer tick.
+    // Request fresh authorization before attempting any activity update.
+    // A tap can deliver click after its pointerdown login was already denied.
+    const standaloneClick=event.type==='click'&&(!window.PointerEvent||!(event.detail>0));
+    const gesture=event.type==='pointerdown'||standaloneClick||(event.type==='keydown'&&!event.repeat);
+    if(idleVersion===2&&gesture&&(cacheReturn==='waiting'||idleExpired||(idToken&&idleSession&&!idleSession.remainingMs()))){
+      resumeIdle(true);return;
+    }
+    if(navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
     if(idleVersion===2&&(routedSelecting||event.target===storePicker||merchantNav?.contains(event.target)||techNav?.contains(event.target)||Date.now()-lastIdleTouchAt<15000))return;
     lastIdleTouchAt=Date.now();
     idleTouch = request('shared-frontdesk.idle',{interactive:true,details:idleVersion===2&&routedBusiness?{business:routedBusiness}:{}}).catch(error => {
@@ -652,7 +664,7 @@
       idleVersion=info.idlePolicyVersion===2?2:1;idleMessage=idleVersion===2?'櫃檯已閒置下線，返回此頁時將自動重新登入。':'櫃檯已閒置 30 分鐘，請重新登入。';
       if ([1,2].includes(info.idlePolicyVersion) && window.FrontdeskBrowserIdle)
         idleSession=window.FrontdeskBrowserIdle.create({liffId:info.liffId,...(idleVersion===2?{scope:config.supabaseUrl+':shared-frontdesk',routed:true}:{})});
-      const verified = await signIn(info.liffId, () => marker === portalEpoch);
+      const verified = await signIn(info.liffId, () => marker === portalEpoch, requestedBusiness);
       if (marker !== portalEpoch || !verified) return;
       idToken = verified;
       const data = await reviewEntry(requestedBusiness);
@@ -1201,7 +1213,10 @@
   document.addEventListener('click',touchFrontdeskIdle,true);
   document.addEventListener('change',touchFrontdeskIdle,true);
   for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,event=>{if(idleVersion===2)touchFrontdeskIdle(event);},{capture:true,passive:true});
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', event => {
+    // Remember only the selection, never the previous grants or staff.
+    if(event.persisted&&idleVersion===2)idleReopenSelection=scope?.store.business||routedBusiness||idleReopenSelection;
+    cacheReturn='suspended';idleReturnPending=false;
     stopIdleAlarm();
     portalEpoch++;
     portalSignal.abort();
@@ -1210,7 +1225,9 @@
     clearPortal();
   });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) void start();
+    if(!event.persisted||cacheReturn!=='suspended')return;
+    cacheReturn='waiting';idleWasHidden=document.hidden;
+    resumeIdle(true);
   });
   // Reconcile pending sign-up and previously loaded grants when returning to
   // the page, without polling or copying protected data to shared storage.
@@ -1221,18 +1238,22 @@
     void refreshAccess({selection,preserveActiveDraft:true});
   };
   function resumeIdle(returning=false){
+    // Never use a visibility change before pageshow to start a second login.
+    if(cacheReturn==='suspended')return true;
     if(idToken&&idleSession&&!idleSession.remainingMs())handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
-    if(idleVersion!==2||!idleExpired)return false;
-    if(returning)idleReturnPending=true;
-    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false&&!portalBusy){idleReturnPending=false;void start();}
+    if(!cacheReturn&&(idleVersion!==2||!idleExpired))return false;
+    if(returning&&!document.hidden)idleReturnPending=true;
+    if(idleReturnPending&&!document.hidden&&navigator.onLine!==false&&(cacheReturn||!portalBusy)){
+      cacheReturn=null;idleReturnPending=false;void start();
+    }
     return true;
   }
-  document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;}
-    else {const returned=idleWasHidden;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
+  document.addEventListener('visibilitychange',event=>{
+    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
+    else {const returned=idleWasHidden||event?.isTrusted;idleWasHidden=false;if(!resumeIdle(returned))reconcileForeground();}
   });
-  window.addEventListener('blur',()=>{idleWasBlurred=true;});
-  window.addEventListener('focus',()=>{const returned=idleWasBlurred;idleWasBlurred=false;if(idleVersion===2)resumeIdle(returned);});
+  window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
+  window.addEventListener('focus',event=>{const returned=idleWasBlurred||event?.isTrusted;idleWasBlurred=false;if(cacheReturn||idleVersion===2)resumeIdle(returned);});
   window.addEventListener('offline',()=>{reentryGeneration++;});
   window.addEventListener('online',()=>{if(!resumeIdle(false))reconcileForeground();});
   void start();

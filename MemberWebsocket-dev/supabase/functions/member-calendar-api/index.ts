@@ -251,6 +251,11 @@ async function verifyWithCoreApi(
   serviceRoleKey: string,
   body: Json,
 ): Promise<Json> {
+  // The router strips session transport from the canonical body, retaining
+  // the original marker in this request's context. Forward it unchanged to
+  // core, where the normal verified member/tenant/idle checks still apply.
+  const idleRequest = businessContext()?.portalIdleRequest;
+  const portalIdle = idleRequest?.action === body.action ? idleRequest.input : undefined;
   const verifiedResponse = await fetch(`${supabaseUrl}/functions/v1/api`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: serviceRoleKey },
@@ -259,11 +264,8 @@ async function verifyWithCoreApi(
     body: JSON.stringify({
       action: body.action, clientType: body.clientType, business: body.business,
       idToken: body.idToken, testSessionToken: body.testSessionToken, browserKey: body.browserKey,
+      portalIdle,
       view: "member-profile-only",
-      // serveBusiness removes transport metadata from the JSON body.
-      // Core must check the original event page's idle marker on this read.
-      ...(body.action === 'user.event.member-activities'
-        ? {portalIdle:businessContext()?.portalIdleRequest?.input} : {}),
     }),
   });
   const verifiedText = await verifiedResponse.text();

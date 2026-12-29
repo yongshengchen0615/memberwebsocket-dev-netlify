@@ -772,6 +772,11 @@
   }
 
   async function resumeAdminFromBfcache() {
+    if (window.MemberSurfaceIdle?.resumeCached) return window.MemberSurfaceIdle.resumeCached(verifyCachedAdmin);
+    return verifyCachedAdmin();
+  }
+
+  async function verifyCachedAdmin() {
     if (!state.config || !state.idToken) {
       await boot();
       return;
