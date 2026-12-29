@@ -44,6 +44,8 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
     ...(options.rewardPreview?w.BookingSystem:{}),
     request: async (_config, _type, _token, action, payload) => {
       calls.push({action,payload});
+      if(action==='user.booking.group.bootstrap' && options.groupResponse) return options.groupResponse();
+      if(action==='user.booking.group.update' && options.updateError) throw options.updateError;
       if(action==='user.booking.group.slots')return options.slotResponse?options.slotResponse(payload):{slots:[],settings:{}};
       return action === 'user.booking.group.bootstrap'
       ? {
@@ -93,6 +95,157 @@ async function setup(initialPartySize = 2, maxPartySize = 3, companionFriends = 
     warning: (index) => w.document.querySelector(`.participant-card[data-participant-index="${index}"] .participant-item-warning`),
   };
 }
+
+test('AC471-001: even without eligible friends each guest can remain an ordinary companion', async () => {
+  const f = await setup(3);
+  try {
+    assert.equal(f.card(0).querySelector('.participant-friend-field'), null);
+    for (const index of [1, 2]) {
+      const picker = f.card(index).querySelector('[data-participant-friend]');
+      assert.ok(picker, 'the single guest picker is present without friends');
+      assert.deepEqual([...picker.options].map(o => o.textContent), ['一般同行者']);
+      assert.equal(picker.value, '');
+      assert.equal(picker.required, false);
+      assert.equal(f.card(index).querySelector('.participant-friend-field small'), null);
+    }
+    assert.deepEqual([...f.w.BookingGroupUI.friendsSnapshot()], ['', '', '']);
+    assert.equal(f.calls.length, 2, 'only the existing base and group bootstrap reads');
+  } finally { f.dom.window.close(); }
+});
+
+test('AC471-002: equal names stay distinct, used friends disappear and removed guests become selectable again', async () => {
+  const b = '20000000-0000-4000-8000-000000000002', c = '20000000-0000-4000-8000-000000000003';
+  const f = await setup(3, 3, [
+    { id: b, name: '小明', gender: 'male', phone: '0912345678', memberCode: 'DEMO-B' },
+    { id: c, name: '小明', gender: 'female' }, { id: b, name: '重複回應' }, { id: 'empty', name: ' ' },
+  ]);
+  try {
+    const pick = index => f.card(index).querySelector('[data-participant-friend]');
+    const choose = (picker, id) => { picker.value = id; picker.dispatchEvent(new f.w.Event('change', { bubbles: true })); };
+    const labels = index => [...pick(index).options].map(o => o.textContent);
+    assert.deepEqual(labels(1), ['一般同行者', '小明（同名 1）', '小明（同名 2）']);
+    const stale = pick(2);
+    choose(pick(1), c);
+    assert.deepEqual(labels(2), ['一般同行者', '小明（同名 1）']);
+    choose(stale, c);
+    assert.deepEqual([...f.w.BookingGroupUI.friendsSnapshot()], ['', c, '']);
+    choose(pick(2), b);
+    assert.deepEqual([...f.w.BookingGroupUI.friendsSnapshot()], ['', c, b]);
+    assert.equal(f.card(1).querySelector('.participant-gender-field select').value, 'female');
+    assert.equal(f.card(2).querySelector('.participant-gender-field select').value, 'male');
+    f.w.document.querySelector('.participant-remove-button').click();
+    assert.deepEqual(labels(1), ['一般同行者', '小明（同名 1）', '小明（同名 2）']);
+    choose(pick(1), b);
+    assert.deepEqual([...f.w.BookingGroupUI.friendsSnapshot()], ['', b]);
+    assert.doesNotMatch(f.w.document.body.textContent, /0912345678|DEMO-B|20000000-|重複回應/);
+    assert.equal(f.calls.length, 2);
+  } finally { f.dom.window.close(); }
+});
+
+test('AC471-003: refresh hides stale names, late reads never revive them and invalid selections block writes', async () => {
+  const id = '20000000-0000-4000-8000-000000000002';
+  const items = [{ serviceId: '20000000-0000-4000-8000-000000000001', quantity: 1 }];
+  const friends = [{ id, name: '小美', gender: 'female' }];
+  const options = {};
+  const f = await setup(2, 2, friends, options);
+  try {
+    const { w } = f;
+    const picker = () => f.card(1).querySelector('[data-participant-friend]');
+    const select = (el, value) => { el.value = value; el.dispatchEvent(new w.Event('change', { bubbles: true })); };
+    select(f.card(0).querySelector('.participant-gender-field select'), 'male');
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed', { detail: { items } }));
+    select(picker(), id);
+    f.card(1).querySelector('.service-add-button').click();
+    const confirm = w.document.createElement('div');
+    confirm.id = 'bookingConfirmSummary';
+    w.document.body.append(confirm);
+    assert.ok(w.BookingGroupUI.renderConfirmation());
+    assert.match(confirm.textContent, /小美/);
+    const request = action => w.BookingSystem.request({ supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' },
+      'member', 'fixture-token', action, { items });
+    await request('user.booking.slots');
+    assert.ok(f.calls.at(-1).payload.participants.every(p => !('friendMemberId' in p)));
+    await request('user.booking.create');
+    assert.equal(f.calls.at(-1).action, 'user.booking.group.create');
+    assert.deepEqual(Array.from(f.calls.at(-1).payload.participants, p => p.friendMemberId), [null, id]);
+    let release;
+    options.groupResponse = () => new Promise(resolve => { release = resolve; });
+    const old = f.bootstrap();
+    assert.doesNotMatch(w.document.body.textContent, /小美/);
+    const gender = () => f.card(1).querySelector('.participant-gender-field select');
+    assert.equal(gender().value, '');
+    assert.equal(gender().disabled, true);
+    await assert.rejects(request('user.booking.update'), { code: 'INVALID_BOOKING_COMPANION' });
+    friends.length = 0;
+    delete options.groupResponse;
+    await f.bootstrap();
+    release({ settings: { maxPartySize: 2 }, companionFriends: [{ id, name: '舊名單' }] });
+    await assert.rejects(old, { code: 'REQUEST_SCOPE_CHANGED' });
+    assert.doesNotMatch(w.document.body.textContent, /小美|舊名單/);
+    assert.equal(gender().value, '');
+    assert.deepEqual([...picker().options].filter(o => !o.hidden).map(o => o.textContent), ['一般同行者']);
+    assert.match(w.BookingGroupUI.missingItemsHint(), /重新選擇/);
+    await assert.rejects(request('user.booking.create'), { code: 'INVALID_BOOKING_COMPANION' });
+    assert.equal(f.calls.filter(c => /group\.(create|update)/.test(c.action)).length, 1);
+    select(picker(), '');
+    assert.equal(gender().disabled, false);
+    assert.deepEqual([...w.BookingGroupUI.friendsSnapshot()], ['', '']);
+    assert.equal(f.card(1).querySelectorAll('.selected-service-item').length, 1);
+    select(f.card(1).querySelector('.participant-gender-field select'), 'male');
+    await request('user.booking.update');
+    assert.equal(f.calls.at(-1).action, 'user.booking.group.update');
+    assert.deepEqual(Array.from(f.calls.at(-1).payload.participants, p => p.friendMemberId), [null, null]);
+    friends.push({ id, name: '小美', gender: 'female' });
+    await f.bootstrap();
+    select(picker(), id);
+    options.updateError = Object.assign(Error('relationship changed'), { code: 'INVALID_BOOKING_COMPANION' });
+    await assert.rejects(request('user.booking.update'), /relationship changed/);
+    assert.doesNotMatch(w.document.body.textContent, /小美/);
+    await assert.rejects(request('user.booking.update'), { code: 'INVALID_BOOKING_COMPANION' });
+    assert.equal(f.calls.filter(c => c.action === 'user.booking.group.update').length, 2, 'no stale resubmission');
+  } finally { f.dom.window.close(); }
+});
+
+test('AC471-004: failed rechecks, feature loss, changed shops and session end never retain a prior roster', async () => {
+  const id = '20000000-0000-4000-8000-000000000002';
+  const options = {};
+  const f = await setup(2, 2, [{ id, name: '甲店友人', gender: 'female' }], options);
+  try {
+    const { w } = f;
+    const picker = () => f.card(1).querySelector('[data-participant-friend]');
+    const noNames = () => assert.doesNotMatch(w.document.body.textContent, /甲店友人/);
+    w.BusinessContext = { slug: 'shop-a', generation: 1, allows: () => true };
+    await f.bootstrap();
+    options.groupResponse = async () => { throw Error('offline'); };
+    await assert.rejects(f.bootstrap(), /offline/);
+    noNames();
+    delete options.groupResponse;
+    await f.bootstrap();
+    assert.match(picker().textContent, /甲店友人/);
+    w.BusinessContext.allows = feature => feature !== 'membership';
+    w.dispatchEvent(new w.Event('business:features-changed'));
+    noNames();
+    await f.bootstrap();
+    noNames();
+    w.BusinessContext.allows = () => true;
+    w.dispatchEvent(new w.Event('business:features-changed'));
+    noNames();
+    await f.bootstrap();
+    picker().value = id;
+    picker().dispatchEvent(new w.Event('change'));
+    w.BusinessContext.slug = 'shop-b';
+    w.BusinessContext.generation++;
+    w.dispatchEvent(new w.Event('business:features-changed'));
+    noNames();
+    assert.ok(!w.BookingGroupUI.friendsSnapshot().includes(id));
+    w.BusinessContext.slug = 'shop-a';
+    w.BusinessContext.generation++;
+    await f.bootstrap();
+    assert.match(picker().textContent, /甲店友人/);
+    w.dispatchEvent(new w.Event('member:access-ended'));
+    noNames();
+  } finally { f.dom.window.close(); }
+});
 
 test('AC-COMPANION-GENDER: optional friends never intercept the mandatory gender scroll target',async()=>{
   const friend='20000000-0000-4000-8000-000000000002';

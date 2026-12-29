@@ -33,7 +33,9 @@
     memberProfileGender: '',
     profileGenderApplied: false,
     participantNotes: [],
-    companionFriends: [],
+    companionFriends: new Map(),
+    companionShop: '',
+    companionRequest: null,
     participantFriends: [],
     serviceTypeRules: new Map(),
     services: [],
@@ -58,6 +60,9 @@
   system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}, options) {
     if(window.NativeBookingPractice?.active?.()&&['user.booking.group.create','user.booking.group.update','user.booking.receipt.prepare','user.booking.receipt.finalize','user.booking.receipt.cancel'].includes(action))throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實資料。');
     if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
+    if (state.companionShop && (state.idToken !== idToken || state.companionShop !== companionShop(config))) {
+      clearCompanionScope();
+    }
     state.config = config;
     state.idToken = idToken;
 
@@ -66,11 +71,38 @@
       const groupView = payload.view === 'day-history'
         ? { view: payload.view, bookingDate: payload.bookingDate }
         : payload.view === 'date-first' ? { view: payload.view } : {};
-      const [base, group] = await Promise.all([
-        originalRequest(config, clientType, idToken, action, payload),
-        groupRequest('user.booking.group.bootstrap', payload.activeHistory === true ? {...groupView,activeHistory:true} : groupView),
-      ]);
-      assertScope?.();
+      // Day-history reads are independent. Only the latest full catalog
+      // may supply names, including when the legacy fallback finishes late.
+      const read = payload.view === 'day-history' ? null : Symbol();
+      if (read) {
+        state.companionShop = companionShop(config);
+        state.companionRequest = read;
+        clearCompanionNames();
+      }
+      const checkRead = () => {
+        assertScope?.();
+        if (read && (state.companionRequest !== read || state.companionShop !== companionShop(config))) {
+          throw clientError('REQUEST_SCOPE_CHANGED', '預約資料已變更，請重新整理。');
+        }
+      };
+      let base, group, legacyGroup;
+      try {
+        [base, group] = await Promise.all([
+          originalRequest(config, clientType, idToken, action, payload),
+          groupRequest('user.booking.group.bootstrap', payload.activeHistory === true ? {...groupView,activeHistory:true} : groupView),
+        ]);
+        checkRead();
+        if (base.historyMode !== 'by-date' && payload.view === 'date-first' && group.historyMode === 'settings-only') {
+          legacyGroup = await groupRequest('user.booking.group.bootstrap');
+          checkRead();
+        }
+      } catch (error) {
+        if (read && state.companionRequest === read) {
+          state.companionRequest = null;
+          if (state.partySize > 1) renderParticipantCards();
+        }
+        throw error;
+      }
       if (payload.view === 'day-history') {
         if (base?.historyDate !== payload.bookingDate || group?.historyDate !== payload.bookingDate) {
           throw new Error('無法確認當日多人預約紀錄。');
@@ -83,7 +115,9 @@
             Object.prototype.hasOwnProperty.call(groups, booking.bookingId) ? groups[booking.bookingId] : null)),
         };
       }
-      state.companionFriends = Array.isArray(group.companionFriends) ? group.companionFriends : [];
+      state.companionRequest = null;
+      state.companionFriends = companionChoices((legacyGroup || group).companionFriends);
+      refreshConfirmationNames();
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianIds = Array.isArray(group.settings?.primaryTechnicianIds)
         ? [...new Set(group.settings.primaryTechnicianIds.filter(id=>typeof id==='string'&&id))] : null;
@@ -114,10 +148,7 @@
       state.serviceTypeOrder = Array.isArray(base.settings?.serviceTypes) ? base.settings.serviceTypes : [];
       // The open day (or active edit) owns group records in staged mode.
       if (base.historyMode !== 'by-date') {
-        const legacyGroup = payload.view === 'date-first' && group.historyMode === 'settings-only'
-          ? await groupRequest('user.booking.group.bootstrap') : group;
-        assertScope?.();
-        state.bookingGroups = new Map(Object.entries(legacyGroup.bookingGroups || {}));
+        state.bookingGroups = new Map(Object.entries((legacyGroup || group).bookingGroups || {}));
       }
       ensureParticipantCount(!state.catalogReady);
       state.catalogReady = true;
@@ -182,11 +213,18 @@
       if(window.NativeBookingPractice?.active?.())throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實預約。');
       ensureEditingGroup(payload.bookingId);
       const participants = buildParticipants(payload.items, true);
+      const roster = state.companionFriends;
       const result = await groupRequest(action === 'user.booking.create' ? 'user.booking.group.create' : 'user.booking.group.update', {
         ...payload,
         items: undefined,
         participants,
         ...contactPayload(),
+      }).catch(error => {
+        if (error?.code === 'INVALID_BOOKING_COMPANION' && state.companionFriends === roster) {
+          state.companionRequest = null;
+          clearCompanionNames();
+        }
+        throw error;
       });
       if (result?.booking) {
         result.booking.contactPhone = window.BookingContactPhone.format(result.booking.contactPhone || '');
@@ -231,8 +269,6 @@
     const memberId = String(event?.detail?.profile?.lineUserId || '');
     if (state.historyMemberId && memberId !== state.historyMemberId) {
       state.bookingGroups.clear();
-      state.companionFriends=[];
-      state.participantFriends=[];
       invalidateDatedTechnicianScope();
     }
     state.historyMemberId = memberId;
@@ -248,6 +284,7 @@
   window.addEventListener('booking:startup-failed', invalidateDatedTechnicianScope);
 
   function invalidateDatedTechnicianScope() {
+    clearCompanionScope();
     const rewardSummary=document.getElementById('bookingRewardSummary');
     if(rewardSummary){rewardSummary.replaceChildren();rewardSummary.classList.add('hidden');}
     document.querySelectorAll?.('.booking-item-reward')?.forEach(badge=>badge.remove());
@@ -579,7 +616,7 @@
       const heading = document.createElement('span');
       heading.className = 'participant-heading';
       const title = document.createElement('strong');
-      title.textContent = participantLabel(index) + (index === 0 ? '（本人）' : '') + (friendFor(index) ? ' · ' + friendFor(index).name : '');
+      title.textContent = participantTitle(index);
       const missingItems = document.createElement('small');
       missingItems.className = 'participant-item-warning';
       missingItems.textContent = '還未選擇預約項目';
@@ -605,7 +642,7 @@
 
       const body = document.createElement('div');
       body.className = 'participant-card-body';
-      if (index > 0 && (state.companionFriends.length || state.participantFriends[index])) body.appendChild(createCompanionField(index));
+      if (index > 0) body.appendChild(createCompanionField(index));
       body.appendChild(createParticipantGenderField(index));
       const genderPending = mustSelectParticipantGender(index);
       if (genderPending) {
@@ -721,8 +758,70 @@
     }
   }
 
+  function companionShop(config) {
+    return JSON.stringify([config?.business, window.BusinessContext?.slug, window.BusinessContext?.generation]);
+  }
+
+  function companionChoices(rows) {
+    const choices = new Map(), counts = new Map();
+    const context = window.BusinessContext;
+    if (context?.slug && (context.allows?.('membership') === false || context.allows?.('booking') === false)) return choices;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const name = typeof row?.name === 'string' ? row.name.trim() : '';
+      if (!name || typeof row.id !== 'string' || !row.id.trim() || choices.has(row.id)) continue;
+      const order = (counts.get(name) || 0) + 1;
+      counts.set(name, order);
+      const gender = ['female', 'male'].includes(row.gender) ? row.gender : '';
+      choices.set(row.id, { name, gender, order });
+    }
+    // Number collisions in the full authorized list, not the remaining
+    // choices for one guest. Never disambiguate with a phone or member code.
+    for (const friend of choices.values()) {
+      if (counts.get(friend.name) > 1) friend.name += '（同名 ' + friend.order + '）';
+    }
+    return choices;
+  }
+
   function friendFor(index) {
-    return state.companionFriends.find(friend => friend.id === state.participantFriends[index]);
+    return state.companionFriends.get(state.participantFriends[index]);
+  }
+
+  function participantTitle(index) {
+    const friend = friendFor(index);
+    return participantLabel(index) + (index === 0 ? '（本人）' : friend ? ' · ' + friend.name : '');
+  }
+
+  function refreshConfirmationNames() {
+    document.getElementById('bookingConfirmSummary')?.querySelectorAll('[data-companion-title]').forEach(title => {
+      title.textContent = participantTitle(Number(title.dataset.companionTitle));
+    });
+  }
+
+  function clearCompanionNames(reset = false) {
+    if (!state.companionFriends.size && !state.participantFriends.some(Boolean)) return;
+    if (reset) {
+      state.participantFriends.forEach((id, index) => {
+        if (id) state.participantGenders[index] = '';
+      });
+      state.participantFriends.fill('');
+    }
+    state.companionFriends.clear();
+    state.ownerRewardPreview = null;
+    state.rewardQuoteSequence++;
+    refreshConfirmationNames();
+    if (state.partySize > 1) renderParticipantCards();
+  }
+
+  function clearCompanionScope() {
+    state.companionShop = '';
+    state.companionRequest = null;
+    clearCompanionNames(true);
+  }
+
+  function companionHint() {
+    const index = state.participantFriends.findIndex((id, i, ids) => id && (!friendFor(i) || ids.indexOf(id) !== i));
+    if (index < 0) return '';
+    return state.companionRequest ? '正在更新同行者名單，請稍候。' : participantLabel(index) + '的同行好友已不可選，請重新選擇。';
   }
 
   function syncSelectedCompanionGenders() {
@@ -744,30 +843,39 @@
     // This optional identity picker must never be a required gender target.
     label.className = 'participant-friend-field';
     const title = document.createElement('span');
-    title.textContent = '同行好友（選填）';
+    title.textContent = '同行者';
     const select = document.createElement('select');
     select.dataset.participantFriend = String(index);
-    select.setAttribute('aria-label', participantLabel(index) + '同行好友');
+    select.setAttribute('aria-label', participantLabel(index) + '同行者');
     const ordinary = document.createElement('option');
     ordinary.value = '';
     ordinary.textContent = '一般同行者';
     select.append(ordinary);
-    for (const friend of state.companionFriends) {
+    for (const [id, friend] of state.companionFriends) {
+      if (state.participantFriends.some((selected, i) => i !== index && selected === id)) continue;
       const option = document.createElement('option');
-      option.value = friend.id;
-      option.textContent = friend.name || '好友';
-      option.disabled = state.participantFriends.some((id,i) => i !== index && id === friend.id);
+      option.value = id;
+      option.textContent = friend.name;
       select.append(option);
     }
     if (state.participantFriends[index] && !friendFor(index)) {
+      // A lost link must never become an ordinary guest without confirmation.
       const unavailable = document.createElement('option');
-      unavailable.value = state.participantFriends[index];
-      unavailable.textContent = '此好友目前不可選，請重新選擇';
+      unavailable.textContent = state.companionRequest ? '正在更新同行者名單…' : '此好友目前不可選，請重新選擇';
+      unavailable.hidden = true;
       unavailable.disabled = true;
+      unavailable.selected = true;
       select.append(unavailable);
-    }
-    select.value = state.participantFriends[index] || '';
+      select.disabled = Boolean(state.companionRequest);
+    } else select.value = state.participantFriends[index] || '';
     select.addEventListener('change', () => {
+      if (!select.isConnected || select.disabled || !select.selectedOptions.length || select.selectedOptions[0].disabled) return;
+      if (state.companionShop && state.companionShop !== companionShop(state.config)) return clearCompanionScope();
+      if (select.value && (!state.companionFriends.has(select.value) || state.participantFriends.includes(select.value))) {
+        select.value = state.participantFriends[index] || '';
+        return;
+      }
+      const focused = document.activeElement === select;
       state.participantFriends[index] = select.value;
       state.ownerRewardPreview=null;
       state.rewardQuoteSequence++;
@@ -776,18 +884,22 @@
       reconcileParticipantTechnicians();
       state.openCardIndex = index;
       renderParticipantCards();
+      if (focused) document.querySelector(`[data-participant-friend="${index}"]`)?.focus({ preventScroll: true });
       reloadSlots();
     });
+    label.append(title, select);
+    if (!state.companionFriends.size || select.options.length === 1) return label;
     const hint = document.createElement('small');
     hint.textContent = state.primaryTechnicianId
       ? '本人完成活動專屬技師服務後，才依本人的會員階級計算同行好友實際完成的合格服務時數加成。'
       : '本店未設定活動專屬技師，本次不提供好友同行時數加成。';
-    label.append(title,select,hint);
+    label.append(hint);
     return label;
   }
 
   function createParticipantGenderField(index) {
     const profileLocked = index === 0 && Boolean(state.memberProfileGender) || index > 0 && Boolean(friendFor(index)?.gender);
+    const unavailable = Boolean(index > 0 && state.participantFriends[index] && !friendFor(index));
     const wrap = document.createElement('label');
     wrap.className = 'participant-gender-field';
     const title = document.createElement('span');
@@ -795,14 +907,14 @@
     const select = document.createElement('select');
     select.setAttribute('aria-label', `${participantLabel(index)}性別`);
     select.required = true;
-    select.disabled = profileLocked;
+    select.disabled = profileLocked || unavailable;
     for (const [value, label] of [['','請選擇性別'], ['male','男性'], ['female','女性']]) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = label;
       select.appendChild(option);
     }
-    select.value = state.participantGenders[index] || '';
+    select.value = unavailable ? '' : state.participantGenders[index] || '';
     select.addEventListener('change', () => {
       state.participantGenders[index] = select.value;
       const cleared = reconcileParticipantTechnicians();
@@ -1475,6 +1587,8 @@
   }
 
   function missingItemsHint() {
+    const invalid = companionHint();
+    if (invalid) return invalid;
     if (state.partySize === 1 && !state.primaryItems.length) return '請先選擇至少一個預約項目。';
     const missingExtra = state.extras.slice(0, state.partySize - 1)
       .some((selections) => extraSelectionsToItems(selections).length === 0);
@@ -1500,6 +1614,11 @@
 
   function buildParticipants(primaryItems, strict = false) {
     syncPrimaryItems(primaryItems);
+    const invalid = companionHint();
+    if (invalid) {
+      if (strict) throw clientError('INVALID_BOOKING_COMPANION', invalid);
+      return null;
+    }
 
     if (!state.primaryItems.length) {
       if (strict) throw clientError('INVALID_BOOKING_ITEMS', '第一位預約尚未選擇預約項目。');
@@ -1556,10 +1675,6 @@
       }
       if (!validateCompanionItems(items, participantLabel(index + 1), strict)) return null;
       const friendId = state.participantFriends[index + 1] || null;
-      if (friendId && !friendFor(index + 1)) {
-        if (strict) throw clientError('INVALID_BOOKING_COMPANION','同行好友已不可選，請重新選擇。');
-        return null;
-      }
       participants.push({
         // Slot queries need service/gender/technician only; a member identity
         // belongs to the actual write, not the availability payload/cache key.
@@ -1776,7 +1891,8 @@
       card.className = 'group-confirm-participant';
 
       const title = document.createElement('strong');
-      title.textContent = participantLabel(index) + (index === 0 ? '（本人）' : '') + (friendFor(index) ? ' · ' + friendFor(index).name : '');
+      title.textContent = participantTitle(index);
+      if (index > 0) title.dataset.companionTitle = String(index);
       const items = document.createElement('p');
       items.textContent = `預約項目：${metric.labels.join('、')}`;
       const technician = document.createElement('p');
@@ -1912,6 +2028,12 @@
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
   });
   window.addEventListener('business:features-changed', () => {
+    if (state.companionShop && state.companionShop !== companionShop(state.config)) {
+      clearCompanionScope();
+    } else if (window.BusinessContext?.allows?.('membership') === false || window.BusinessContext?.allows?.('booking') === false) {
+      state.companionRequest = null;
+      clearCompanionNames();
+    }
     // Only the legacy text includes feature-dependent exclusions.
     if (state.primaryTechnicianIds === null) renderPrimaryRule();
     state.ownerRewardPreview=null;
