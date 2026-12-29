@@ -83,3 +83,17 @@ test('AC-FD-VIEW-GRANTS-009: a scoped change does not depend on booking revision
   assert.equal(h.probes.length,2,'the existing fallback probe is sufficient');
   h.stop();
 });
+
+test('AC510: only a revision reload blocks the picker, and stopping while it runs keeps it disabled', async () => {
+  const h = harness();
+  h.holdLoad();
+  assert.equal(h.context.viewPicker.disabled, true);
+  h.start(); await h.tick();
+  assert.equal(h.context.viewPicker.disabled, false);
+  h.probes[0].resolve({ revision: '1' }); await h.tick();
+  assert.equal(h.context.viewPicker.disabled, true);
+  h.stop(); await h.finishLoad(); await h.tick();
+  assert.equal(h.context.viewPicker.disabled, true);
+  assert.equal(h.probes.length, 1);
+  assert.equal(h.timers.size, 0);
+});
