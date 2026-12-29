@@ -568,8 +568,8 @@ test('AC-003: only owned referral claims receive private friendship provenance i
   const db=database({rows});
   const result=await api({entitlements:{}}).eventBootstrap(db,member);
   const sources=(offers)=>Object.fromEntries(offers.map(o=>[o.claim?.claimId,o.friendCouponSource]));
-  assert.deepEqual(sources(result.offers),{'REF-CLAIM':'陳○（BBBB）','NON-REF':undefined});
-  assert.deepEqual(sources(result.usedTickets),{'REF-USED-CLAIM':'林○（CCCC）'});
+  assert.deepEqual(sources(result.offers),{'REF-CLAIM':'陳○','NON-REF':undefined});
+  assert.deepEqual(sources(result.usedTickets),{'REF-USED-CLAIM':'林○'});
   assert.deepEqual(db.calls.filter(c=>c.table==='member_friend_referral_coupon_sources').map(c=>c.args.p_member_id),[member.id]);
   const unavailable=database({rows,errorTable:'member_friend_referral_coupon_sources'});
   const fallback=await api({entitlements:{}}).eventBootstrap(unavailable,member);
@@ -739,4 +739,23 @@ test('AC-455-CALENDAR-03: calendar reads remain request-local and deny disabled 
   assert.ok(denied.calls.every(c=>c.table==='members'));
   const bad=database({errorTable:'membership_tier_settings'});
   await assert.rejects(call(bad),{code:'DATABASE_ERROR'});
+});
+
+test('AC451: event ticket policy round trips in member and admin views, and refuses ambiguous toggles',async()=>{
+  const context=api();
+  const ticket={...event,ticket_type:'coupon',allow_transfer:false};
+  for (const admin of [false,true]) {
+    assert.equal(context.eventTicketClient(ticket,1,admin).allowTransfer,false);
+    assert.equal(context.eventTicketClient(event,1,admin).allowTransfer,true);
+  }
+  for (const allowTransfer of ['false',0,null]) {
+    await assert.rejects(context.saveEventTicket(database(),identity.lineUserId,
+      {eventTicket:{ticketType:'coupon',status:'draft',allowTransfer}}),{code:'INVALID_TRANSFER_POLICY'});
+  }
+  const {nativeOfferInput,nativeOfferOutput}=await import('../supabase/functions/_shared/native-offer-settings.mjs');
+  const input=allowTransfer=>nativeOfferInput({action:'admin.event-tickets.save',requestId:'test',
+    eventTicket:{ticketType:'coupon',allowTransfer}},{record:x=>!!x,uuid:/^test$/});
+  assert.equal(input(false).offer.definition.allowTransfer,false);
+  assert.throws(()=>input('false'),{code:'PLATFORM_INVALID_INPUT'});
+  assert.equal(nativeOfferOutput('admin.event-tickets.list',{offers:[ticket],bookingServices:[]}).eventTickets[0].allowTransfer,false);
 });
