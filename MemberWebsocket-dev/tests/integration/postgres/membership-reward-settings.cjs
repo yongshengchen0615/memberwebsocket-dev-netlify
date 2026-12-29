@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const {setup,features,root,owner,other}=require('../fixtures/merchant-applications.cjs');
 const sql=name=>fs.readFileSync(path.join(__dirname,'../../../supabase/migrations',name+'.sql'),'utf8');
-const target='20261228035000_membership_reward_settings';
+const target='20261229150300_membership_reward_settings';
 const manager='platform_admin_membership_reward_settings';
 const native='platform_root_native_membership_reward_settings';
 const join='membership_join',friend='referral';

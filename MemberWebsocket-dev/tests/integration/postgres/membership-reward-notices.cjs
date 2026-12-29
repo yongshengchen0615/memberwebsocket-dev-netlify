@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const database=require('./database.cjs');
 const fixture=require('../business-runtime-fixture.cjs');
 const {store,line,sql,gate,prepareStores,installStoreRpcs}=require('../fixtures/membership-reward-store.cjs');
-const target='20261228042000_membership_reward_notice_leases';
+const target='20261229150600_membership_reward_notice_leases';
 const notices='platform_private.membership_reward_notices',epochs='platform_private.membership_reward_dispatch_epochs';
 const claim='platform_claim_membership_reward_notices',read='platform_read_membership_reward_notice',finish='platform_finish_membership_reward_notice';
 
@@ -13,8 +13,8 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
   await prepareStores(h);
   const a=await store(h,1);
   await installStoreRpcs(h);
-  await db.exec(sql('20261228040000_membership_reward_first_events'));
-  await db.exec(sql('20261228041000_membership_reward_awards'));
+  await db.exec(sql('20261229150400_membership_reward_first_events'));
+  await db.exec(sql('20261229150500_membership_reward_awards'));
   const b=await store(h,2);
   const {one}=a;
   const configure=on=>db.exec(`create or replace function ${gate}() returns boolean language sql stable

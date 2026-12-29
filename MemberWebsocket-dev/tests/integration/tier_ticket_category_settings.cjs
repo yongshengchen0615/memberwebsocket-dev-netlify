@@ -774,7 +774,7 @@ test('AC449-LEGACY: omitting the retired activity rate never zeroes a merchant t
     assert.equal(before.length,1);
     const existing=await root(active,setup(await root(active)));
     const uncommitted=await draft(setup(await draft()));
-    await db.exec(migration('20261228043000_preserve_legacy_activity_rates.sql'));
+    await db.exec(migration('20261229150700_preserve_legacy_activity_rates.sql'));
     assert.deepEqual(await root(active),existing);
     assert.deepEqual(await draft(),uncommitted);
     await t.test('AC449-LEGACY-01 native owner retains all four rates and direct browser RPC stays disabled',async()=>{
