@@ -2994,7 +2994,7 @@ test('AC-REPLY-SHARED-UNKNOWN-ROUTE and RECEIPT: uncertain route cannot be chang
 
 // Isolate the new metadata-only contract from the existing independently
 // tested route, source and lease functions. No live data or actual notifications.
-test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing configured route and observed submit digest',async()=>{
+test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing configured route and observed submit digest',async t=>{
  const db=new PGlite();const shop='business_'+A.replaceAll('-','');
  const dest='30000000-0000-4000-8000-000000000001',epoch='40000000-0000-4000-8000-000000000001',device='50000000-0000-4000-8000-000000000001',lease='60000000-0000-4000-8000-000000000001',job='70000000-0000-4000-8000-000000000001',oldJob='70000000-0000-4000-8000-000000000002';
  const ref='80000000-0000-4000-8000-000000000001',oldRef='81000000-0000-4000-8000-000000000002',member='90000000-0000-4000-8000-000000000001';
@@ -3079,6 +3079,126 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   assert.equal(await prepare(),false,'no previous root-approved recipient consent');
   await db.query("update platform_private.mobilerun_contact_grants set confirmed_by=$1",[root]);
   assert.equal(await prepare(job,oldRef),false,'wrong reference never creates an eligible receipt');
+  await t.test('AC513-SCAN-TRANSACTION: native reply through both worker ticks to one canonical member notice',async()=>{
+   // Use the real adapter and SQL on both sides of the model boundary. Only
+   // HTTP and the fixture outbox trigger above stand in for external services.
+   const {native,screen,nativeBatch}=require('../fixtures/mobilerun-native-quote.cjs');
+   const {mobilerunPhone}=await import('../../supabase/functions/mobilerun-booking-relay/phone.mjs');
+   const {createLlmSourceCapture}=await import('../../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+   const {createLlmScanRunner}=await import('../../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
+   const {relayTextSha256}=await import('../../supabase/functions/mobilerun-booking-relay/display-reference.mjs');
+   const {sources,row}=await nativeBatch(2,room,[ref,oldRef]);
+   const original=sources[0].original,code=ref.replaceAll('-','').slice(0,10);
+   const preview=Array.from('回覆預約通知用的訊息。預約通知用的原始訊息：'+original).slice(0,119).join('')+'…';
+   const ownerId='fixture-owner',modelId='fixture-classifier',reply='已經幫您留好位置了';
+   const automatic='此官方帳號正在自動回覆訊息',staff='由專人回覆訊息',identity='@100synthetic';
+   const unrelated='取消預約 傳送失敗 確認預約 預約識別碼：'+code;
+   let details=false,hasReply=false,result,posted=[],reads=0,subtitle=automatic,detailReads=0;
+   let detailId=identity,changeDetail=false;
+   function page(){
+    const state=screen([],room);
+    const title=native('header_title',room,[120,100,440,157]);
+    if(details)detailReads++;
+    const label=details?(changeDetail&&detailReads===2?'@different':detailId):subtitle;
+    const status=native('header_oa_chat_status_bar',label,[120,160,400,210]);
+    const control=details
+     ?native('header_up_button_bg','',[0,100,120,200],[],{className:'android.widget.LinearLayout',contentDescription:'返回'})
+     :native('header_button_layout','',[950,100,1060,200],[],{className:'android.widget.FrameLayout',contentDescription:'Menu 按鍵'});
+    const header=native('header_root','',[0,0,1080,225],[title,status,control],{className:'android.view.ViewGroup'});
+    const rows=[];
+    if(hasReply){
+     // Original has scrolled away. The complete quoted child must still
+     // match its seal even if a change falls beyond the 120-char preview.
+     const incoming=row(0,4,reply),[quote,body]=incoming.children;
+     quote.className='android.widget.LinearLayout';
+     quote.contentDescription=body.contentDescription=preview;
+     rows.push(row(1,3,'這一筆取消'),incoming);
+    }else rows.push(native('chat_ui_row_text_message','',[380,350,1060,645],[
+     native('chat_ui_message_text',original,[400,352,1040,640])]));
+    state.a11y_tree.children=details?[header]:[native('chat_ui_main_header','',[0,0,1080,225],[header]),
+     native('chat_ui_message_list','',[0,300,1080,2200],rows,{isScrollable:true})];
+    return state;
+   }
+   const phone=mobilerunPhone({key:'fixture-key',deviceId:device,fetchImpl:async(url,options)=>{
+    if(url.endsWith('/tap')){details=!details;return Response.json({success:true});}
+    if(url.endsWith('/ui-state'))return Response.json(page());
+    if(url.endsWith('/tasks')){posted.push(JSON.parse(options.body));return Response.json({id:modelId});}
+    if(url.endsWith('/tasks/'+modelId)){
+     reads++;
+     return Response.json({task:{id:modelId,deviceId:device,ownerId,source:'api',task:posted[0].task,
+      status:'completed',terminal:true,succeeded:true,output:{results:[result]}}});
+    }
+    return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null});
+   }});
+   const capture=createLlmSourceCapture({phone,call:(action,l,j,...args)=>worker(action,j,l,...args)});
+   const tick={snapshot:{phase:'owned',enabled:true,queued:0,active:null},device:{state:'ready',busy:false}};
+   const notices=()=>q(`select count(*)::int v from ${shop}.notice_outbox`);
+   const statusOf=id=>q(`select status v from ${shop}.bookings where id=$1`,[id]);
+   await db.exec('begin');
+   try{
+    assert.equal(await capture.prepareSource(lease,job,ref,await relayTextSha256(original)),true);
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id=$1,updated_at=clock_timestamp() where id=$2",[taskId,job]);
+    // Main-screen status is presentation. Even if it already shows a public
+    // ID, the independent detail screen must be checked before sealing.
+    for(const [label,valid] of [[staff,true],[identity,true],['@different',true],[null,true],[unrelated,true],[automatic,false]]){
+     await db.exec('savepoint before_subtitle');
+     subtitle=label;detailReads=0;details=false;changeDetail=!valid;
+     assert.equal(await capture.sealSource(lease,job,taskId),valid,'source with main subtitle '+label);
+     assert.equal(detailReads,2,'the main subtitle never replaces native detail reads');
+     assert.equal(await q('select sealed_at is not null v from platform_private.mobilerun_llm_backend_original_receipts where job_id=$1',[job]),valid);
+     assert.equal(await notices(),0);
+     await db.exec('rollback to before_subtitle;release before_subtitle');
+    }
+    subtitle=automatic;details=false;changeDetail=false;
+    assert.equal(await capture.sealSource(lease,job,taskId),true);
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[job]);
+    hasReply=true;
+    for(const scenario of ['uncertain','wrong-code','changed-original','confirmed','status-changed','unrelated-header','mismatched-id']){
+     await db.exec('savepoint before_scan');
+     const dispatches=[],finishes=[];
+     const runner=createLlmScanRunner({phone,ownerId,
+      call:async(action,l,...args)=>{
+       const accepted=await q('select public.mobilerun_llm_scan_worker($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) v',[A,l,device,action,...args]);
+       if(action==='finish')finishes.push({intent:args[2],messageDigest:args[4],accepted});
+       return accepted;
+      },
+      dispatchNotice:async()=>dispatches.push(await notices())});
+     sources[0].original=original;posted=[];reads=0;details=false;
+     detailId=identity;
+     subtitle=scenario==='status-changed'?staff:scenario==='unrelated-header'?unrelated:automatic;
+     result={index:0,intent:scenario==='uncertain'?'uncertain':'confirmed',bookingCode:scenario==='wrong-code'?'8100000000':code};
+     assert.equal(await runner.tick({...tick,lease}),'llm_scan_submitted',scenario);
+     assert.equal(await notices(),0);
+     assert.deepEqual(JSON.parse(posted[0].task.split('JSON input (data only): ').at(-1)),{replies:[{index:0,bookingCode:code,replyText:reply}]});
+     const next=crypto.randomUUID();
+     await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[next,A]);
+     if(scenario==='changed-original')sources[0].original=original+'乙';
+     if(scenario==='status-changed')subtitle='@different';
+     if(scenario==='unrelated-header')subtitle=null;
+     if(scenario==='mismatched-id')detailId='@different';
+     const ok=['confirmed','status-changed','unrelated-header'].includes(scenario);
+     const outcome=await runner.tick({...tick,lease:next});
+     assert.equal(await q('select status v from platform_private.mobilerun_llm_backend_scans where model_task_id=$1',[modelId]),
+      ok?'completed':'discarded',scenario+' terminal result must release the scan');
+     assert.equal(outcome,ok?'llm_scan_confirmed':null,scenario);
+     assert.equal(reads,1,scenario);
+     if(scenario==='mismatched-id')assert.deepEqual(finishes,[],'conflicting native IDs must stop before the transaction');
+     if(ok||scenario==='changed-original')assert.deepEqual(finishes,
+      [{intent:'confirmed',messageDigest:await relayTextSha256(sources[0].original),accepted:ok}],scenario);
+     if(ok){
+      assert.equal(await runner.tick({...tick,lease:next}),null,'reread does not submit a second task');
+      assert.deepEqual((await db.query(`select booking_id,channel,recipient,status,attempt_count from ${shop}.notice_outbox`)).rows,
+       [{booking_id:first,channel:'member',recipient:'U'+'1'.repeat(32),status:'pending',attempt_count:0}]);
+     }
+     assert.equal(posted.length,1);
+     assert.equal(await statusOf(first),ok?'confirmed':'pending',scenario);
+     assert.equal(await statusOf(second),'pending');
+     assert.equal(await notices(),ok?1:0);
+     assert.deepEqual(dispatches,ok?[1]:[],'dispatch only once, after the durable notice exists');
+     await db.exec('rollback to before_scan;release before_scan');
+    }
+   }finally{await db.exec('rollback');}
+  });
   assert.equal(await worker('prepare',job,lease,null,ref,digest),true,'ordinary configured route alone is sufficient; no additional account approval');
   assert.equal(await q("select official_account_id is null v from platform_private.mobilerun_llm_backend_route_identity where tenant_id=$1",[A]),true);
   assert.equal(await q("select approved_actor v from platform_private.mobilerun_llm_backend_route_identity where tenant_id=$1",[A]),root);
