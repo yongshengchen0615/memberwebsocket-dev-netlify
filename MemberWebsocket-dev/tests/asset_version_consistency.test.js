@@ -64,6 +64,7 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.js[^"]+native-entry=20261226-3/,relativePath+' actual native tutorial entry cache');
     assert.match(html,/user-tour\.css[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.js[^"]+native-steps=20261229-1/,relativePath);
+    if (relativePath==='member/index.html') assert.match(html,/src="\.\/app\.js[^"]+join-error-cleanup=20261229-1/);
     if (relativePath==='member/index.html') assert.match(html,/profile-unified-edit\.js[^"]+native-steps=20261229-1/);
     if (relativePath==='points/index.html') assert.match(html,/point-transfer\.js[^"]+native-steps=20261229-1/);
     if (['calendar/index.html','member/index.html'].includes(relativePath))

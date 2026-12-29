@@ -901,10 +901,13 @@
   function showUncertainSaveMessage() { showMessage('無法確認資料是否已儲存。請先重新整理確認；在確認前請勿再次送出。'); els.refreshProfileButton.classList.remove('hidden'); els.saveProfileButton.disabled = true; els.saveProfileButton.textContent = '請重新整理確認'; }
   function clearJoinFieldError() {
     if (!joinFieldError) return;
-    const {control,group,inline,oldDescription,oldInvalid}=joinFieldError;
+    const {control,group,inline,oldInvalid}=joinFieldError;
     group.classList.remove('join-field-invalid');
-    if (oldDescription === null) control.removeAttribute('aria-describedby');
-    else control.setAttribute('aria-describedby',oldDescription);
+    // A tutorial hint may have moved or closed since the error appeared.
+    // Remove only the validation message from the current list of descriptions.
+    const descriptions=(control.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id && id!==inline.id);
+    if (descriptions.length) control.setAttribute('aria-describedby',descriptions.join(' '));
+    else control.removeAttribute('aria-describedby');
     if (oldInvalid === null) control.removeAttribute('aria-invalid');
     else control.setAttribute('aria-invalid',oldInvalid);
     inline.remove();
@@ -932,7 +935,7 @@
     control.setAttribute('aria-describedby',[oldDescription,inline.id].filter(Boolean).join(' '));
     control.setAttribute('aria-invalid','true');
     group.classList.add('join-field-invalid');
-    joinFieldError={control,group,inline,oldDescription,oldInvalid,message};
+    joinFieldError={control,group,inline,oldInvalid,message};
     control.focus({preventScroll:true});
     group.scrollIntoView?.({block:'center',inline:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }

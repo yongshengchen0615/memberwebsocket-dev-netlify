@@ -373,6 +373,32 @@ test('realtime member view transitions keep the actual manual tutorial reachable
  }finally{dom.window.close()}
 });
 
+for (const moveHint of [false,true]) test('AC961 signup invalid practice exit preserves only original descriptions, move hint='+moveHint,async()=>{
+ const profile={lineUserId:'DEMO-SIGNUP-GUIDE-CLEANUP',profileComplete:false,membershipRequired:true};
+ const {dom,w,calls}=await start(false,{profile,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile,terms,phoneVerificationRequired:true})});
+ try {
+  const d=w.document,el=id=>d.getElementById(id),surname=el('profileSurname');
+  await new Promise(resolve=>setTimeout(resolve,25));
+  surname.setAttribute('aria-describedby','profileFormMessage');
+  surname.value='草稿';
+  el('profileSetupView').querySelector('[data-user-tour-open]').click();
+  el('profileForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage memberTourDescription profileInlineValidation');
+  assert.equal(surname.getAttribute('aria-invalid'),'true');
+  if (moveHint) {
+   el('profileBirthdayPickerButton').click();
+   assert.equal(el('profileBirthdayYear').dataset.nativePracticeTarget,'true');
+   assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage profileInlineValidation');
+  }
+  el('memberTourDismiss').click();
+  assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage');
+  assert.equal(surname.hasAttribute('aria-invalid'),false);
+  assert.equal(surname.value,'草稿');
+  assert.equal(d.querySelector('[aria-describedby~="memberTourDescription"]:not(#memberTourDialog),[data-native-practice-target],#profileInlineValidation'),null);
+  assert.deepEqual(calls.filter(call=>call.action!=='user.member.bootstrap'),[]);
+ } finally {dom.window.close();}
+});
+
 test('R3 native signup practice uses original birthday, phone, terms and submit without real SMS or profile save', async()=>{
  const pending={lineUserId:'DEMO-NATIVE-SIGNUP',profileComplete:false,membershipRequired:true};
  const {dom,w,calls}=await start(false,{profile:pending,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
