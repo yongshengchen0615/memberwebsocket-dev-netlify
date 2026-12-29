@@ -5053,6 +5053,10 @@
     if(!card.contains(actions))card.append(actions);
   }
 
+  function samePendingVersion(row, booking) {
+    return row.status === 'pending' && row.bookingId === booking.bookingId && row.updatedAt === booking.updatedAt;
+  }
+
   function cancellationNeedsRefresh(error) {
     return ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_NOT_FOUND','BOOKING_CANCELLATION_PENDING','INVALID_BOOKING_TRANSITION'].includes(error?.code);
   }
@@ -5072,15 +5076,19 @@
         rootStatusOrDateSelected();
       const rootStatusOrDateSelected=()=>rootBookingQueueVisible() && state.queueMode==='standard' &&
         origin.viewIsSelected() && Boolean(window.NativeAdminWorkbench?.getSession());
-      // An unchanged pending queue read retains its versioned card.
-      const current=()=>selected() && card.open && card.isConnected && (verifiedPending
-        ? state.booking.bookings.some(row=>row.bookingId===booking.bookingId && row.updatedAt===booking.updatedAt && row.status==='pending')
-        : origin.current());
+      // The queue and day views can replace rows but retain unchanged cards.
+      const current=()=>{
+        if(!selected() || !card.open || !card.isConnected)return false;
+        if(!pending)return origin.current();
+        const rows=verifiedPending ? state.booking.bookings
+          : rootStatusVisible() ? state.rootStatusResult?.bookings : state.rootEditDay?.bookings;
+        return rows?.some(row=>samePendingVersion(row,booking));
+      };
       if (button.disabled || state.busy || !current()) return;
       if (pending && !(pendingCancelStart(booking,verifiedPending)<=Date.now())) return;
       const forgetPending=()=>{
         invalidateRootRead();
-        state.booking.bookings=state.booking.bookings.filter(row=>row.bookingId!==booking.bookingId);
+        state.booking.bookings=state.booking.bookings.filter(row=>!samePendingVersion(row,booking));
         renderBookings();
         renderStats();
         window.dispatchEvent(new Event('member-admin:native-booking-day-invalidated'));
@@ -5513,28 +5521,49 @@
       openCompletionPreview(booking, adminNote);
       return;
     }
+    const payload = { bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, status, adminNote, ...(status==='rejected'?{rejectionReason}:{}) };
+    if (booking.status !== 'pending' || status !== 'cancelled')
+      return runPageAction(els.bookingAdminQueueMessage, () => bookingRequest('admin.booking.status.update', payload, true));
+
+    const session = window.MemberAdminSession?.get?.();
+    const scope = { generation: window.BusinessContext?.generation, business: state.config?.business, idToken: session?.idToken };
+    const current = () => scope.generation === window.BusinessContext?.generation &&
+      scope.business === state.config?.business && scope.idToken === window.MemberAdminSession?.get?.()?.idToken;
+    let cancelled = false;
     await runPageAction(els.bookingAdminQueueMessage, async () => {
-      const payload = { bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, status, adminNote, ...(status==='rejected'?{rejectionReason}:{}) };
-      if (booking.status !== 'pending' || status !== 'cancelled') return bookingRequest('admin.booking.status.update', payload, true);
-      const session = window.MemberAdminSession?.get?.();
-      const scope = { generation: window.BusinessContext?.generation, business: state.config?.business, idToken: session?.idToken };
       try {
         const result = await requestFunction('booking-api', 'admin.booking.status.update', payload, true, scope);
+        if (!current()) return;
         if (result?.booking?.bookingId !== booking.bookingId || result.booking.status !== 'cancelled')
           throw clientError('API_RESPONSE_UNCERTAIN', '無法確認取消結果，請重新讀取預約，不要重送。');
+        cancelled = true;
+        reconcilePendingCancellation(booking, result.booking);
       } catch (error) {
-        if (scope.generation === window.BusinessContext?.generation && cancellationNeedsRefresh(error)) {
-          // Drop only the stale version. A newer realtime update wins.
-          state.booking.bookings = state.booking.bookings.filter(row =>
-            row.bookingId !== booking.bookingId || row.updatedAt !== booking.updatedAt);
-          renderBookings();
-          renderStats();
+        if (current() && cancellationNeedsRefresh(error)) {
+          reconcilePendingCancellation(booking);
           await refreshAll(false);
         }
         throw error;
       }
     });
+    if (cancelled && current() && els.bookingAdminSyncStatus.classList.contains('error'))
+      showMessage(els.bookingAdminQueueMessage, `已取消預約。清單同步失敗，請重新讀取。
+${els.bookingAdminSyncStatus.textContent}`, 'error');
   }
+
+  function reconcilePendingCancellation(booking, result) {
+    // Apply the acknowledged cancellation before the follow-up read can fail.
+    // An uncertain outcome instead removes the stale action until that read.
+    const rows = state.booking.bookings;
+    const index = rows.findIndex(row => samePendingVersion(row, booking));
+    if (index < 0) return;
+    if (result) rows[index] = { ...rows[index], ...result };
+    else rows.splice(index, 1);
+    renderBookings();
+    renderStats();
+    publishOperationalBookingSnapshot();
+  }
+
   function setFilter(filter) {
     const next = ['pending','confirmed','completed','no_show','all'].includes(filter) ? filter : 'pending';
     if (window.NativeAdminWorkbench) {

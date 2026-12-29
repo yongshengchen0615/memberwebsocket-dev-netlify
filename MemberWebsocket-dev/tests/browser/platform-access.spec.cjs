@@ -9038,6 +9038,35 @@ test('AC509-003 native pending cancellation at start uses the selected version: 
  expect(calls.filter(c=>['admin.booking.status.update','admin.booking.status.no-show'].includes(c.action))).toHaveLength(0);
 });
 
+test('AC509-007 native date queue keeps the next unchanged card usable after a cancellation',async({page})=>{
+ await page.clock.setFixedTime(new Date('2026-12-29T15:01:00+08:00'));
+ const updatedAt='2026-12-29T02:00:00.123456Z';
+ const rows=[1,2].map(i=>({bookingId:'70000000-0000-4000-8000-00000000050'+i,updatedAt,status:'pending',
+  memberDisplayName:'合成預約人'+i,bookingDate:'2026-12-29',startTime:'15:00',endTime:'15:30',startAt:'2026-12-29T15:00:00'}));
+ const ids=rows.map(b=>b.bookingId);
+ const {queueTab,calls}=await openRootPending(page,{
+  onRead:({ok})=>ok({bookings:rows,rejectionReasons:[]}),
+  onEditList:({ok})=>ok({bookings:rows.map(b=>({...b,bookingSource:'member'})),groups:{}}),
+  onDirectCancel:({ok,body})=>{
+   expect(body.bookingId).toBe(rows[0].bookingId);
+   expect(body.expectedUpdatedAt).toBe(updatedAt);
+   rows.shift();
+   return ok({booking:{bookingId:body.bookingId,status:'cancelled'}});
+  },
+ });
+ await queueTab.click();
+ await openRootCalendarDate(page,'2026-12-29');
+ page.on('dialog',d=>d.accept());
+ for(const id of ids){
+   const card=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
+   await card.locator('summary').click();
+   await card.getByRole('button',{name:'取消預約',exact:true}).click();
+   await expect(page.locator('body[data-admin-booking-pending]')).toHaveCount(0);
+   await expect(card).toHaveCount(0);
+ }
+ expect(calls.filter(c=>c.action==='admin.booking.status.cancel').map(c=>c.bookingId)).toEqual(ids);
+});
+
 for (const mode of ['member','phone','dated','uncertain','revoked','ineligible'])
 test('native direct cancellation confirms and retains selected merchant: '+mode,async({page})=>{
  const bookingId='70000000-0000-4000-8000-000000000095', updatedAt='2099-01-08T02:00:00.123456Z';

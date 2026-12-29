@@ -1606,6 +1606,15 @@ test('BOOKING_QUEUE_CHRONOLOGY — scheduled date and time determine visible que
     [...queue.children].filter(node=>node.hasAttribute('data-booking-id')).map(node=>node.dataset.bookingId)));
   await expect.poll(order).toBe(JSON.stringify(['earlier','later','date-second']));
 });
+async function loadBookingConfirmation(p){
+  // Load the production confirmation guard omitted by the small fixture.
+  await p.evaluate(()=>new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.onload=()=>resolve();script.onerror=reject;
+    script.src='/admin/booking-admin-ux.js';document.head.append(script);
+  }));
+}
+
 test('AC509-001 — pending cancellation appears at the stored start, independently of no-show grace',async({page:p},info)=>{
   const s=info.fixture;
   seedBooking(s);
@@ -1632,12 +1641,7 @@ test('AC509-001 — pending cancellation appears at the stored start, independen
   await expect(cancel).toBeEnabled();
   await expect(row.getByRole('button',{name:'確認預約',exact:true})).toBeEnabled();
   await row.locator('textarea').fill('預約人來電取消');
-  // Load the production confirmation guard omitted by the small fixture.
-  await p.evaluate(()=>new Promise((resolve,reject)=>{
-    const script=document.createElement('script');
-    script.onload=()=>resolve();script.onerror=reject;
-    script.src='/admin/booking-admin-ux.js';document.head.append(script);
-  }));
+  await loadBookingConfirmation(p);
   const prompts=[];
   p.removeAllListeners('dialog');
   p.on('dialog',d=>{prompts.push(d.message());return prompts.length===1?d.dismiss():d.accept();});
@@ -1698,6 +1702,27 @@ test('AC509-005 — confirmation wins while an ordinary admin holds an older pen
   await expect(p.locator('#bookingAdminConfirmedCount')).toHaveText('1');
   expect(calls(s,'admin.booking.status.update')).toHaveLength(1);
   expect(s.bookings[0].status).toBe('confirmed');
+});
+
+test('AC509-006 — acknowledged cancellation survives a failed queue reload',async({page:p},info)=>{
+  const s=info.fixture;
+  seedBooking(s);
+  Object.assign(s.bookings[0],{bookingSource:'member',startAt:'2001-01-01T15:00:00+08:00'});
+  await booking(p,'bookingAdminQueueSubtab');
+  const row=await expandGeneralBooking(p);
+  await loadBookingConfirmation(p);
+  await p.evaluate(()=>window.addEventListener('member-admin:booking-snapshot',event=>{
+    window.lastBookingSnapshot=event.detail.bookings;
+  }));
+  s.fault={action:'admin.booking.bootstrap',code:'UNAVAILABLE',status:503,message:'暫時無法更新'};
+  await row.getByRole('button',{name:'取消預約',exact:true}).click();
+  await expect(p.locator('#bookingAdminQueueMessage')).toContainText('暫時無法更新');
+  await expect(row).toHaveCount(0);
+  await expect(p.locator('#bookingAdminPendingCount')).toHaveText('0');
+  await expect(p.locator('#bookingAdminQueueMessage')).toContainText('已取消預約');
+  expect(await p.evaluate(()=>window.lastBookingSnapshot?.find(b=>b.bookingId==='booking-1')?.status)).toBe('cancelled');
+  expect(calls(s,'admin.booking.status.update')).toHaveLength(1);
+  expect(s.bookings[0].status).toBe('cancelled');
 });
 
 for(const [initial,label,status] of [['pending','確認預約','confirmed'],['pending','不通過','rejected'],['confirmed','取消預約','cancelled'],['confirmed','確認服務完成','completed']])test('BOOKING_STATUS_'+status+' — UI transition, note and readback',async({page:p},info)=>{
