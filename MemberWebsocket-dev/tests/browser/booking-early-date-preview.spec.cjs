@@ -1742,6 +1742,55 @@ for(const required of [false,true])test('R3 native snapshot '+(required?'mandato
  }finally{h.hold.release();h.snapshotHold.release();}
 });
 
+test('R3 cancellation result never replaces a different day guide and alternate actions stay available',async({page})=>{
+ await page.setViewportSize({width:375,height:667});
+ const h=await fixture(page,{nativePractice:true,nativeHistory:true,lazyHistory:true,optionalPrimary:true});
+ const guide=page.locator('[data-booking-practice-step]'),current=page.locator('[data-booking-practice-target]');
+ try{
+  h.hold.release();h.historyHold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  const row=page.locator('#bookingDayModal [data-booking-id="old-day"]');
+  await expect(row).toBeVisible();await expect(guide).toContainText('新增、修改或取消');
+  await expect(current).toHaveCount(1);
+  await expect(current).not.toHaveAttribute('id','startDayBookingButton');
+  await expect(row.getByRole('button',{name:'修改預約',exact:true})).toBeInViewport();
+  const cancel=row.getByRole('button',{name:'取消預約',exact:true});await expect(cancel).toBeInViewport();
+  page.once('dialog',dialog=>dialog.accept());await cancel.click();
+  await expect(guide).toContainText('已模擬取消');await expect(current).toHaveAttribute('id','bookingManagementStatus');
+  await page.locator('#closeBookingDayButton').click();await expect(guide).toContainText('選擇日期');
+  await page.locator('#calendarGrid [data-date="'+h.secondOpen+'"]').click();
+  await expect(guide).toContainText('新增、修改或取消');await expect(guide).toBeInViewport();
+  await expect(current).not.toHaveAttribute('id','bookingManagementStatus');await expect(current).toBeInViewport();
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|member\.request/.test(x.action))).toEqual([]);
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
+test('R3 receipt guide advances from capture to enabled submit and visible completion without writes',async({page})=>{
+ await page.setViewportSize({width:375,height:667});
+ const h=await fixture(page,{nativePractice:true,nativeSnapshot:{required:false,linked:true},nativeHistory:true,lazyHistory:true,optionalPrimary:true,snapshotGrant:true});
+ const guide=page.locator('[data-booking-practice-step]'),current=page.locator('[data-booking-practice-target]');
+ try{
+  h.hold.release();h.historyHold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#bookingDayModal [data-booking-id="old-day"]').getByRole('button',{name:'拍攝收據送出審核',exact:true}).click();
+  const capture=page.locator('#bookingReceiptCapture'),submit=page.locator('#bookingReceiptSubmit');
+  await expect(capture).toBeEnabled();await expect(current).toHaveAttribute('id','bookingReceiptCapture');await expect(guide).toContainText('拍攝');
+  await capture.click();await expect(submit).toBeEnabled();
+  await expect(current).toHaveAttribute('id','bookingReceiptSubmit');await expect(guide).toContainText('核對收據');
+  await expect(guide).toBeInViewport();await expect(submit).toBeInViewport();
+  await page.locator('#bookingReceiptRetake').click();await expect(submit).toBeDisabled();
+  await expect(current).toHaveAttribute('id','bookingReceiptCapture');await capture.click();await expect(submit).toBeEnabled();
+  await submit.click();await expect(submit).toBeDisabled();
+  await expect(guide).toContainText('教學完成');await expect(current).toHaveAttribute('id','bookingReceiptMessage');
+  await expect(guide).toBeInViewport();await expect(current).toBeInViewport();
+  expect(h.requests.filter(x=>/user\.booking\.receipt\.(?:prepare|finalize|cancel)|user\.booking\.(?:group\.)?(?:create|update|cancel)/.test(x.action))).toEqual([]);
+  expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
 test('R3 confirmed booking linked receipt uses the original history camera control only in simulation',async({page})=>{
  const h=await fixture(page,{nativePractice:true,nativeSnapshot:{required:false,linked:true},nativeHistory:true,lazyHistory:true,optionalPrimary:true,snapshotGrant:true});
  const writes=()=>h.requests.filter(x=>/user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action));
@@ -1800,6 +1849,52 @@ test('R3 booking genuine 使用教學入口 uses original controls, blocks direc
   await page.keyboard.press('Escape');await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
   await expect(page.locator('#appointmentPanel')).toBeHidden();
   await expect(page.locator('[data-booking-practice-step]')).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+ }finally{h.hold.release();}
+});
+
+test('R3 narrow booking tutorial highlights the current real controls and keeps guidance visible as each action completes',async({page})=>{
+ await page.setViewportSize({width:375,height:667});
+ const h=await fixture(page,{optionalPrimary:true,slotStreaming:true});
+ try{
+  h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  const launcher=page.locator('#openMemberTour');
+  await launcher.click();
+  const guide=page.locator('[data-booking-practice-step]');
+  const current=page.locator('[data-booking-practice-target]');
+  const step=async(selector,words)=>{
+   await expect(guide).toContainText(words);
+   await expect(guide).toBeInViewport();
+   await expect(current).toHaveCount(1);
+   await expect(page.locator(selector)).toHaveAttribute('data-booking-practice-target','true');
+   await expect(current).toBeInViewport();
+   await expect(current).toHaveCSS('outline-style','solid');
+  };
+  await step('#calendarGrid','選擇日期');
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await step('#startDayBookingButton','新增、修改或取消');
+  await page.locator('#startDayBookingButton').click();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  await step('.participant-card[data-participant-index="0"] .service-picker-fieldset','選擇服務');
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  await step('.participant-card[data-participant-index="0"] .service-picker-fieldset','選擇服務');
+  await first.getByRole('button',{name:'腳底（1）',exact:true}).click();
+  await step('.participant-card[data-participant-index="0"] [data-service-category-open="true"] .service-picker','增加');
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  await first.getByRole('button',{name:'增加 腳底服務',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>f.input.participants?.length===1&&!f.aborted()))).toBe(true);
+  await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>f.input.participants?.length===1&&!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
+  await step('#slotGrid','選擇時段');
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await step('#submitBookingButton','提醒');
+  await page.locator('#submitBookingButton').click();
+  await step('#confirmBookingButton','核對');
+  await page.locator('#confirmBookingButton').click();
+  await expect(guide).toContainText('教學完成');
+  expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+  await expect(current).toHaveCount(0);
   await expect(launcher).toBeFocused();
  }finally{h.hold.release();}
 });
