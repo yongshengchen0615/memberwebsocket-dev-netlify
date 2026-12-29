@@ -12,6 +12,7 @@ async function openAdmin(page, info, enabled, { authorization, eventTickets = []
   const { offerDateWritesEnabled } = await import('../../supabase/functions/_shared/offer-usable-dates.mjs');
   enabled ??= offerDateWritesEnabled;
   const shop = fixture();
+  shop.datesEnabled = enabled;
   shop.eventTickets = eventTickets;
   shop.calendarItems = calendarItems;
   shop.assets = [];
@@ -42,7 +43,8 @@ async function openAdmin(page, info, enabled, { authorization, eventTickets = []
     }
     const data = await transport(shop, name, body, new URL(route.request().url()).pathname.split('/').at(-1));
     if (authorization && ['admin.bootstrap','admin.summary'].includes(name)) data.authorization = authorization;
-    if (enabled && ['admin.bootstrap','admin.summary','admin.event-tickets.list','admin.calendar-items.list'].includes(name))
+    if (shop.revision && name === 'admin.bootstrap') data.syncRevision = shop.revision;
+    if (shop.datesEnabled && ['admin.bootstrap','admin.summary','admin.event-tickets.list','admin.calendar-items.list'].includes(name))
       data.usableDatesEnabled = true;
     if (shop.dropDates && name === 'admin.calendar-items.save') {
       if (shop.saveHold) await shop.saveHold;
@@ -290,4 +292,118 @@ test('AC-D449-8 a UUID-only ticket mirror never gets an independent activity dat
   await expect(page.locator('#calendarItemId')).toHaveValue('linked');
   await expect(page.locator('#calendarItemForm .offer-days')).toHaveCount(0);
   expect(shop.requests).toHaveLength(0);
+});
+
+async function syncAdmin(page) {
+  await page.evaluate(() => new Promise(resolve => {
+    window.addEventListener('member-admin-data-refreshed', () => resolve(), {once:true});
+    document.getElementById('refreshButton').click();
+  }));
+}
+
+for (const [kind,feature] of [['calendarItem','booking'],['eventTicket','technician']]) {
+  test('AC-D449-9 restore open date draft and recheck leave only on access transitions ' + kind, async ({page},info) => {
+    const shop = await openAdmin(page, info);
+    await edit(page,kind);
+    const ticket = kind === 'eventTicket';
+    const save = page.locator(ticket ? '#saveEventTicketButton' : '#saveCalendarItemButton');
+    const message = page.locator('#' + kind + 'FormMessage');
+    const rows = ticket ? shop.eventTickets : shop.calendarItems;
+    await toggle(page).check();
+    await cell(page,1).click();
+    await cell(page,2).click();
+    shop.features.points = true;
+    await syncAdmin(page);
+    expect(shop.requests).toHaveLength(1);
+    shop.features[feature] = false;
+    await syncAdmin(page);
+    await expect(toggle(page)).toBeHidden();
+    await save.click();
+    await expect(message).toContainText('權限');
+    expect(rows).toHaveLength(0);
+    shop.daysOff = [2];
+    shop.features[feature] = true;
+    await syncAdmin(page);
+    await expect(toggle(page)).toBeVisible({timeout:1500});
+    await expect(toggle(page)).toBeChecked();
+    await expect(cell(page,1)).toHaveAttribute('aria-pressed','true');
+    await expect(cell(page,2)).toBeDisabled();
+    await expect(cell(page,3)).toBeEnabled();
+    await save.click();
+    await expect(message).toContainText('已有排休');
+    expect(rows).toHaveLength(0);
+    shop.datesEnabled = false;
+    await syncAdmin(page);
+    await expect(toggle(page)).toBeHidden();
+    shop.datesEnabled = true;
+    shop.daysOff = [3];
+    await syncAdmin(page);
+    await expect(cell(page,2)).toBeEnabled();
+    await expect(cell(page,2)).toHaveAttribute('aria-pressed','true');
+    await syncAdmin(page);
+    expect(shop.requests).toHaveLength(3);
+    await save.click();
+    await expect(page.locator('#' + kind + 'Id')).not.toHaveValue('');
+    expect(rows[0].usableDates).toEqual([day(1),day(2)]);
+  });
+}
+
+test('AC-D449-10 a date editor that finished loading without access can resume in the same open form', async ({page},info) => {
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route('**/offer-usable-dates.js?*', async route => { await hold; await route.continue(); });
+  const shop = await openAdmin(page, info);
+  await edit(page,'calendarItem');
+  await expect.poll(() => shop.assets.length).toBe(2);
+  shop.features.technician = false;
+  await syncAdmin(page);
+  release();
+  await page.waitForFunction(() => Boolean(window.MemberAdminOfferDates));
+  await expect(toggle(page)).toBeHidden();
+  shop.features.technician = true;
+  await syncAdmin(page);
+  await expect(toggle(page)).toBeVisible({timeout:1500});
+  await toggle(page).check();
+  await expect(cell(page,1)).toBeEnabled();
+  expect(shop.requests).toHaveLength(1);
+  expect(shop.assets).toHaveLength(2);
+});
+
+test('AC-D449-11 restored root dates reject late leave results and do not follow a store change', async ({page},info) => {
+  const shop = await openAdmin(page, info, true, {authorization:'platform-root'});
+  await edit(page,'eventTicket');
+  let release;
+  shop.hold = new Promise(resolve => { release = resolve; });
+  await toggle(page).check();
+  await expect.poll(() => shop.requests.length).toBe(1);
+  shop.hold = null;
+  shop.features.technician = false;
+  await syncAdmin(page);
+  await expect(toggle(page)).toBeHidden();
+  shop.daysOff = [1];
+  shop.features.technician = true;
+  shop.revision = 'restored';
+  await syncAdmin(page);
+  await expect(cell(page,1)).toBeDisabled();
+  await expect(cell(page,3)).toBeEnabled();
+  const late = page.waitForResponse(r => r.url().endsWith('/booking-admin-api') &&
+    r.request().postDataJSON()?.action === 'admin.booking.technician-leave.calendar');
+  release();
+  await late;
+  await cell(page,3).click();
+  await expect(cell(page,3)).toHaveAttribute('aria-pressed','true');
+  await expect(cell(page,1)).toBeDisabled();
+  expect(shop.requests).toHaveLength(2);
+  await page.evaluate(features => {
+    window.BusinessContext = {slug:'other-merchant',generation:2};
+    window.BusinessWorkspace.apply({features,authorization:'platform-root',business:{slug:'other-merchant'}});
+  }, shop.features);
+  await expect(toggle(page)).toBeHidden();
+  await page.evaluate(() => { window.BusinessContext = {slug:'fixture-merchant',generation:3}; });
+  await syncAdmin(page);
+  await expect(toggle(page)).toBeHidden();
+  await page.locator('#saveEventTicketButton').click();
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('權限');
+  expect(shop.eventTickets).toHaveLength(0);
+  expect(shop.requests).toHaveLength(2);
 });

@@ -1,5 +1,5 @@
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
-import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, calendarOfferTickets, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
@@ -1706,9 +1706,7 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
   const rows = data || [];
   const byId = new Map(), byCode = new Map();
   if (rows.some((row:any) => row.source_event_ticket_id || calendarTicketCode(row.link_url))) {
-    const tickets = await supabase.from("event_tickets").select("id,event_ticket_id,allowed_tier_keys,visibility_policy,usable_dates",{count:"exact"})
-      .eq("status","active").is("deleted_at",null).is("referral_source_event_ticket_id",null)
-      .is("fixed_ticket_template_id",null);
+    const tickets = await calendarOfferTickets(supabase);
     if (tickets.error) throw mapDatabaseError(tickets.error);
     if (tickets.count !== tickets.data?.length) throw new ApiError(503,"DATABASE_ERROR","無法確認活動可使用日期。");
     for (const ticket of tickets.data || []) {

@@ -59,6 +59,14 @@ export function calendarOfferPeriods(item, dates) {
   return periods;
 }
 
+// Use the same live source check in both calendar readers. Fixed issues also
+// have a UUID on their published calendar row, including birthday audiences.
+export function calendarOfferTickets(db) {
+  return db.from("event_tickets")
+    .select("id,event_ticket_id,allowed_tier_keys,visibility_policy,usable_dates,fixed_ticket_template_id",{count:"exact"})
+    .eq("status","active").is("deleted_at",null).is("referral_source_event_ticket_id",null);
+}
+
 // A UUID binds the published row to one ticket. A legacy link is only
 // authoritative when that UUID is absent. Never use stale mirror settings
 // after a ticket is withdrawn or an unrelated ticket reuses its code.
@@ -68,6 +76,9 @@ export function calendarOfferSource(row, byId, byCode) {
   if (!row.source_event_ticket_id && !code) return row;
   const ticket = row.source_event_ticket_id ? byId.get(row.source_event_ticket_id) : byCode.get(code);
   if (!ticket) return null;
+  // Fixed tickets keep their published window and audience. A hand-written
+  // link must never promote a private allocation to a calendar entry.
+  if (ticket.fixed_ticket_template_id) return row.source_event_ticket_id ? row : null;
   return {...row, usable_dates:ticket.usable_dates, allowed_tier_keys:ticket.allowed_tier_keys,
     visibility_policy:ticket.visibility_policy || 'eligible_only'};
 }

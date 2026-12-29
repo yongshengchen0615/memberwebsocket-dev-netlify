@@ -18,7 +18,7 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     .replace(/:\s*any\b/g, '')
     .replace(/:\s*CalendarItem(?:\[\])?/g, '')
     .replace(/new Set<string>\(\)/g, 'new Set()')
-    .replace(/new Map<string,string>\(/g, 'new Map(');
+    .replace(/new Map<string,(?:string|Json)>\(/g, 'new Map(');
   const run = new Function(
     'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
     'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL', 'completeBookingServiceTypes',

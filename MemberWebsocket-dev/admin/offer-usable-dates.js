@@ -67,8 +67,8 @@
       const [from,to] = bounds();
       return (!from || from <= day) && (!to || day <= to);
     };
-    const permitted = () => available() && section.isConnected;
-    let month, generation = 0, drag, phase, saving = false;
+    const permitted = () => Boolean(available() && section.isConnected);
+    let month, generation = 0, drag, phase, saving = false, access;
     toggle.checked = stored != null;
     function summarize() {
       clear.disabled = saving || !selected.size;
@@ -154,7 +154,8 @@
       const revision = ++generation;
       cancel();
       grid.replaceChildren();
-      section.hidden = !applicable() || !permitted();
+      access = permitted();
+      section.hidden = !applicable() || !access;
       if (section.hidden) return;
       toggle.disabled = malformed || saving;
       const details = find('[data-details]');
@@ -219,6 +220,9 @@
     render(true);
     return {
       render,
+      syncAccess() {
+        if (access !== permitted()) render();
+      },
       dispose() { ++generation; section.remove(); },
       lock(value) {
         saving = value;
@@ -228,7 +232,7 @@
       },
       collect(offer) {
         if (malformed) return invalidDays;
-        if (!permitted() || drag || saving) return unavailable;
+        if (!permitted() || (applicable() && section.hidden) || drag || saving) return unavailable;
         if (!ticket && /[?&]source=event-ticket-calendar(?:[&#]|$)/.test(offer.linkUrl || '') &&
             (stored != null || toggle.checked)) return '活動票券同步項目不可另設可使用日期。';
         if (!applicable()) return stored != null ? '請先移除指定日期並儲存，再變更種類。' : '';

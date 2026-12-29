@@ -19,13 +19,24 @@ function coreSlice({denied=false}={}){
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
 }
-async function edge({tickets=[],ticketCount=tickets.length,datesEnabled=false,business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length,idlePolicy=null,idleRequest=null,idleLive=true}={}){
+async function edge({birthday=profile.birthday,tickets=[],ticketCount,datesEnabled=false,business=null,deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length,idlePolicy=null,idleRequest=null,idleLive=true}={}){
  let run,release;const dbCalls=[],upstream=[],idleCalls=[],cols=new Map();
  const pending=new Promise(r=>{release=r;});
  const db={from(table){
   dbCalls.push(table);
-  const api={select(x){cols.set(table,x);return api;},in(){return api;},eq(){return api;},order(){return api;},is(){return api;},
-   then(resolve,reject){return (async()=>{if(holdCalendar&&table==='calendar_items')await pending;return {data:table==='calendar_items'?calRows:table==='booking_services'?services:table==='event_tickets'?tickets:[],count:table==='booking_services'?catalogCount:table==='event_tickets'?ticketCount:null,error:null};})().then(resolve,reject);}};
+  const filters=[];
+  const api={select(x){cols.set(table,x);return api;},order(){return api;},
+   in(key,values){filters.push(r=>values.includes(r[key]));return api;},
+   eq(key,value){filters.push(r=>r[key]===value);return api;},
+   is(key,value){filters.push(r=>(r[key]??null)===value);return api;},
+   then(resolve,reject){return (async()=>{
+    if(holdCalendar&&table==='calendar_items')await pending;
+    const rows=table==='calendar_items'?calRows:table==='booking_services'?services:table==='event_tickets'?tickets:[];
+    let data=rows.filter(r=>filters.every(f=>f(r)));
+    if(table==='event_tickets')data=data.map(r=>Object.fromEntries(cols.get(table).split(',').map(k=>[k,r[k]])));
+    const count=table==='booking_services'?catalogCount:table==='event_tickets'?ticketCount??data.length:null;
+    return {data,count,error:null};
+   })().then(resolve,reject);}};
   return api;
  }};
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
@@ -45,7 +56,7 @@ async function edge({tickets=[],ticketCount=tickets.length,datesEnabled=false,bu
     catch(error){return Response.json({ok:false,status:error.status,error:{code:error.code}},{status:error.status});}
    }
    return deny?Response.json({ok:false,status:403,error:{code:'TERMS_RECONSENT_REQUIRED'}},{status:403})
-    :Response.json({ok:true,data:{profile,items:[{title:'Old upstream list must be discarded'}]}});
+    :Response.json({ok:true,data:{profile:{...profile,birthday},items:[{title:'Old upstream list must be discarded'}]}});
   }};
  vm.runInNewContext(stripTypeScriptTypes(source('member-calendar-api/index.ts').replace(/^import .*\n/gm,'')),ctx);
  return {release,dbCalls,upstream,idleCalls,cols,call:(action=a,extra={})=>run(new Request('https://fixture.invalid',{
@@ -265,9 +276,9 @@ test('AC449-read-09 opted-in ticket dates never widen the saved calendar window,
  const event={...row,item_type:'event',starts_on:'2028-02-27',ends_on:'2028-03-05'};
  const calRows=[{...event,calendar_item_id:'mirror',source_event_ticket_id:'uuid'},
   {...event,calendar_item_id:'legacy',link_url:'?source=event-ticket-calendar&eventTicketId=B'}];
- const tickets=[{id:'uuid',event_ticket_id:'A',usable_dates:['2028-02-26','2028-03-01','2028-03-06']},
-  {id:'other',event_ticket_id:'B',usable_dates:['2028-02-29','2028-03-01']},
-  {id:'not-listed',event_ticket_id:'C',usable_dates:['2028-03-04']}];
+ const tickets=[{id:'uuid',status:'active',event_ticket_id:'A',usable_dates:['2028-02-26','2028-03-01','2028-03-06']},
+  {id:'other',status:'active',event_ticket_id:'B',usable_dates:['2028-02-29','2028-03-01']},
+  {id:'not-listed',status:'active',event_ticket_id:'C',usable_dates:['2028-03-04']}];
  const e=await edge({datesEnabled:true,calRows,tickets});
  const {data}=await (await e.call()).json();
  assert.deepEqual(data.items.map(i=>[i.calendarItemId,i.startsOn,i.endsOn]),
@@ -299,7 +310,30 @@ test('AC449-read-12 missing tickets never restore a full window or substitute an
  const event={...row,item_type:'event',starts_on:'2028-02-27',ends_on:'2028-03-05'};
  const calRows=[{...event,source_event_ticket_id:'missing'}, {...event,link_url:'?source=event-ticket-calendar&eventTicketId=absent'},
   {...event,source_event_ticket_id:'removed',link_url:'?source=event-ticket-calendar&eventTicketId=live'}];
- const e=await edge({datesEnabled:true,calRows,tickets:[{id:'other',event_ticket_id:'live',usable_dates:['2028-03-02']}]});
+ const e=await edge({datesEnabled:true,calRows,tickets:[{id:'other',status:'active',event_ticket_id:'live',usable_dates:['2028-03-02']}]});
  assert.deepEqual((await (await e.call()).json()).data.items,[]);
  assert.equal(e.dbCalls.filter(t=>t==='event_tickets').length,1);
+});
+
+test('AC449-read-13 date activation keeps explicitly published fixed and birthday tickets only for their audience',async()=>{
+ const fixed='00000000-0000-4000-8000-000000000001';
+ const make=(n,attrs={})=>({id:fixed.slice(0,-1)+n,event_ticket_id:'FIX-'+n,status:'active',
+  fixed_ticket_template_id:fixed,allowed_tier_keys:['gold'],...attrs});
+ const tickets=[make(1),make(2),make(3,{status:'inactive'}),make(4,{deleted_at:'2026-12-02'}),
+  make(5,{referral_source_event_ticket_id:fixed}),make(6),make(7,{fixed_ticket_template_id:null,usable_dates:['2026-12-03']})];
+ const mirror=(n,attrs={})=>({...row,item_type:'event',calendar_item_id:'CAL-'+n,
+  source_event_ticket_id:tickets[n-1].id,link_url:'?source=event-ticket-calendar&eventTicketId=FIX-'+n,...attrs});
+ const calRows=[mirror(1,{status:'targeted',audience_type:'birthday_month',audience_month:12}),mirror(2),
+  mirror(3),mirror(4),mirror(5),mirror(6,{source_event_ticket_id:null}),mirror(7)];
+ for(const [birthday,eligible] of [['12-25',true],['2000-12-25',true],['02-29',false],['',false],[null,false]]){
+  const e=await edge({birthday,datesEnabled:true,calRows,tickets});
+  for(const action of [a,d]){
+   const {data}=await (await e.call(action)).json();
+   assert.deepEqual(data.items.map(i=>i.calendarItemId),eligible?['CAL-1','CAL-2','CAL-7']:['CAL-2','CAL-7']);
+   assert.ok(data.items.every(i=>!('fixed_ticket_template_id' in i)));
+  }
+  assert.equal(e.dbCalls.filter(t=>t==='event_tickets').length,2);
+ }
+ const old=await edge({calRows:calRows.slice(0,2),tickets});
+ assert.deepEqual((await (await old.call()).json()).data.items.map(i=>i.calendarItemId),['CAL-1','CAL-2']);
 });

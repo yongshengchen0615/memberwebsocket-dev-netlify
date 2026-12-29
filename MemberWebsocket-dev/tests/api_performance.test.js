@@ -1083,7 +1083,7 @@ test('AC449-read-10 core fallback groups eligible activity dates and reads linke
  const all=await load([activity,linked,legacy]);
  assert.deepEqual(all.periods,[...manual.periods,['LINK','2028-02-28',''],['LEGACY','2028-02-28','']]);
  assert.equal(all.reads.length,1);
- assert.equal(all.reads[0].columns,'id,event_ticket_id,allowed_tier_keys,visibility_policy,usable_dates');
+ assert.equal(all.reads[0].columns,'id,event_ticket_id,allowed_tier_keys,visibility_policy,usable_dates,fixed_ticket_template_id');
  const unavailable=await load([{...linked,source_event_ticket_id:'missing'},
    {...legacy,source_event_ticket_id:'stale'}, {...legacy,link_url:'?source=event-ticket-calendar&eventTicketId=retired'}]);
  assert.deepEqual(unavailable.periods,[]);
@@ -1121,4 +1121,21 @@ test('AC451: event ticket policy round trips in member and admin views, and refu
   assert.equal(input(false).offer.definition.allowTransfer,false);
   assert.throws(()=>input('false'),{code:'PLATFORM_INVALID_INPUT'});
   assert.equal(nativeOfferOutput('admin.event-tickets.list',{offers:[ticket],bookingServices:[]}).eventTickets[0].allowTransfer,false);
+});
+
+test('AC449-read-14 direct calendar retains published fixed tickets by UUID without publishing other allocations',async()=>{
+ const context=api();
+ const template='e0000000-1111-4000-8000-000000000001';
+ const make=(id,extra={})=>({...event,id:template.slice(0,-1)+id,event_ticket_id:'C'+id,fixed_ticket_template_id:template,...extra});
+ const tickets=[make(1),make(2,{status:'inactive'}),make(3,{deleted_at:'2026-10-20'}),make(4),make(5)];
+ const published=tickets.slice(0,3).map(t=>calendarRow(t.event_ticket_id,{item_type:'event',
+  allowed_tier_keys:['general'],source_event_ticket_id:t.id}));
+ const linkOnly=calendarRow('LINK',{item_type:'event',allowed_tier_keys:['general'],
+  link_url:'?source=event-ticket-calendar&eventTicketId=C4'});
+ for(const action of ['user.calendar.bootstrap','user.calendar.date.details']){
+  const db=database({rows:{calendar_items:[...published,linkOnly],event_tickets:tickets}});
+  const {items}=await context.handleAction(db,identity,action,{date:'2026-11-27'});
+  assert.deepEqual(Array.from(items,i=>i.calendarItemId),['C1']);
+  assert.equal(db.calls.filter(c=>c.table==='event_tickets').length,1);
+ }
 });

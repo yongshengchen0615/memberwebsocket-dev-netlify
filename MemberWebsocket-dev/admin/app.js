@@ -318,11 +318,19 @@
     });
     window.addEventListener('member-admin:technician-calendar-opened', () => renderTechnicianLeaveCalendar({ reloadLeaves: true }));
     window.addEventListener('booking-admin:technicians-revoke', () => {
+      for (const editor of state.dateEditors.values()) editor.syncAccess();
       renderBookingOverviewCalendar();
       renderTechnicianLeaveCalendar();
     });
     window.addEventListener('member-admin:features-updated', () => {
-      for (const [key,editor] of state.dateEditors) if (!mayEditOfferDates(key)) editor.render();
+      // Revoke immediately. On restoration let the same bootstrap apply its
+      // date support and leave revision first, so it reads the month once.
+      for (const [key,editor] of state.dateEditors) {
+        if (!mayEditOfferDates(key)) editor.syncAccess();
+        else queueMicrotask(() => {
+          if (state.dateEditors.get(key) === editor) editor.syncAccess();
+        });
+      }
       syncTierSettingsAccess(state.entitlements?.membershipTierEnabled!==false&&window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')!==false);
       if (window.BusinessWorkspace?.allows('booking') === false) {
         resetLegacyClosures();
@@ -613,7 +621,7 @@
       css.rel = 'stylesheet';
       css.href = './offer-usable-dates.css?v=20261228-1';
       const script = document.createElement('script');
-      script.src = './offer-usable-dates.js?v=20261228-1';
+      script.src = './offer-usable-dates.js?v=20261229-2';
       offerDateAssets = Promise.all([css,script].map(asset => new Promise((resolve,reject) => {
         asset.onload = resolve;
         asset.onerror = reject;
@@ -621,14 +629,20 @@
       })));
     }
     let message = '正在準備可使用日期，請稍後再儲存。';
-    const pending = {collect:() => message, render() {}, dispose() {}};
+    // The assets can finish while access is suspended. Keep the original
+    // record and scope until this same open form is allowed to mount again.
+    let loaded = false;
+    const pending = {collect:() => message, render() {}, dispose() {}, syncAccess() {
+      if (!loaded || state.dateEditors.get(key) !== pending || !available()) return;
+      state.dateEditors.set(key,window.MemberAdminOfferDates.mount({ticket,record,business,available,today:todayAdminIsoDate()}));
+    }};
     state.dateEditors.set(key,pending);
     offerDateAssets.then(() => {
-      if (state.dateEditors.get(key) !== pending || !available()) return;
-      state.dateEditors.set(key,window.MemberAdminOfferDates.mount({ticket,record,business,available,today:todayAdminIsoDate()}));
+      loaded = true;
+      pending.syncAccess();
     }).catch(() => {
-      if (state.dateEditors.get(key) !== pending || !available()) return;
       message = '無法讀取可使用日期，請重新載入管理頁面。';
+      if (state.dateEditors.get(key) !== pending || !available()) return;
       showMessage(ticket ? els.eventTicketFormMessage : els.calendarItemFormMessage,message);
     });
   }
@@ -1158,7 +1172,7 @@
   function applyAdminEventTickets(result, renderOverview = true, openEditors = new Set()) {
     if (Array.isArray(result.bookingServices)) state.bookingServices = normalizeBookingServices(result.bookingServices);
     offerDateSupport.eventTicket = result.usableDatesEnabled === true;
-    if (!offerDateSupport.eventTicket) state.dateEditors.get('eventTicket')?.render();
+    state.dateEditors.get('eventTicket')?.syncAccess();
     const previousTickets = state.eventTickets;
     const nextTickets = Array.isArray(result.eventTickets) ? result.eventTickets : [];
     const listChanged = JSON.stringify(previousTickets) !== JSON.stringify(nextTickets);
@@ -1197,7 +1211,7 @@
   function applyAdminCalendarItems(result, preserveEditor = false) {
     if (Array.isArray(result.bookingServices)) state.bookingServices = normalizeBookingServices(result.bookingServices);
     offerDateSupport.calendar = result.usableDatesEnabled === true;
-    if (!offerDateSupport.calendar) state.dateEditors.get('calendar')?.render();
+    state.dateEditors.get('calendar')?.syncAccess();
     state.calendarItems = Array.isArray(result.calendarItems) ? result.calendarItems : [];
     renderAdminCalendar();
     renderBookingOverviewCalendar();

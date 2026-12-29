@@ -1,4 +1,4 @@
-import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, calendarOfferTickets, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { birthdayMonth } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
@@ -264,9 +264,8 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         .in("status", ["active", "targeted"])
         .order("starts_on", { ascending:true })
         .order("created_at", { ascending:true }),
-      activityTab ? {data:[],error:null,count:0} : db.from("event_tickets")
-        .select("id,event_ticket_id,allowed_tier_keys,visibility_policy" + (usableDatesEnabled ? ",usable_dates" : ""),
-          usableDatesEnabled ? {count:"exact"} : {})
+      activityTab ? {data:[],error:null,count:0} : usableDatesEnabled ? calendarOfferTickets(db) : db.from("event_tickets")
+        .select("id,event_ticket_id,allowed_tier_keys,visibility_policy")
         .eq("status", "active")
         .is("deleted_at", null)
         .is("referral_source_event_ticket_id", null)
@@ -304,8 +303,12 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     // An active event ticket alone must never publish an activity to the calendar.
     const serviceTitles = new Map<string,string>((bookingServicesResult.data||[]).map((row:any)=>[String(row.id),String(row.title||'已停用項目')]));
     const completeTypes = completeBookingServiceTypes(bookingServicesResult.data,bookingServicesResult.count);
-    const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
-    const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
+    const eventByUuid = new Map<string,Json>();
+    const eventByCode = new Map<string,Json>();
+    for (const ticket of eventTicketsResult.data || []) {
+      eventByUuid.set(String(ticket.id),ticket);
+      eventByCode.set(String(ticket.event_ticket_id),ticket);
+    }
     const calendarEntries = rows.flatMap((row: any) => {
       const source = usableDatesEnabled ? calendarOfferSource(row,eventByUuid,eventByCode) : row;
       if (!source) return [];
@@ -315,12 +318,13 @@ serveBusiness('member-calendar-api',async (request: Request) => {
       if (usableDatesEnabled) return calendarOfferPeriods(item,source.usable_dates);
       const linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''))
         || eventByCode.get(calendarTicketCode(row.link_url));
+      const ticketTierKeys = Array.isArray(linkedTicket?.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [];
       const entry = linkedTicket ? {
         ...item,
-        accent: resolveOfferAccent(AUTO_ACCENT, linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
+        accent: resolveOfferAccent(AUTO_ACCENT, ticketTierKeys, tierSettingsResult.data || []),
         accentMode: 'lowest_tier',
-        tierStyleKey: ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(linkedTicket.allowed_tier_keys, tierSettingsResult.data || []) : 'platinum'),
-        allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
+        tierStyleKey: ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(ticketTierKeys, tierSettingsResult.data || []) : 'platinum'),
+        allowedTierKeys: ticketTierKeys,
         visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
       } : item;
       return [entry];
