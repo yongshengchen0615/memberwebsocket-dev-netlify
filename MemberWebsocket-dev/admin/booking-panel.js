@@ -29,6 +29,7 @@
       }
       if (name === 'booking-panel-core.js') {
         browserAsset.searchParams.set('root-booking-benefits', '20261221-1');
+        browserAsset.searchParams.set('pending-cancel', '20261229-1');
         browserAsset.searchParams.set('daily-ticket-cap', '20261226-1');
         browserAsset.searchParams.set('party-gender-gate', '20261223-1');
         browserAsset.searchParams.set('participant-edit-picker', '20261223-1');
