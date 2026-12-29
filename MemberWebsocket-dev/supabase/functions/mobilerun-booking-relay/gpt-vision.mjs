@@ -43,10 +43,13 @@ const exact=(obj,shape)=>Boolean(obj&&typeof obj==='object'&&!Array.isArray(obj)
   Object.keys(obj).length===shape.required.length&&shape.required.every(key=>Object.hasOwn(obj,key)));
 const readable=text=>typeof text==='string'&&text.trim().length>0&&text.length<=300&&text.isWellFormed()&&
   !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text);
+// A reply can contain line breaks or joined emoji. Validate a separate
+// view of it; the digest always binds the exact original response.
+const readableReply=text=>typeof text==='string'&&text.length<=300&&readable(text.replace(/[\r\n\u200d]/gu,''));
 function validObservation(row){
   return exact(row,observation)&&typeof row.bookingCode==='string'&&code.test(row.bookingCode)&&
     sources.includes(row.source)&&intents.includes(row.intent)&&
-    (row.source==='incoming_quote'?readable(row.replyText):row.intent==='uncertain'&&row.replyText==='');
+    (row.source==='incoming_quote'?readableReply(row.replyText):row.intent==='uncertain'&&row.replyText==='');
 }
 function parseResult(raw){
   const result=JSON.parse(raw);

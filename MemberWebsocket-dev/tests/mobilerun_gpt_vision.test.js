@@ -171,3 +171,13 @@ test('AC513-GPT-10: provider status diagnostics do not expose quota, authorizati
     assert.equal(calls,1);
   }
 });
+test('AC513-GPT-11: normal line breaks and joined emoji in a second reply do not suppress the selected booking',async()=>{
+  for(const replyText of ['確認預約\n謝謝','沒空喔🤷‍♀️','好的\r\n已安排']){
+    const second={...reply,bookingCode:'9876543210',replyText};
+    const {observations}=await read(envelope({...chat,observations:[reply,second]}));
+    assert.deepEqual(observations,[reply,second]);
+  }
+  for(const replyText of ['\u200d','\n\u200d','確認\u202e\n預約','確認\u0000預約']){
+    await assert.rejects(read(envelope({...chat,observations:[{...reply,replyText}]})),/^Error: vision_rejected$/);
+  }
+});
