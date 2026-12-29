@@ -3743,7 +3743,8 @@
           if(hasStoredParticipants) card.append(renderParticipantDetails(booking,group,true));
           if(booking.rootReview) renderRootPendingDecision(card,booking.rootReview,true);
           const origin={
-            current:()=>state.rootEditDay===day && state.rootEditSelectedDate===day.date,
+            current:()=>state.rootEditSelectedDate===day.date && state.rootEditDay?.date===day.date &&
+              sameBookingVersion(state.rootEditDay.byId.get(booking.bookingId),booking),
             viewIsSelected:()=>state.rootEditSelectedDate===day.date && !ROOT_STATUS_FILTERS.has(state.filter),
             refresh:()=>loadRootEditDay(day.date),
             invalidate:()=>{ state.rootEditRead=null; state.rootEditDay=null; renderBookings(); },
@@ -3763,7 +3764,7 @@
           const decisions = renderRootPendingDecision(card,booking);
           const viewIsSelected=()=>state.filter==='pending' && !state.rootEditDay && !state.rootEditRead;
           const origin={
-            current:()=>viewIsSelected() && state.booking.bookings.includes(booking),viewIsSelected,
+            current:()=>viewIsSelected() && state.booking.bookings.some(row=>sameBookingVersion(row,booking)),viewIsSelected,
             refresh:()=>refreshRootQueue(),invalidate:()=>{
               invalidateRootRead();
               state.booking.bookings=state.booking.bookings.filter(row=>row.bookingId!==booking.bookingId);
@@ -5057,8 +5058,9 @@
     if(!card.contains(actions))card.append(actions);
   }
 
-  function samePendingVersion(row, booking) {
-    return row.status === 'pending' && row.bookingId === booking.bookingId && row.updatedAt === booking.updatedAt;
+  // Equivalent queue or day reads replace row objects but retain versioned cards.
+  function sameBookingVersion(row, booking) {
+    return row?.status === booking.status && row.bookingId === booking.bookingId && row.updatedAt === booking.updatedAt;
   }
 
   function cancellationNeedsRefresh(error) {
@@ -5080,19 +5082,12 @@
         rootStatusOrDateSelected();
       const rootStatusOrDateSelected=()=>rootBookingQueueVisible() && state.queueMode==='standard' &&
         origin.viewIsSelected() && Boolean(window.NativeAdminWorkbench?.getSession());
-      // The queue and day views can replace rows but retain unchanged cards.
-      const current=()=>{
-        if(!selected() || !card.open || !card.isConnected)return false;
-        if(!pending)return origin.current();
-        const rows=verifiedPending ? state.booking.bookings
-          : rootStatusVisible() ? state.rootStatusResult?.bookings : state.rootEditDay?.bookings;
-        return rows?.some(row=>samePendingVersion(row,booking));
-      };
+      const current=()=>selected() && origin.current() && card.open && card.isConnected;
       if (button.disabled || state.busy || !current()) return;
       if (pending && !(pendingCancelStart(booking,verifiedPending)<=Date.now())) return;
       const forgetPending=()=>{
         invalidateRootRead();
-        state.booking.bookings=state.booking.bookings.filter(row=>!samePendingVersion(row,booking));
+        state.booking.bookings=state.booking.bookings.filter(row=>!sameBookingVersion(row,booking));
         renderBookings();
         renderStats();
         window.dispatchEvent(new Event('member-admin:native-booking-day-invalidated'));
@@ -5562,7 +5557,7 @@
     // Apply the acknowledged cancellation before the follow-up read can fail.
     // An uncertain outcome instead removes the stale action until that read.
     const rows = state.booking.bookings;
-    const index = rows.findIndex(row => samePendingVersion(row, booking));
+    const index = rows.findIndex(row => sameBookingVersion(row, booking));
     if (index < 0) return;
     // A prior bootstrap may still be fetching contacts. The normal queued
     // refresh will replace it without reintroducing that stale pending row.
