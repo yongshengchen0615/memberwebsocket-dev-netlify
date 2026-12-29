@@ -416,7 +416,9 @@
     "20261227115700_mobilerun_oa_retention.sql",
     "20261227121600_mobilerun_oa_capture_scope.sql",
     "20261227123300_mobilerun_oa_prearm.sql",
-    "20261228024925_supervised_llm_reply_confirmation.sql"],
+    "20261228024925_supervised_llm_reply_confirmation.sql",
+    "20261229141600_line516_scheduled_windows.sql",
+    "20261229143000_line516_relay_cycle_recheck.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
