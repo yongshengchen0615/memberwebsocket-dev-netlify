@@ -197,7 +197,7 @@ for (const modal of ['closed','open']) test('AC-449-event-05 event revocation fo
   expect(errors).toEqual([]);
 });
 
-test('AC-449-event-06 merchant revisions refresh the visible activity list only while authorized',async ({page}) => {
+async function openSyncedOffers(page) {
   const api = 'https://fixture.supabase.co', business = 'shop-a';
   const features = {events:true,calendar:true,membership:true};
   const profile = {lineUserId:'synthetic-member',displayName:'測試會員',status:'active',tierKey:'general'};
@@ -234,7 +234,10 @@ test('AC-449-event-06 merchant revisions refresh the visible activity list only 
     const {action,operation} = request.postDataJSON();
     const send = data => route.fulfill({json:{ok:true,data}});
     if (action === 'platform.business.public') return send({business,features,name:'QA',line:{eventLiffId:'2010787602-Event'}});
-    if (action === 'user.event.sync.status') return send(await syncRevision(db,'event',profile.lineUserId));
+    if (action === 'user.event.sync.status') {
+      if (!features.events) return route.fulfill({status:403,json:{ok:false,error:{code:'FEATURE_DISABLED',message:'已停用'}}});
+      return send(await syncRevision(db,'event',profile.lineUserId));
+    }
     if (action === 'user.event.session.claim' || action?.startsWith('user.event.presence.')) return send({state:'claimed'});
     if (operation === 'member.today-usable') return send({todayUsableCount:0,maxTicketsPerDay:2});
     reads.push(action);
@@ -245,15 +248,20 @@ test('AC-449-event-06 merchant revisions refresh the visible activity list only 
   await page.goto(site+'/event/?business='+business);
   const probes = () => page.evaluate(()=>window.probes);
   await expect.poll(probes).toEqual([true]);
-  const advance = async changed => {
+  const advance = async (changed,ms = 30001) => {
     const prior = await probes();
-    await page.clock.runFor(30001);
+    await page.clock.runFor(ms);
     await expect.poll(probes).toEqual([...prior,changed]);
   };
   expect(reads).toEqual([bootstrap,bootstrap]);
   await choose(page,'會員活動').click();
   const panel = page.getByRole('tabpanel',{name:'會員活動'});
   await expect(panel).toContainText('2031-05-01');
+  return {advance,reads,errors,features,item,changes,panel};
+}
+
+test('AC-449-event-06 merchant revisions refresh the visible activity list only while authorized',async ({page}) => {
+  const {advance,reads,errors,features,item,changes,panel} = await openSyncedOffers(page);
   await advance(false);
   expect(reads).toEqual([bootstrap,bootstrap,activities]);
   item.startsOn = '2031-05-12';
@@ -266,5 +274,25 @@ test('AC-449-event-06 merchant revisions refresh the visible activity list only 
   await expect(choose(page,'會員活動')).toHaveCount(0);
   await expect(page.locator('#eventView')).not.toContainText('2031-05-12');
   expect(reads).toEqual([bootstrap,bootstrap,activities,bootstrap,activities,bootstrap]);
+  expect(errors).toEqual([]);
+});
+
+test('AC-449-event-07 restoring event access reauthorizes once even without a data change',async ({page}) => {
+  const {advance,reads,errors,features} = await openSyncedOffers(page);
+  features.events = false;
+  await page.clock.runFor(30001);
+  await expect.poll(()=>page.evaluate(()=>MemberSystem.getRealtimeStatus('event'))).toBe('CHANNEL_ERROR');
+  await expect(page.locator('#eventView')).toBeHidden();
+  await expect(choose(page,'會員活動')).toHaveCount(0);
+  expect(reads).toEqual([bootstrap,bootstrap,activities]);
+  features.events = true;
+  await advance(true,60001); // The existing error backoff still applies.
+  await expect(page.locator('#eventView')).toBeVisible();
+  await expect(choose(page,'優惠券')).toHaveAttribute('aria-selected','true');
+  await advance(false);
+  expect(reads).toEqual([bootstrap,bootstrap,activities,bootstrap]);
+  await choose(page,'會員活動').click();
+  await expect(page.getByRole('tabpanel',{name:'會員活動'})).toContainText('2031-05-01');
+  expect(reads).toEqual([bootstrap,bootstrap,activities,bootstrap,activities]);
   expect(errors).toEqual([]);
 });
