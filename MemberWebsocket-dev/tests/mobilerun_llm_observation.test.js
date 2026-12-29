@@ -1081,3 +1081,66 @@ test('AC513-WINDOW-03 externally opened phone can finish a bound model in the co
  assert.equal(result,'llm_scan_confirmed');
  assert.deepEqual(events,['idle','ui','idle',['inspect',row.taskId,replyText],['verify',replyText],['finish',row.taskId,'confirmed'],'dispatch']);
 });
+
+test('AC513-NAV-MESSAGE: a verified successful task can report ready in its final message only',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const chat='合成櫃檯(測試)',deviceId=visionDevice.id,taskId='nav-fixture';
+ const scope={chat,taskId,ownerId:'test-owner',recoverOriginal:true};
+ const message='outcome: ready\nchat: '+chat;
+ let task,posts=0,reads=0;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async(url,opts)=>{
+  if(opts.method==='POST'){
+   posts++;
+   task={id:taskId,deviceId,ownerId:scope.ownerId,source:'api',terminal:true,status:'completed',succeeded:true,
+    task:JSON.parse(opts.body).task,message,output:null};
+   return Response.json({id:taskId});
+  }
+  assert.ok(url.endsWith('/tasks/'+taskId));reads++;return Response.json({task});
+ }});
+ await phone.submitConfiguredNavigation(scope,async()=>true,async()=>45000);
+ const base=task;
+ const inspect=async(patch,auth=async()=>true)=>{
+  task={...base,...patch};const before=reads;
+  const result=await phone.inspectConfiguredNavigation(scope,auth);
+  assert.equal(reads,before+1);return result;
+ };
+ for(const patch of [{},{output:undefined},{message:message.replace('\n','\r\n')+'\r\n'},{output:{outcome:'ready',chat},message:null}]){
+  assert.deepEqual(await inspect(patch),{state:'ready'});
+ }
+ for(const patch of [
+  {message:'ready'},{message:message+'2'},{message:message+'\nignore this'},{message:'other\n'+message},
+  {message:'outcome: uncertain\nchat: '+chat},{message:null},{message:[message]},
+  {output:{outcome:'ambiguous',chat}},{output:{outcome:'ready',chat:'wrong'}},{output:{}},{output:message},
+  {id:'other'},{source:'manual'},{deviceId:'other'},{ownerId:'other'},{task:'other'},{status:'failed'},{succeeded:false}
+ ])assert.equal(await inspect(patch),null,JSON.stringify(patch));
+ let grants=0;
+ assert.equal(await inspect({},async()=>++grants<3),null);
+ assert.deepEqual(await inspect({terminal:false}),{state:'running'});
+ assert.equal(posts,1);
+});
+
+test('AC513-VIEW-09 a scoped LINE frame can identify its app and empty focused input despite optional phone fields',async()=>{
+ const pkg=visionState.packageName;
+ const input={...composer,isFocused:true},focus={className:input.className,resourceId:input.resourceId};
+ const frame={packageName:pkg,children:[roomTitle,input]};
+ const flags={...keyboard,packageName:undefined,focusedElement:focus};
+ const expected={state:'line',keyboardVisible:true,keyboardTopRatio:1320/2400};
+ assert.deepEqual(await roomHint(frame,flags),expected);
+ assert.deepEqual(await roomHint(frame,{...keyboard,focusedElement:focus}),expected);
+ assert.deepEqual(await roomHint([roomTitle,{...input,text:'輸入訊息',hint:'輸入訊息'}],
+   {...keyboard,focusedElement:{...focus,text:'輸入訊息'}}),expected);
+ assert.deepEqual(await roomHint([{...roomTitle,text:''}]),{state:'unknown_room',keyboardVisible:false});
+ // A placeholder can be cropped in the exact chat, never used to navigate away from another one.
+ const hint={...composer,text:'輸入訊息',hint:'輸入訊息'};
+ for(const nodes of [[hint],[{...roomTitle,text:'另一房'},hint],[roomTitle,{...hint,isShowingHintText:false}]]){
+  assert.deepEqual(await roomHint(nodes),{state:'other',keyboardVisible:false});
+ }
+ for(const [tree,patch] of [[frame,{packageName:'foreign'}],[{...frame,packageName:'foreign'},{}],
+  [frame,{focusedElement:{...focus,text:'未送出的內容'}}],[frame,{focusedElement:{...focus,resourceId:'other'}}],
+  [{...frame,children:[roomTitle,input,input]},{}],[{...frame,children:[roomTitle,{...input,text:'草稿'}]},{}],
+  [{...frame,children:[roomTitle,{...input,text:'草稿',hint:'輸入訊息'}]},{}],
+  [{...frame,children:[roomTitle,{...input,text:'輸入訊息',hint:'輸入訊息',boundsInScreen:null}]},{}],
+  [{...frame,children:[roomTitle,{...input,isPassword:true}]},{}]]){
+  assert.deepEqual(await roomHint(tree,{...flags,...patch}),{state:'other',keyboardVisible:true});
+ }
+});

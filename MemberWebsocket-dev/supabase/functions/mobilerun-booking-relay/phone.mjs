@@ -33,38 +33,67 @@ function filteredNodes(root){
   return nodes;
 }
 
-function scopedForeground(frame,chat){
-  const phone=frame?.phone_state,app=foregroundApp(phone);
-  const keyboardVisible=phone?.keyboardVisible===true,blocked={state:'other',keyboardVisible};
-  if(app==='other'||frame.truncated||frame.byteTruncated||frame.deadTree||frame.hasMore)return blocked;
+function scopedForeground(frame,chat,onBlocked,handoff){
+  const phone=frame?.phone_state,keyboardVisible=phone?.keyboardVisible===true;
+  const block=reason=>{
+    try{onBlocked?.(reason);}catch{/* A diagnostic must not change authorization. */}
+    return {state:'other',keyboardVisible};
+  };
+  if(!phone)return block('foreground_missing');
+  // AndroidState can omit phone_state.packageName. Only the top-level
+  // accessibility window can fill it in, never the text or a child node.
+  const packageName=phone.packageName===undefined&&frame.a11y_tree?.packageName===linePackage
+    ?linePackage:phone.packageName;
+  const app=foregroundApp({...phone,packageName});
+  if(app==='other')return block('foreground_app');
+  if(frame.truncated||frame.byteTruncated||frame.deadTree||frame.hasMore)return block('foreground_partial');
   const nodes=filteredNodes(frame.a11y_tree),ime=filteredNodes(frame.ime_tree);
-  if(!nodes||!ime||nodes.some(n=>n.isPassword)||ime.some(n=>n.isPassword))return blocked;
+  if(!nodes||!ime)return block('foreground_tree');
+  const focus=phone.focusedElement;
+  if(focus?.isPassword||nodes.some(n=>n.isPassword)||ime.some(n=>n.isPassword))return block('foreground_password');
   const editor=n=>n?.isEditable===true||/(?:EditText|AutoCompleteTextView)$/.test(n?.className);
-  const inputs=nodes.filter(editor),focus=phone.focusedElement;
-  if(inputs.some(n=>n.text!==''||n.packageName&&n.packageName!==phone.packageName)||
-     focus&&(focus.isPassword||((editor(focus)||phone.isEditable||keyboardVisible)&&focus.text!=='')))return blocked;
+  const inputs=nodes.filter(editor);
+  const {width,height}=frame.device_context?.screen_bounds??{};
+  const cropTop=n=>{
+    const b=n.boundsInScreen;
+    if(!Number.isSafeInteger(height)||n.isVisibleToUser===false||!b||
+        ![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||b.left<0||b.right<=b.left||
+        width!=null&&b.right>width||b.top<=0||b.bottom<=b.top||b.bottom>height)return null;
+    return b.top;
+  };
+  // Some LINE versions expose placeholder text as the empty composer.
+  // Only tolerate a measured hint that will be excluded from the image.
+  const placeholder=n=>app==='line'&&n.packageName===linePackage&&typeof n.text==='string'&&
+    n.text.trim()!==''&&(n.isShowingHintText===true||n.isShowingHintText===undefined&&n.hint===n.text)&&cropTop(n)!==null;
+  if(inputs.some(n=>n.packageName&&n.packageName!==packageName||n.text!==''&&!placeholder(n)))
+    return block('foreground_input');
+  if(focus&&(editor(focus)||phone.isEditable||keyboardVisible)&&focus.text!==''){
+    // focusedElement.text is optional. Cross-check the single focused
+    // editor, whose node text is required, before accepting an omission.
+    const [input]=inputs;
+    if(inputs.length!==1||input.packageName!==linePackage||input.isFocused!==true||input.isVisibleToUser===false||
+       focus.resourceId&&focus.resourceId!==input.resourceId||focus.className&&focus.className!==input.className||
+       focus.text!==undefined&&focus.text!==input.text)return block('foreground_focus');
+  }
   const editing=keyboardVisible||phone.isEditable||editor(focus)||inputs.some(n=>n.isFocused);
-  if(app==='launcher')return editing?blocked:{state:'launcher',keyboardVisible};
+  if(app==='launcher')return editing?block('foreground_editing'):{state:'launcher',keyboardVisible};
   const titles=nodes.filter(n=>/(?:^|:id\/)header_title$/.test(n.resourceId));
   const [title]=titles;
   if(titles.length>1||title&&(title.packageName!==linePackage||title.isVisibleToUser===false||
       !['header_title',linePackage+':id/header_title'].includes(title.resourceId)||
-      typeof title.text!=='string'||!validRelayDestination(title.text.trim())))return blocked;
+      typeof title.text!=='string'||title.text!==''&&!validRelayDestination(title.text.trim())))return block('foreground_header');
   const outside=nodes.some(n=>/(?:^|:id\/)(?:chat_?(?:room_?)?list(?:_item|_row)?|search_input|search_edit_text)$/.test(n.resourceId));
-  if(outside||title&&title.text!==chat)return editing?blocked:{state:'different_room',keyboardVisible};
-  // A keyboard flag alone is not evidence of a draft or of a trusted room.
+  // A field matching its hint can be cropped in place, but must never
+  // authorize leaving the room. An omitted title needs a live handoff.
+  if(inputs.some(n=>n.text!=='')&&(outside||(title?.text?title.text!==chat:!handoff)))return block('foreground_input');
+  if(outside||title?.text&&title.text!==chat)return editing?block('foreground_editing'):{state:'different_room',keyboardVisible};
   const missingEditor=phone.isEditable&&!inputs.length&&!focus;
-  if(missingEditor&&!keyboardVisible)return blocked;
-  const state=title&&!missingEditor?'line':'unknown_room';
-  const {width,height}=frame.device_context?.screen_bounds??{};
+  if(missingEditor&&!keyboardVisible)return block('foreground_editor_missing');
+  const state=title?.text&&!missingEditor?'line':'unknown_room';
   let top=height;
-  if(Number.isSafeInteger(height)&&height>0){
-    for(const n of keyboardVisible?[...inputs,...ime]:inputs){
-      const b=n.boundsInScreen;
-      if(n.isVisibleToUser===false||!b||![b.left,b.top,b.right,b.bottom].every(Number.isSafeInteger)||
-          b.left<0||b.right<=b.left||width!=null&&b.right>width||b.top<=0||b.bottom<=b.top||b.bottom>height)continue;
-      top=Math.min(top,b.top);
-    }
+  for(const n of keyboardVisible?[...inputs,...ime]:inputs){
+    const y=cropTop(n);
+    if(y!==null)top=Math.min(top,y);
   }
   return {state,keyboardVisible,...(top<height?{keyboardTopRatio:top/height}:{})};
 }
@@ -326,12 +355,12 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
     // A filtered frame is a foreground hint only. Never read its tree as
     // chat evidence or use keyboard visibility to infer a booking decision.
-    async visionForeground(authorize,timeoutMs=2000,chat=undefined){
+    async visionForeground(authorize,timeoutMs=2000,chat=undefined,onBlocked=undefined,handoff=false){
       const scoped=arguments.length>=3;
       if(scoped&&!validRelayDestination(chat))return {state:'other',keyboardVisible:false};
       const state=await visionRead(filteredState,authorize,timeoutMs,scoped?'vision_foreground':undefined);
       if(state===null)return null;
-      return scoped?scopedForeground(state,chat):foregroundApp(state?.phone_state);
+      return scoped?scopedForeground(state,chat,onBlocked,handoff):foregroundApp(state?.phone_state);
     },
     // Observe a supported native conversation's continuity across the exact
     // outgoing original. The digest is scoped to this reference/device, not
@@ -866,10 +895,15 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(await authorize(fixed)!==true||task?.id!==fixed.taskId||task.deviceId!==deviceId||
         task.ownerId!==fixed.ownerId||task.source!=='api'||task.task!==spec.task)return null;
       if(task.terminal!==true)return {state:'running'};
+      if(task.status!=='completed'||task.succeeded!==true)return null;
+      // The provider may put the two fields in its final message with a
+      // null output. Never override a structured result or parse chat text.
       const output=task.output;
-      return task.status==='completed'&&task.succeeded===true&&output&&typeof output==='object'&&
-        !Array.isArray(output)&&Object.keys(output).length===2&&output.outcome==='ready'&&output.chat===fixed.chat&&
-        await authorize(fixed)===true?{state:'ready'}:null;
+      const ready=output==null
+        ?typeof task.message==='string'&&task.message.replaceAll('\r\n','\n').replace(/\n$/,'')==='outcome: ready\nchat: '+fixed.chat
+        :typeof output==='object'&&!Array.isArray(output)&&Object.keys(output).length===2&&
+          output.outcome==='ready'&&output.chat===fixed.chat;
+      return ready&&await authorize(fixed)===true?{state:'ready'}:null;
     },
     // Semantic inference uses the existing authorized provider account and
     // task API without a new model key. The scope comes from a previously

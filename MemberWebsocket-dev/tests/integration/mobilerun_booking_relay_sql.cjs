@@ -3080,7 +3080,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   assert.equal(await prepare(),false,'no previous root-approved recipient consent');
   await db.query("update platform_private.mobilerun_contact_grants set confirmed_by=$1",[root]);
   assert.equal(await prepare(job,oldRef),false,'wrong reference never creates an eligible receipt');
-  await t.test('AC513-VISION-TRANSACTION: witnessed send and GPT screenshot reply commit one booking and one notice',async()=>{
+  async function visionTransaction(navigate){
    const dir='../../supabase/functions/mobilerun-booking-relay/';
    const {mobilerunPhone}=await import(dir+'phone.mjs');
    const {createLlmSourceCapture}=await import(dir+'source-worker.mjs');
@@ -3098,18 +3098,36 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     'iVBORw0KGgoAAAANSUhEUgAAABAAAAAgCAIAAACU62+bAAAAGUlEQVR4nGNgoD1gooMdo2AUjIJRMAqoCwARmAAD9HIBvAAAAABJRU5ErkJggg=='
    ];
    const images=[],dispatches=[];
-   let posted,taskReads=0;
+   const navId=crypto.randomUUID();
+   let posted,nav,navReads=0,taskReads=0;
    const fetchImpl=async(url,options)=>{
-    if(url.endsWith('/tasks')){assert.equal(posted,undefined);posted=JSON.parse(options.body);return Response.json({id});}
+    if(url.endsWith('/tasks')){
+     if(navigate&&posted){
+      assert.equal(nav,undefined);nav=JSON.parse(options.body);assert.match(nav.task,/Do not send messages/);
+      return Response.json({id:navId});
+     }
+     assert.equal(posted,undefined);posted=JSON.parse(options.body);return Response.json({id});
+    }
+    if(url.endsWith('/tasks/'+navId)){
+     navReads++;
+     return Response.json({task:{id:navId,ownerId,deviceId:device,source:'api',task:nav.task,status:'completed',
+      terminal:true,succeeded:true,output:null,message:'outcome: ready\nchat: '+room}});
+    }
     if(url.endsWith('/tasks/'+id)){
      taskReads++;return Response.json({task:{id,ownerId,deviceId:device,source:'api',task:posted.task,status:'completed',
       terminal:true,succeeded:true,output:{outcome:'sent_observed',reference,chat:room}}});
     }
     if(url.endsWith('/devices/'+device))return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null});
     if(url.endsWith('/ui-state?filter=true')){
+     if(navigate&&images.length===1&&!nav)return Response.json({
+      phone_state:{packageName:'com.android.launcher3',keyboardVisible:false,isEditable:false}});
      const {native,screen}=require('../fixtures/mobilerun-native-quote.cjs');
      const view=screen([native('chat_input','',[90,1320,900,1430],[],{className:'android.widget.EditText',isFocused:true})],room);
      Object.assign(view.phone_state,{keyboardVisible:true,isEditable:true});
+     if(navigate){
+      view.phone_state.focusedElement={resourceId:'jp.naver.line.android:id/chat_input',className:'android.widget.EditText'};
+      if(nav)view.a11y_tree.children.shift(); // filtered header omitted after authenticated handoff
+     }
      return Response.json(view);
     }
     if(url.endsWith('/screenshots?hideOverlay=true&save=false'))return new Response(Buffer.from(frames.shift(),'base64'),{headers:{'Content-Type':'image/png'}});
@@ -3143,16 +3161,25 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     const next=crypto.randomUUID();
     await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1 where tenant_id=$2",[next,A]);
     const tick={lease:next,snapshot,device:{state:'ready',busy:false}};
+    if(navigate){
+     assert.equal(await runner.tick(tick),'llm_navigation_submitted');
+     assert.equal(images.length,1);assert.deepEqual(dispatches,[]);
+     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+     tick.lease=crypto.randomUUID();
+     await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[tick.lease,A]);
+    }
     assert.equal(await runner.tick(tick),'llm_scan_confirmed');
     assert.equal(await runner.tick(tick),null);
-    assert.equal(taskReads,2);assert.equal(images.length,2);assert.notEqual(images[0],images[1]);
+    assert.equal(navReads,navigate?1:0);assert.equal(taskReads,navigate?3:2);assert.equal(images.length,2);assert.notEqual(images[0],images[1]);
     assert.deepEqual(dispatches,[1]);
     assert.deepEqual((await db.query('select id,status from '+shop+'.bookings order by id')).rows,
      [{id:first,status:'confirmed'},{id:second,status:'pending'}]);
     assert.deepEqual((await db.query('select booking_id,channel,recipient,status,attempt_count from '+shop+'.notice_outbox')).rows,
      [{booking_id:first,channel:'member',recipient:'U'+'1'.repeat(32),status:'pending',attempt_count:0}]);
    }finally{await db.exec('rollback');}
-  });
+  }
+  await t.test('AC513-VISION-TRANSACTION: witnessed send and GPT screenshot reply commit one booking and one notice',()=>visionTransaction(false));
+  await t.test('AC513-VISION-NAV: text-only navigation followed by a fresh GPT quote confirms once across leases',()=>visionTransaction(true));
   await t.test('AC513-SCAN-TRANSACTION: native reply through both worker ticks to one canonical member notice',async()=>{
    // Use the real adapter and SQL on both sides of the model boundary. Only
    // HTTP and the fixture outbox trigger above stand in for external services.

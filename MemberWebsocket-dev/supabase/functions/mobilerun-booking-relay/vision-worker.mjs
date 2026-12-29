@@ -24,7 +24,8 @@ export function createLineVision({phone,key,deviceId,apiKey,origin,onDiagnostic,
     const budget=cap=>Math.min(cap,Math.floor(begin+initial-performance.now()-6000));
     const idle=()=>phone.verifyVisionIdle(authorize,budget(2000));
     if(!await idle())return note('device_unavailable');
-    const hint=await phone.visionForeground(authorize,budget(2000),chat);
+    let blocked='foreground_unknown';
+    const hint=await phone.visionForeground(authorize,budget(2000),chat,reason=>{blocked=reason;},handoff);
     const missing=hint===null||hint?.state==='unknown_room';
     // Never send another tenant's chat to the model. A filtered read can
     // omit the header. Only an authenticated, just-completed handoff can
@@ -38,7 +39,7 @@ export function createLineVision({phone,key,deviceId,apiKey,origin,onDiagnostic,
       if(!Number.isSafeInteger(ms)||ms<22000||budget(45000)<16000)return note('budget_low');
       return 'configured_navigation_required';
     }
-    if(hint?.state!=='line'&&!(missing&&handoff))return note('foreground_unknown');
+    if(hint?.state!=='line'&&!(missing&&handoff))return note(blocked);
     if(!await authorize()||budget(6000)<1000)return note('scope_inactive');
     const keyboardTopRatio=hint?.keyboardTopRatio??(hint?.keyboardVisible?0.55:undefined);
     const image=await capture({key,deviceId,timeoutMs:budget(6000),privacyCrop:true,keyboardTopRatio});
