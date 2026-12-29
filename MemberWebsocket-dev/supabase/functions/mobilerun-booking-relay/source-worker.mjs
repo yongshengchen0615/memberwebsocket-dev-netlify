@@ -57,6 +57,7 @@ const recoveryScope=s=>recoveryUuid(s?.jobId)&&typeof s.taskId==='string'&&/^[A-
   Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000&&
   /^\d{4}-\d{2}-\d{2}$/.test(s.bookingDate??'')&&/^\d{2}:\d{2}$/.test(s.startTime??'')&&
   typeof s.jobCreatedAt==='string'&&typeof s.jobSentAt==='string'&&Number.isFinite(Date.parse(s.jobCreatedAt))&&Number.isFinite(Date.parse(s.jobSentAt))&&
+  (s.clockRecheck!==true||s.terminalWitness===false&&s.terminalObservedAt===null)&&
   (s.terminalWitness!==true||typeof s.terminalObservedAt==='string'&&Number.isFinite(Date.parse(s.terminalObservedAt)));
 export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
   const note=reason=>{try{onDiagnostic?.({stage:'prepared_recovery',reason});}catch{/* diagnostic delivery cannot change proof */}return null;};
@@ -70,16 +71,16 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic}){
         const fixed=Object.freeze({...row});
         const current=async()=>{
           const s=await call('scope',lease,fixed.jobId);
-          return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt','terminalWitness','terminalObservedAt'].every(k=>s[k]===fixed[k])?s:null;
+          return recoveryScope(s)&&['jobId','taskId','chat','reference','transportReference','bookingDate','startTime','jobCreatedAt','jobSentAt','clockRecheck','terminalWitness','terminalObservedAt'].every(k=>s[k]===fixed[k])?s:null;
         };
         const authorize=async()=>Boolean(await current());
         if(!await authorize())return note('scope_inactive');
         const original=await phone.readProviderSubmissionCorroboration({taskId:fixed.taskId,ownerId,destination:fixed.chat,
           reference:fixed.transportReference,replyReference:fixed.reference,bookingDate:fixed.bookingDate,startTime:fixed.startTime,
-          jobCreatedAt:fixed.jobCreatedAt,jobSentAt:fixed.jobSentAt,terminalWitness:fixed.terminalWitness===true,terminalObservedAt:fixed.terminalObservedAt},authorize);
+          jobCreatedAt:fixed.jobCreatedAt,jobSentAt:fixed.jobSentAt,clockRecheck:fixed.clockRecheck===true,terminalWitness:fixed.terminalWitness===true,terminalObservedAt:fixed.terminalObservedAt},authorize);
         if(original?.reference!==fixed.reference||!validDigest(original.messageSha256))return note('provider_rejected');
         if(!await authorize())return note('scope_inactive');
-        const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference])});
+        const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference]),expectedMessageSha256:original.messageSha256});
         const evidence=await phone.verifySentConversationContinuity(scope,authorize,async()=>(await current())?.remainingMs??null);
         if(evidence?.reference!==fixed.reference||evidence.messageSha256!==original.messageSha256||!validDigest(evidence.conversationSha256))return note('native_rejected');
         if(!await authorize())return note('scope_inactive');
