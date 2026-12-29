@@ -88,10 +88,15 @@ async function setup(page, options = {}) {
     fixture.requests.push(input);
     const ok = data => route.fulfill({ status: 200, headers, json: { ok: true, data } });
     const fail = (status, code, message, details) => route.fulfill({ status, headers, json: { ok: false, error: { code, message, details } } });
-    if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId, ...(options.idlePolicy?{idlePolicyVersion:1}:{}) });
+    if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId, ...(options.idlePolicy?{idlePolicyVersion:options.idlePolicy===2?2:1}:{}) });
     if (input.action === 'shared-frontdesk.idle' && options.idlePolicy) return ok({active:true});
     if (input.idToken !== token) return fail(401, 'AUTH_INVALID', 'LINE 登入失效。');
     if (input.action === 'shared-frontdesk.bootstrap') {
+      if (fixture.bootstrapError) {
+        const status = fixture.bootstrapError;
+        fixture.bootstrapError = null;
+        return fail(status, 'FIXTURE_ERROR', status === 403 ? '授權已失效。' : '權限暫時讀取失敗。');
+      }
       const state=structuredClone({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}),
         ...(fixture.reviewDestination&&input.reviewBusiness==='shop-a'?{pendingRedirectUrl:fixture.reviewDestination}:{}) });
       if(fixture.bootstrapHold){
@@ -980,4 +985,154 @@ test('AC-456-DESK shared staff booking tone stays inside each eligible record',a
  await page.locator('.frontdesk-status-tabs [data-view="confirmed"]').click();
  await expect(card.locator('.shared-badge')).toHaveText('已確認');
  await checkRecord(card);
+});
+
+for(const trigger of ['foreground','refresh','slow-bootstrap','slow-roster','changed-grants','queue-retry'])test('AC510-SHARED '+trigger+' restores only a freshly authorized technician and status',async({page})=>{
+ const f=await setup(page,{width:trigger==='foreground'?320:768});
+ const tech='20000000-0000-4000-8000-000000000002';
+ const view=trigger==='foreground'?'confirmed':'modification';
+ f.technicianWorkspace=true;
+ f.stores=[{...stores[0],canReject:true}];
+ const roster=[{technicianId:vacationTech,name:'10號',newCount:2,sortOrder:1},
+  {technicianId:tech,name:'11號',newCount:1,confirmedCount:1,modificationCount:1,sortOrder:2}];
+ f.techRosters={'shop-a':{business:'shop-a',storeName:'甲商家',technicians:roster}};
+ f.bookings['shop-a']=[booking(bookingA,'首位預約',{technicianId:vacationTech}),
+  booking(bookingB,'第二位預約',{technicianId:tech,...(view==='confirmed'?{status:'confirmed'}:{reviewKind:'modification'})})];
+ const reload=async()=>{
+  if(trigger==='refresh')await page.getByRole('button',{name:'重新整理權限'}).click();
+  else await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ };
+ const list=page.locator('#bookingList'),heading=page.locator('#bookingHeading');
+ const requests=()=>f.requests.filter(x=>x.action==='shared-frontdesk.booking.technician.list');
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect(list).toContainText('首位預約');
+ await page.locator('[data-technician-key="shop-a:'+tech+'"]').click();
+ const tab=page.locator('#sharedStatusTabs [data-view="'+view+'"]');
+ await tab.click();
+ await expect(list).toContainText('第二位預約');
+ if(trigger==='queue-retry'){
+  const previous=requests().length;
+  f.error={action:'shared-frontdesk.booking.technicians',status:503,business:'shop-a',message:'無法取得技師'};
+  await page.getByRole('button',{name:'更新預約',exact:true}).click();
+  await expect(page.locator('#portalStatus')).toContainText('重新整理權限');
+  await expect(list).toBeEmpty();
+  expect(requests()).toHaveLength(previous+1);
+  expect(requests().at(-1)).toMatchObject({business:'shop-a',technicianId:tech,status:view});
+ }
+ const before=requests().length;
+ if(trigger.startsWith('slow-')){
+  const hold={action:'shared-frontdesk.booking.technicians',business:'shop-a',
+   started:Promise.withResolvers(),released:Promise.withResolvers()};
+  if(trigger==='slow-bootstrap')f.bootstrapHold=hold;
+  else f.hold=hold;
+  try{
+   await reload();
+   await hold.started.promise;
+   await page.evaluate(()=>{
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+   });
+  }finally{hold.released.resolve();}
+ }else await reload();
+ await expect.poll(()=>requests().length).toBe(before+1);
+ expect(requests().at(-1)).toMatchObject({business:'shop-a',technicianId:tech,status:view});
+ await expect(tab).toHaveAttribute('aria-pressed','true');
+ await expect(heading).toContainText('11號');
+ await expect(list).toContainText('第二位預約');
+ // A new grant set or missing technician invalidates both parts of the selection.
+ if(trigger==='changed-grants')f.stores[0].canReject=false;
+ else roster.pop();
+ await reload();
+ await expect(list).toContainText('首位預約');
+ expect(requests()).toHaveLength(before+2);
+ expect(requests().at(-1)).toMatchObject({business:'shop-a',technicianId:vacationTech,status:'new'});
+ await expect(heading).toContainText('10號');
+ await expect(list).not.toContainText('第二位預約');
+ f.stores=[];
+ await reload();
+ await expect(heading).toBeHidden();
+ await expect(list).toBeEmpty();
+ expect(requests()).toHaveLength(before+2);
+ expect(f.requests.some(x=>/\.(update|save|apply)$/.test(x.action))).toBe(false);
+});
+
+for(const action of ['access','queue','grant-change','entry','expired-selected','expired-other'])test('AC510-SHARED '+action+' a roster outage cannot switch a returning reviewer to another store',async({page})=>{
+ const expired=action.startsWith('expired-');
+ const f=await setup(page,{idlePolicy:expired?2:false});
+ f.technicianWorkspace=true;
+ f.techRosters=Object.fromEntries(stores.slice(0,2).map(store=>[store.business,
+  {business:store.business,storeName:store.name,technicians:[{technicianId:vacationTech,name:'10號',newCount:1}]}]));
+ f.bookings['shop-a'][0].technicianId=vacationTech;
+ f.bookings['shop-b'][0].technicianId=vacationTech;
+ const list=page.locator('#bookingList'),refresh=page.getByRole('button',{name:'重新整理權限'});
+ const requests=()=>f.requests.filter(x=>x.action==='shared-frontdesk.booking.technician.list');
+ if(action!=='entry'){
+  await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+  await expect(list).toContainText('乙客戶');
+ }
+ const before=requests().length;
+ f.error=expired?{action:'shared-frontdesk.booking.technicians',status:401,code:'PORTAL_IDLE_EXPIRED',
+  business:action==='expired-selected'?'shop-b':'shop-a',message:'櫃檯已閒置下線'}:
+  {action:'shared-frontdesk.booking.technicians',status:503,business:'shop-b',message:'無法取得技師'};
+ if(action==='grant-change')f.stores[1].canConfirm=true;
+ if(action==='queue')await page.getByRole('button',{name:'更新預約',exact:true}).click();
+ else if(action==='entry')await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+ else await refresh.click();
+ if(expired){
+  await expect(page.locator('#portalStatus')).toContainText('櫃檯已閒置下線');
+  await expect(page.locator('#staffPanel')).toBeHidden();
+  await expect(page.locator('#sharedMerchantTabs')).toBeEmpty();
+  await expect(list).toBeEmpty();
+  expect(requests()).toHaveLength(before);
+  return;
+ }
+ await expect(page.locator('#portalStatus')).toContainText('重新整理權限');
+ await expect(list).toBeEmpty();
+ const expected=before+Number(action==='queue');
+ expect(requests()).toHaveLength(expected);
+ expect(requests().every(read=>read.business==='shop-b')).toBe(true);
+ await refresh.click();
+ await expect(list).toContainText('乙客戶');
+ expect(requests()).toHaveLength(expected+1);
+ expect(requests().at(-1).business).toBe('shop-b');
+});
+
+for(const action of ['entry','refresh','foreground','staff-change','denied'])test('AC510-BOOT '+action+' rechecks the selected store before reading its queue after an access failure',async({page})=>{
+ const f=await setup(page,{idlePolicy:action==='refresh'?false:2});
+ f.staff.id='staff-1';
+ f.technicianWorkspace=true;
+ const tech='20000000-0000-4000-8000-000000000002';
+ f.techRosters=Object.fromEntries(stores.slice(0,2).map(store=>[store.business,
+  {business:store.business,storeName:store.name,technicians:[
+   {technicianId:vacationTech,name:'10號',newCount:1,sortOrder:1},
+   {technicianId:tech,name:'11號',confirmedCount:1,newCount:1,sortOrder:2}]}]));
+ f.bookings['shop-a'][0].technicianId=vacationTech;
+ f.bookings['shop-b'][0].technicianId=vacationTech;
+ f.bookings['shop-b'].push(booking(bookingA,'乙店已確認',{technicianId:tech,status:'confirmed'}));
+ const list=page.locator('#bookingList'),refresh=page.getByRole('button',{name:'重新整理權限'});
+ const requests=()=>f.requests.filter(x=>x.action==='shared-frontdesk.booking.technician.list');
+ if(action==='entry')f.bootstrapError=503;
+ await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+ if(action!=='entry'){
+  await expect(list).toContainText('乙客戶');
+  await page.locator('[data-technician-key="shop-b:'+tech+'"]').click();
+  await page.locator('#sharedStatusTabs [data-view="confirmed"]').click();
+  await expect(list).toContainText('乙店已確認');
+  f.bootstrapError=action==='denied'?403:503;
+  if(action==='foreground')await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  else await refresh.click();
+ }
+ const denied=action==='denied',restore=['refresh','foreground'].includes(action);
+ await expect(page.locator('#portalStatus')).toContainText(denied?'授權已失效':'權限暫時讀取失敗');
+ if(!denied)await expect(page.locator('#portalStatus')).toContainText('重新整理權限');
+ await expect(list).toBeEmpty();
+ await expect(page.locator('#staffName')).toBeEmpty();
+ const before=requests().length;
+ if(action==='staff-change')f.staff.id='staff-2';
+ await refresh.click();
+ await expect.poll(()=>requests().length).toBe(before+1);
+ expect(requests().at(-1)).toMatchObject({business:'shop-b',technicianId:restore?tech:vacationTech,status:restore?'confirmed':'new'});
+ await expect(list).toContainText(restore?'乙店已確認':'乙客戶');
+ expect(requests().every(read=>read.business==='shop-b')).toBe(true);
+ expect(f.requests.some(x=>/\.(update|save|apply)$/.test(x.action))).toBe(false);
 });

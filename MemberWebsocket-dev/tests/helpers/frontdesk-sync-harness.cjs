@@ -3,6 +3,9 @@ const { flush } = require('./realtime-lifecycle-harness.cjs');
 function frontdeskSyncHarness(source) {
   const app = source || fs.readFileSync(path.join(__dirname, '../../frontdesk/app.js'), 'utf8');
   const start = app.indexOf(' const canSync='), end = app.indexOf(' // The rejection dialog', start);
+  const pickerStart = app.indexOf(' let returnPickerFocus=');
+  const pickerEnd = app.indexOf(' function lock(', pickerStart);
+  if (pickerStart < 0 || pickerEnd < pickerStart) throw Error('FRONTDESK_PICKER_BOUNDARY_MISSING');
   const denialStart = app.indexOf(' async function reconcileReviewDenial(');
   const denialEnd = app.indexOf(' function confirmFrontdeskReview(', denialStart);
   const eventHook = app.lastIndexOf(" document.addEventListener('visibilitychange'");
@@ -17,7 +20,7 @@ function frontdeskSyncHarness(source) {
   });
   const document = { ...events('d:'), visibilityState: 'visible' }, navigator = { onLine: true };
   const context = {
-    scopeRefresh: null,
+    statusTabs: null, viewPicker: { disabled: true }, editAttempt: null, scopeRefresh: null,
     acceptBookingViewFlags(flags) {
       if (!flags) return false;
       viewChanges.push(flags);
@@ -34,7 +37,7 @@ function frontdeskSyncHarness(source) {
     failure(error) { failures.push(error); context.epoch++; context.stop(); },
   };
   const declarations = / let syncTimer=[^;]+;/.exec(app)?.[0];
-  vm.runInNewContext(declarations + app.slice(start, end) + app.slice(denialStart, denialEnd) + app.slice(eventsStart, eventsEnd) +
+  vm.runInNewContext(declarations + app.slice(pickerStart, pickerEnd) + app.slice(start, end) + app.slice(denialStart, denialEnd) + app.slice(eventsStart, eventsEnd) +
     '\nthis.start=startSync;this.stop=stopSync;', context);
   return {
     document, navigator, probes, stateReads, loads, failures, timers, context, alertClears, viewChanges,
