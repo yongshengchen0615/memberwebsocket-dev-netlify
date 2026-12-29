@@ -266,26 +266,25 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
         }
         if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'){
           const finishedAt=now();
-          // An isolated, terminal success may stop immediately, but only
-          // after a fresh ready/nonbusy check and the server's atomic global
-          // queue reservation. Unknown outcomes keep the old idle path.
-          async function stopAfterReceipt(){
-            if(typeof queue.reserveStopAfterReceipt!=='function'||now()-started>12000)return false;
+          // The pre-inspect busy flag can still describe the finished task.
+          // For either kind of receipt, check other eligible work whenever
+          // the queue drains. Only a fresh idle lease may start the scan.
+          async function settleReceipt(current){
+            if(scanRunner&&(!scanRunner.managedOnly||current.externalReadyOwner===false)){
+              try{if(await scanRunner.pending?.(lease)===true)return 'llm_scan_ready';}catch{/* keep ordinary stop */}
+            }
+            if(typeof queue.reserveStopAfterReceipt!=='function'||now()-started>12000)return null;
             const verified=await phone.status();
-            if(verified.state!=='ready'||verified.busy!==false||now()-started>12000)return false;
-            if(await queue.reserveStopAfterReceipt(lease,snapshot.active.id)!==true)return false;
+            if(verified.state!=='ready'||verified.busy!==false||now()-started>12000)return null;
+            if(await queue.reserveStopAfterReceipt(lease,snapshot.active.id)!==true)return null;
             observePhase('receipt_to_stop_reservation',Math.round(now()-finishedAt));
             await phone.stop();
-            return true;
+            return 'reserve_stop';
           }
-          // A verified future receipt may need an idle scan on the next
-          // fresh lease. Missing proof or a disabled gate preserves the
-          // original immediate-stop path. Never submit while this lease is
-          // still finalizing an ordinary delivery.
-          if(scanRunner&&(!scanRunner.managedOnly||snapshot.externalReadyOwner===false)&&snapshot.queued===0&&device.busy===false){
-            try{if(await scanRunner.pending(lease)===true)return 'llm_scan_ready';}catch{/* keep ordinary stop */}
+          if(snapshot.queued===0){
+            const result=await settleReceipt(snapshot);
+            if(result)return result;
           }
-          if(snapshot.queued===0&&await stopAfterReceipt())return 'reserve_stop';
           let mayContinue=snapshot.queued>0;
           if(snapshot.queued===0&&device.busy===false&&snapshot.idleGraceElapsed===false){
             // Atomic same-tenant idle check detects any fresh arrival. It
@@ -297,8 +296,10 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
           // This replaces the next scheduler's GET, not additional polling.
           if(mayContinue&&typeof queue.claimWarm==='function'&&now()-started<=12000){
             const fresh=await queue.snapshot(lease);
-            if(snapshot.queued>0&&fresh?.phase==='owned'&&!fresh.active&&fresh.queued===0
-              && await stopAfterReceipt())return 'reserve_stop';
+            if(snapshot.queued>0&&fresh?.phase==='owned'&&!fresh.active&&fresh.queued===0){
+              const result=await settleReceipt(fresh);
+              if(result)return result;
+            }
             if(fresh?.phase==='owned'&&fresh.enabled===true&&!fresh.active&&fresh.queued>0&&now()-started<=12000){
               const confirmed=await phone.status();
               if(confirmed.state==='ready'&&confirmed.busy===false&&now()-started<=12000){
