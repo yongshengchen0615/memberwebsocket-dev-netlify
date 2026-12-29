@@ -818,3 +818,138 @@ test('AC449-LEGACY: omitting the retired activity rate never zeroes a merchant t
     });
   }finally{await db.close();}
 });
+
+test('AC449-POINTS: locked activity points on both root tier forms leave preconfiguration intact',async t=>{
+  const usePostgres=process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const db=h.db, one=async(sql,args=[],client=db)=>(await client.query(sql,args)).rows[0];
+  try{
+    const shop=await h.approve('U'+'2'.repeat(32),'root-tier-points');
+    await installTierSettings(db);
+    // Exercise the real workbench handoff and both settings RPCs. The shared
+    // fixture installed the draft functions before the native editor existed.
+    const authority=migration('20261023235000_platform_super_admins_supabase_managed.sql');
+    await db.exec(authority.slice(authority.indexOf('CREATE OR REPLACE FUNCTION public.platform_is_root_super_admin'),
+      authority.indexOf('CREATE OR REPLACE FUNCTION public.platform_is_super_admin')));
+    for(const file of ['20261205163260_root_merchant_entry_read_only.sql','20261205164040_root_merchant_membership_terms.sql',
+      '20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+      '20261205164240_root_native_admin_workspace.sql','20261205164500_root_native_shared_member_terms.sql'])await db.exec(migration(file));
+    const drafts=migration('20261205164529_root_preconfigure_membership_tiers.sql');
+    await db.exec(drafts.slice(drafts.indexOf('DO $patch$')));
+    await db.exec(migration('20261226010700_tier_daily_ticket_settings.sql'));
+    await db.exec(migration('20261229152147_preserve_legacy_activity_rates.sql'));
+
+    const issued=new Date().toISOString(),session='a'.repeat(64),handoff='b'.repeat(64);
+    const api=usePostgres?await db.connect():db;
+    if(usePostgres)await api.query('set role service_role');
+    await one("select public.platform_root_merchant_workbench_handoff($1,$2,$3,clock_timestamp()+interval '5 minutes','admin',$4)",
+      [h.root,shop.slug,issued,handoff],api);
+    await one("select public.platform_root_merchant_workbench_exchange($1,'admin',$2,$3)",[shop.slug,handoff,session],api);
+    const root=async(rows=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+      [h.root,shop.slug,issued,rows&&JSON.stringify(rows)],api)).r.tiers;
+    const native=async(rows=null,draftOnly=false)=>(await one('select public.platform_root_native_admin_settings($1,$2,$3,$4) r',
+      [shop.slug,session,rows?'admin.member-tiers.save':'admin.bootstrap',
+        JSON.stringify(rows?{tierSettings:rows,...(draftOnly?{draftOnly}:{})}:{})],api)).r.tierSettings;
+    const points=rows=>rows.map(row=>row.activityBonusPoints);
+    const form=rows=>input(rows).map((row,i)=>({...row,activityBonusPoints:rows[i].activityBonusPoints}));
+    const enable=(name,value,client=db)=>one('update platform_private.tenants set features=jsonb_set(features,array[$2::text],$3::jsonb) where id=$1 returning features',
+      [shop.id,name,JSON.stringify(value)],client);
+    const audits=()=>one("select count(*)::int n from platform_private.audit_events where tenant_id=$1 and action='ROOT_MERCHANT_MEMBERSHIP_TIERS_UPDATED'",[shop.id]);
+    const original=[0,3,4,50];
+    const seed=async()=>root(input(await root()).map((row,i)=>({...row,activityBonusPoints:original[i]})));
+    const initial=await seed();
+    await enable('points',false);
+    await db.exec(migration('20261229152152_guard_root_activity_bonus_points.sql'));
+    assert.deepEqual(await root(),initial);
+    t.beforeEach(async()=>{
+      await enable('points',true);
+      await seed();
+      await enable('points',false);
+    });
+
+    for(const save of [root,native]){
+      await t.test('AC449-POINTS-01 '+save.name+' accepts unchanged or omitted points and still rejects stale forms',async()=>{
+        const same=form(await save());
+        same[0].styleKey='mint';
+        const saved=await save(same);
+        assert.equal(saved[0].styleKey,'mint');
+        assert.deepEqual(points(saved),original);
+        await assert.rejects(save(same),/PLATFORM_CONFLICT/);
+        const omitted=form(saved).map(({activityBonusPoints,...row})=>row);
+        omitted[0].styleKey='rose';
+        const updated=await save(omitted);
+        assert.equal(updated[0].styleKey,'rose');
+        assert.deepEqual(points(updated),original);
+        assert.deepEqual(points(await root()),original);
+      });
+      await t.test('AC449-POINTS-02 '+save.name+' rejects the whole edit including audit if points change',async()=>{
+        const before=await root(),audit=await audits();
+        const changed=form(await save());
+        changed[0].styleKey='midnight';
+        for(const value of [0,8,null]){
+          changed[1].activityBonusPoints=value;
+          await assert.rejects(save(changed),/INVALID_TIER_PRIVILEGES/);
+          assert.deepEqual(await root(),before);
+          assert.deepEqual(await audits(),audit);
+        }
+      });
+      if(usePostgres)await t.test('AC449-POINTS-03 '+save.name+' observes a committed points shutdown after waiting for the tenant',async()=>{
+        await enable('points',true);
+        const before=await root(),audit=await audits(),changed=form(await save());
+        changed[2].activityBonusPoints=17;
+        const blocker=await db.connect();
+        await blocker.query('begin');
+        try{
+          await enable('points',false,blocker);
+          const result=save(changed).then(()=>null,error=>error.message);
+          const deadline=Date.now()+5000;
+          while(!(await one('select $1::int=any(pg_blocking_pids($2::int)) blocked',[blocker.processID,api.processID])).blocked){
+            assert.ok(Date.now()<deadline,'root tier writer must wait on the tenant feature update');
+          }
+          await blocker.query('commit');
+          assert.equal(await result,'INVALID_TIER_PRIVILEGES');
+          assert.deepEqual(await root(),before);
+          assert.deepEqual(await audits(),audit);
+        }finally{await blocker.query('rollback');}
+      });
+    }
+    await t.test('AC449-POINTS-04 draft is isolated and applies at membership activation even while points are off',async()=>{
+      await enable('membership',false);
+      const draft=form(await native());
+      draft[1].activityBonusPoints=7;
+      const staged=await native(draft,true);
+      assert.equal(staged[1].activityBonusPoints,7);
+      assert.deepEqual(await native(),staged);
+      await assert.rejects(native(draft,true),/PLATFORM_CONFLICT/);
+      assert.equal((await one("select activity_bonus_points as n from "+shop.runtime_schema+".membership_tier_settings where tier_key='silver'")).n,3);
+      assert.equal((await enable('membership',true)).features.points,false);
+      assert.deepEqual(points(await root()),[0,7,4,50]);
+      await assert.rejects(native(draft,true),/PLATFORM_CONFLICT/);
+      const changed=form(await root());
+      changed[1].activityBonusPoints=0;
+      await assert.rejects(root(changed),/INVALID_TIER_PRIVILEGES/);
+      await enable('points',true);
+      assert.deepEqual(points(await root(changed)),[0,0,4,50]);
+    });
+    await t.test('AC449-POINTS-05 a new merchant, a wrong workbench and a revoked root retain their boundaries',async()=>{
+      const other=await h.approve('U'+'3'.repeat(32),'other-tier-points');
+      await one("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[other.id]);
+      const otherRoot=async(rows=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+        [h.root,other.slug,issued,rows&&JSON.stringify(rows)],api)).r.tiers;
+      const fresh=await otherRoot(),rows=form(fresh);
+      rows[3].activityBonusPoints=9;
+      await assert.rejects(otherRoot(rows),/INVALID_TIER_PRIVILEGES/);
+      await assert.rejects(one("select public.platform_root_native_admin_settings($1,$2,'admin.member-tiers.save',$3)",
+        [other.slug,session,JSON.stringify({tierSettings:rows})],api),/WORKBENCH_SESSION_INVALID/);
+      assert.deepEqual(await otherRoot(),fresh);
+      const same=form(await root()),audit=await audits();
+      for(const role of ['anon','authenticated','service_role']){
+        const grants=await one("select has_function_privilege($1,'public.platform_root_merchant_membership_tiers(text,text,timestamptz,jsonb)','execute') can_save",[role]);
+        assert.equal(grants.can_save,role==='service_role');
+      }
+      await one('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+      for(const save of [root,native])await assert.rejects(save(same),/PLATFORM_ADMIN_REQUIRED/);
+      assert.deepEqual(await audits(),audit);
+    });
+  }finally{await db.close();}
+});
