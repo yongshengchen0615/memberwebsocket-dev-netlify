@@ -101,6 +101,22 @@ function database({ rows = {}, errorTable, hold = () => false, calendarResultId 
 }
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
+test('AC449-POINTS: a rejected tier privilege edit is a form error, not a session or database error', async () => {
+  const db = database();
+  let saves = 0;
+  db.rpc = async (name, args) => {
+    assert.equal(name, 'save_tier_settings_with_privileges');
+    assert.equal(args.p_actor_line_user_id, identity.lineUserId);
+    saves++;
+    return { error: { message: 'INVALID_TIER_PRIVILEGES' } };
+  };
+  const handler = api({features:{membership:true,points:false}});
+  await assert.rejects(handler.handleAction(db, identity, 'admin.member-tiers.save', {
+    tierSettings:[{tierKey:'silver', activityBonusPoints:5}],
+  }), {status:400, code:'INVALID_TIER_PRIVILEGES'});
+  assert.equal(saves,1);
+});
+
 const calendarRow = (id, extra = {}) => ({
   calendar_item_id: id, title: `Activity ${id}`, item_type: 'activity',
   description: 'saved description', starts_on: '2026-11-27', ends_on: '2026-11-28',

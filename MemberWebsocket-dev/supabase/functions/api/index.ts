@@ -247,6 +247,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["EMPTY_GRANT",400,"EMPTY_GRANT","所選服務未設定可發放的點數或會員服務時間。"],
     ["INVALID_SERVICE_MINUTES",400,"INVALID_SERVICE_MINUTES","服務時間必須是 1–1440 分鐘。"],
     ["INVALID_TIER_SETTINGS",400,"INVALID_TIER_SETTINGS","會員等級門檻設定不合法。"],
+    ["INVALID_TIER_PRIVILEGES",400,"INVALID_TIER_PRIVILEGES","請確認會員階級特權的有效範圍。"],
     ["INVALID_CARD_ORDERS",400,"INVALID_CARD_ORDERS","集點卡排序資料不合法。"],
     ["INVALID_REQUIRED_SERVICE_IDS",400,"INVALID_REQUIRED_SERVICE_IDS","票券指定的預約項目無效，請重新選擇。"],
     ["INVALID_REQUIRED_SERVICE_GROUPS",400,"INVALID_REQUIRED_SERVICE_GROUPS","票券預約組合無效，請重新設定。"],
