@@ -533,7 +533,7 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     await scopeTest.test('AC449-DAY: the legacy tier bonus uses the selected booking day in both quote and completion',async dayTest=>{
       // This small fixture includes neither root admin nor leave management.
       // Seed the column contract only. Full rollout and future provisioning
-      // run in provisioning-contract.cjs, with the real writer still off.
+      // run in provisioning-contract.cjs before and after the writer opens.
       await h.db.exec(sql('20261229152141_offer_use_guard.sql').split('CREATE FUNCTION platform_private.install_offer_use_guard')[0]);
       const shops=(await h.db.query("select 'public' as name union all select runtime_schema from platform_private.tenants where runtime_schema is not null")).rows;
       for(const {name} of shops)await h.db.exec('alter table '+name+'.calendar_items add column usable_dates jsonb');
@@ -570,6 +570,18 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
         assert.deepEqual(await complete(selected),{service_minutes:30,bonus:8,points:2});
         assert.deepEqual(await original(),history);
       });
+      await dayTest.test('AC449-LIVE-10 overlapping dated and legacy activities keep one tier bonus on the same booking',async()=>{
+        const {service_day:day}=await get('select ($1::date+6)::text as service_day',[date]);
+        for(const days of [null,[day],[day]]){
+          await h.db.query(`insert into ${s}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,allowed_tier_keys,created_by,updated_by)
+            values($1,'Overlapping activity','event','active',$2,$2,$3,'{general}','system','system')`,['CAL-'+uuid(),day,days]);
+        }
+        const preview=await quote(day);
+        assert.equal(preview.activityMinutes,8);
+        assert.deepEqual(preview.activityPoints,[{pointCardTitle:'Tier activity QA',points:2}]);
+        assert.deepEqual(await complete(day),{service_minutes:30,bonus:8,points:2});
+        assert.deepEqual(await original(),history);
+      });
     });
     await scopeTest.test('AC449-BOOK: a linked ticket uses the stored service day, independent of Taipei redemption day',async couponTest=>{
       const day=await get(`select ((clock_timestamp() at time zone 'Asia/Taipei')::date-1)::text service,
@@ -586,6 +598,8 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
           alter table ${name}.point_card_rewards add column if not exists required_service_groups jsonb not null default '[]'`);
         await h.db.query('select platform_private.install_offer_batch_use_guard($1)',[name]);
       }
+      // The reduced history does not install the December root variants.
+      await h.db.exec(sql('20261221020000_root_native_booking_benefits.sql').split('alter function public.platform_provision_business')[0]);
       await h.db.exec(sql('20261229152149_booking_coupon_service_day.sql'));
       await h.db.exec('update '+s+'.event_ticket_settings set max_tickets_per_day=10');
       const line='U'+'7'.repeat(32);
@@ -638,6 +652,35 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
         await assert.rejects(reserve(linked,wrong),/BOOKING_BENEFIT_SERVICE_REQUIRED|EVENT_TICKET_NOT_AVAILABLE/);
         await assert.rejects(redeem(other,selected),/BOOKING_BENEFIT_SERVICE_REQUIRED/);
         assert.equal(await status(wrong),'claimed');
+      });
+      await couponTest.test('AC449-LIVE-05 direct calendar selections enforce service dates separately from ticket eligibility',async()=>{
+        const ref='CAL-'+uuid();
+        await h.db.query(`insert into ${s}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,created_by,updated_by)
+          values($1,'Selected activity','event','active',$2,$3,$4,'system','system')`,[ref,day.service,day.today,[day.today]]);
+        const reserveActivity=id=>h.db.query(`insert into ${s}.booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,title_snapshot,status)
+          values($1,$2,'calendar',$3,'Selected activity','pending')`,[id,member,ref]);
+        await assert.rejects(reserveActivity(linked),/BOOKING_ACTIVITY_REQUIREMENT_NOT_MET/);
+        await h.db.query('update '+s+'.calendar_items set usable_dates=$1 where calendar_item_id=$2',[[day.service],ref]);
+        await assert.rejects(reserveActivity(other),/BOOKING_ACTIVITY_REQUIREMENT_NOT_MET/);
+        await reserveActivity(linked);
+        await h.db.query('update '+s+'.calendar_items set usable_dates=$1 where calendar_item_id=$2',[[day.today],ref]);
+        await h.db.query('select '+s+'.reconcile_booking_ticket_services($1)',[linked]);
+        assert.equal((await get('select status from '+s+'.booking_benefit_selections where booking_id=$1 and benefit_ref=$2',[linked,ref])).status,'cancelled');
+      });
+      await couponTest.test('AC449-LIVE-06 the first unlinked receipt uses Taipei time and replay preserves the previously held claim',async()=>{
+        const key='QA-DAY-'+uuid(),ref=await claim([day.service]);
+        const prepare=async()=>(await get(`select ${s}.prepare_snapshot_receipt_v2($1,$2,$3,'image/jpeg',100,null,$4,null) result`,
+          [member,key,member+'/accessible/'+key+'.jpg',[{kind:'event',id:ref}]])).result;
+        await assert.rejects(prepare(),/BOOKING_BENEFIT_NOT_AVAILABLE/);
+        const receipts=()=>get('select count(*)::int n from '+s+'.booking_receipts where request_id=$1',[key]);
+        assert.equal((await receipts()).n,0);
+        await setDates(ref,[day.today]);
+        const prepared=await prepare();
+        assert.ok(prepared.receiptId);
+        await setDates(ref,[day.service]);
+        assert.equal((await prepare()).receiptId,prepared.receiptId);
+        assert.equal((await receipts()).n,1);
+        assert.equal(await status(ref),'claimed');
       });
       await couponTest.test('AC449-BOOK-03 service day allows a linked use, preserves actual daily counters and replay',async()=>{
         await assert.rejects(redeem(null,selected),/EVENT_TICKET_NOT_AVAILABLE/);

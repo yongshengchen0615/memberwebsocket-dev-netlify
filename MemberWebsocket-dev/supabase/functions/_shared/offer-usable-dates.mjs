@@ -1,8 +1,9 @@
 import { validBookingCopyDate } from './admin-booking-day-page.mjs';
 
-// Enable only together with the database guard and every booking/redemption path.
-// Never derive this capability from a request field or an admin's role.
-export const usableDatesEnabled = false;
+// The persisted restriction belongs to the offer. Pausing only the editors
+// must never widen previously saved activity or redemption dates.
+export const usableDatesEnabled = true;
+export const offerDateWritesEnabled = usableDatesEnabled;
 
 const mirrored = link => /[?&]source=event-ticket-calendar(?:&|$)/.test(link || '');
 

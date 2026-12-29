@@ -8,9 +8,12 @@ let host;
 test.beforeAll(async () => { host = await startFixture(); });
 test.afterAll(async () => { await host.close(); });
 
-async function openAdmin(page, info, enabled = true, { authorization, eventTickets = [] } = {}) {
+async function openAdmin(page, info, enabled, { authorization, eventTickets = [], calendarItems = [] } = {}) {
+  const { offerDateWritesEnabled } = await import('../../supabase/functions/_shared/offer-usable-dates.mjs');
+  enabled ??= offerDateWritesEnabled;
   const shop = fixture();
   shop.eventTickets = eventTickets;
+  shop.calendarItems = calendarItems;
   shop.assets = [];
   page.on('request', r => { if (r.url().includes('/offer-usable-dates.')) shop.assets.push(r.url()); });
   shop.features = { membership:true, booking:true, technician:true, events:true, calendar:true };
@@ -265,4 +268,26 @@ for (const authorization of ['merchant','platform-root']) test('AC-D449-7 existi
   await close.click();
   await page.locator('#newEventTicketButton').click();
   await expect(toggle(page)).toBeVisible();
+});
+
+test('AC-D449-8 a UUID-only ticket mirror never gets an independent activity date editor',async({page},info)=>{
+  const {nativeOfferOutput}=await import('../../supabase/functions/_shared/native-offer-settings.mjs');
+  const original={calendar_item_id:'manual',title:'獨立活動',item_type:'event',status:'draft',starts_on:day(6),ends_on:day(7)};
+  const mirror={...original,calendar_item_id:'linked',title:'活動票券同步',source_event_ticket_id:'ticket-uuid',
+    starts_on:day(10),ends_on:day(11)};
+  const result=nativeOfferOutput('admin.calendar-items.list',{offers:[original,mirror],bookingServices:[]});
+  expect(result.usableDatesEnabled).toBe(true);
+  expect(result.calendarItems[0].usableDates).toBeNull();
+  expect(result.calendarItems[1]).not.toHaveProperty('usableDates');
+  const shop=await openAdmin(page,info,result.usableDatesEnabled,{authorization:'platform-root',calendarItems:result.calendarItems});
+  await page.locator('#calendarTab').click();
+  await page.locator('#calendarPanel [data-calendar-month-picker]').fill('2032-02');
+  const edit=id=>page.locator('#adminCalendarGrid [data-admin-calendar-item-id="'+id+'"]').first().click();
+  await edit('manual');
+  await expect(toggle(page)).toBeVisible();
+  await page.locator('#calendarEditorModal .editor-modal-close').click();
+  await edit('linked');
+  await expect(page.locator('#calendarItemId')).toHaveValue('linked');
+  await expect(page.locator('#calendarItemForm .offer-days')).toHaveCount(0);
+  expect(shop.requests).toHaveLength(0);
 });

@@ -7,17 +7,28 @@ const ticket={ticketType:'coupon',startsOn:'2028-02-01',endsOn:'2028-03-31'};
 const event={itemType:'event',startsOn:'2028-02-29',endsOn:'2028-03-02'};
 const helpers={record:v=>v&&typeof v==='object',uuid:/^fixture$/};
 
-test('AC449: root must not silently drop dates or let requests enable date selection',()=>{
+test('AC449-LIVE-01 root live saves and reloads keep dates separate while draft paths stay closed',()=>{
  for(const [feature,key,input] of [['event-tickets','eventTicket',ticket],['calendar-items','calendarItem',event]]){
    const body={action:'admin.'+feature+'.save',requestId:'fixture',[key]:input};
    assert.equal(Object.hasOwn(nativeOfferInput(body,helpers).offer,'usableDates'),false);
-   for(const usableDates of [dates,null,[]]){
-     assert.throws(()=>nativeOfferInput({...body,usableDatesEnabled:true,[key]:{...input,usableDates}},helpers),
-      {code:'PLATFORM_FEATURE_DISABLED'});
+   for(const usableDates of [dates,null]){
+     const payload={...body,usableDatesEnabled:false,[key]:{...input,usableDates}};
+     assert.deepEqual(nativeOfferInput(payload,helpers).offer.usableDates,usableDates);
+     for(const closed of [{draftOnly:true},{calendarDraftOnly:true}]){
+       assert.throws(()=>nativeOfferInput({...payload,...closed,usableDatesEnabled:true},helpers),
+         {code:'PLATFORM_FEATURE_DISABLED'});
+     }
    }
-   const list=nativeOfferOutput('admin.'+feature+'.list',{offers:[{usable_dates:dates}],bookingServices:[]});
-   assert.equal(list.usableDatesEnabled,undefined);
-   assert.equal(list[key+'s'][0].usableDates,undefined);
+   assert.throws(()=>nativeOfferInput({...body,[key]:{...input,usableDates:[]}},helpers),{code:'PLATFORM_INVALID_INPUT'});
+   const row=key==='eventTicket'?{ticket_type:'coupon'}:{item_type:'event'};
+   const data={offers:[{...row,usable_dates:dates}],bookingServices:[]};
+   const list=nativeOfferOutput('admin.'+feature+'.list',data);
+   assert.equal(list.usableDatesEnabled,true);
+   assert.deepEqual(list[key+'s'][0].usableDates,dates);
+   assert.deepEqual(nativeOfferOutput(body.action,data)[key].usableDates,dates);
+   const pending=nativeOfferOutput('admin.'+feature+'.list',{...data,pendingActivation:true});
+   assert.equal(pending.usableDatesEnabled,undefined);
+   assert.equal(pending[key+'s'][0].usableDates,undefined);
  }
 });
 

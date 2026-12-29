@@ -547,13 +547,14 @@ test('AC449-BOOK-06 only the dated booking catalog narrows event claims to selec
 });
 
 test('AC449-BOOK-07 the same dated catalog filters independent activities and coupons without weakening tier eligibility or reintroducing mirrors',async()=>{
-  // Exercise the gated catalog in memory. The release constant stays false.
+  // Compare the previous read projection with the actual enabled release module.
   const shared=path.join(root,'supabase/functions/_shared');
   const code=stripTypeScriptTypes(fs.readFileSync(path.join(shared,'booking-benefits.ts'),'utf8'))
-    .replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=true;")
+    .replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=false;")
     .replaceAll("from './","from '"+pathToFileURL(shared+'/').href)
     .replaceAll('from "./','from "'+pathToFileURL(shared+'/').href);
-  const {loadBookingBenefits}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const legacy=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const {loadBookingBenefits}=await modulePromise;
   const dates=['2028-02-29'],summary=async (day,read=loadBookingBenefits)=>{
     const activity={item_type:'event',title:'測試活動',status:'active',starts_on:'2028-02-28',ends_on:'2028-03-01',
       allowed_tier_keys:['silver'],usable_dates:dates};
@@ -569,7 +570,7 @@ test('AC449-BOOK-07 the same dated catalog filters independent activities and co
     const result=await read(db,member,'silver','2028-02-28','',day);
     return result.items.filter(item=>item.kind!=='points').map(item=>item.kind==='calendar'?item.id:item.kind).sort();
   };
-  const old=await summary('2028-03-01',(await modulePromise).loadBookingBenefits);
+  const old=await summary('2028-03-01',legacy.loadBookingBenefits);
   assert.deepEqual(old,['KEPT','PICKED','event']);
   assert.deepEqual(await summary('2028-02-29'),old);
   assert.deepEqual(await summary('2028-03-01'),['KEPT']);

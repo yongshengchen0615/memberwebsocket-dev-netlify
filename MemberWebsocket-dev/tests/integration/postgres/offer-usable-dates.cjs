@@ -80,7 +80,7 @@ async function setup(db){
  await db.exec(`insert into ${s}.calendar_items(calendar_item_id,item_type,starts_on) values('old','event','2096-02-29')`);
 }
 
-test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant until eligible consumers exist',async t=>{
+test('AC449 PG17: original offer dates stay scoped and atomic through activation and rollback',async t=>{
  const {db}=await database();
  try{
   await setup(db);
@@ -103,8 +103,8 @@ test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant unti
    }
    await assert.rejects(db.exec("select platform_private.install_offer_usable_dates('other')"),/PLATFORM_INVALID_BUSINESS_SCHEMA/);
   });
-  // This isolated database alone simulates a future rollout.
-  await db.exec("create or replace function platform_private.offer_usable_dates_enabled() returns boolean language sql stable set search_path='' as $$select true$$");
+  const activate=()=>db.exec(read('20261229152150_enable_offer_usable_dates'));
+  await activate();
   await t.test('AC449-01 bulk save and bonus wrapper round-trip. Omission keeps dates and explicit null removes them',async()=>{
    await batch({...event,usableDates:selected});
    assert.deepEqual((await db.query("select to_jsonb(c)->'usable_dates' d from "+s+".calendar_items c where title='Activity'")).rows[0].d,selected);
@@ -175,6 +175,31 @@ test('AC449 PG17: manual offer date lists remain scoped, atomic and dormant unti
    assert.deepEqual((await root('admin.calendar-items.list')).offers.find(i=>i.calendar_item_id===x.savedId).usable_dates,selected);
    assert.deepEqual((await root(read)).offers[0].usable_dates,['2097-01-01']);
    assert.deepEqual((await list('public')).map(i=>i.usable_dates),[null]);
+  });
+  await t.test('AC449-LIVE-03 disabling only date writes keeps saved dates and permits unrelated edits',async()=>{
+   await db.exec("create or replace function platform_private.offer_usable_dates_enabled() returns boolean language sql stable set search_path='' as $$select false$$");
+   try{
+    await db.query("update "+s+".event_tickets set title='Kept'");
+    const rows=async()=>(await root('admin.event-tickets.list')).offers;
+    assert.deepEqual((await rows())[0].usable_dates,['2097-01-01']);
+    await assert.rejects(db.query("update "+s+".event_tickets set usable_dates=null"),/PLATFORM_FEATURE_DISABLED/);
+    await assert.rejects(db.query("update "+s+".event_tickets set usable_dates=$1",[selected]),/PLATFORM_FEATURE_DISABLED/);
+    await assert.rejects(db.query("update "+s+".event_tickets set ends_on='2096-03-01'"),/PLATFORM_INVALID_INPUT/);
+    assert.deepEqual((await rows())[0].usable_dates,['2097-01-01']);
+   }finally{await activate();}
+  });
+  await t.test('AC449-LIVE-07 revoked booking, technician or offer permissions block additions and clearing saved days',async()=>{
+   const enabled={events:true,calendar:true,booking:true,technician:true};
+   const features=value=>db.query("update platform_private.tenants set features=$1 where id=$2",[value,tenant]);
+   try{
+    for(const flag of ['events','technician','booking']){
+      await features({...enabled,[flag]:false});
+      for(const dates of [null,selected])await assert.rejects(db.query('update '+s+'.event_tickets set usable_dates=$1',[dates]),/PLATFORM_FEATURE_DISABLED/);
+    }
+    await features({...enabled,calendar:false});
+    await assert.rejects(batch({...event,usableDates:selected}),/PLATFORM_FEATURE_DISABLED/);
+    await assert.rejects(db.query('update '+s+'.calendar_items set usable_dates=null where usable_dates is not null'),/PLATFORM_FEATURE_DISABLED/);
+   }finally{await features(enabled);}
   });
   await t.test('AC449-04 future tenant, all designated off, late leave and annual windows',async()=>{
    const other=schema(second);

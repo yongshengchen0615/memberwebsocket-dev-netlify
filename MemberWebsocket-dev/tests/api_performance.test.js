@@ -778,6 +778,8 @@ test('AC449: event list and detail remove direct use outside the Taipei date and
     assert.ok(result.offers.every(o=>!('usableDates' in o.ticket) && !('usable_dates' in o.ticket)));
     return {byId:Object.fromEntries(result.offers.map(o=>[o.claim.claimId,o])),calls:db.calls.map(c=>c.table)};
   };
+  assert.equal(handler.usableDatesEnabled,true);
+  handler.usableDatesEnabled = false; // Prior release, with no columns in its catalog.
   const before = await list();
   assert.equal(before.byId.DIRECT.canUse,true);
   assert.ok(!('directUseDateBlocked' in before.byId.DIRECT));
@@ -804,6 +806,8 @@ test('AC449: event list and detail remove direct use outside the Taipei date and
     assert.equal(byId[id].canUse,false);
     assert.ok(!byId[id].directUseDateBlocked);
   }
+  handler.offerDateWritesEnabled = false; // Pausing editors must preserve existing constraints.
+  assert.deepEqual(await list(),{byId,calls});
   const detail = await handler.handleAction(database({rows}),identity,'user.event.ticket.detail',{eventTicketId:'DIRECT'});
   assert.equal(detail.offer.directUseDateBlocked,true);
   now++;
@@ -823,6 +827,32 @@ test('AC449: event list and detail remove direct use outside the Taipei date and
   assert.deepEqual(await list(),{byId,calls});
 });
 
+const offerDateShop={slug:'synthetic-offer',features:{booking:true,events:true,calendar:true}};
+test('AC449-LIVE-09 date edits require a current merchant, booking, technician and full offer permissions',async()=>{
+  for(const [feature,action,field,offer] of [
+    ['calendar','admin.calendar-items','calendarItems',{calendarItem:{itemType:'event',startsOn:'2028-02-29',usableDates:['2028-02-29']}}],
+    ['events','admin.event-tickets','eventTickets',{eventTicket:{ticketType:'coupon',usableDates:null}}],
+  ]){
+    const features=offerDateShop.features;
+    for(const shop of [null,{...offerDateShop,features:{...features,booking:false}},
+      {...offerDateShop,features:{...features,technician:false}},
+      {...offerDateShop,features:{...features,[feature]:false}},
+      {...offerDateShop,operatorActionGrants:[feature+'.tiers']}]){
+      const handler=api(shop),dates=['2026-11-27'];
+      const db=database({rows:{event_tickets:[{...event,ticket_type:'coupon',usable_dates:dates}],
+        calendar_items:[calendarRow('CAL-ACTIVE',{item_type:'event',usable_dates:dates})]}});
+      const response=await handler.handleAction(db,identity,action+'.list',{usableDatesEnabled:true});
+      assert.equal(response.usableDatesEnabled,undefined);
+      assert.equal(response[field][0].usableDates,undefined);
+      await assert.rejects(handler.handleAction(db,identity,action+'.save',{...offer,usableDatesEnabled:true}),{code:'OFFER_DATES_DISABLED'});
+      assert.equal(db.calls.some(c=>c.table==='apply_calendar_batch'),false);
+      assert.deepEqual(db.writes,[]);
+    }
+    const allowed=api({...offerDateShop,operatorActionGrants:[feature+'.manage']});
+    assert.equal((await allowed.handleAction(database(),identity,action+'.list',{})).usableDatesEnabled,true);
+  }
+});
+
 test('AC449: disabled date selection is rejected before any calendar or ticket mutation, even on batch saves', async () => {
   const item = { itemType:'event', title:'A', startsOn:'2028-02-29', usableDates:['2028-02-29'] };
   for (const [action, payload] of [
@@ -831,15 +861,36 @@ test('AC449: disabled date selection is rejected before any calendar or ticket m
     ['admin.event-tickets.save', { eventTicket:{ticketType:'coupon', usableDates:null} }],
   ]) {
     const db = database();
-    await assert.rejects(api().handleAction(db, identity, action, { ...payload, usableDatesEnabled:true }),
+    const handler=api(offerDateShop);
+    handler.offerDateWritesEnabled=false;
+    await assert.rejects(handler.handleAction(db, identity, action, { ...payload, usableDatesEnabled:true, offerDateWritesEnabled:true }),
       {code:'OFFER_DATES_DISABLED'});
     assert.equal(db.calls.some(c=>c.table==='apply_calendar_batch'||c.table==='event_tickets'),false);
   }
 });
 
+test('AC449-LIVE-02 admin editor capability and date lists require an active admin and can be paused without exposing saved fields',async()=>{
+  const handler=api(offerDateShop);
+  const dates=['2026-11-27'];
+  const rows={event_tickets:[{...event,ticket_type:'coupon',usable_dates:dates}],
+    calendar_items:[calendarRow('CAL-ACTIVE',{item_type:'event',usable_dates:dates})]};
+  for (const [action,field] of [['admin.calendar-items.list','calendarItems'],['admin.event-tickets.list','eventTickets']]){
+    const read=(items=rows)=>handler.handleAction(database({rows:items}),identity,action,{});
+    await assert.rejects(read({...rows,admins:[]}),{code:'ADMIN_PENDING'});
+    const active=await read();
+    assert.equal(active.usableDatesEnabled,true);
+    assert.deepEqual(active[field][0].usableDates,dates);
+    handler.offerDateWritesEnabled=false;
+    const paused=await read();
+    assert.equal(paused.usableDatesEnabled,undefined);
+    assert.equal(paused[field][0].usableDates,undefined);
+    handler.offerDateWritesEnabled=true;
+  }
+});
+
 test('AC449: isolated calendar editor forwards dates in the original transaction and returns only its own row',async()=>{
-  const handler=api();
-  handler.usableDatesEnabled=true; // Isolated handler only, never supplied by a client.
+  const handler=api(offerDateShop);
+  assert.equal(handler.offerDateWritesEnabled,true);
   const usableDates=['2026-11-27'];
   const row=calendarRow('CAL-SAVED',{item_type:'event',usable_dates:usableDates});
   const db=database({rows:{calendar_items:[calendarRow('NOT-MINE'),row]}});
@@ -858,8 +909,8 @@ test('AC449: isolated calendar editor forwards dates in the original transaction
 });
 
 test('AC449: restricted ticket updates compare the original version at write time, older tabs omit date changes',async()=>{
-  const handler=api();
-  handler.usableDatesEnabled=true;
+  const handler=api(offerDateShop);
+  assert.equal(handler.offerDateWritesEnabled,true);
   const version='2026-11-20T00:00:00Z';
   const row={...event,ticket_type:'coupon',updated_at:version,usable_dates:['2026-11-27']};
   const db=database({rows:{event_tickets:[row]}});
@@ -897,8 +948,8 @@ test('AC449: legacy batch shapes cannot carry the new dates outside the validate
   }
 });
 test('AC449: an updated leave roster or a closed feature is an actionable save error',async()=>{
-  const handler=api();
-  handler.usableDatesEnabled=true;
+  const handler=api(offerDateShop);
+  assert.equal(handler.offerDateWritesEnabled,true);
   for(const [message,code,status] of [['PLATFORM_INVALID_INPUT','INVALID_OFFER_DATES',400],['PLATFORM_FEATURE_DISABLED','OFFER_DATES_DISABLED',403]]){
     const db=database();
     const original=db.rpc;
@@ -1003,6 +1054,8 @@ test('AC449-read-10 core fallback groups eligible activity dates and reads linke
   return {periods:Array.from(result.items,i=>[i.calendarItemId,i.startsOn,i.endsOn]),
     reads:db.calls.filter(c=>c.table==='event_tickets')};
  };
+ assert.equal(handler.usableDatesEnabled,true);
+ handler.usableDatesEnabled=false;
  const old=await load([activity,linked],'user.calendar.bootstrap',{usableDatesEnabled:true});
  assert.equal(old.reads.length,0);
  assert.deepEqual(old.periods,[['ACT',common.starts_on,common.ends_on],['LINK',common.starts_on,common.ends_on]]);

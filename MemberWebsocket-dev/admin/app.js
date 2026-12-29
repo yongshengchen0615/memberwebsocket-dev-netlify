@@ -594,9 +594,10 @@
     const ticket = key === 'eventTicket';
     const record = ticket ? state.eventTickets.find(row => row.eventTicketId === els.eventTicketId.value)
       : state.calendarItems.find(row => row.calendarItemId === els.calendarItemId.value);
-    // Fixed coupons omit both the internal template ID and usableDates.
-    // Editable existing tickets include usableDates even when it is null.
-    if (ticket && els.eventTicketId.value && (!record || !Object.hasOwn(record,'usableDates'))) return;
+    // Only original, editable offers include usableDates, even when null.
+    // Fixed tickets and UUID-only mirrors omit their internal IDs in the UI.
+    const existing = ticket ? els.eventTicketId.value : els.calendarItemId.value;
+    if (existing && (!record || !Object.hasOwn(record,'usableDates'))) return;
     if (ticket && (record?.fixedTicketTemplateId || record?.referralSourceEventTicketId ||
         window.BusinessWorkspace?.deferredOfferCalendar?.() === true)) return;
     if (!ticket && record && (!window.MemberAdminCalendarScopes.belongsToScope('activity',record) ||

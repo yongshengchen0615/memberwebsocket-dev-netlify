@@ -253,16 +253,17 @@ test('booking lists each valid administrator-issued claim without unlocking a sa
 test('AC449 non-booking current offers use the Taipei day, preserve undated tickets and cannot be overridden by the caller', async()=>{
   const {stripTypeScriptTypes}=require('node:module');
   const source=require('node:fs').readFileSync(path.join(root,'supabase/functions/_shared/latest-available-offers.ts'),'utf8');
-  const code=stripTypeScriptTypes(source).replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=true;");
-  const gated=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const code=stripTypeScriptTypes(source).replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=false;");
+  const released=await offers;
+  const legacy=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
   const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'});
-  const read=async(dates,mod=gated)=>{
+  const read=async(dates,mod=released)=>{
     const {db,calls}=fixture({event_tickets:[{id:'event-1',title:'活動券',status:'active',
       quota:0,allowed_tier_keys:['silver'],usable_dates:dates}]});
     const text=await mod.buildLatestAvailableOffersSection(db,'member-1','silver',{strict:true,today:'2099-01-01'});
     return {text,reads:calls.filter(c=>c.table==='event_tickets'&&c.columns)};
   };
-  const baseline=await read(['2099-01-01'],await offers);
+  const baseline=await read(['2099-01-01'],legacy);
   assert.match(baseline.text,/活動券（已領取）/);
   assert.doesNotMatch(baseline.reads[0].columns,/usable_dates/);
   const later=await read(['2099-01-01']);

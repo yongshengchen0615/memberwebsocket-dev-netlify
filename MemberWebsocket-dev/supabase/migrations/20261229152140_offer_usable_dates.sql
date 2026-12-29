@@ -11,8 +11,19 @@ DECLARE
 BEGIN
  IF TG_OP='UPDATE' THEN previous:=OLD.usable_dates; END IF;
  IF NEW.usable_dates IS NULL AND previous IS NULL THEN RETURN NEW; END IF;
- IF platform_private.offer_usable_dates_enabled() IS NOT TRUE THEN
+ IF NEW.usable_dates IS DISTINCT FROM previous AND platform_private.offer_usable_dates_enabled() IS NOT TRUE THEN
   RAISE EXCEPTION 'PLATFORM_FEATURE_DISABLED';
+ END IF;
+ -- Removing a selection widens the offer. Require the same merchant
+ -- authorization as adding dates, even if the caller is an older editor.
+ IF NEW.usable_dates IS DISTINCT FROM previous AND TG_TABLE_SCHEMA<>'public' THEN
+  SELECT t.id INTO tenant_id FROM platform_private.tenants t
+  JOIN platform_private.admin_qualifications q ON q.applicant_line_user_id=t.owner_line_user_id AND q.status='approved'
+  WHERE t.runtime_schema=TG_TABLE_SCHEMA AND t.runtime_schema='business_'||replace(t.id::text,'-','')
+   AND t.status='active' AND (t.expires_at IS NULL OR t.expires_at>clock_timestamp())
+   AND t.features->'booking'='true'::jsonb AND t.features->'technician' IS DISTINCT FROM 'false'::jsonb
+   AND t.features->(CASE TG_TABLE_NAME WHEN 'calendar_items' THEN 'calendar' WHEN 'event_tickets' THEN 'events' END)='true'::jsonb;
+  IF tenant_id IS NULL THEN RAISE EXCEPTION 'PLATFORM_FEATURE_DISABLED'; END IF;
  END IF;
  IF NEW.usable_dates IS NULL THEN RETURN NEW; END IF;
 
@@ -60,12 +71,6 @@ BEGIN
    THEN RAISE EXCEPTION 'PLATFORM_FEATURE_DISABLED'; END IF;
   RETURN NEW;
  END IF;
- SELECT t.id INTO tenant_id FROM platform_private.tenants t
- JOIN platform_private.admin_qualifications q ON q.applicant_line_user_id=t.owner_line_user_id AND q.status='approved'
- WHERE t.runtime_schema=TG_TABLE_SCHEMA AND t.runtime_schema='business_'||replace(t.id::text,'-','')
-  AND t.status='active' AND (t.expires_at IS NULL OR t.expires_at>clock_timestamp())
-  AND t.features->'booking'='true'::jsonb AND t.features->'technician' IS DISTINCT FROM 'false'::jsonb;
- IF tenant_id IS NULL THEN RAISE EXCEPTION 'PLATFORM_FEATURE_DISABLED'; END IF;
 
  -- Keep a previously saved selection when leave is added later. One lookup
  -- per touched year, within the existing leave RPC's 366-day limit.

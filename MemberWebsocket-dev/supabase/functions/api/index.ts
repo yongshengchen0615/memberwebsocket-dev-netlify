@@ -1,5 +1,5 @@
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
-import { usableDatesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -1287,7 +1287,7 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
 function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount = 0, accentTierSettings: any[] = []): Json {
   return {
     eventTicketId: row.event_ticket_id,
-    ...(admin && usableDatesEnabled ? adminOfferDates(row,true) : {}),
+    ...(admin && mayEditOfferDates(true) ? adminOfferDates(row,true) : {}),
     title: row.title,
     ticketType: row.ticket_type,
     description: row.description || "",
@@ -1655,7 +1655,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
 
 function calendarClient(row: any, accentTierSettings: any[] = [], admin = false): Json {
   return {
-    ...(admin && usableDatesEnabled ? adminOfferDates(row,false) : {}),
+    ...(admin && mayEditOfferDates(false) ? adminOfferDates(row,false) : {}),
     calendarItemId: row.calendar_item_id,
     title: row.title,
     itemType: row.item_type,
@@ -2086,9 +2086,20 @@ async function saveTicketTemplate(supabase: SupabaseClient, actor: string, body:
   return { ticket: mapTicketTemplate(row) };
 }
 
+// The runtime has already intersected merchant and operator grants. A
+// date editor also needs access to this merchant's designated leave calendar.
+function mayEditOfferDates(ticket: boolean): boolean {
+  const business = typeof businessContext === 'function' ? businessContext() : null;
+  const feature = ticket ? 'events' : 'calendar';
+  const grants = business?.operatorActionGrants;
+  return offerDateWritesEnabled && Boolean(business?.slug) && business?.features?.[feature] === true
+    && business?.features?.booking === true && business?.features?.technician !== false
+    && (grants == null || (Array.isArray(grants) && grants.includes(feature+'.manage')));
+}
+
 function checkOfferDates(input: Json, ticket: boolean, version: unknown) {
   if (!Object.hasOwn(input, 'usableDates')) return;
-  if (!usableDatesEnabled) throw new ApiError(403,'OFFER_DATES_DISABLED','尚未開放指定可使用日期。');
+  if (!mayEditOfferDates(ticket)) throw new ApiError(403,'OFFER_DATES_DISABLED','尚未開放指定可使用日期。');
   if (!validOfferDates(input,ticket)) throw new ApiError(400,'INVALID_OFFER_DATES','請確認活動期間和可使用日期。');
   if ((ticket ? input.eventTicketId : input.calendarItemId) && !asText(version,100))
     throw new ApiError(409,'CONFLICT','請重新載入最新設定後再儲存可使用日期。');
@@ -2859,7 +2870,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const visibleItems = items.flatMap((item:any) => {
       if (item.itemType === 'holiday') return [item];
       const visibility = tierVisibility(item.allowedTierKeys,profile.tierKey,
-        usableDatesEnabled ? item.visibilityPolicy || policy : policy,tiersEnabled);
+        usableDatesEnabled && ['eligible_only','higher_preview'].includes(item.visibilityPolicy)
+          ? item.visibilityPolicy : policy,tiersEnabled);
       return visibility.visible ? [{...item,...visibility}] : [];
     });
     if (action === "user.calendar.bootstrap") return { profile,items:visibleItems };
@@ -2919,7 +2931,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       tickets:cardData.tickets,
       eventTickets,
       calendarItems:calendar,
-      ...(usableDatesEnabled ? {usableDatesEnabled} : {}),
+      ...(mayEditOfferDates(true) || mayEditOfferDates(false) ? {usableDatesEnabled} : {}),
       messagePresets,
       bookingServices,
       bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],
@@ -3040,9 +3052,9 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       bookingServiceOptions(supabase),
       summaryStats(supabase),
     ]);
-    return { ...(usableDatesEnabled ? {usableDatesEnabled} : {}),eventTickets,bookingServices,bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],stats };
+    return { ...(mayEditOfferDates(true) ? {usableDatesEnabled} : {}),eventTickets,bookingServices,bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],stats };
   }
-  if (action === "admin.calendar-items.list") return { ...(usableDatesEnabled ? {usableDatesEnabled} : {}),calendarItems:await calendarItems(supabase,false) };
+  if (action === "admin.calendar-items.list") return { ...(mayEditOfferDates(false) ? {usableDatesEnabled} : {}),calendarItems:await calendarItems(supabase,false) };
   if (action === "admin.summary") return { stats:await summaryStats(supabase) };
   if (action === "admin.integration-overview") return await adminIntegrationOverview(supabase);
 
