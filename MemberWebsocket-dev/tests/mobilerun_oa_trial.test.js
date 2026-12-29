@@ -62,7 +62,9 @@ async function invoke({mode='observe',write,headers={},anonymous=false,env={},cl
     return Response.json(screen([outgoing,row(0,1)],changed&&reads.length===4?'其他櫃檯':chat));
   };
   const log=(...args)=>logs.push(args);
-  require('node:vm').runInNewContext(script,{
+  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+require('node:vm').runInNewContext(script,{
+    MOBILERUN_TEST_DEVICE_ID,
     Deno:{env:{get:k=>config[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:log,warn:log,error:log,log},
     createClient:()=>({rpc}),runOaTrial,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl,now:()=>time}),
     handleRelayWebhook:()=>{log('webhook');return new Response();},

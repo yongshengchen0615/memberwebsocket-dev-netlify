@@ -92,7 +92,7 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
 // Each adapter write must use the lease and compare expected state on the server.
 // Only an atomic claim may move a queued entry to submitting; a lost provider
 // response leaves the entry reviewable, never put back automatically.
-export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
+export async function relayTick({queue,phone,scanRunner=/** @type {{tick:(scope:any)=>Promise<string|null>,pending?:(lease:string)=>Promise<boolean>}|null} */(null),hourlyRunner=/** @type {{requested:boolean,scheduled:boolean,reserve:(lease:string)=>Promise<boolean>,ready:(lease:string)=>Promise<boolean>,adopt:(lease:string)=>Promise<boolean>,handoff?:(lease:string)=>Promise<boolean>}|null} */(null),onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
   const started=now();
   const observePhase=(stage,elapsedMs)=>{
     if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0){
@@ -124,6 +124,15 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
       // Missing optional evidence must not break ordinary forwarding. Never
       // retry the task write or attach a digest after an uncertain outcome.
       const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
+      // Future-only source capture is separate from delivery. Record the
+      // exact outgoing digest before submit; a missing approved identity or
+      // evidence storage failure cannot replay or block ordinary forwarding.
+      if(typeof queue.prepareSource==='function'&&entry.dispatchLease===lease&&
+        entry.eventKind==='created'&&entry.booking.eventKind==='created'&&
+        entry.frontdeskFormat===true&&entry.ordinaryFormat===true&&entry.booking.replyReference){
+        try{await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body));}
+        catch{/* not eligible for automated confirmation */}
+      }
       const taskId=await phone.submit(entry,body);
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
       const recorded=submission?await queue.recordTask(lease,entry.id,taskId,submission)
@@ -144,21 +153,47 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
     let snapshot=initial;
     if(snapshot.phase==='off'&&device.busy===false){
-      if(device.state==='ready'&&typeof queue.adoptReady==='function'&&await queue.adoptReady(lease)===true){
-        snapshot=await queue.snapshot(lease);
+      if(device.state==='ready'){
+        const ordinaryAdopt=typeof queue.adoptReady==='function'&&await queue.adoptReady(lease)===true;
+        let externalAdopt=false;
+        if(!ordinaryAdopt&&hourlyRunner?.requested===true){
+          try{externalAdopt=await hourlyRunner.adopt(lease)===true;}catch{/* no unsafe adoption */}
+        }
+        if(ordinaryAdopt||externalAdopt)snapshot=await queue.snapshot(lease);
       }else if(device.state==='stopped'&&typeof queue.observeExternalStop==='function'){
         await queue.observeExternalStop(lease);
       }
     }
     const replyResult=await replyWorkerTick({queue,phone,lease,snapshot,device,onTaskMetrics});
     if(replyResult!==null)return replyResult;
+    // A new recognition scan can use an already-owned, idle phone only.
+    // Ordinary forwarding, active tasks and retired scan reconciliation
+    // retain precedence; the database rechecks global queued work.
+    if(scanRunner&&snapshot.phase==='owned'&&snapshot.enabled===true&&snapshot.queued===0&&
+      !snapshot.active&&device.state==='ready'&&device.busy===false){
+      const scanned=await scanRunner.tick({lease,snapshot,device});
+      if(scanned!==null)return scanned;
+      // A previous scan may have discarded one unanswered booking while
+      // another sealed candidate remains. Continue in a fresh lease.
+      if(typeof scanRunner.pending==='function'){
+        try{
+          if(await scanRunner.pending(lease)===true)return 'llm_scan_ready';
+          // A scheduled shared cycle can give the ready device to another
+          // eligible tenant only through the atomic, current-lease handoff.
+          // Never boot or stop a second device here.
+          if(typeof hourlyRunner?.handoff==='function'&&await hourlyRunner.handoff(lease)===true)return 'llm_scan_handoff';
+        }catch{/* ordinary idle proceeds */}
+      }
+    }
     if(snapshot.externalReadyOwner===true&&snapshot.phase==='owned'&&snapshot.queued===0&&!snapshot.active&&device.state==='ready'&&device.busy===false&&typeof queue.releaseExternalIdle==='function'){
       if(await queue.releaseExternalIdle(lease)===true)return 'external_idle';
     }
     if(device.busy===false&&device.state==='ready'&&snapshot.phase==='starting'){
       // At startup, reconcile readiness and reserve a stop in one atomic
       // global queue check. A cancellation during boot can leave no work.
-      const observed=await queue.reconcileReady(lease);
+      let hourlyReady=false;
+      if(hourlyRunner){try{hourlyReady=await hourlyRunner.ready(lease)===true;}catch{/* preserve normal reconciliation */}}
+      const observed=hourlyReady?'owned':await queue.reconcileReady(lease);
       const resolution=typeof observed==='string'?observed:observed?.phase;
       if(resolution==='owned'||resolution==='stopping')
         observePhase('reserve_start_to_observed_ready',observed?.phaseElapsedMs);
@@ -182,6 +217,13 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
     }
     if(phase==='starting'||phase==='stopping'||phase==='review')return 'wait';
     if(phase!=='off'&&phase!=='owned')return 'wait';
+    // Cold hourly boots are a distinct leased reservation, never a
+    // synthesized booking or a provider callback assertion.
+    if(hourlyRunner?.scheduled===true&&phase==='off'&&snapshot.enabled===true&&snapshot.queued===0&&
+      !snapshot.active&&device.state==='stopped'&&device.busy===false){
+      if(await hourlyRunner.reserve(lease)!==true)return 'changed';
+      await phone.resume();return 'resume';
+    }
     const action=nextRelayAction({...snapshot,ownsDevice:phase==='owned',device});
     if(action==='wait'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&
       snapshot.queued===0&&!snapshot.active){
@@ -205,6 +247,15 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
         const quarantine=next==='review'&&reason==='uncertain'&&task.terminal===true&&
           task.verifiedTaskId===snapshot.active.taskId&&['completed','failed','cancelled'].includes(task.status)&&
           typeof queue.quarantineTerminal==='function';
+        // Seal only after an exact authenticated terminal task GET, while
+        // the original job is still running under this same live lease.
+        // The private source adapter will independently check a prepared
+        // receipt, original body and approved native account or decline.
+        if(next==='sent'&&snapshot.active.eventKind!=='cancelled'&&
+          task.verifiedTaskId===snapshot.active.taskId&&typeof queue.sealSource==='function'){
+          try{await queue.sealSource(lease,snapshot.active.id,task.verifiedTaskId,task.terminalSource);}
+          catch{/* delivery can succeed without automated confirmation eligibility */}
+        }
         const finished=quarantine
           ? await queue.quarantineTerminal(lease,snapshot.active.id,snapshot.active.taskId,task.status)
           : await queue.finish(lease,snapshot.active.id,next,reason);
@@ -225,6 +276,13 @@ export async function relayTick({queue,phone,onReceiptDiagnostic,onQueueWait,onW
             observePhase('receipt_to_stop_reservation',Math.round(now()-finishedAt));
             await phone.stop();
             return true;
+          }
+          // A verified future receipt may need an idle scan on the next
+          // fresh lease. Missing proof or a disabled gate preserves the
+          // original immediate-stop path. Never submit while this lease is
+          // still finalizing an ordinary delivery.
+          if(scanRunner&&snapshot.queued===0&&device.busy===false){
+            try{if(await scanRunner.pending(lease)===true)return 'llm_scan_ready';}catch{/* keep ordinary stop */}
           }
           if(snapshot.queued===0&&await stopAfterReceipt())return 'reserve_stop';
           let mayContinue=snapshot.queued>0;

@@ -193,3 +193,22 @@ test('AC-513-SOURCE-01: authorized semantic decisions bind exact native reply an
   assert.deepEqual(await nativeLlmPairDigests(a,b,room,decisions.map(x=>({...x,recipient:'forged'}))),[]);
   assert.deepEqual(await nativeLlmPairDigests(a,a,room,decisions),[]);
 });
+
+test('AC513-OUTBOUND-01: future original sender capture only recognizes two independent complete native outgoing rows',async()=>{
+ const {nativeSentOriginalDigest}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const {sources}=await nativeBatch(1,room);const [{reference,original}]=sources;
+ const page=()=>screen([native('chat_ui_row_text_message','',[380,180,1060,245],[native('chat_ui_message_text',original,[400,182,1040,242])])],room);
+ const a=page(),b=page();
+ assert.deepEqual(await nativeSentOriginalDigest(a,b,room,reference),{reference,messageSha256:createHash('sha256').update(original).digest('hex')});
+ assert.equal(await nativeSentOriginalDigest(a,a,room,reference),null);
+ assert.equal(await nativeSentOriginalDigest(a,{...a},room,reference),null);
+ for(const change of [
+  s=>s.a11y_tree.children[1].children[0].text+='乙',
+  s=>s.a11y_tree.children[1].children[0].text=original.slice(0,70)+'…',
+  s=>s.a11y_tree.children[1].children[0].isVisibleToUser=false,
+  s=>s.a11y_tree.children[1].children.push(native('forwarded','轉寄',[400,182,450,205])),
+  s=>s.a11y_tree.children.push(structuredClone(s.a11y_tree.children[1])),
+  s=>s.a11y_tree.children[1].children.push(native('chat_ui_sending','', [400,182,450,205])),
+  s=>s.a11y_tree.children[0].text='假房間',
+ ]){const p=page();change(p);assert.equal(await nativeSentOriginalDigest(a,p,room,reference),null,String(change));}
+});
