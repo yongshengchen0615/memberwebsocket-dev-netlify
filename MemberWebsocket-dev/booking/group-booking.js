@@ -60,7 +60,13 @@
   system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}, options) {
     if(window.NativeBookingPractice?.active?.()&&['user.booking.group.create','user.booking.group.update','user.booking.receipt.prepare','user.booking.receipt.finalize','user.booking.receipt.cancel'].includes(action))throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實資料。');
     if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
-    if (state.companionShop && (state.idToken !== idToken || state.companionShop !== companionShop(config))) {
+    if (state.idToken && state.idToken !== idToken) {
+      // The page emits member-loaded after the new token's bootstrap. Drop
+      // the old member here, so that event won't erase the new catalog.
+      state.historyMemberId = '';
+      state.bookingGroups.clear();
+      invalidateDatedTechnicianScope();
+    } else if (state.companionShop && state.companionShop !== companionShop(config)) {
       clearCompanionScope();
     }
     state.config = config;
@@ -117,7 +123,6 @@
       }
       state.companionRequest = null;
       state.companionFriends = companionChoices((legacyGroup || group).companionFriends);
-      refreshConfirmationNames();
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianIds = Array.isArray(group.settings?.primaryTechnicianIds)
         ? [...new Set(group.settings.primaryTechnicianIds.filter(id=>typeof id==='string'&&id))] : null;
@@ -154,6 +159,7 @@
       state.catalogReady = true;
       const companionGenderChanged=syncSelectedCompanionGenders();
       if(companionGenderChanged)reconcileParticipantTechnicians();
+      refreshConfirmationCompanions();
       base.settings = {
         ...(base.settings || {}),
         maxPartySize: state.maxPartySize,
@@ -776,8 +782,15 @@
     }
     // Number collisions in the full authorized list, not the remaining
     // choices for one guest. Never disambiguate with a phone or member code.
+    const labels = new Set(['一般同行者']);
     for (const friend of choices.values()) {
-      if (counts.get(friend.name) > 1) friend.name += '（同名 ' + friend.order + '）';
+      const name = friend.name;
+      if (counts.get(name) > 1 || labels.has(name)) {
+        do {
+          friend.name = name + '（同名 ' + friend.order++ + '）';
+        } while (labels.has(friend.name) || counts.has(friend.name));
+      }
+      labels.add(friend.name);
     }
     return choices;
   }
@@ -791,9 +804,23 @@
     return participantLabel(index) + (index === 0 ? '（本人）' : friend ? ' · ' + friend.name : '');
   }
 
-  function refreshConfirmationNames() {
-    document.getElementById('bookingConfirmSummary')?.querySelectorAll('[data-companion-title]').forEach(title => {
-      title.textContent = participantTitle(Number(title.dataset.companionTitle));
+  function unavailableCompanion(index) {
+    return Boolean(index > 0 && state.participantFriends[index] && !friendFor(index));
+  }
+
+  function participantGenderLabel(index) {
+    const gender = unavailableCompanion(index) ? '' : state.participantGenders[index];
+    return '預約人性別：' + (gender === 'female' ? '女性' : gender === 'male' ? '男性' : '未設定');
+  }
+
+  function refreshConfirmationCompanions() {
+    // Only update identity-dependent fields. The confirmed price snapshot
+    // must not be recalculated by a background roster read.
+    document.getElementById('bookingConfirmSummary')?.querySelectorAll('[data-companion-index]').forEach(card => {
+      const index = Number(card.dataset.companionIndex);
+      card.querySelector('strong').textContent = participantTitle(index);
+      card.querySelector('[data-companion-gender]').textContent = participantGenderLabel(index);
+      card.querySelector('[data-companion-technician]').textContent = '預約技師：' + technicianLabel(state.participantTechnicians[index], index);
     });
   }
 
@@ -808,7 +835,7 @@
     state.companionFriends.clear();
     state.ownerRewardPreview = null;
     state.rewardQuoteSequence++;
-    refreshConfirmationNames();
+    refreshConfirmationCompanions();
     if (state.partySize > 1) renderParticipantCards();
   }
 
@@ -858,7 +885,7 @@
       option.textContent = friend.name;
       select.append(option);
     }
-    if (state.participantFriends[index] && !friendFor(index)) {
+    if (unavailableCompanion(index)) {
       // A lost link must never become an ordinary guest without confirmation.
       const unavailable = document.createElement('option');
       unavailable.textContent = state.companionRequest ? '正在更新同行者名單…' : '此好友目前不可選，請重新選擇';
@@ -899,7 +926,7 @@
 
   function createParticipantGenderField(index) {
     const profileLocked = index === 0 && Boolean(state.memberProfileGender) || index > 0 && Boolean(friendFor(index)?.gender);
-    const unavailable = Boolean(index > 0 && state.participantFriends[index] && !friendFor(index));
+    const unavailable = unavailableCompanion(index);
     const wrap = document.createElement('label');
     wrap.className = 'participant-gender-field';
     const title = document.createElement('span');
@@ -1798,7 +1825,7 @@
       const technician = document.createElement('p');
       technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index], index)}`;
       const gender = document.createElement('p');
-      gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
+      gender.textContent = participantGenderLabel(index);
       block.append(heading, gender, services, duration, amount, technician);
       root.appendChild(block);
     });
@@ -1892,13 +1919,17 @@
 
       const title = document.createElement('strong');
       title.textContent = participantTitle(index);
-      if (index > 0) title.dataset.companionTitle = String(index);
       const items = document.createElement('p');
       items.textContent = `預約項目：${metric.labels.join('、')}`;
       const technician = document.createElement('p');
       technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index], index)}`;
       const gender = document.createElement('p');
-      gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
+      gender.textContent = participantGenderLabel(index);
+      if (index > 0) {
+        card.dataset.companionIndex = String(index);
+        gender.dataset.companionGender = '';
+        technician.dataset.companionTechnician = '';
+      }
       const duration = document.createElement('p');
       duration.textContent = `個別總時間：${metric.totalMinutes} 分鐘${state.storeServiceMinutes > 0 ? `（含${state.storeServiceName} ${state.storeServiceMinutes} 分鐘）` : ''}`;
       const amount = document.createElement('p');

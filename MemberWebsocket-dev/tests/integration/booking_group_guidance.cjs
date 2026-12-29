@@ -161,6 +161,13 @@ test('AC471-003: refresh hides stale names, late reads never revive them and inv
     w.document.body.append(confirm);
     assert.ok(w.BookingGroupUI.renderConfirmation());
     assert.match(confirm.textContent, /小美/);
+    const guestSummary = () => w.document.querySelectorAll('.group-selection-participant')[1].textContent;
+    const guestConfirm = () => confirm.querySelectorAll('.group-confirm-participant')[1].textContent;
+    assert.match(guestConfirm(), /預約人性別：女性/);
+    friends[0] = { id, name: '更新姓名', gender: 'male' };
+    await f.bootstrap();
+    assert.match(guestConfirm(), /更新姓名.*預約人性別：男性/);
+    assert.match(guestSummary(), /預約人性別：男性/);
     const request = action => w.BookingSystem.request({ supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' },
       'member', 'fixture-token', action, { items });
     await request('user.booking.slots');
@@ -168,10 +175,12 @@ test('AC471-003: refresh hides stale names, late reads never revive them and inv
     await request('user.booking.create');
     assert.equal(f.calls.at(-1).action, 'user.booking.group.create');
     assert.deepEqual(Array.from(f.calls.at(-1).payload.participants, p => p.friendMemberId), [null, id]);
+    assert.equal(f.calls.at(-1).payload.participants[1].gender, 'male');
     let release;
     options.groupResponse = () => new Promise(resolve => { release = resolve; });
     const old = f.bootstrap();
-    assert.doesNotMatch(w.document.body.textContent, /小美/);
+    assert.doesNotMatch(w.document.body.textContent, /小美|更新姓名/);
+    assert.doesNotMatch(guestSummary() + guestConfirm(), /預約人性別：[男女]性/);
     const gender = () => f.card(1).querySelector('.participant-gender-field select');
     assert.equal(gender().value, '');
     assert.equal(gender().disabled, true);
@@ -181,7 +190,8 @@ test('AC471-003: refresh hides stale names, late reads never revive them and inv
     await f.bootstrap();
     release({ settings: { maxPartySize: 2 }, companionFriends: [{ id, name: '舊名單' }] });
     await assert.rejects(old, { code: 'REQUEST_SCOPE_CHANGED' });
-    assert.doesNotMatch(w.document.body.textContent, /小美|舊名單/);
+    assert.doesNotMatch(w.document.body.textContent, /小美|更新姓名|舊名單/);
+    assert.doesNotMatch(guestSummary() + guestConfirm(), /預約人性別：[男女]性/);
     assert.equal(gender().value, '');
     assert.deepEqual([...picker().options].filter(o => !o.hidden).map(o => o.textContent), ['一般同行者']);
     assert.match(w.BookingGroupUI.missingItemsHint(), /重新選擇/);
@@ -201,8 +211,34 @@ test('AC471-003: refresh hides stale names, late reads never revive them and inv
     options.updateError = Object.assign(Error('relationship changed'), { code: 'INVALID_BOOKING_COMPANION' });
     await assert.rejects(request('user.booking.update'), /relationship changed/);
     assert.doesNotMatch(w.document.body.textContent, /小美/);
+    assert.doesNotMatch(guestSummary() + guestConfirm(), /預約人性別：[男女]性/);
     await assert.rejects(request('user.booking.update'), { code: 'INVALID_BOOKING_COMPANION' });
     assert.equal(f.calls.filter(c => c.action === 'user.booking.group.update').length, 2, 'no stale resubmission');
+  } finally { f.dom.window.close(); }
+});
+
+test('AC471-006: a member change keeps only the new authorized choices, distinct even from generated labels', async () => {
+  const friends = [{ id: 'old-id', name: '舊會員的好友', gender: 'female' }];
+  const f = await setup(2, 2, friends);
+  try {
+    const { w } = f;
+    const loaded = lineUserId => w.dispatchEvent(new w.CustomEvent('booking:member-loaded', { detail: { profile: { lineUserId } } }));
+    const picker = () => f.card(1).querySelector('[data-participant-friend]');
+    loaded('member-a');
+    picker().value = 'old-id';
+    picker().dispatchEvent(new w.Event('change'));
+    friends.splice(0, 1, ...['一般同行者', '小明', '小明', '小明（同名 1）'].map((name, index) => ({ id: 'new-' + index, name })));
+    await w.BookingSystem.request({ supabaseUrl: 'https://fixture.supabase.co' }, 'member', 'new-token', 'user.booking.bootstrap');
+    const labels = [...picker().options].map(option => option.textContent);
+    assert.equal(new Set(labels).size, 5);
+    assert.equal(labels[0], '一般同行者');
+    assert.equal(labels[4], '小明（同名 1）');
+    loaded('member-b');
+    assert.deepEqual([...picker().options].map(option => option.textContent), labels);
+    assert.deepEqual([...w.BookingGroupUI.friendsSnapshot()], ['', '']);
+    assert.doesNotMatch(w.document.body.textContent, /舊會員的好友/);
+    loaded('member-c');
+    assert.deepEqual([...picker().options].map(option => option.textContent), ['一般同行者']);
   } finally { f.dom.window.close(); }
 });
 
