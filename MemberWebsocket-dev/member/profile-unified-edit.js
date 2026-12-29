@@ -9,7 +9,8 @@
     return system.request(session.config, 'member', session.idToken, action, payload);
   };
   let profile = null, saving = false, uncertain = false, sentPhone = '', sending = false, opener = null;
-  let practice = null;
+  let practice = null, birthdayPicker, profileLoaded = false;
+  const birthdayError = '請選擇完整的生日月日，或清空月份。';
   const workingProfile = () => practice?.sample || profile;
   // Only the editable fields are synthetic. SMS rules follow the live profile.
   const smsPolicyKey = () => {
@@ -31,10 +32,11 @@
     if (completed) return ['closeAllProfileEditButton','模擬修改完成。關閉後繼續練習，會員資料不會變更。'];
     if (!val('allProfileSurname') || val('allProfileSurname').length>40) return ['allProfileSurname','請填寫示例姓氏，不要輸入真實個資。'];
     if (!val('allProfileSalutation')) return ['allProfileSalutation','選擇示例稱謂。'];
-    if (!$('allProfileBirthday').validity.valid || val('allProfileBirthday')>taipeiToday()) return ['allProfileBirthday','請選擇有效的示例生日。'];
+    const birthday=birthdayPicker.read();
+    if (birthday===null) return ['allProfileBirthdayDay',birthdayError];
     const phone=phoneValue(), changed=phone!==normalize(sample.phone);
     if (!phone) return ['allProfilePhone','請選擇區碼並輸入格式正確的示例電話。'];
-    if (!changed && val('allProfileSurname')===sample.surname && val('allProfileBirthday')===sample.birthday && val('allProfileSalutation')===sample.salutation)
+    if (!changed && val('allProfileSurname')===sample.surname && birthday===sample.birthday && val('allProfileSalutation')===sample.salutation)
       return ['allProfileSurname','第 1 步・把示例姓氏改成「林」，或修改其他示例欄位。'];
     if (changed && profile.phoneVerificationRequired===true) {
       if (window.MemberPhone?.smsValidationMessage?.(phone,profile.phoneVerificationCountryCodes))
@@ -49,8 +51,8 @@
     if(practice || !window.MemberSystem?.getSession?.('member')?.idToken || document.body.hasAttribute('data-member-idle-locked') || typeof scopeValid !== 'function' || !scopeValid() || !profile?.profileComplete || locked(profile) || saving || uncertain || sending || !$('allProfileEditModal').classList.contains('hidden')) return false;
     const fields = [...$('allProfileEditForm').querySelectorAll('input,select,textarea,button')].map(el=>({el,value:el.value,disabled:el.disabled,text:el.tagName==='BUTTON'?el.textContent:null}));
     const messages = ['allProfileEditMessage','allProfileOtpMessage','allProfileVerification'].map(id=>({el:$(id),text:id==='allProfileVerification'?null:$(id).textContent,className:$(id).className}));
-    practice={scope:scopeKey(),scopeValid,onComplete,fields,messages,completed:false,otpSentTo:'',
-      sample:{surname:'示例',salutation:'mr',birthday:'1990-01-01',phone:'+886912000000'}};
+    practice={scope:scopeKey(),scopeValid,onComplete,fields,messages,birthday:birthdayPicker.read(),completed:false,otpSentTo:'',
+      sample:{surname:'示例',salutation:'mr',birthday:'01-01',phone:'+886912000000'}};
     return true;
   }
   function stopPractice(restore=true) {
@@ -61,6 +63,7 @@
     if(same){for(const {el,value,disabled,text} of previous.fields){el.value=value;el.disabled=disabled;if(text!==null)el.textContent=text;}
       for(const {el,text,className} of previous.messages){if(text!==null)el.textContent=text;el.className=className;}}
     else{for(const {el,disabled,text} of previous.fields){if(el.tagName!=='BUTTON')el.value='';else if(text!==null)el.textContent=text;el.disabled=disabled;}message('');$('allProfileOtpMessage').textContent='';$('allProfileVerification').classList.add('hidden');}
+    birthdayPicker.set(same ? previous.birthday : '');
     if (same) window.MemberPhone?.renderSmsCooldownButton?.($('allProfileSendCodeButton'),
       sentPhone ? '重新發送驗證碼' : '發送新電話驗證碼');
     if(restore&&same&&opener instanceof HTMLElement&&document.contains(opener))opener.focus();opener=null;status();window.NativePagePractice?.refresh?.();
@@ -72,7 +75,6 @@
   const locked = p => Boolean(p?.profileComplete && editAt(p) && Date.parse(editAt(p)) > Date.now());
   const dateLabel = iso => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei',
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
-  const taipeiToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   function status() {
     const button = $('editAllProfileButton'), hint = $('profileEditLockStatus');
     if (!button || !hint) return;
@@ -88,10 +90,12 @@
   }
   function busy(on) {
     saving = on;
-    $('allProfileEditForm').querySelectorAll('input, select, textarea, button').forEach(el => { el.disabled = on; });
+    const disabled = on || (!practice && !profileLoaded);
+    $('allProfileEditForm').querySelectorAll('input, select, textarea, button').forEach(el => { el.disabled = disabled; });
+    $('allProfileBirthdayDay').disabled = disabled || !$('allProfileBirthdayMonth').value;
     $('closeAllProfileEditButton').disabled = on;
     $('cancelAllProfileEditButton').disabled = on;
-    $('saveAllProfileEditButton').disabled = on || uncertain;
+    $('saveAllProfileEditButton').disabled = disabled || uncertain;
     $('saveAllProfileEditButton').textContent = on ? '確認中…' : uncertain ? '請重新整理確認' : '確認全部修改';
     status();
   }
@@ -139,7 +143,7 @@
   function fill(p) {
     $('allProfileSurname').value = String(p.surname || '');
     $('allProfileSalutation').value = String(p.salutation || '');
-    $('allProfileBirthday').value = String(p.birthday || '');
+    birthdayPicker.set(p.birthday);
     const parts = window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
     markSmsRegions();
     $('allProfileCountryCode').value = parts.countryCode;
@@ -160,7 +164,9 @@
     opener = event.currentTarget;
     $('allProfileEditModal').classList.remove('hidden');
     document.body.classList.add('profile-modal-open');
-    if(practice){fill(practice.sample);message('教學模式・請修改示例資料，完成原因及需要的驗證，再確認修改，不會改動真實資料。');$('allProfileSurname').focus();return;}
+    if(practice){busy(false);fill(practice.sample);message('教學模式・請修改示例資料，完成原因及需要的驗證，再確認修改，不會改動真實資料。');$('allProfileSurname').focus();return;}
+    // An empty birthday is a valid deletion. Never submit a stale draft if this read fails.
+    profileLoaded = false;
     busy(true);
     message('正在確認最新會員資料…');
     try {
@@ -170,9 +176,12 @@
       status();
       if (!profile?.profileComplete) return message('請先完成會員申請。');
       if (locked(profile)) return message('資料已鎖定至 ' + dateLabel(editAt(profile)) + '。');
-      fill(profile); message(''); $('allProfileSurname').focus();
+      fill(profile);
+      profileLoaded = true;
+      message('');
     } catch (e) { message(e?.message || '無法讀取會員資料。'); }
     finally { busy(false); }
+    if (profileLoaded) $('allProfileSurname').focus();
   }
   function close() {
     if(practice){stopPractice();return;}
@@ -184,6 +193,7 @@
     opener = null;
   }
   async function sendCode() {
+    if (!practice && !profileLoaded) return;
     if(invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||sending||locked(profile)||(!practice&&(window.MemberPhone?.smsCooldownRemaining?.()||0)>0))return;
     const next = phoneValue();
     if (!next || next === normalize(workingProfile()?.phone)) return message('請先填寫需要變更的新電話號碼。');
@@ -216,16 +226,20 @@
   }
   async function save(event) {
     event.preventDefault();
+    if (!practice && !profileLoaded) return;
     if (invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||uncertain||!profile||locked(profile)||practice?.completed) return;
     const working=workingProfile();
     const surname = val('allProfileSurname'), salutation = val('allProfileSalutation');
-    const birthday = val('allProfileBirthday'), phone = phoneValue(), reason = val('allProfileReason');
+    const birthday = birthdayPicker.read(), phone = phoneValue(), reason = val('allProfileReason');
     if (!surname || surname.length > 40 || !['mr','ms'].includes(salutation)) return message('請填寫正確的姓氏與性別。');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday) || birthday < '1900-01-01' || birthday > taipeiToday()) return message('生日格式錯誤。');
+    if (birthday === null) {
+      $('allProfileBirthdayDay').focus();
+      return message(birthdayError);
+    }
     if (!phone) return message('電話格式錯誤。');
     const phoneChanged = phone !== normalize(working.phone);
     if (surname === String(working.surname || '').trim() && salutation === String(working.salutation || '')
-      && birthday === String(working.birthday || '') && !phoneChanged) return message('資料沒有變更，不必重新確認。');
+      && birthday === window.MemberBirthday.normalize(working.birthday) && !phoneChanged) return message('資料沒有變更，不必重新確認。');
     if (reason.length < 5 || reason.length > 500) return message('請填寫 5～500 字的再次修改原因。');
     const otpCode = val('allProfileOtpCode');
     const needsCode = phoneChanged && profile.phoneVerificationRequired === true;
@@ -262,7 +276,10 @@
   window.addEventListener('DOMContentLoaded', () => {
     const codes = $('phoneEditCountryCode');
     if (codes) $('allProfileCountryCode').replaceChildren(...Array.from(codes.options, x => x.cloneNode(true)));
-    $('allProfileBirthday').max = taipeiToday();
+    birthdayPicker = window.MemberBirthday.picker($('allProfileBirthdayMonth'), $('allProfileBirthdayDay'),
+      $('allProfileBirthdayMessage'), value => {
+        if (value !== null && $('allProfileEditMessage').textContent === birthdayError) message('');
+      });
     $('editAllProfileButton').addEventListener('click', open);
     $('allProfileEditForm').addEventListener('submit', save);
     $('closeAllProfileEditButton').addEventListener('click', close);

@@ -129,6 +129,8 @@ Deno.serve(async request => {
         rpc('mobilerun_llm_terminal_witness',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_task,p_reference,p_digest,p_created,p_finished}),call:(p_action:string,p_lease:string,p_job:string,p_task:string|null,p_reference:string|null,p_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_source_worker',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_action,p_task,p_reference,p_digest,p_conversation_digest})}):{};
     const semanticRunner=scanEnabled?createLlmScanRunner({phone,reader,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
+      roomCall:(p_action:string,p_lease:string,p_batch:string|null,p_task:string|null,p_results:unknown)=>
+        rpc('mobilerun_llm_room_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_batch,p_task,p_results}),
       call:(p_action:string,p_lease:string,p_scan:string|null,p_task:string|null,p_intent:string|null,p_reply_digest:string|null,p_message_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_scan_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_scan,p_task,p_intent,p_reply_digest,p_message_digest,p_conversation_digest}),
       dispatchNotice:()=>rpc('platform_dispatch_booking',{p_tenant_id:id})}):null;

@@ -6,6 +6,7 @@
     pending: null,
     fingerprint: '',
     receiver: null,
+    selectedFriend: null,
     receiverGeneration: 0,
     friendGeneration: 0,
     busy: false,
@@ -86,7 +87,7 @@
   }
   function lockFields() {
     const pending = Boolean(state.pending);
-    for (const id of ['pointTransferMemberCode','pointTransferAmount','pointTransferLookup','pointTransferChooseFriend','pointTransferUseFriend','pointTransferFriendSelect']) {
+    for (const id of ['pointTransferMemberCode','pointTransferAmount','pointTransferLookup','pointTransferChooseFriend','pointTransferManual','pointTransferUseFriend','pointTransferFriendSelect']) {
       const element = document.getElementById(id);
       if (element) element.disabled = state.busy || pending;
     }
@@ -100,6 +101,18 @@
     renderReceiver();
   }
 
+  function selectFriend(friend) {
+    state.selectedFriend = friend;
+    document.getElementById('pointTransferLookup').textContent = friend ? '確認收件好友：' + friend.displayName : '確認收件會員';
+    document.getElementById('pointTransferMemberCode').closest('label').classList.toggle('hidden', Boolean(friend));
+    document.getElementById('pointTransferManual').classList.toggle('hidden', !friend);
+  }
+  function recipientLabel() {
+    return state.selectedFriend?.memberCode === state.receiver.memberCode
+      ? state.selectedFriend.displayName
+      : `${state.receiver.displayName}（${state.receiver.memberCode}）`;
+  }
+
   function renderReceiver() {
     const target = document.getElementById('pointTransferReceiver');
     if (!target) return;
@@ -108,7 +121,7 @@
       target.classList.add('hidden');
       return;
     }
-    target.textContent = `收件會員：${state.receiver.displayName}（${state.receiver.memberCode}）`;
+    target.textContent = `收件會員：${recipientLabel()}`;
     target.classList.remove('hidden');
   }
 
@@ -145,7 +158,8 @@
             <input id="pointTransferMemberCode" type="text" maxlength="40" autocomplete="off" placeholder="例如 MXXXXXXXXXX" required>
           </label>
           <div class="point-transfer-recipient-actions">
-            <button id="pointTransferChooseFriend" class="point-transfer-secondary-button" type="button">從好友名單選擇會員編號</button>
+            <button id="pointTransferChooseFriend" class="point-transfer-secondary-button" type="button">從好友名單選擇</button>
+            <button id="pointTransferManual" class="point-transfer-secondary-button hidden" type="button">改用會員編號</button>
           </div>
           <div id="pointTransferFriendPicker" class="point-transfer-friend-picker" hidden>
             <label for="pointTransferFriendSelect">已接受的好友</label>
@@ -178,6 +192,14 @@
     const code = modal.querySelector('#pointTransferMemberCode');
     const amount = modal.querySelector('#pointTransferAmount');
     [code, amount].forEach((input) => input.addEventListener('input', clearReceiver));
+    modal.querySelector('#pointTransferManual').addEventListener('click', () => {
+      if (state.busy || state.pending) return;
+      selectFriend(null);
+      code.value = '';
+      clearReceiver();
+      setMessage('');
+      code.focus();
+    });
     modal.querySelector('#pointTransferLookup').addEventListener('click', lookupReceiver);
     modal.querySelector('#pointTransferChooseFriend').addEventListener('click', () => {
       if (state.busy || state.pending) return;
@@ -187,9 +209,11 @@
     modal.querySelector('#pointTransferFriendCancel').addEventListener('click', () => window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker')));
     modal.querySelector('#pointTransferUseFriend').addEventListener('click', () => {
       if (state.busy || state.pending) return;
-      const chosen = document.getElementById('pointTransferFriendSelect').value;
+      const select = document.getElementById('pointTransferFriendSelect');
+      const chosen = select.value;
       if (!chosen) return setMessage('請先選擇好友。', true);
       const input = modal.querySelector('#pointTransferMemberCode');
+      selectFriend({memberCode:chosen.toUpperCase(), displayName:select.selectedOptions[0].textContent});
       input.value = chosen;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
@@ -217,7 +241,7 @@
         friend.status === 'accepted' && /^[A-Za-z0-9_-]{4,40}$/.test(String(friend.memberCode || '')) &&
         String(friend.memberCode).toUpperCase() !== currentMember.toUpperCase());
       for (const friend of friends) select.add(new Option(
-        String(friend.displayName || '好友') + ' · ' + friend.memberCode, friend.memberCode));
+        String(friend.displayName || '好友'), friend.memberCode));
       status.textContent = friends.length ? '選擇好友後仍需確認收件會員及點數。' : '目前沒有已接受的好友，可改用會員編號。';
     } catch (error) {
       if (generation === state.friendGeneration) status.textContent = error?.message || '好友載入失敗，請取消後重試或輸入會員編號。';
@@ -321,6 +345,8 @@
     }
 
     clearReceiver();
+    selectFriend(state.pending?.fromFriend === true
+      ? {memberCode:state.pending.memberCode, displayName:'原收件好友'} : null);
     document.getElementById('pointTransferFriendPicker').hidden = true;
     document.getElementById('pointTransferCard').value = cardId;
     document.getElementById('pointTransferMemberCode').value = '';
@@ -349,7 +375,7 @@
     modal.classList.remove('hidden');
     document.body.classList.add('point-transfer-modal-open');
     if(practice)setMessage('教學模式・可輸入練習會員編號 PRACTICE-RECEIVER 或選擇練習好友，不會扣除真實點數。');
-    document.getElementById('pointTransferMemberCode')?.focus();
+    document.getElementById(state.pending ? 'pointTransferSubmit' : 'pointTransferMemberCode')?.focus();
   }
 
   function closeModal() {
@@ -513,8 +539,8 @@
       state.fingerprint = fingerprint;
     }
 
-    if (!window.confirm(`確定從「${option?.title || '原集點卡'}」轉贈 ${amount} 點給 ${state.receiver.displayName}（${memberCode}）嗎？`)) return;
-    savePending({ cardId, memberCode, amount, requestId: state.requestId });
+    if (!window.confirm(`確定從「${option?.title || '原集點卡'}」轉贈 ${amount} 點給 ${recipientLabel()}嗎？`)) return;
+    savePending({ cardId, memberCode, amount, requestId: state.requestId, fromFriend:Boolean(state.selectedFriend) });
 
     state.busy = true;
     updateOpenButton();
@@ -610,6 +636,9 @@
     stopPractice();
     state.receiverGeneration += 1;
     state.receiver = null;
+    state.selectedFriend = null;
+    state.friendGeneration++;
+    window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
     if (event.detail?.code === 'MEMBER_REMOVED') savePending(null);
     state.memberCode = '';
     state.activeAvailableStamps = null;
@@ -630,7 +659,7 @@
     if (nextCode !== state.memberCode) {
       stopPractice();
         window.MemberPanelDialog?.close(document.getElementById('pointTransferFriendPicker'));
-        state.receiverGeneration++; state.receiver = null;
+        state.receiverGeneration++; state.receiver = null; state.selectedFriend = null;
       state.memberCode = nextCode;
       restorePending();
     }

@@ -8,7 +8,7 @@
       { selector: '#profileForm', title: '先完成會員資料', description: '首次加入會員需要填寫基本資料並同意目前版本的會員條款。這些資料會用於會員識別、聯絡與預約。' },
       { selector: '#profileSurname', title: '填寫姓氏', description: '姓氏會和稱謂組合成預約稱呼，例如「王先生」。' },
       { selector: '#profileSalutation', title: '選擇稱謂', description: '請選擇先生或小姐；之後仍可在會員卡的個人資料中修改。' },
-      { selector: '#profileBirthdayPickerButton', title: '設定生日', description: '點擊生日欄位後，在同一個視窗選擇完整的年月日。' },
+      { selector: '#profileBirthdayPickerButton', title: '生日（選填）', description: '生日選填。填寫月、日後，才可參加壽星活動或享生日優惠。' },
       { selector: '#profilePhone', title: '填寫聯絡電話', description: '電話會作為會員聯絡與預約資料，送出前請再次確認。' },
       { selector: '#profileSetupView .terms-box', title: '閱讀並同意會員條款', description: '請先閱讀管理員目前發佈的使用同意與免責聲明，再勾選同意。' },
       { selector: '#saveProfileButton', title: '完成加入會員', description: '資料確認無誤後送出。加入成功後會開啟會員卡。' },
@@ -700,7 +700,6 @@
       case 'tiers': return visible('[data-member-monthly-tier-widget] > summary');
       case 'tierProgress': return visible('#membershipProgress');
       case 'setupOtp': return visible('#profilePhoneVerification');
-      case 'birthdayRequired': return Boolean(document.getElementById(activeSurface==='memberSetup'?'profileBirthday':'allProfileBirthday')?.required);
       case 'profileEdit': return visible('#editAllProfileButton:enabled');
       case 'receivedHistory': return visible('#memberReceivedBookingHistory > summary');
       case 'bookingBlocked': return visible('#bookingRestrictionNotice,#bookingPendingLimitNotice');

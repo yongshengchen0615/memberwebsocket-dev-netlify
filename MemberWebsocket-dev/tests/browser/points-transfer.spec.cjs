@@ -49,8 +49,33 @@ test.beforeEach(async({page})=>{await page.route('https://**',route=>route.abort
 async function receiver(page){await page.locator('#pointTransferMemberCode').fill('BBBB');await page.locator('#pointTransferLookup').click();await expect(page.locator('#pointTransferReceiver')).toContainText('BBBB');}
 async function transfer(page){await page.locator('#pointTransferAmount').fill('2');await page.locator('#pointTransferLookup').click();await expect(page.locator('#pointTransferReceiver')).toContainText('BBBB');await page.locator('#pointTransferSubmit').click();await expect(page.locator('#pointTransferMessage')).toContainText('轉贈完成');expect(await page.evaluate(()=>[qaTransfer.sender,qaTransfer.receiver])).toEqual([3,2]);}
 test('transfer from accepted friend confirms recipient and credits exactly once',async({page})=>{
- await page.locator('#pointTransferChooseFriend').click();await expect(page.locator('#pointTransferFriendSelect option')).toHaveCount(2);await page.locator('#pointTransferFriendSelect').selectOption('BBBB');await page.locator('#pointTransferUseFriend').click();await expect(page.locator('#pointTransferReceiver')).toContainText('BBBB');
- await transfer(page);expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create').length)).toBe(1);
+ await page.locator('#pointTransferChooseFriend').click();await expect(page.locator('#pointTransferFriendSelect option')).toHaveCount(2);
+ expect(await page.locator('#pointTransferFriendSelect option[value="BBBB"]').textContent()).toBe('QA receiver');
+ await page.locator('#pointTransferFriendSelect').selectOption('BBBB');await page.locator('#pointTransferUseFriend').click();
+ await expect(page.locator('#pointTransferReceiver')).toContainText('QA receiver');
+ await expect(page.locator('#pointTransferReceiver')).not.toContainText('BBBB');
+ await expect(page.locator('#pointTransferMemberCode')).toBeHidden();
+ await page.locator('#pointTransferAmount').fill('2');
+ await page.locator('#pointTransferLookup').click();
+ await expect(page.locator('#pointTransferReceiver')).toHaveText('收件會員：QA receiver');
+ const confirm=page.waitForEvent('dialog');
+ await page.locator('#pointTransferSubmit').click();
+ expect((await confirm).message()).not.toContain('BBBB');
+ await expect(page.locator('#pointTransferMessage')).toContainText('轉贈完成');
+ expect(await page.evaluate(()=>[qaTransfer.sender,qaTransfer.receiver])).toEqual([3,2]);
+ expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create').map(c=>c.payload.memberCode))).toEqual(['BBBB']);
+});
+test('AC451: switching from a friend to manual entry clears the hidden code and old confirmation',async({page})=>{
+ await page.locator('#pointTransferChooseFriend').click();
+ await page.locator('#pointTransferFriendSelect').selectOption('BBBB');
+ await page.locator('#pointTransferUseFriend').click();
+ await expect(page.locator('#pointTransferReceiver')).toHaveText('收件會員：QA receiver');
+ await page.locator('#pointTransferManual').click();
+ await expect(page.locator('#pointTransferMemberCode')).toBeFocused();
+ await expect(page.locator('#pointTransferMemberCode')).toHaveValue('');
+ await expect(page.locator('#pointTransferReceiver')).toBeHidden();
+ await receiver(page);
+ expect(await page.evaluate(()=>qaTransfer.calls.filter(c=>c.action==='points.transfer.create'))).toEqual([]);
 });
 test('invalid pasted URL cannot transfer points before code confirmation',async({page})=>{
  await page.locator('#pointTransferMemberCode').fill('https://invalid.example/member/');
@@ -208,7 +233,8 @@ test('R3 native transfer practices recipient selection, amount validation and co
  await page.locator('#pointTransferChooseFriend').click();
  await page.locator('#pointTransferFriendSelect').selectOption('PRACTICE-RECEIVER');
  await page.locator('#pointTransferUseFriend').click();
- await expect(page.locator('#pointTransferReceiver')).toContainText('PRACTICE-RECEIVER');
+ await expect(page.locator('#pointTransferReceiver')).toHaveText('收件會員：練習好友');
+ await expect(page.locator('#pointTransferMemberCode')).toBeHidden();
  await page.locator('#pointTransferAmount').fill('10');
  await page.locator('#pointTransferLookup').click();
  await page.evaluate(()=>document.getElementById('pointTransferForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
