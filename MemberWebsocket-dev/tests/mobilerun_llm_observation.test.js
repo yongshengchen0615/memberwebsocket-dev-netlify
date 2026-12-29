@@ -647,3 +647,134 @@ test('AC513-HANDOFF-03 unresolved keyboard, focused editor or missing state cann
   }
  }
 });
+
+test('AC513-COLD-01 only an explicitly scoped cold start can request navigation, never treat it as native proof',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012';
+ for(const scenario of ['cold','denied','no-digest','keyboard','editor','unknown','wrong-room','truncated','nonapp','revoked','busy']){
+  const state=structuredClone(f.p),methods=[];
+  if(scenario!=='wrong-room')state.phone_state.packageName=scenario==='nonapp'?'':'com.android.launcher';
+  if(scenario==='keyboard')state.phone_state.keyboardVisible=true;
+  if(scenario==='editor')state.phone_state.isEditable=true;
+  if(scenario==='unknown')delete state.phone_state.isEditable;
+  if(scenario==='truncated')state.truncated=true;
+  const phone=mobilerunPhone({key:'synthetic',deviceId,fetchImpl:async(url,opts)=>{
+   methods.push(opts.method);
+   return Response.json(url.endsWith('/ui-state')?state:{id:deviceId,platform:'android',state:'ready',activeTaskId:scenario==='busy'?'task':null});
+  }});
+  const result=await phone.verifySentConversationContinuity({chat:scenario==='wrong-room'?'其他聊天室':room,references:[f.reference],
+   expectedMessageSha256:scenario==='no-digest'?undefined:f.expected,allowConfiguredNavigation:scenario!=='denied'},
+   async()=>scenario!=='revoked'||methods.length<2,async()=>45000);
+  assert.equal(result,scenario==='cold'?'configured_navigation_required':null,scenario);
+  assert.ok(methods.length<=3&&methods.every(m=>m==='GET'));
+ }
+});
+
+test('AC513-COLD-02 re-enter the configured chat once, resume on a fresh lease and independently re-establish the original',async()=>{
+ const {createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const f=await sentNavigationPage(),deviceId='a1234567-1234-4234-8234-123456789012',ownerId='fixture-owner';
+ const jobId='d1234567-1234-4234-8234-123456789012',taskId='b1234567-1234-4234-8234-123456789012',nav='c1234567-1234-4234-8234-123456789012';
+ const base={jobId,taskId,chat:room,reference:f.reference,remainingMs:44000,terminalWitness:true,terminalObservedAt:'2026-12-28T17:21:08Z',transportReference:'TEST-D123456712344234',bookingDate:'2099-01-01',startTime:'09:00',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z',canNavigate:true,navTaskId:null};
+ for(const scenario of ['ready','running','not-ready','wrong-nav-task','wrong-owner','wrong-prompt','changed-original','still-cold','revoke-after-nav','seal-denied','changed-nav-id']){
+  const calls=[],tasks=[];let phase=0,taps=0,originalGets=0,completed=false;
+  const phone=mobilerunPhone({key:'fixture',deviceId,fetchImpl:async(url,options)=>{
+   if(url.endsWith('/tasks')&&options.method==='POST'){tasks.push(JSON.parse(options.body));return Response.json({id:nav});}
+   if(url.endsWith('/tasks/'+nav)){
+    return Response.json({task:{id:scenario==='wrong-nav-task'?taskId:nav,source:'api',ownerId:scenario==='wrong-owner'?'other':ownerId,
+     deviceId,terminal:scenario!=='running',status:'completed',succeeded:true,task:tasks[0].task+(scenario==='wrong-prompt'?' extra':''),
+     output:{outcome:scenario==='not-ready'?'uncertain':'ready',chat:room}}});
+   }
+   if(url.endsWith('/tap')){taps++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    const page=await sentNavigationPage(taps===1,scenario==='changed-original'?'changed':null);
+    if(!phase||scenario==='still-cold')page.p.phone_state.packageName='com.android.launcher';
+    return Response.json(page.p);
+   }
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  phone.readProviderSubmissionCorroboration=async(s,authorize)=>{
+   originalGets++;assert.equal(s.taskId,taskId);assert.equal(await authorize(),true);
+   return {reference:f.reference,messageSha256:f.expected};
+  };
+  const worker=createLlmPreparedRecovery({ownerId,phone,call:async(action,lease,job,task,ref,msg,conv)=>{
+   calls.push({action,lease,job,task,ref,msg,conv});
+   if(action==='claim'||action==='scope'){
+    if(completed&&scenario==='revoke-after-nav')return null;
+    return {...base,navTaskId:phase?(action==='scope'&&scenario==='changed-nav-id'?'other':nav):null};
+   }
+   if(action==='complete_navigation'){completed=true;return true;}
+   if(action==='seal')return scenario!=='seal-denied';
+   return ['reserve_navigation','bind_navigation','discard_navigation'].includes(action);
+  }});
+  const tick=lease=>worker.tick({lease,snapshot:{phase:'owned',enabled:true,queued:0},device:{state:'ready',busy:false}});
+  assert.equal(await tick('first'),'llm_recovery_navigation_submitted',scenario);
+  assert.equal(tasks.length,1);assert.equal(taps,0);
+  assert.equal(tasks[0].recordingEnabled,false);
+  assert.match(tasks[0].task,/launch.*LINE/i);assert.match(tasks[0].task,/Do not send messages/);
+  assert.match(tasks[0].task,/dismiss.*keyboard/i);
+  assert.ok(tasks[0].task.includes(room));assert.ok(!tasks[0].task.includes(f.reference.slice(0,8)));
+  assert.deepEqual(calls.filter(c=>c.action==='reserve_navigation').map(c=>[c.lease,c.job,c.task]),[['first',jobId,undefined]]);
+  assert.deepEqual(calls.filter(c=>c.action==='bind_navigation').map(c=>[c.lease,c.job,c.task]),[['first',jobId,nav]]);
+  assert.equal(calls.filter(c=>c.action==='seal').length,0);
+  phase=1;
+  const result=await tick('next');
+  assert.equal(result,scenario==='ready'?'llm_source_recovered':scenario==='running'?'llm_recovery_navigation_wait':null,scenario);
+  assert.equal(tasks.length,1);assert.equal(originalGets,scenario==='changed-nav-id'?1:2,scenario);
+  const seals=calls.filter(c=>c.action==='seal');
+  assert.equal(seals.length,['ready','seal-denied'].includes(scenario)?1:0,scenario);
+  if(seals.length){
+   assert.equal(taps,2);assert.ok(completed);
+   assert.deepEqual([seals[0].lease,seals[0].task,seals[0].msg,seals[0].ref],['next',taskId,f.expected,f.reference]);
+   assert.match(seals[0].conv,/^[0-9a-f]{64}$/);
+  }
+  if(['wrong-owner','wrong-prompt','not-ready','wrong-nav-task'].includes(scenario))assert.ok(calls.some(c=>c.action==='discard_navigation'&&c.task===nav));
+  assert.ok(!calls.some(c=>['finish','bind','confirm'].includes(c.action)));
+ }
+});
+
+test('AC513-COLD-03 no task from missing witness, unmanaged cycle, ambiguous POST or a stale grant',async()=>{
+ const {createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const f=await sentNavigationPage(),taskId='b1234567-1234-4234-8234-123456789012';
+ for(const scenario of ['no-witness','manual','clock','no-approval','busy','reserve-denied','lost','bind-failed','same-source','wrong-claim','revoked']){
+  const row={jobId:'d1234567-1234-4234-8234-123456789012',taskId,chat:room,reference:f.reference,remainingMs:44000,terminalWitness:!['no-witness','clock'].includes(scenario),terminalObservedAt:scenario==='clock'?null:'2026-12-28T17:21:08Z',
+   clockRecheck:scenario==='clock',transportReference:'TEST-D123456712344234',bookingDate:'2099-01-01',startTime:'09:00',jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z',canNavigate:scenario!=='no-approval',navTaskId:scenario==='wrong-claim'?taskId:null};
+  let posted=0,checked=false;const writes=[];
+  const worker=createLlmPreparedRecovery({ownerId:'fixture',call:async action=>{
+   if(action==='claim'||action==='scope')return checked&&scenario==='revoked'?null:row;
+   writes.push(action);return action==='reserve_navigation'&&scenario!=='reserve-denied';
+  },phone:{readProviderSubmissionCorroboration:async()=>({reference:f.reference,messageSha256:f.expected}),
+    verifySentConversationContinuity:async()=>{checked=true;return 'configured_navigation_required';},
+    submitConfiguredNavigation:async()=>{posted++;if(scenario==='lost')throw Error('transport');return scenario==='same-source'?taskId:'task-nav';}}});
+  const result=await worker.tick({lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0,externalReadyOwner:scenario==='manual'},device:{state:'ready',busy:scenario==='busy'}});
+  assert.equal(posted,['lost','bind-failed','same-source'].includes(scenario)?1:0,scenario);
+  assert.equal(result,posted?'llm_recovery_navigation_uncertain':null,scenario);
+  assert.deepEqual(writes,scenario==='bind-failed'?['reserve_navigation','bind_navigation']:posted||scenario==='reserve-denied'?['reserve_navigation']:[],scenario);
+ }
+});
+
+test('AC513-COLD-05 resumed native proof reports bounded navigation failures without sharing any frame or identifier',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='a1234567-1234-4234-8234-123456789012',f=await futureReplyPage('quote');
+ for(const [scenario,reason] of [['detail','identity_unavailable'],['changed','return_changed'],['budget','jump_budget'],['stale','quote_stale'],['landing','landing_mismatch'],['slow-before-fresh-read','landing_mismatch']]){
+  let taps=0,clock=0,views=0;
+  const logs=[];
+  const phone=mobilerunPhone({key:'private',deviceId,now:()=>clock,onSourceDiagnostic:e=>logs.push(e),fetchImpl:async url=>{
+   if(url.endsWith('/tap')){taps++;return Response.json({success:true});}
+   if(url.endsWith('/ui-state')){
+    views++;
+    if(taps===1)return Response.json(officialNavigationPage(scenario!=='detail').p);
+    if(scenario==='budget'&&views===5)clock=21000;
+    if(scenario==='stale'&&views===6)clock+=2000;
+    if(scenario==='slow-before-fresh-read'&&views===6)clock+=1450;
+    if(taps===3)return Response.json((await sentNavigationPage(false,'changed')).p);
+    return Response.json((await futureReplyPage('quote',scenario==='changed'&&taps===2?'換時間':'已幫您安排妥當')).p);
+   }
+   if(scenario==='slow-before-fresh-read')clock+=320;
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  }});
+  assert.equal(await phone.verifySentConversationContinuity({chat:room,references:[f.reference],expectedMessageSha256:f.expected},async()=>true,async()=>45000),null);
+  assert.deepEqual(logs,[{stage:'native_continuity',reason}],scenario);
+  assert.equal(taps,scenario==='detail'?1:reason==='landing_mismatch'?3:2);
+ }
+});
