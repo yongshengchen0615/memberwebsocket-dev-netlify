@@ -1621,6 +1621,8 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  const form=page.getByRole('dialog',{name:'修改預約'});
  await expect(form.locator('.frontdesk-edit-original-time')).toHaveText('2099/01/02 10:00');
  await expect(form.getByRole('heading',{name:'修改預約'})).toBeFocused();
+ await expect(form.locator('.frontdesk-edit-fields')).toBeVisible();
+ await expect(form.locator('.frontdesk-edit-footer')).toBeVisible();
  await expect.poll(()=>form.evaluate(dialog=>{
   const fields=dialog.querySelector('.frontdesk-edit-fields'),footer=dialog.querySelector('.frontdesk-edit-footer');
   const a=fields.getBoundingClientRect(),b=footer.getBoundingClientRect(),d=dialog.getBoundingClientRect();

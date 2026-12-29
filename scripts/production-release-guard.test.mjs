@@ -130,7 +130,15 @@ for (const [name, code, mutate] of [
   });
 }
 
-const baseline511 = '6b11380270da9761b186eadd';
+const baseline511 = '6b33b41a716020189f352497';
+test('the superseded production deploy cannot use a manual lock confirmation', async () => {
+  const prior = '6b11380270da9761b186eadd';
+  const f = fixture('push', prior, prior);
+  f.review.comment += ' netlify-unlocked-confirmed';
+  f.deploy.locked = f.project.published_deploy.locked = null;
+  await assert.rejects(guardProduction('before', f.options), /STOP_BINDING/);
+});
+
 function confirmed(event, stage) {
   const f = fixture(event, stage === 'after' ? fresh : baseline511, baseline511);
   f.review.comment += ' netlify-unlocked-confirmed';

@@ -3,6 +3,16 @@
 
   const ACTIVITY = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchmove'];
   const RESUME = ['visibilitychange', 'pageshow', 'focus', 'storage'];
+  const RETURN_INPUT = ['pointerdown','click','keydown'];
+  const RETURN_EVENTS = ['visibilitychange','blur','focus','pageshow','online',...RETURN_INPUT];
+  // Ignore the compatibility click following a pointerdown. Keyboard and
+  // assistive activation can still deliver a standalone click.
+  const deliberate = event => event?.isTrusted === true && RETURN_INPUT.includes(event.type) &&
+    !event.repeat && (event.type !== 'click' || !host.PointerEvent || !event.detail);
+  // Capture also sees ordinary focus changes inside the document. Those
+  // must never count as leaving or returning to the browser window.
+  const fieldFocus = event => (event?.type === 'focus' || event?.type === 'blur') &&
+    event.target && event.target !== host;
   const CAPTURE = { capture: true, passive: true };
 
   function create({ scope, onExpire, onActivity, minutes = 15 }) {
@@ -74,7 +84,9 @@
     function record(event) {
       if (!event.isTrusted || host.document.hidden) return;
       const state = read(), now = Date.now();
-      if (!check(state, now)) return;
+      // A suspended timer can discover expiry on the first tap itself.
+      // Forward that intent to the locked page, never to the expired session.
+      if (!check(state, now, event)) return;
       if (state.lastActive !== now) write({ generation, lastActive: now });
       arm(now + limit, now);
       onActivity?.();
@@ -132,10 +144,14 @@
     const modern=config.portalIdlePolicyVersion===2;
     const minutes=Number.isSafeInteger(config.portalIdleMinutes)&&config.portalIdleMinutes>0?config.portalIdleMinutes:15;
     const message = !modern?`已閒置 ${minutes} 分鐘，請重新登入此頁面。`:role==='admin'&&!config.portalIdleMinutes?'登入設定已更新或工作階段已閒置逾時，返回此頁時將自動重新登入。':`已閒置 ${minutes} 分鐘，返回此頁時將自動重新登入。`;
-    let hidden=doc.hidden, away=doc.hidden, waiting=false, returned=false, reloading=false, tracking=false;
+    let hidden=doc.hidden, away=doc.hidden, pairedReturn=false, waiting=false, returned=false, reloading=false, tracking=false;
     // A desktop can lose focus without becoming hidden. Track this throughout
     // the active session; it is navigation state, never trusted interaction.
     function trackAway(event){
+      if(fieldFocus(event))return;
+      // This listener runs before the timer's own resume handler. Retain
+      // the previous state for a deadline discovered by that same event.
+      pairedReturn=(event.type==='focus'&&away)||(event.type==='visibilitychange'&&hidden&&!doc.hidden);
       hidden=doc.hidden;
       if(event.type==='blur'||hidden)away=true;
       else if(event.type==='focus'||event.type==='visibilitychange'||(event.type==='pageshow'&&event.persisted))away=false;
@@ -143,13 +159,17 @@
     function startTracking(){if(!modern||tracking)return;tracking=true;for(const e of ['visibilitychange','blur','focus','pageshow'])host.addEventListener(e,trackAway,CAPTURE);}
     function stopTracking(){if(!tracking)return;tracking=false;for(const e of ['visibilitychange','blur','focus','pageshow'])host.removeEventListener(e,trackAway,CAPTURE);}
     startTracking();
-    function clearReturn(){for(const e of ['visibilitychange','blur','focus','pageshow','online'])host.removeEventListener(e,receiveReturn,CAPTURE);waiting=false;}
+    function clearReturn(){for(const e of RETURN_EVENTS)host.removeEventListener(e,receiveReturn,CAPTURE);waiting=false;}
     function receiveReturn(event){
+      if(fieldFocus(event))return;
       const type=event.type;
-      if(type==='blur'||(type==='visibilitychange'&&doc.hidden)){away=true;hidden=doc.hidden;return;}
-      if(doc.hidden)return;
-      if((type==='visibilitychange'&&hidden)||(type==='focus'&&away)||(type==='pageshow'&&event.persisted))returned=true;
-      hidden=false;
+      if(type==='blur'||doc.hidden){away=true;hidden=doc.hidden;returned=false;return;}
+      // A retained WebView may miss both halves of a visibility transition.
+      // Network recovery alone is insufficient, and blur cancels queued intent.
+      if(deliberate(event)||(type==='visibilitychange'&&(hidden||event.isTrusted))||
+        (type==='focus'&&(away||event.isTrusted))||(type==='pageshow'&&event.persisted)){
+        returned=true;away=false;hidden=false;
+      }
       if(!waiting||!returned||reloading||host.navigator?.onLine===false)return;
       reloading=true;clearReturn();setIntent();host.location.reload();
     }
@@ -212,10 +232,14 @@
       if(modern&&!waiting&&!reloading){
         stopTracking();
         waiting=true;hidden=doc.hidden;away=Boolean(away||doc.hidden||(typeof doc.hasFocus==='function'&&!doc.hasFocus()));returned=false;
-        for(const event of ['visibilitychange','blur','focus','pageshow','online'])host.addEventListener(event,receiveReturn,CAPTURE);
+        for(const event of RETURN_EVENTS)host.addEventListener(event,receiveReturn,CAPTURE);
         // A web LIFF can discard its own credentials, never the LINE App.
         if(host.liff?.isInClient?.()===false&&host.liff?.isLoggedIn?.())try{host.liff.logout();}catch(_){}
-        if(!doc.hidden&&(event?.type==='visibilitychange'||event?.type==='focus'||(event?.type==='pageshow'&&event.persisted))){returned=true;receiveReturn(event);}
+        // Expiry can first be observed on resume, before a timer fires.
+        if(event&&!doc.hidden&&!fieldFocus(event)){
+          if(event.type==='visibilitychange'||event.type==='focus')returned=pairedReturn;
+          receiveReturn(event);
+        }
       }
     }
 
@@ -286,5 +310,26 @@
     }
   }
   function lockAdminScope(config){const page=createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});page.lock();return page;}
-  host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope };
+  // Expired pages already have a single return listener which owns the
+  // navigation and the login intent. An active page still needs its own
+  // permission check, but not until it is visible and can reach the server.
+  function resumeCached(verify){
+    const events=['pagehide','visibilitychange','online','focus','blur'];
+    let foreground=!host.document.hidden;
+    function finish(){
+      for(const type of events)host.removeEventListener(type,check,CAPTURE);
+    }
+    function check(event){
+      if(fieldFocus(event))return;
+      if(event?.type==='pagehide'||host.document.body.hasAttribute('data-member-idle-locked')){
+        finish();return;
+      }
+      if(event?.type!=='online')foreground=event?.type!=='blur'&&!host.document.hidden;
+      if(!foreground||host.document.hidden||host.navigator?.onLine===false)return;
+      finish();verify();
+    }
+    for(const type of events)host.addEventListener(type,check,CAPTURE);
+    check();
+  }
+  host.MemberSurfaceIdle = { create, createPage, startAdminScope,lockAdminScope,resumeCached };
 })(window);

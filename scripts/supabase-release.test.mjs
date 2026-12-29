@@ -21,7 +21,7 @@ function fixture(t) {
   return { root, dir, baseline, add: (name, sql) => writeFileSync(path.join(dir, 'migrations', name), sql) };
 }
 
-test('511 production request byte cap covers JSON escaping and all 447 migrations use one application transaction', () => {
+test('511 production request byte cap covers JSON escaping and all 449 migrations use one application transaction', () => {
   const plan = loadReleasePlan(path.resolve(import.meta.dirname, '..'));
   const queries = productionQueries(plan, sha);
   assert.ok(queries.length > 2);
@@ -412,6 +412,13 @@ test('Mobilerun relay is not in the protected production release plan', () => {
   const supervised='20261228024925_supervised_llm_reply_confirmation.sql';
   assert.equal(testPlan.migrations.filter(m=>m.filename===supervised).length,1);
   assert.ok(!prod.migrations.some(m=>m.filename===supervised),'AC-513: supervised confirmation grants remain TEST only');
+  for(const file of ['20261229141600_line516_scheduled_windows.sql','20261229143000_line516_relay_cycle_recheck.sql']){
+    assert.equal(testPlan.migrations.filter(m=>m.filename===file).length,1,'AC516: publish each migration once in TEST');
+    assert.ok(!prod.migrations.some(m=>m.filename===file),'AC516: custom windows and warm checks remain TEST only');
+  }
+  const roomScan='20261229162000_line513_room_scan.sql';
+  assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
+  assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');
@@ -425,10 +432,19 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
   const root = path.resolve(import.meta.dirname, '..');
   const testing = loadReleasePlan(root, 'testing');
   const production = loadReleasePlan(root, 'production');
-  const pinned = plan => hash(plan.migrations.map(m => [m.version, m.filename, m.checksum].join('|')).join('\n'));
-  assert.equal(pinned(testing), 'c7d7cfe63ed9b8ae01b4be07e70077e5719bff9f3bf3c49d9409ca2580b70d52');
-  assert.equal(pinned(production), '65432696c9ec7e3beb270fd23fdccb66a98119ed9262cdee1175b5d2f5704d85');
+  const pinned = (plan, count) => hash(plan.migrations.slice(0, count).map(m => [m.version, m.filename, m.checksum].join('|')).join('\n'));
+  // Keep the previous release's full ledger as an immutable prefix in each environment.
+  assert.equal(pinned(testing, 520), 'c7d7cfe63ed9b8ae01b4be07e70077e5719bff9f3bf3c49d9409ca2580b70d52');
+  assert.equal(pinned(production, 447), '65432696c9ec7e3beb270fd23fdccb66a98119ed9262cdee1175b5d2f5704d85');
+  assert.equal(pinned(testing), 'd5ce07da06b759a20b9da70328f6622834d84fee37301b6d1851afbd19ab0d7b');
+  assert.equal(pinned(production), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
+  const promoted = [
+    '20261229150500_friend_ticket_transfer_policy.sql',
+    '20261229163000_booking_activity_exclusive_merchant_correction.sql',
+  ];
+  assert.deepEqual(production.migrations.slice(447).map(m => m.filename), promoted);
   for (const filename of [
+    ...promoted,
     '20261220153500_root_native_booking_completion.sql',
     '20261220183000_root_native_receipt_dismiss.sql',
     '20261220190000_root_native_snapshot_register.sql',
@@ -483,7 +499,8 @@ test('511 rehearsal matches the candidate, fails on missing prerequisites and ch
   const rehearsal = loadIsolatedRehearsal(root);
   const production = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  assert.equal(production.migrations.length, 447);
+  assert.equal(production.migrations.length, 449);
+  assert.equal(testing.migrations.length, 530);
   assert.equal(production.functions.length, 31);
   assert.deepEqual(rehearsal, production);
   assert.ok(rehearsal.migrations.every(m => !/_(mobilerun|line513)_|supervised_llm_reply/.test(m.filename)));

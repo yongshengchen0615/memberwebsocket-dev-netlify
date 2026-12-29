@@ -45,6 +45,9 @@ for (const width of [390,1280]) {
   test('AC-007: admin setting survives save/reload at '+width+'px',async({page},info)=>{
     await page.setViewportSize({width,height:850});
     const issuanceConfirmations = await openForm(page,info.testId);
+    const policy=page.locator('#eventTicketAllowTransfer');
+    await expect(policy).toBeChecked();
+    await policy.uncheck();
     const mode = page.locator('#eventTicketMinBookingAmountMode');
     await expect(mode).toHaveValue('none');
     await expect(page.locator('#eventTicketMinBookingAmountField')).toBeHidden();
@@ -56,6 +59,7 @@ for (const width of [390,1280]) {
     expect(issuanceConfirmations).toEqual([expect.stringContaining('只有成功使用／核銷才計入上限')]);
     await expect.poll(()=>host.sessions.get(info.testId).eventTickets.length).toBe(1);
     const ticket=host.sessions.get(info.testId).eventTickets[0];
+    expect(ticket.allowTransfer).toBe(false);
     expect(ticket.minBookingAmountMode).toBe('selected_services');
     expect(ticket.minBookingAmount).toBe(200);
     expect(ticket.minBookingServiceIds).toEqual(['service-2']);
@@ -63,12 +67,30 @@ for (const width of [390,1280]) {
     await expect(page.locator('#adminView')).toBeVisible();
     await page.locator('#eventsTab').click();
     await page.locator('[data-event-ticket-id="'+ticket.eventTicketId+'"]').first().click();
+    await expect(policy).not.toBeChecked();
     await expect(mode).toHaveValue('selected_services');
     await expect(page.locator('#eventTicketMinBookingAmount')).toHaveValue('200');
     await expect(page.locator('#eventTicketMinBookingServiceIds input[value="service-2"]')).toBeChecked();
     expect(host.sessions.get(info.testId).unexpected).toEqual([]);
   });
 }
+test('AC451: only regular coupons and lottery tickets expose the transfer control',async({page},info)=>{
+  await openForm(page,info.testId);
+  const type=page.locator('#eventTicketType');
+  const policy=page.locator('#eventTicketAllowTransfer');
+  await expect(policy).toBeVisible();
+  expect((await policy.boundingBox()).width).toBeLessThanOrEqual(32);
+  await expect(page.locator('.event-ticket-note')).not.toContainText('只影響新領取');
+  await policy.uncheck();
+  for(const option of ['referral','membership_join','fixed']){
+    await type.selectOption(option);
+    await expect(policy).toBeHidden();
+  }
+  await type.selectOption('lottery');
+  await expect(policy).toBeVisible();
+  await expect(policy).not.toBeChecked();
+  expect(host.sessions.get(info.testId).eventTickets).toEqual([]);
+});
 test('AC-008: admin cannot silently lose minimum from stale server response',async({page},info)=>{
   const issuanceConfirmations = await openForm(page,info.testId);
   const session=host.sessions.get(info.testId);
@@ -140,6 +162,7 @@ test('AC-OPERATOR-LISTED-007: mobile ticket rule editor sends only the permitted
   await page.locator('[data-event-ticket-id="rule-ticket-1"]').first().click();
   await expect(page.locator('#eventTicketTitle')).toBeDisabled();
   await expect(page.locator('#eventTicketStatus')).toBeDisabled();
+  await expect(page.locator('#eventTicketAllowTransfer')).toBeDisabled();
   await expect(page.locator('#eventTicketBookingPartyMode')).toBeDisabled();
   await expect(page.locator('#deleteEventTicketButton')).toBeDisabled();
   await page.locator('#eventTicketMinBookingAmountMode').selectOption('total');

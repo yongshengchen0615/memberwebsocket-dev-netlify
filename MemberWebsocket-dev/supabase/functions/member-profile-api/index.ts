@@ -603,7 +603,9 @@ serveBusiness('member-profile-api',async (request: Request) => {
         throw new ApiError(403, 'FEATURE_DISABLED', '此商家未啟用會員階級功能。');
       if (member.status !== "active" || member.membership_status !== "active")
         throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先啟用會員資格。");
-      if ((await termsForMember(supabase, member)).consentRequired)
+      // This read-only catalogue returns offers, never the terms contents.
+      // Keep the same current terms and consent checks without transferring the body.
+      if ((await termsForMember(supabase, member, false)).consentRequired)
         throw new ApiError(403, "TERMS_RECONSENT_REQUIRED", "請先同意更新後的會員條款。");
       return response(origin, { ok: true, status: 200, data: await monthlyTierBenefits(supabase, member) });
     }
