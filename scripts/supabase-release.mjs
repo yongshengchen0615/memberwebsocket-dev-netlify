@@ -92,7 +92,7 @@ export function loadReleasePlan(root = process.cwd(), environment = 'production'
     if (/(?:^|;)\s*(?:BEGIN\b|COMMIT\b|ROLLBACK\b|END\b|START\s+TRANSACTION\b|PREPARE\s+TRANSACTION\b|ABORT\b)/i.test(topLevelSQL(sql))) fail('MIGRATION_TRANSACTION_CONTROL_NOT_ALLOWED');
     if (!sql.trim()) fail('EMPTY_MIGRATION');
     if ((environment === 'testing' ? productionMigrations : testingMigrations).includes(filename)) continue;
-    if (environment === 'production' && (/_(?:line513|mobilerun)_/i.test(filename)
+    if (environment === 'production' && (/_(?:line513|mobilerun|supervised_llm_reply)_/i.test(filename)
       || /platform_private\.mobilerun_|system:line-quoted-reply|2010791619-vhevCvvD/i.test(sql))) fail('TEST_MIGRATION_IN_PRODUCTION');
     if (environment === 'testing' && /_production_platform_default_admin_login\.sql$/.test(filename)) fail('PRODUCTION_LOGIN_IN_TESTING');
     migrations.push({ filename, version: match[1], checksum: checksum(source), sql });
@@ -115,7 +115,19 @@ export function assertReleaseDependencies(plan) {
   for (const [consumer, provider] of [
     ['20261226035000', '20261224006300'], // member writers
     ['20261226040500', '20261224007000'], // companion booking credits
-    ['20261226041200', '20261220153500'], // native completion preview
+    ['20261221233001', '20261220183000'], // receipt dismissal
+    ['20261221233101', '20261220190000'], // receipt registration
+    ['20261223061000', '20261221000000'], // no-show
+    ['20261223070300', '20261222084300'], // member cancellation
+    ['20261223070400', '20261221000000'],
+    ['20261224007000', '20261221030000'], // settlement correction
+    ['20261224007100', '20261220153500'], // completion preview
+    ['20261224007200', '20261220153500'],
+    ['20261224007200', '20261221030000'],
+    ['20261224090000', '20261223070400'],
+    ['20261226040700', '20261221030000'],
+    ['20261226040900', '20261220190000'],
+    ['20261226041200', '20261220153500'],
   ]) {
     if (positions.has(consumer) && !(positions.get(provider) < positions.get(consumer))) {
       fail('MISSING_SQL_PREREQUISITE_' + provider);
@@ -123,21 +135,10 @@ export function assertReleaseDependencies(plan) {
   }
 }
 
-// Offline simulation only. No deploy target accepts this combined plan.
+// Rehearsal must exercise exactly the same SQL as the candidate. No extra
+// TEST migrations can be injected, and rehearsal is not a deployment target.
 export function loadIsolatedRehearsal(root = process.cwd()) {
   const plan = loadReleasePlan(root, 'production');
-  const test = loadReleasePlan(root, 'testing');
-  const { isolatedRehearsalPrerequisites: names } = JSON.parse(readFileSync(
-    path.join(root, 'MemberWebsocket-dev/supabase/deployment-baseline.json'), 'utf8'));
-  if (!Array.isArray(names) || !names.length || new Set(names).size !== names.length) fail('INVALID_REHEARSAL_MANIFEST');
-  for (const name of names) {
-    const m = test.migrations.find(item => item.filename === name);
-    if (!m || plan.migrations.some(item => item.version === m.version)
-      || /mobilerun|line513|supervised|platform_default_admin_login/i.test(name)
-      || /platform_private\.mobilerun_|system:line-quoted-reply|2010791619-vhevCvvD/i.test(m.sql)) fail('INVALID_REHEARSAL_ITEM');
-    plan.migrations.push(m);
-  }
-  plan.migrations.sort((a,b) => a.version.localeCompare(b.version));
   assertReleaseDependencies(plan);
   return plan;
 }
@@ -220,6 +221,9 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
   const plan = loadReleasePlan(root, target.environment);
   if (!token) fail('SUPABASE_RELEASE_CREDENTIAL_REQUIRED');
   assertReleaseDependencies(plan);
+  // Validate owner approval and the live deployment before even contacting
+  // the production backend. The per-write checks remain necessary.
+  if (target.environment === 'production') await beforeProductionWrite(sha);
   async function request(method, resource, body, expectedSqlState) {
     let response;
     try {

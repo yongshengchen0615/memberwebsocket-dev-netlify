@@ -97,7 +97,7 @@ test('AC-006 backend completes only after verified project, committed SQL and ev
   const result = await deployBackend({ root: f.root, branch: 'master', sha, token: 'private',
     beforeProductionWrite: async commit => { assert.equal(commit, sha); order.push('guard'); },
     fetchImpl, deployFunction: async name => order.push(name) });
-  assert.deepEqual(order, ['GET', 'guard', 'POST', 'POST', 'guard', 'api', 'GET']);
+  assert.deepEqual(order, ['guard', 'GET', 'guard', 'POST', 'POST', 'guard', 'api', 'GET']);
   assert.equal(result.sha, sha);
   assert.equal(result.status, 'backend-ready');
   assert.doesNotMatch(JSON.stringify(result), /private/);
@@ -179,7 +179,7 @@ test('AC-006 missing committed ledger or inactive Edge status prevents release r
 
 test('AC-001 wrong project identity prevents every write', async t => {
   const f = fixture(t); let count = 0;
-  await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'test-token', fetchImpl: async () => { count++; return Response.json({ id: 'bmwhojszsnxliekkhrka', status: 'ACTIVE_HEALTHY' }); } }), /PROJECT_IDENTITY/);
+  await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'test-token', beforeProductionWrite: async () => {}, fetchImpl: async () => { count++; return Response.json({ id: 'bmwhojszsnxliekkhrka', status: 'ACTIVE_HEALTHY' }); } }), /PROJECT_IDENTITY/);
   assert.equal(count, 1);
 });
 
@@ -189,7 +189,7 @@ test('migration SQL refuses invalid release identities', () => {
 
 test('production stops at the first changed proof, before SQL or the next Edge write', async t => {
   const f = fixture(t);
-  for (const stopAt of [1, 2]) {
+  for (const stopAt of [1, 2, 3]) {
     let checks = 0;
     const writes = [];
     await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'fixture',
@@ -200,7 +200,7 @@ test('production stops at the first changed proof, before SQL or the next Edge w
         return Response.json([]);
       }, deployFunction: async () => writes.push('edge'),
     }), /RELEASE_STOP_DEPLOY_CHANGED/);
-    assert.deepEqual(writes, stopAt === 1 ? [] : ['sql']);
+    assert.deepEqual(writes, stopAt < 3 ? [] : ['sql']);
   }
 });
 
@@ -288,7 +288,7 @@ test('AC-SORT-RELEASE-002: existing-ledger release still sends one committed sch
   const checks = [];
   const result = await deployBackend({ root: f.root, branch: 'master', sha, token: 'private', fetchImpl,
     beforeProductionWrite: async commit => checks.push(commit), deployFunction: async () => {} });
-  assert.deepEqual(checks, [sha, sha]);
+  assert.deepEqual(checks, [sha, sha, sha]);
   assert.equal(result.status, 'backend-ready');
   const migrations = sqlCalls.filter(query => query.includes('deployment_private.schema_releases') && query.startsWith('BEGIN;'));
   assert.equal(migrations.length, 1);
@@ -384,19 +384,36 @@ test('Mobilerun relay is not in the protected production release plan', () => {
 
 });
 
-test('native root settlement and snapshot dismissal migrations are restricted to the protected TEST release plan', () => {
+test('511 reviewed merchant operations occur exactly once with identical checksums in both plans', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const testing = loadReleasePlan(root, 'testing');
   const production = loadReleasePlan(root, 'production');
-  for (const filename of ['20261220153500_root_native_booking_completion.sql',
-    '20261220183000_root_native_receipt_dismiss.sql','20261220190000_root_native_snapshot_register.sql',
-    '20261221000000_root_native_booking_no_show.sql','20261221010000_root_native_booking_cancel.sql','20261221020000_root_native_booking_benefits.sql','20261221030000_root_native_completed_booking_correct.sql','20261221040000_root_native_member_grant_notification.sql','20261221050000_technician_line_setting_acl.sql',
-    '20261221233001_root_snapshot_dismiss_feature_parity.sql','20261221233101_root_snapshot_register_feature_parity.sql','20261224090000_booking_no_show_remark.sql']) {
-    assert.equal(testing.migrations.filter(m => m.filename === filename).length, 1);
-    assert.ok(!production.migrations.some(m => m.filename === filename));
+  const pinned = plan => hash(plan.migrations.map(m => [m.version, m.filename, m.checksum].join('|')).join('\n'));
+  assert.equal(pinned(testing), 'c7d7cfe63ed9b8ae01b4be07e70077e5719bff9f3bf3c49d9409ca2580b70d52');
+  assert.equal(pinned(production), '65432696c9ec7e3beb270fd23fdccb66a98119ed9262cdee1175b5d2f5704d85');
+  for (const filename of [
+    '20261220153500_root_native_booking_completion.sql',
+    '20261220183000_root_native_receipt_dismiss.sql',
+    '20261220190000_root_native_snapshot_register.sql',
+    '20261221000000_root_native_booking_no_show.sql',
+    '20261221010000_root_native_booking_cancel.sql',
+    '20261221020000_root_native_booking_benefits.sql',
+    '20261221030000_root_native_completed_booking_correct.sql',
+    '20261221040000_root_native_member_grant_notification.sql',
+    '20261221050000_technician_line_setting_acl.sql',
+    '20261221233001_root_snapshot_dismiss_feature_parity.sql',
+    '20261221233101_root_snapshot_register_feature_parity.sql',
+    '20261222084300_member_direct_cancellation_admin_only.sql',
+    '20261224090000_booking_no_show_remark.sql',
+  ]) {
+    const expected = testing.migrations.filter(m => m.filename === filename);
+    assert.equal(expected.length, 1, filename);
+    assert.deepEqual(production.migrations.filter(m => m.filename === filename), expected, filename);
   }
-  assert.ok(testing.functions.includes('platform-api'));
-  assert.ok(testing.functions.includes('booking-receipt-api'));
+  for (const plan of [testing, production]) {
+    assert.ok(plan.functions.includes('platform-api'));
+    assert.ok(plan.functions.includes('booking-receipt-api'));
+  }
 });
 
 test('511 production excludes every diagnostic device migration and the TEST login seed', () => {
@@ -423,22 +440,41 @@ test('511 production supplies the booking column and companion function prerequi
   }
 });
 
-test('511 the isolated upgrade has no deployment target and an incomplete real plan stops before network access', async () => {
+test('511 rehearsal matches the candidate, fails on missing prerequisites and checks approval before accessing production', async () => {
   const { loadIsolatedRehearsal, assertReleaseDependencies } = await import('./supabase-release.mjs');
   const root = path.resolve(import.meta.dirname, '..');
   const rehearsal = loadIsolatedRehearsal(root);
   const production = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  assert.equal(rehearsal.migrations.length, production.migrations.length + 13);
-  assert.deepEqual(rehearsal.functions, production.functions);
+  assert.equal(production.migrations.length, 447);
+  assert.equal(production.functions.length, 31);
+  assert.deepEqual(rehearsal, production);
   assert.ok(rehearsal.migrations.every(m => !/_(mobilerun|line513)_|supervised_llm_reply/.test(m.filename)));
   assert.equal(testing.migrations.filter(m => m.filename.endsWith('_platform_default_admin_login.sql')).length, 1);
   assert.throws(() => releaseTarget('rehearsal'), /RELEASE_BRANCH_NOT_ALLOWED/);
   assert.doesNotThrow(() => assertReleaseDependencies(rehearsal));
   assert.doesNotThrow(() => assertReleaseDependencies(testing));
+  for (const version of [
+    '20261220153500', '20261220190000', '20261221000000', '20261221030000', '20261222084300',
+    '20261220183000', '20261223070400',
+  ]) {
+    const migrations = production.migrations.filter(m => m.version !== version);
+    assert.throws(() => assertReleaseDependencies({ migrations }), new RegExp('MISSING_SQL_PREREQUISITE_' + version));
+  }
   let requests = 0;
-  await assert.rejects(deployBackend({root, branch:'master', sha, token:'synthetic', fetchImpl: async () => { requests++; }}),
-    /MISSING_SQL_PREREQUISITE_20261220153500/);
+  await assert.rejects(deployBackend({root, branch:'master', sha, token:'synthetic',
+    beforeProductionWrite: async () => { throw new Error('RELEASE_STOP_UNAPPROVED'); },
+    fetchImpl: async () => { requests++; }}),
+    /RELEASE_STOP_UNAPPROVED/);
+  assert.equal(requests, 0);
+});
+
+test('511 incomplete plan fails before the first external call', async t => {
+  const f = fixture(t);
+  f.add('20261226041200_dependent.sql', 'select 1;');
+  let requests = 0;
+  await assert.rejects(deployBackend({ root: f.root, branch: 'master', sha, token: 'synthetic',
+    fetchImpl: async () => { requests++; } }), /MISSING_SQL_PREREQUISITE_20261220153500/);
   assert.equal(requests, 0);
 });
 
@@ -447,6 +483,7 @@ test('511 prevent cross-environment seed or TEST relay leakage even on an incorr
     ['20261203234501_production_platform_default_admin_login.sql','testing',/PRODUCTION_LOGIN_IN_TESTING/],
     ['20261228122130_line513_backend_technician_notice_parity.sql','production',/TEST_MIGRATION_IN_PRODUCTION/],
     ['20261217201700_mobilerun_booking_relay_queue.sql','production',/TEST_MIGRATION_IN_PRODUCTION/],
+    ['20261228024925_supervised_llm_reply_confirmation.sql','production',/TEST_MIGRATION_IN_PRODUCTION/],
   ]) {
     const f = fixture(t);
     f.add(name, 'select 1;');
