@@ -3082,6 +3082,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   });
   await db.exec(scheduleSql);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229143000_line516_relay_cycle_recheck.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229162000_line513_room_scan.sql'),'utf8'));
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
   const prepare=(j=job,r=ref,oa=account,l=lease,h=digest)=>q('select platform_private.mobilerun_llm_source_prepare($1,$2,$3,$4,$5,$6,$7) v',[A,l,j,device,r,oa,h]);
@@ -3259,6 +3260,145 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
       accepted?[{booking_id:first,channel:'member',recipient:'U'+'1'.repeat(32),status:'pending',attempt_count:0}]:[]);
     }finally{await db.exec('rollback');}
    }
+  });
+  await t.test('AC513-ROOM-TRANSACTION: one leased room, multiple bookings, independent original and outbox checks',async()=>{
+   const dir='../../supabase/functions/mobilerun-booking-relay/';
+   const {mobilerunPhone}=await import(dir+'phone.mjs');
+   const {createLlmSourceCapture}=await import(dir+'source-worker.mjs');
+   const {createLlmScanRunner}=await import(dir+'scan-worker.mjs');
+   const {createDirectLineReader}=await import(dir+'direct-line.mjs');
+   const {relayTextSha256}=await import(dir+'display-reference.mjs');
+   const ownerId='fixture-owner',snapshot={phase:'owned',enabled:true,queued:0,externalReadyOwner:false};
+   const code=r=>r.replaceAll('-','').slice(0,10);
+   const jobs=[],originals=new Map(),other=crypto.randomUUID();
+   const invoke=(action,l,batch=null,task=null,results=null,tenant=A,d=device)=>
+    q('select public.mobilerun_llm_room_worker($1,$2,$3,$4,$5,$6,$7) v',
+      [tenant,l,d,action,batch,task,results===null?null:JSON.stringify(results)]);
+   const rotate=async()=>{
+    const next=crypto.randomUUID();
+    await db.query('update platform_private.mobilerun_booking_relay_lanes set lease_id=$1 where tenant_id=$2',[next,A]);
+    return {lease:next,snapshot,device:{state:'ready',busy:false}};
+   };
+   const terminal={ownerId,deviceId:device,source:'api',status:'completed',terminal:true,succeeded:true};
+   let sending,read,replies,posts;
+   const fetchImpl=async(url,options)=>{
+    const host='https://api.mobilerun.ai/v1';
+    if(url===host+'/tasks'&&options.method==='POST'){
+     const {task}=JSON.parse(options.body);
+     if(!sending){posts.push(task);return Response.json({id:read});}
+     const {id,reference,chat}=sending;
+     originals.set(id,{...terminal,id,task,output:{outcome:'sent_observed',reference,chat}});
+     return Response.json({id});
+    }
+    if(options.method==='GET'){
+     if(url===host+'/devices/'+device)return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null});
+     if(url===host+'/tasks/'+read)return Response.json({task:{...terminal,id:read,task:posts[0],
+       output:{outcome:'observed',chat:room,replies}}});
+     const original=originals.get(url.split('/').at(-1));
+     if(original)return Response.json({task:original});
+    }
+    throw Error('unexpected request');
+   };
+   const phone=mobilerunPhone({key:'fixture',deviceId:device,sourceOwnerId:ownerId,fetchImpl,authorizeDestination:async()=>true});
+   const reader=createDirectLineReader({phone,deviceId:device,origin:()=>assert.fail('legacy origin')});
+   const capture=createLlmSourceCapture({phone,reader,call:(action,l,j,...args)=>worker(action,j,l,...args),
+    recordWitness:(l,j,...args)=>q('select public.mobilerun_llm_terminal_witness($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,...args])});
+   await db.exec('begin');
+   try{
+    for(const role of ['anon','authenticated','service_role']){
+     assert.equal(await q("select has_function_privilege($1,'public.mobilerun_llm_room_worker(uuid,uuid,uuid,text,uuid,text,jsonb)','execute') v",[role]),role==='service_role');
+     assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_claim_room(uuid,uuid,uuid)','execute') v",[role]),false);
+    }
+    await db.query("insert into platform_private.mobilerun_destination_bindings values($1,$2,$3,true)",[other,dest,room+'二']);
+    await db.query("insert into platform_private.mobilerun_contact_grants values($1,$2,$3,null,now()-interval '1 hour','infinity',$4)",[A,other,epoch,root]);
+    for(let i=0;i<4;i++){
+     const j=i?crypto.randomUUID():job,b=i?crypto.randomUUID():first,r=i?'80'+crypto.randomUUID().slice(2):ref;
+     const m=i?crypto.randomUUID():member,recipient='U'+String(i+1).repeat(32),id=crypto.randomUUID();
+     const chat=i===3?room+'二':room,reference='TEST-'+j.replaceAll('-','').slice(0,16).toUpperCase();
+     if(i){
+      await db.query('insert into '+shop+'.members values($1,\'active\',$2)',[m,recipient]);
+      await db.query("insert into "+shop+".bookings(id,status,updated_at,start_at,member_id,request_id,contact_source,admin_note) values($1,'pending','2029-12-31T23:00:00Z','2099-01-01',$2,'BOOK-synthetic','member','')",[b,m]);
+      await db.query("insert into platform_private.mobilerun_booking_relay_jobs(id,tenant_id,booking_id,booking_version,event_kind,status,destination_id,route_epoch,chat_name,authorized,created_at,updated_at) values($1,$2,$3,'2029-12-31T23:00:00Z','created','submitting',$4,$5,$6,true,now(),now())",[j,A,b,i===3?other:dest,epoch,chat]);
+      await db.query("insert into platform_private.mobilerun_dispatch_events values($1,$2,'created',$3)",[A,b,r]);
+     }
+     const original='預約識別碼：'+code(r)+'\n\n預約日期：2099-01-01\n預約時間：00:00\n預約人：合成會員\n電話：測試\n';
+     sending={id,reference,chat};
+     assert.equal(await capture.prepareSource(lease,j,r,await relayTextSha256(original)),true);
+     assert.equal(await phone.submit({reference,destination:chat,ordinaryFormat:true,frontdeskFormat:true,
+      eventKind:'created',booking:{eventKind:'created',replyReference:r}},original,true),id);
+     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id=$1,updated_at=clock_timestamp() where id=$2",[id,j]);
+     assert.equal(await capture.sealSource(lease,j,id,(await phone.inspect(id)).terminalSource,snapshot),true);
+     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[j]);
+     jobs.push({j,b,r,recipient});
+    }
+    sending=null;
+    assert.equal(await invoke('take',lease),null,'external device');
+    await db.query("update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid(),cycle_started_at=clock_timestamp(),cycle_managed=true,cycle_tenant=$1",[A]);
+    assert.equal(await invoke('take',lease,null,null,null,crypto.randomUUID()),null,'cross tenant');
+    assert.equal(await invoke('take',lease,null,null,null,A,crypto.randomUUID()),null,'cross device');
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='queued' where id=$1",[oldJob]);
+    assert.equal(await invoke('take',lease),null,'ordinary delivery has priority');
+    await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[oldJob]);
+    await db.exec('savepoint originals');
+    for(const mode of ['mixed','conflict','leader-cancelled','revoked','outbox-conflict','wrong-binding','duplicate','all']){
+     read=crypto.randomUUID();posts=[];
+     let completed=null;
+     const dispatches=[];
+     const runner=createLlmScanRunner({phone,reader,ownerId,call:()=>assert.fail('no single scan'),
+      roomCall:async(...args)=>{
+       if(args[0]==='finish'){
+        completed=args;
+        const a=args[4].find(x=>x.scanId===scope.items.find(y=>y.reference===ref).scanId);
+        if(mode==='wrong-binding')a.task='direct-'+'f'.repeat(64);
+        if(mode==='duplicate')args[4].push({...a});
+       }
+       return invoke(...args);
+      },dispatchNotice:async()=>dispatches.push(await q('select count(*)::int v from '+shop+'.notice_outbox'))});
+     const start=await rotate();
+     assert.equal(await runner.tick(start),'llm_navigation_submitted',mode);
+     assert.equal(posts.length,1);
+     assert.ok(jobs.every(x=>!posts[0].includes(code(x.r))));
+     const batch=await q("select id v from platform_private.mobilerun_llm_backend_scans where navigation_task_id=$1",[read]);
+     const scope=await invoke('scope',start.lease,batch);
+     assert.equal(scope.chat,room);
+     assert.deepEqual(scope.items.map(x=>x.reference).sort(),jobs.slice(0,3).map(x=>x.r).sort());
+     assert.equal(await q('select public.mobilerun_llm_scan_wake_task($1) v',[read]),true);
+     assert.equal(await q('select public.mobilerun_llm_scan_wake_task($1) v',[read]),false);
+     const finish=await rotate();
+     assert.equal(await invoke('scope',start.lease,batch),null);
+     assert.equal(await invoke('finish',finish.lease,batch,crypto.randomUUID(),[]),null);
+     const quote=i=>({source:'opened_incoming_quote',bookingCode:code(jobs[i].r),replyText:'確認預約',intent:'confirmed'});
+     replies=[quote(2),quote(3),quote(0)];
+     let accepted=['wrong-binding','duplicate'].includes(mode)?[2]:[0,2];
+     if(mode==='all'){replies.push(quote(1));accepted=[0,1,2];}
+     if(mode==='conflict'){replies.push({...quote(0),replyText:'尚未確定',intent:'not_confirmed'});accepted=[2];}
+     if(mode==='revoked'){await db.exec('update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()');accepted=[];}
+     if(mode==='leader-cancelled'){
+      const leader=jobs.findIndex(x=>x.r===scope.items.find(s=>s.scanId===batch).reference);
+      await db.query("update "+shop+".bookings set status='cancelled' where id=$1",[jobs[leader].b]);
+      accepted=accepted.filter(i=>i!==leader);
+     }
+     if(mode==='outbox-conflict'){
+      await db.exec("create function "+shop+".drop_fixture() returns trigger language plpgsql as $$begin if new.booking_id='"+jobs[0].b+"' then return null;end if;return new;end$$;create trigger drop_fixture before insert on "+shop+".notice_outbox for each row execute function "+shop+".drop_fixture();");
+      accepted=[2];
+     }
+     assert.equal(await runner.tick(finish),accepted.length?'llm_scan_confirmed':null,mode);
+     if(completed)assert.equal(await invoke(...completed),null,'replay');
+     assert.deepEqual(dispatches,accepted.length?[accepted.length]:[]);
+     assert.equal(posts.length,1);
+     assert.deepEqual((await db.query('select booking_id,recipient from '+shop+'.notice_outbox order by recipient')).rows,
+      accepted.map(i=>({booking_id:jobs[i].b,recipient:jobs[i].recipient})),mode);
+     assert.deepEqual((await db.query("select id from "+shop+".bookings where status='confirmed' order by id")).rows.map(x=>x.id),
+      accepted.map(i=>jobs[i].b).sort(),mode);
+     assert.equal(await q("select count(*)::int v from platform_private.mobilerun_llm_backend_scans where status not in ('discarded','completed')"),0);
+     if(mode==='mixed'){
+      const remaining=await invoke('take',finish.lease);
+      assert.deepEqual(remaining.items.map(x=>x.reference),[jobs[3].r],'other room gets an independent task');
+      assert.equal(await invoke('take',finish.lease),null,'lost POST cannot be resubmitted');
+     }
+     await db.exec('rollback to originals');
+    }
+   }finally{await db.exec('rollback');}
   });
   await t.test('AC513-SCAN-TRANSACTION: native reply through both worker ticks to one canonical member notice',async()=>{
    // Use the real adapter and SQL on both sides of the model boundary. Only
