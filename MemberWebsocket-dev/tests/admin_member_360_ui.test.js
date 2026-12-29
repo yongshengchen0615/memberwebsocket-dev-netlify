@@ -65,12 +65,13 @@ test('member 360 contact fields preserve phone and birthday, including empty val
     ['聯絡電話', '未填寫'],
     ['生日', '未填寫'],
   ]);
+  assert.deepEqual(fields({ birthday: '02-29' }), [['聯絡電話','未填寫'], ['生日','02/29']]);
   assert.deepEqual(fields(null), [['聯絡電話', '未填寫'], ['生日', '未填寫']]);
 });
 
 test('member 360 renders contact values as text and does not change activity metrics or actions', () => {
   const api = fs.readFileSync(path.join(root, 'supabase', 'functions', 'api', 'index.ts'), 'utf8');
-  assert.match(api, /birthday: member\.birthday \|\| ""/);
+  assert.match(api, /birthday: memberBirthdayValue\(member\.birthday\)/);
   assert.match(api, /phone: member\.phone \|\| ""/);
   assert.match(app, /contact\.className = 'member-records-overview-contact'/);
   assert.match(app, /memberProfileContactFields\(member\)\.forEach/);
