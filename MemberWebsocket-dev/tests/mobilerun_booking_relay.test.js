@@ -1087,6 +1087,7 @@ test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing n
  const {relayTick}=await load();
  const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -1101,7 +1102,7 @@ test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing n
   calls.push([name,{...args}]);
   if(name==='mobilerun_relay_next_work')return {data:{tenantId:tenant}};
   if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
-  if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',enabled:true,queued:0,active:null}};
+  if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',externalReadyOwner:false,enabled:true,queued:0,active:null}};
   if(name==='mobilerun_llm_recovery_worker')return {data:args.p_action==='pending'?false:null};
   if(name==='mobilerun_llm_scan_worker'&&args.p_action==='scope')return {data:row};
   if(name==='mobilerun_llm_scan_worker'&&args.p_action==='finish')return {data:true};
@@ -1109,7 +1110,7 @@ test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing n
  }};
  require('node:vm').runInNewContext(script,{
   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
-  MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
+  MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
   mobilerunPhone:()=>({status:async()=>({state:'ready',busy:false}),
    observeConfiguredReplyCandidates:async()=>[{reference,replyText,source:'native_quote_preview'}],
    inspectSemanticModel:async()=>({state:'completed',intent:'confirmed',bookingCode:reference.replaceAll('-','').slice(0,10),replySha256}),
@@ -1158,6 +1159,7 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
  const {relayTick}=await load();
  const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -1176,7 +1178,7 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
   }};
   require('node:vm').runInNewContext(script,{
    Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
+   MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
    mobilerunPhone:()=>({status:async()=>({state:'stopped',busy:false}),resume:async()=>{resumes++;}})
   });
   const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}});
@@ -1329,6 +1331,7 @@ test('AC513-HANDOFF-02 legacy and prepared prompts keep identical message eviden
 
 test('AC513-COLD-04 only a signed scheduled worker can spend a recovery claim, callbacks can still see pending work',async()=>{
  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+ const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -1345,7 +1348,7 @@ test('AC513-COLD-04 only a signed scheduled worker can spend a recovery claim, c
   const checks=[];
   require('node:vm').runInNewContext(script,{
    Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,createLlmSourceCapture,createLlmPreparedRecovery,mobilerunPhone:()=>({}),
+   MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,createLlmSourceCapture,createLlmPreparedRecovery,mobilerunPhone:()=>({}),
    EdgeRuntime:{waitUntil:p=>pending.push(p)},
    handleRelayWebhook:async(_req,callbacks)=>{
     if(mode==='task')await callbacks.accept({taskId:'fixture-task'});
@@ -1354,7 +1357,7 @@ test('AC513-COLD-04 only a signed scheduled worker can spend a recovery claim, c
    },
    createLlmScanRunner:()=>({tick:async()=>{actions.push('semantic');return null;},pending:async()=>false}),
    relayTick:async({scanRunner})=>{
-    const scope={lease:'lease',snapshot:{phase:'owned',enabled:true,queued:0},device:{state:'ready',busy:false}};
+    const scope={lease:'lease',snapshot:{phase:'owned',externalReadyOwner:false,enabled:true,queued:0},device:{state:'ready',busy:false}};
     checks.push(await scanRunner.tick(scope),await scanRunner.pending(scope.lease));
    }
   });
