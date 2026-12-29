@@ -2044,7 +2044,7 @@
     const birthday = String(source.birthday || '').trim();
     return [
       ['聯絡電話', phone || '未填寫'],
-      ['生日', birthday ? birthday.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$1/$2/$3') : '未填寫'],
+      ['生日', birthday ? birthday.replaceAll('-', '/') : '未填寫'],
     ];
   }
 

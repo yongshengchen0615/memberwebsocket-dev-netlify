@@ -1,5 +1,6 @@
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
 import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -639,12 +640,12 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
     memberCode: member.member_code,
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
-    birthday: member.birthday || "",
+    birthday: memberBirthdayValue(member.birthday),
     phone: member.phone || "",
     surname,
     salutation,
     salutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    profileComplete: member.membership_status === "active" && Boolean(member.birthday && member.phone && surname && ["mr","ms"].includes(salutation)),
+    profileComplete: member.membership_status === "active" && Boolean(member.phone && surname && ["mr","ms"].includes(salutation)),
     membershipRequired: member.membership_status !== "active",
     serviceMinutesTotal,
     tierKey: current.tier_key,
@@ -732,7 +733,7 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
       memberCode: member.member_code,
       status: member.status,
       membershipStatus: member.membership_status,
-      birthday: member.birthday || "",
+      birthday: memberBirthdayValue(member.birthday),
       phone: member.phone || "",
       surname: member.surname || "",
       salutation: member.salutation || "",
@@ -2670,18 +2671,20 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       throw new ApiError(403, "MEMBER_PROFILE_CONFIRMATION_REQUIRED",
         "請由會員卡使用「一次修改會員資料」，再次修改需間隔 14 天並填寫原因。");
     }
-    const birthday = asText(body.birthday,20);
+    const birthday = body.birthday === undefined ? "" : body.birthday;
     const phone = asText(body.phone,30).replace(/[()\s-]/g,"");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請填寫正確的生日。");
+    if (!isMemberBirthdayInput(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請選擇正確的生日月、日，或兩欄都留空。");
     if (!/^\+?\d{8,15}$/.test(phone)) throw new ApiError(400,"INVALID_PHONE","請填寫正確的電話。");
     if (member.membership_status !== "active") {
       if (body.accepted !== true) throw new ApiError(400,"TERMS_CONSENT_REQUIRED","請閱讀並勾選同意會員條款。");
       // Rollback to pre-OA-enforcement join behavior; verified LINE identity and terms remain required.
     }
-    const joined = await supabase.rpc("accept_membership_terms",{
-      p_line_user_id:identity.lineUserId,p_terms_id:body.termsId,p_version:body.termsVersion,
-      p_accepted:body.accepted === true,p_birthday:birthday,p_phone:phone,
-      p_surname:asText(body.surname,40),p_salutation:asText(body.salutation,10),
+    const joined = await supabase.rpc("accept_membership_terms_api", {
+      p_payload: {
+        lineUserId:identity.lineUserId,termsId:body.termsId,termsVersion:body.termsVersion,
+        accepted:body.accepted === true,birthday,phone,
+        surname:asText(body.surname,40),salutation:asText(body.salutation,10),
+      },
     });
     if (joined.error) throw mapDatabaseError(joined.error);
     // The canonical consent transaction already saved the complete profile.
@@ -3153,7 +3156,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const totals = await serviceMinutesForMembers(supabase,[updated.data.id]);
     const minutes = totals.get(updated.data.id) || 0;
     const tier = tierForMinutes(settings,minutes);
-    return { member:{ lineUserId:updated.data.line_user_id,displayName:updated.data.display_name,memberCode:updated.data.member_code,status:updated.data.status,membershipStatus:updated.data.membership_status,birthday:updated.data.birthday || "",phone:updated.data.phone || "",surname:updated.data.surname || "",salutation:updated.data.salutation || "",isTestAccount:updated.data.is_test_account === true,testAccountSequence:updated.data.test_account_sequence || null,joinedAt:updated.data.joined_at || updated.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:updated.data.updated_at } };
+    return { member:{ lineUserId:updated.data.line_user_id,displayName:updated.data.display_name,memberCode:updated.data.member_code,status:updated.data.status,membershipStatus:updated.data.membership_status,birthday:memberBirthdayValue(updated.data.birthday),phone:updated.data.phone || "",surname:updated.data.surname || "",salutation:updated.data.salutation || "",isTestAccount:updated.data.is_test_account === true,testAccountSequence:updated.data.test_account_sequence || null,joinedAt:updated.data.joined_at || updated.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:updated.data.updated_at } };
   }
 
   if (action === "admin.member-tiers.save") {
@@ -3464,7 +3467,7 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json,
     }
 
     return {
-      member:{ lineUserId,displayName:memberRow.data.display_name,memberCode:memberRow.data.member_code,status:memberRow.data.status,membershipStatus:memberRow.data.membership_status,birthday:memberRow.data.birthday || "",phone:memberRow.data.phone || "",surname:memberRow.data.surname || "",salutation:memberRow.data.salutation || "",isTestAccount,testAccountSequence:memberRow.data.test_account_sequence || null,joinedAt:memberRow.data.joined_at || memberRow.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:memberRow.data.updated_at },
+      member:{ lineUserId,displayName:memberRow.data.display_name,memberCode:memberRow.data.member_code,status:memberRow.data.status,membershipStatus:memberRow.data.membership_status,birthday:memberBirthdayValue(memberRow.data.birthday),phone:memberRow.data.phone || "",surname:memberRow.data.surname || "",salutation:memberRow.data.salutation || "",isTestAccount,testAccountSequence:memberRow.data.test_account_sequence || null,joinedAt:memberRow.data.joined_at || memberRow.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:memberRow.data.updated_at },
       notification,
       ...(serviceGrantRpc ? { grant:grantResult } : {}),
     };

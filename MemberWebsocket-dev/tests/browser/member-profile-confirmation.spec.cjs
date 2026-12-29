@@ -51,6 +51,7 @@ test.beforeAll(async () => {
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
       html = html.replace('</body>',
         '<script src="/member/member-phone.js"></script>' +
+        '<script src="/member/profile-birthday-edit.js"></script>' +
         '<script src="/member/profile-unified-edit.js"></script>' +
         '<script src="/profile-fixture.js"></script>'+(parsed.searchParams.has('nativeEntry')?'<script src="/member/member-friends.js"></script><script src="/user-practice.js"></script><script src="/user-tour.js"></script>':'')+'</body>');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -74,6 +75,73 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
 
+test('AC467-004: legacy date is unchanged on open, a partial edit is blocked and clearing is explicit', async ({page})=>{
+  await page.route('https://**', route=>route.abort());
+  await page.goto(base+'/member/');
+  const open = page.locator('#editAllProfileButton'), save = page.locator('#saveAllProfileEditButton');
+  const month = page.locator('#allProfileBirthdayMonth'), day = page.locator('#allProfileBirthdayDay');
+  const writes = () => page.evaluate(()=>window.memberQaCalls.filter(c=>c.action==='user.member.profile.save'));
+  await open.click();
+  await expect(month).toHaveValue('06');
+  await expect(day).toHaveValue('15');
+  await page.locator('#allProfileReason').fill('更正原先的生日');
+  await save.click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('沒有變更');
+  await month.selectOption('01');
+  await day.selectOption('31');
+  await month.selectOption('02');
+  await expect(day).toHaveValue('');
+  await expect(page.locator('#allProfileBirthdayMessage')).toContainText('重新選擇');
+  await save.click();
+  await expect(day).toBeFocused();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('清空月份');
+  expect(await writes()).toHaveLength(0);
+  await day.selectOption('29');
+  await expect(page.locator('#allProfileEditMessage')).toBeHidden();
+  await page.locator('#cancelAllProfileEditButton').click();
+  await open.click();
+  await expect(month).toHaveValue('06');
+  await expect(day).toHaveValue('15');
+  await month.selectOption('');
+  await expect(day).toHaveValue('');
+  await expect(day).toBeDisabled();
+  await page.locator('#allProfileReason').fill('不再填寫我的生日');
+  await save.click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  await expect(open).toBeDisabled();
+  expect((await writes()).map(w=>w.payload.birthday)).toEqual(['']);
+});
+
+test('AC467-005: a failed profile read cannot turn the previous blank draft into a real deletion', async ({page})=>{
+  await page.route('https://**', route=>route.abort());
+  await page.goto(base+'/member/');
+  const open=page.locator('#editAllProfileButton'), save=page.locator('#saveAllProfileEditButton');
+  await open.click();
+  await page.locator('#allProfileBirthdayMonth').selectOption('');
+  await page.locator('#allProfileReason').fill('暫時清空生日草稿');
+  await page.locator('#cancelAllProfileEditButton').click();
+  await page.evaluate(()=>{
+    const original=window.MemberSystem.request;
+    window.MemberSystem.request=async (...args)=>{
+      if (args[3]==='user.member.bootstrap') {
+        window.MemberSystem.request=original;
+        throw new Error('無法讀取會員資料');
+      }
+      return original(...args);
+    };
+  });
+  await open.click();
+  await expect(page.locator('#allProfileEditMessage')).toContainText('無法讀取');
+  await page.locator('#allProfileEditForm').evaluate(form=>form.requestSubmit());
+  expect(await page.evaluate(()=>window.memberQaCalls.some(c=>c.action==='user.member.profile.save'))).toBe(false);
+  await expect(save).toBeDisabled();
+  await page.locator('#cancelAllProfileEditButton').click();
+  await open.click();
+  await expect(page.locator('#allProfileBirthdayMonth')).toHaveValue('06');
+  await expect(page.locator('#allProfileBirthdayDay')).toHaveValue('15');
+  await expect(save).toBeEnabled();
+});
+
 test('AC-PROFILE-UI-001: one confirmation changes three fields and locks all four', async ({ page }) => {
   await page.route('https://**', route => route.abort());
   await page.goto(base + '/member/');
@@ -83,7 +151,10 @@ test('AC-PROFILE-UI-001: one confirmation changes three fields and locks all fou
   await expect(page.locator('#allProfileEditModal')).toBeVisible();
   await page.locator('#allProfileSurname').fill('王');
   await page.locator('#allProfileSalutation').selectOption('ms');
-  await page.locator('#allProfileBirthday').fill('1992-07-12');
+  await expect(page.locator('#allProfileBirthdayMonth')).toHaveValue('06');
+  await expect(page.locator('#allProfileBirthdayDay')).toHaveValue('15');
+  await page.locator('#allProfileBirthdayMonth').selectOption('07');
+  await page.locator('#allProfileBirthdayDay').selectOption('12');
   await page.locator('#allProfileReason').fill('本人資料確認後需要更正');
   await page.locator('#saveAllProfileEditButton').click();
   await expect(page.locator('#allProfileEditModal')).toBeHidden();
@@ -93,7 +164,7 @@ test('AC-PROFILE-UI-001: one confirmation changes three fields and locks all fou
   const saves = calls.filter(call => call.action === 'user.member.profile.save');
   expect(saves).toHaveLength(1);
   expect(saves[0].payload).toMatchObject({
-    surname: '王', salutation: 'ms', birthday: '1992-07-12',
+    surname: '王', salutation: 'ms', birthday: '07-12',
     phone: '+886912345678', reason: '本人資料確認後需要更正'
   });
   expect(saves[0].payload.otpCode).toBeUndefined();

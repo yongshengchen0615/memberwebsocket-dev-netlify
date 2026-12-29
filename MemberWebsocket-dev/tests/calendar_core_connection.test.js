@@ -31,7 +31,7 @@ async function edge({tickets=[],ticketCount=tickets.length,datesEnabled=false,bu
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
  const {completeBookingServiceTypes,compactBookingConditionNames}=await import('../supabase/functions/_shared/booking-condition-category-labels.mjs');
  const {verifyPortalIdle}=await import('../supabase/functions/_shared/portal-idle-session.mjs');
- const ctx={...require('../supabase/functions/_shared/offer-usable-dates.mjs'),usableDatesEnabled:datesEnabled,
+ const ctx={...require('../supabase/functions/_shared/member-birthday.ts'),...require('../supabase/functions/_shared/offer-usable-dates.mjs'),usableDatesEnabled:datesEnabled,
   completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
   tierVisibility:vm.runInNewContext(stripTypeScriptTypes(source('_shared/tier-visibility.ts').replace(/^export /gm,''))+'\ntierVisibility'),businessContext:()=>idleRequest?{...business,portalIdleRequest:idleRequest}:business,
   businessEnv:key=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-only'})[key]||'',

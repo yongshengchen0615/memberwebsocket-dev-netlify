@@ -36,6 +36,7 @@ async function page({ surface = 'member', saved = {}, now = '2026-09-27T15:59:00
   view.classList.remove('hidden');
   if (missing) w.document.querySelector(missing)?.remove();
   for (const [key, value] of Object.entries(saved)) w.localStorage.setItem(key, value);
+  if (surface === 'member') w.eval(fs.readFileSync(path.join(root, 'member/profile-birthday-edit.js'), 'utf8'));
   w.eval(practiceScript);
   w.eval(script);
   w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
@@ -620,11 +621,11 @@ function completePractice(current,inspect=()=>{}){
   for(const field of panel.querySelectorAll('[data-field]')){
     if(field.querySelector('[data-birthday-open]')){
       field.querySelector('[data-birthday-open]').click();
-      for(const [part,value] of [['year','1990'],['month','06'],['day','15']]){const sel=field.querySelector('[data-date-part="'+part+'"]');sel.value=value;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
+      for(const [part,value] of [['month','06'],['day','15']]){const sel=field.querySelector('[data-date-part="'+part+'"]');sel.value=value;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
       field.querySelector('[data-birthday-confirm]').click();continue;
     }
     const input=field.querySelector('input');
-    if(input){if(input.type==='checkbox')input.checked=true;else input.value={surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習確認修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';input.dispatchEvent(new w.Event('input',{bubbles:true}));}
+    if(input){if(input.type==='checkbox')input.checked=true;else input.value={surname:'王',phone:'0912000000',reason:'練習確認修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';input.dispatchEvent(new w.Event('input',{bubbles:true}));}
     else if(field.querySelector('select')){const sel=field.querySelector('select');sel.selectedIndex=1;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
     else field.querySelector('button:not([hidden]):not(:disabled)')?.click();
   }
@@ -649,7 +650,7 @@ test('R2 all five pages open directly, complete locally, preserve drafts and nev
   }finally{current.dom.window.close();}
  }
 });
-test('R2 signup/reconsent requires synthetic data, confirmed birthday, correct OTP and explicit terms; no real forms',async()=>{
+test('R2 signup/reconsent has optional month/day, requires synthetic data, correct OTP and explicit terms; no real forms',async()=>{
  for(const scenario of [{view:'profileSetupView',profile:{lineUserId:'LINE_TEST_A',profileComplete:false,membershipRequired:true}},{view:'termsRenewView',profile:profile()}]){
   const current=await page({query:''});const {w,dialog}=current,d=w.document;
   try{
@@ -659,9 +660,9 @@ test('R2 signup/reconsent requires synthetic data, confirmed birthday, correct O
    const launch=view.querySelector('[data-user-tour-open]');launch.click();const panel=d.getElementById('memberPractice'),first=panel.dataset.step;
    panel.querySelector('.member-practice-actions button:last-child').click();assert.equal(panel.dataset.step,first);
    const visited=completePractice(current,(id,p)=>{
-    if(id==='setup-profile'){const launch=p.querySelector('[data-birthday-open]');launch.click();const confirm=p.querySelector('[data-birthday-confirm]');assert.equal(confirm.disabled,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);
-      for(const [part,value] of [['year','2024'],['month','02']]){const sel=p.querySelector('[data-date-part="'+part+'"]');sel.value=value;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
-      const day=p.querySelector('[data-date-part="day"]');assert.equal([...day.options].some(o=>o.value==='30'),false);day.value='29';day.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(confirm.disabled,false);confirm.click();assert.equal(launch.textContent,'2024-02-29');launch.click();p.querySelector('[data-practice-birthday-picker] button:last-child').click();assert.equal(launch.textContent,'2024-02-29');
+    if(id==='setup-profile'){const launch=p.querySelector('[data-birthday-open]');launch.click();const confirm=p.querySelector('[data-birthday-confirm]');assert.equal(confirm.disabled,false);assert.equal(p.querySelector('[data-date-part="day"]').disabled,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);
+      for(const [part,value] of [['month','02']]){const sel=p.querySelector('[data-date-part="'+part+'"]');sel.value=value;sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
+      const day=p.querySelector('[data-date-part="day"]');assert.equal([...day.options].some(o=>o.value==='30'),false);day.value='29';day.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(confirm.disabled,false);confirm.click();assert.equal(launch.textContent,'02-29');launch.click();p.querySelector('[data-practice-birthday-picker] button:last-child').click();assert.equal(launch.textContent,'02-29');
     }
    });assert.ok(visited.some(x=>x.endsWith('result')));if(scenario.view==='profileSetupView')assert.ok(visited.includes('setup-verify'));assert.equal(writes,0);assert.equal(d.activeElement,launch);
   }finally{current.dom.window.close()}

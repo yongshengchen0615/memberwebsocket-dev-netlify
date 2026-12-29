@@ -431,6 +431,7 @@ html[data-theme="dark"] .frontdesk-page .frontdesk-modal-backdrop{
 .frontdesk-booking-pages{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:16px 0}
 
 #frontdeskBookingView:not([hidden]) { display: block; min-height: 44px; margin-block: .5rem 1rem; }
+#frontdeskBookingView:disabled { opacity: 1; cursor: not-allowed; border: 2px dashed var(--fd-muted); color: var(--fd-text); -webkit-text-fill-color: currentColor; background-color: var(--theme-surface-muted,var(--fd-card)); }
 .frontdesk-edit-dialog {
  box-sizing: border-box; width: min(94vw, 40rem); max-height: 88dvh;
  padding: 0; border: 1px solid var(--theme-border-strong,#bdc9c2);

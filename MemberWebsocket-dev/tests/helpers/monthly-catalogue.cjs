@@ -12,6 +12,7 @@ exports.loadCatalogue = async (source = fs.readFileSync(apiPath, 'utf8')) => {
     static now() { return Date.parse('2026-11-15T04:00:00Z'); }
   }
   const context = vm.createContext({
+    ...require('../../supabase/functions/_shared/member-birthday.ts'),
     ...shared,
     // The shared helper is an ESM function with its own global Date. Inject
     // the same fixed test clock at this VM boundary instead of relying on

@@ -262,7 +262,7 @@ test('API authorization resolves membership/tier from identity and rejects disab
   const { loadBookingBenefits } = await modulePromise;
   const source = fs.readFileSync(path.join(root, 'supabase/functions/api/index.ts'), 'utf8').replace(/^import .*\n/gm, '').replace(/^export default .*;\s*$/gm, '');
   for (const [patch, consent, code] of [[{}, true, ''], [{ status: 'disabled' }, true, 'MEMBER_DISABLED'], [{ membership_status: 'pending' }, true, 'MEMBERSHIP_REQUIRED'], [{}, false, 'TERMS_RECONSENT_REQUIRED']]) {
-    const context = vm.createContext({ Deno: { env: { get: () => '' } }, Date, Intl, Set, Map, console, loadBookingBenefits, hasCurrentTermsConsent: async () => consent });
+    const context = vm.createContext({ ...require('../supabase/functions/_shared/member-birthday.ts'), Deno: { env: { get: () => '' } }, Date, Intl, Set, Map, console, loadBookingBenefits, hasCurrentTermsConsent: async () => consent });
     vm.runInContext(stripTypeScriptTypes(source), context);
     const pending = context.handleAction(database({ members: [{ ...member, ...patch }] }), { lineUserId: member.line_user_id }, 'user.booking.benefits', { memberId: 'other', tierKey: 'platinum' });
     if (code) await assert.rejects(pending, error => error.code === code);

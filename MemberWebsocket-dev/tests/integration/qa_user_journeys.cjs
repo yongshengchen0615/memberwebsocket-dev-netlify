@@ -24,7 +24,7 @@ test('member code runner exercises QR dialog copy and fails denied clipboard',as
   w.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=> 'isolated',initials:()=> 'QA',formatDate:value=>value,subscribeRealtime:()=>()=>{},request:async()=>({profile:{memberCode:'QA-CODE',displayName:'QA',profileComplete:true,membershipRequired:false,joinedAt:'2026-01-01'}})};
   w.MembershipProgress={render(){}};
   w.FriendQRCode={toCanvas:async()=>{}};
-  for(const file of ['qr-scan-dialog.js','member/member-growth.js','member/app.js'])w.eval(read(file));
+  for(const file of ['qr-scan-dialog.js','member/member-growth.js','member/profile-birthday-edit.js','member/app.js'])w.eval(read(file));
   w.dispatchEvent(new w.Event('DOMContentLoaded'));await tick();
   const n=nodes(w),result=await n.memberCodeCopyCase();
   assert.equal(result.status,'passed',JSON.stringify(result));assert.equal(clipboard,'QA-CODE');

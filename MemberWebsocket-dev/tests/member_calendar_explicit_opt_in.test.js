@@ -45,7 +45,7 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
   const parseIsoDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value))
     ? new Date(String(value) + 'T00:00:00Z') : null;
   return run({ data: calendarRows }, { data: tickets }, { data: [] }, tierSettingsResult, profile,
-    () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL, completeBookingServiceTypes,
+    require('../supabase/functions/_shared/member-birthday.ts').birthdayMonth, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL, completeBookingServiceTypes,
     AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey,
     require('../supabase/functions/_shared/offer-usable-dates.mjs').calendarTicketCode, false);
 }
@@ -174,4 +174,13 @@ test('AC-014: holiday retains its custom marker without acquiring a member-card 
   assert.equal(result.items[0].accent, '#aabbcc');
   assert.equal(result.items[0].accentMode, 'custom');
   assert.equal(result.items[0].tierStyleKey, null);
+});
+
+test('AC467: calendar includes only the verified member’s valid birthday month, ordinary activity remains', () => {
+  const normal = { calendar_item_id: 'ALL', title: '一般活動', item_type: 'event', status: 'active', starts_on: '2025-02-01' };
+  const target = { ...normal, calendar_item_id:'FEB', status:'targeted', audience_type:'birthday_month', audience_month:2 };
+  for (const [birthday,visible] of [['02-29',true],['1996-02-29',true],['02-30',false],['06-15',false],['',false],[null,false]]) {
+    const {items}=projectCalendarRows([normal,target],[],{tierKey:'general',birthday});
+    assert.deepEqual(items.map(i=>i.calendarItemId),visible?['ALL','FEB']:['ALL']);
+  }
 });

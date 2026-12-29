@@ -1,4 +1,5 @@
 import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { birthdayMonth } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
@@ -118,13 +119,6 @@ function activityUsageLabels(item: CalendarItem, titles: Map<string,string>, com
   else if (min>0) result.push(`每筆預約至少 ${min} 位`);
   else if (max>0) result.push(`每筆預約最多 ${max} 位`);
   return result;
-}
-
-function birthdayMonth(value: unknown): number {
-  const birthday = asText(value, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return 0;
-  const month = Number(birthday.slice(5, 7));
-  return Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0;
 }
 
 function normalizedTierKeys(item: CalendarItem): string[] {
