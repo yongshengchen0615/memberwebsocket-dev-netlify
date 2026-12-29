@@ -1140,6 +1140,7 @@ test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing n
   if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
   if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',externalReadyOwner:false,enabled:true,queued:0,active:null}};
   if(name==='mobilerun_llm_recovery_worker')return {data:args.p_action==='pending'?false:null};
+  if(name==='mobilerun_llm_room_worker'&&args.p_action==='take')return {data:{legacy:true}};
   if(name==='mobilerun_llm_scan_worker'&&args.p_action==='scope')return {data:row};
   if(name==='mobilerun_llm_scan_worker'&&args.p_action==='finish')return {data:true};
   return {data:true};
