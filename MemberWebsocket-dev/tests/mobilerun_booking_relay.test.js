@@ -1083,6 +1083,42 @@ test('AC513-SCAN-QUEUE-02 after ordinary success retain owned phone for eligible
  }
 });
 
+for(const eventKind of ['cancelled','created'])for(const race of ['busy','drained']){
+ test('AC516-RELAY: '+eventKind+' receipt with '+race+' snapshot preserves eligible scans for the next lease',async()=>{
+  const {relayTick}=await load();
+  for(const mode of ['eligible','none','external']){
+   const calls=[],entry={id:'job',state:'running',taskId:'task',reference:seed.reference,destination:'合成櫃檯',eventKind};
+   let sent=false,leases=0,statusReads=0;
+   const queue={
+    acquire:async()=>++leases,release:async lease=>calls.push('release-'+lease),
+    snapshot:async()=>({phase:'owned',enabled:true,externalReadyOwner:mode==='external',
+     active:sent?null:entry,queued:race==='drained'&&!sent?1:0}),
+    finish:async(l,id,status)=>{calls.push(status);sent=true;return true;},
+    claimWarm:async()=>assert.fail('the other relay was withdrawn'),
+    reserveStopAfterReceipt:async()=>{calls.push('reserve');return mode!=='external';}
+   };
+   const phone={status:async()=>({state:'ready',busy:++statusReads===1&&race==='busy'}),
+    inspect:async()=>({verifiedTaskId:'task',terminal:true,status:'completed',
+     output:{outcome:'sent_observed',reference:entry.reference,chat:entry.destination}}),
+    stop:async()=>calls.push('stop')};
+   const scanRunner={managedOnly:true,
+    pending:async lease=>{calls.push('pending-'+lease);return mode!=='none';},
+    tick:async({lease,device})=>{assert.equal(device.busy,false);calls.push('scan-'+lease);return 'llm_scan_submitted';}};
+   const run=()=>relayTick({queue,phone,scanRunner,now:()=>0});
+   if(mode==='eligible'){
+    assert.equal(await run(),'llm_scan_ready');
+    assert.deepEqual(calls,['sent','pending-1','release-1']);
+    assert.equal(await run(),'llm_scan_submitted');
+    assert.deepEqual(calls,['sent','pending-1','release-1','scan-2','release-2']);
+   }else{
+    assert.equal(await run(),mode==='external'?'inspect':'reserve_stop');
+    assert.deepEqual(calls,mode==='external'?['sent','reserve','release-1']:['sent','pending-1','reserve','stop','release-1']);
+    assert.equal(statusReads,2,'stop still requires a fresh idle observation');
+   }
+  }
+ });
+}
+
 test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing notice service only after exact scan finish',async()=>{
  const {relayTick}=await load();
  const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
