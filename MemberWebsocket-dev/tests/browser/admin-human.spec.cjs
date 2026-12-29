@@ -30,13 +30,12 @@ test.beforeEach(async({page},info)=>{
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
   await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
-  // Keep the exact 503 response in both runners. The small HTTP fixture
-  // otherwise flattens every simulated failure into a 400.
-  if(/^AC509-00[69]/.test(info.title))await page.route(host.base+'/functions/v1/booking-api',handleFixtureRoute);
-  if(info.title.startsWith('AC509-009'))await page.route(host.base+'/functions/v1/booking-contact-api',async route=>{
-    await info.holdContacts?.();
-    return handleFixtureRoute(route);
-  });
+  // Keep the status code and ordering of the queue requests in both
+  // runners. The small HTTP fixture otherwise flattens failures into 400.
+  if(/^AC509-00[69]/.test(info.title)){
+    for(const endpoint of ['booking-api','booking-admin-api','booking-group-api','booking-contact-api','booking-group-details-api'])
+      await page.route(host.base+'/functions/v1/'+endpoint,handleFixtureRoute);
+  }
   if (info.title.startsWith('AC-ADMIN-REGISTER-007')) await page.route(host.base+'/functions/v1/booking-group-api',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
@@ -1761,13 +1760,11 @@ test('AC509-009 — a read started before cancellation cannot restore pending st
   await booking(p,'bookingAdminQueueSubtab');
   const row=await expandGeneralBooking(p);
   await loadBookingConfirmation(p);
-  let started,release;
-  const reading=new Promise(resolve=>{started=resolve;});
-  const gate=new Promise(resolve=>{release=resolve;});
-  info.holdContacts=()=>{started();return gate;};
-  await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
-  await reading;
+  let release;
+  s.hold={action:'admin.booking.contacts',wait:new Promise(resolve=>{release=resolve;})};
   try{
+    await p.evaluate(()=>window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated')));
+    await expect.poll(()=>s.hold===null).toBe(true);
     s.fault={action:'admin.booking.bootstrap',code:'UNAVAILABLE',status:503,message:'暫時無法更新'};
     await row.getByRole('button',{name:'取消預約',exact:true}).click();
     await expect(row).toHaveCount(0);
