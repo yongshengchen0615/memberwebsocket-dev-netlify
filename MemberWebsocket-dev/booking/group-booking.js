@@ -60,13 +60,14 @@
   system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}, options) {
     if(window.NativeBookingPractice?.active?.()&&['user.booking.group.create','user.booking.group.update','user.booking.receipt.prepare','user.booking.receipt.finalize','user.booking.receipt.cancel'].includes(action))throw clientError('PRACTICE_WRITE_DISABLED','教學模式不會送出真實資料。');
     if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
-    if (state.idToken && state.idToken !== idToken) {
+    const tokenChanged = state.idToken && state.idToken !== idToken;
+    if (state.historyMemberId && tokenChanged) {
       // The page emits member-loaded after the new token's bootstrap. Drop
       // the old member here, so that event won't erase the new catalog.
       state.historyMemberId = '';
       state.bookingGroups.clear();
       invalidateDatedTechnicianScope();
-    } else if (state.companionShop && state.companionShop !== companionShop(config)) {
+    } else if (state.companionShop && (tokenChanged || state.companionShop !== companionShop(config))) {
       clearCompanionScope();
     }
     state.config = config;
