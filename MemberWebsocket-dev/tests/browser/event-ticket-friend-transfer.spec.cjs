@@ -44,6 +44,7 @@ const mock = [
   'window.confirm=(message)=>{window.__confirmMessage=message;return true;};',
   'const ticket={eventTicketId:"EVENT-GIFT-1",title:"好友轉贈測試票券",description:"未使用活動券",',
   'ticketType:window.__referralSource?"referral":"coupon",startsOn:"2026-11-01",endsOn:"2026-12-31",allowedTierKeys:window.__gifted?["gold"]:["general"]};',
+  'if(new URLSearchParams(location.search).has("disabled")) ticket.allowTransfer=false;',
   'window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"token",',
   'subscribeRealtime(){},request:async(_cfg,client,token,action,payload={})=>{',
   'window.__requests.push({client,token,action,payload});',
@@ -61,7 +62,7 @@ const mock = [
   'offers:[...(window.__transferred?[]:[{ticket,claim:{claimId:"CLAIM-GIFT-1",status:"available",ticketType:"coupon"},',
   'availability:"active",tierEligible:true,canClaim:false,canUse:window.__canUse,history:false,receivedAsGift:window.__gifted,',
   'giftFromDisplayName:window.__gifted?"好友小華":"",giftTransferredAt:window.__gifted?"2026-11-25T10:45:00Z":"",',
-  'friendCouponSource:window.__referralSource?"陳○（MEMBERB1）":"",',
+  'friendCouponSource:window.__referralSource?"陳小明":"",',
   'transferredOut:false}]),',
   '...(new URLSearchParams(location.search).get("multiple")==="1"?[{ticket,claim:{claimId:"CLAIM-GIFT-2",status:"available",ticketType:"coupon"},',
   'availability:"active",tierEligible:true,canClaim:false,canUse:false,history:false,receivedAsGift:true,',
@@ -105,6 +106,14 @@ test.beforeAll(async () => {
 test.afterAll(async()=>{
   if(server) await new Promise(resolve=>server.close(resolve));
 });
+test('AC451: disabled ticket remains usable without a gift action or friend lookup', async ({page}) => {
+  await page.goto(base+'/?disabled=1&use=1');
+  await expect(page.locator('#eventList .event-ticket')).toHaveCount(1);
+  expect(await page.locator('#eventList [data-ticket-action="transfer"]').count()).toBe(0);
+  await page.locator('#eventList [data-ticket-action="use"]').click();
+  await expect(page.locator('#ticketTransferPanel')).toBeHidden();
+  expect(await page.evaluate(()=>window.__requests.filter(r=>r.action==='member.friend.list'))).toEqual([]);
+});
 test('AC-GIFT-UI-001: only accepted friend can be chosen, and ticket transfers once',async({page})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/?friends=1');
@@ -116,12 +125,14 @@ test('AC-GIFT-UI-001: only accepted friend can be chosen, and ticket transfers o
   await expect(select.locator('option[value=MEMBERB1]')).toHaveCount(1);
   await expect(select.locator('option[value=MEMBERC1]')).toHaveCount(0);
   await expect(select.locator('option[value=MEMBERD1]')).toHaveCount(0);
+  expect(await select.locator('option[value=MEMBERB1]').textContent()).toBe('好友小明');
   await select.selectOption('MEMBERB1');
   await expect(page.locator('#ticketTransferButton')).toBeEnabled();
   await expect(page.locator('#ticketTransferStatus')).toContainText('限轉贈一次');
   await expect(page.locator('#ticketTransferStatus')).toContainText('不受原票券會員階級限制');
   await page.locator('#ticketTransferButton').click();
   const disclosure=await page.evaluate(()=>window.__confirmMessage);
+  expect(disclosure).not.toContain('MEMBERB1');
   expect(disclosure).toContain('每張票券限轉贈一次');
   expect(disclosure).toContain('無會員階級使用限制');
   expect(disclosure).toContain('不可再次轉贈');
@@ -365,11 +376,11 @@ test('AC-003: the friendship source appears on the earned ticket alone, includin
   await page.goto(base+'/?source=1&multiple=1');
   const cards=page.locator('#eventList .event-ticket');
   await expect(cards).toHaveCount(2);
-  await expect(cards.first().locator('[data-ticket-friend-source]')).toHaveText('因加入好友而獲得：陳○（MEMBERB1）');
+  await expect(cards.first().locator('[data-ticket-friend-source]')).toHaveText('因加入好友而獲得：陳小明');
   await expect(cards.last().locator('[data-ticket-friend-source]')).toHaveCount(0);
   await cards.first().locator('button').first().click();
   const modal=page.locator('#ticketModal');
-  await expect(modal.locator('[data-ticket-friend-source]')).toContainText('陳○（MEMBERB1）');
+  await expect(modal.locator('[data-ticket-friend-source]')).toContainText('陳小明');
   await page.locator('#closeTicketModal').click();
   await cards.last().locator('button').first().click();
   await expect(modal.locator('[data-ticket-friend-source]')).toBeHidden();
