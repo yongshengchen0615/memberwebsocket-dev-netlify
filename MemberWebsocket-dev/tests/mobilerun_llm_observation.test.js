@@ -627,3 +627,23 @@ test('AC513-READ-02 native request failures report only the failed stage and bou
   assert.deepEqual(logs,[{stage,reason}]);
  }
 });
+
+test('AC513-HANDOFF-03 unresolved keyboard, focused editor or missing state cannot prove a source or authorize a tap',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId='a1234567-1234-4234-8234-123456789012';
+ for(const page of [await sentNavigationPage(),await futureReplyPage('pair'),await futureReplyPage('quote')]){
+  for(const [patch,reason] of [[{keyboardVisible:true},'keyboard_visible'],[{isEditable:true},'editor_active'],
+   [{keyboardVisible:true,isEditable:true},'keyboard_visible'],[{keyboardVisible:undefined},'input_unknown']]){
+   const state=structuredClone(page.p),diagnostics=[],methods=[];
+   Object.assign(state.phone_state,patch);
+   const phone=mobilerunPhone({key:'synthetic',deviceId,onSourceDiagnostic:e=>diagnostics.push(e),fetchImpl:async(url,o)=>{
+    methods.push(o.method);
+    return Response.json(url.endsWith('/ui-state')?state:{id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+   }});
+   const proof=await phone.verifySentConversationContinuity({chat:room,references:[page.reference],expectedMessageSha256:page.expected},async()=>true,async()=>45000);
+   assert.equal(proof,null);
+   assert.deepEqual(methods,['GET','GET','GET']);
+   assert.deepEqual(diagnostics,[{stage:'first_native_header',reason}]);
+  }
+ }
+});
