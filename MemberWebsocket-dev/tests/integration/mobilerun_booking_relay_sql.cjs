@@ -3070,6 +3070,18 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229115900_line513_managed_scan_cycle.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229121400_line513_direct_recheck.sql'),'utf8'));
   const q=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
+  const scheduleSql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261229141600_line516_scheduled_windows.sql'),'utf8');
+  await t.test('AC516-WINDOWS-UPGRADE: an existing enabled policy is unchanged until an administrator saves',async()=>{
+   await db.exec('begin');
+   try{
+    await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true,next_due_at=clock_timestamp()+interval '34 minutes'");
+    const before=await q('select to_jsonb(p) v from platform_private.mobilerun_llm_hourly_policy p where singleton');
+    await db.exec(scheduleSql);
+    assert.equal(await q('select $1::jsonb <@ to_jsonb(p) and p.schedule_windows is null v from platform_private.mobilerun_llm_hourly_policy p where singleton',[JSON.stringify(before)]),true);
+   }finally{await db.exec('rollback');}
+  });
+  await db.exec(scheduleSql);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229143000_line516_relay_cycle_recheck.sql'),'utf8'));
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
   const prepare=(j=job,r=ref,oa=account,l=lease,h=digest)=>q('select platform_private.mobilerun_llm_source_prepare($1,$2,$3,$4,$5,$6,$7) v',[A,l,j,device,r,oa,h]);
@@ -3939,6 +3951,175 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   const hourly=(action,enabled=null,rev=null,actor=root)=>q('select public.platform_mobilerun_llm_hourly_settings($1,$2,$3,$4) v',[actor,action,enabled,rev]);
   const nextHourly=(external=false,d=device)=>q('select public.mobilerun_llm_hourly_next_work($1,$2) v',[d,external]);
   const lifecycle=(action,l=lease,d=device)=>q('select public.mobilerun_llm_hourly_worker($1,$2,$3,$4) v',[A,l,d,action]);
+  const range=(start,end,intervalHours=1)=>({start,end,intervalHours});
+  const saveWindows=(windows,rev,enabled=true,actor=root)=>q('select public.platform_mobilerun_llm_window_settings($1,$2,$3,$4::jsonb) v',[actor,enabled,rev,windows===null?null:JSON.stringify(windows)]);
+  const timePolicy=()=>q('select to_jsonb(p) v from platform_private.mobilerun_llm_hourly_policy p where singleton');
+  await t.test('AC516-RELAY-CYCLE: a later managed cancellation or creation can recheck another pending booking within five minutes',async()=>{
+   for(const role of ['anon','authenticated','service_role'])
+    assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_scan_blocked(uuid,uuid)','execute') v",[role]),false);
+   await db.exec('begin');
+   try{
+    const scan=(action,id=null)=>q('select public.mobilerun_llm_scan_worker($1,$2,$3,$4,$5) v',[A,lease,device,action,id]);
+    const candidate=()=>q('select platform_private.mobilerun_llm_boot_candidate($1,$2) v',[device,A]);
+    const before=await timePolicy();
+    const original=await scan('claim');
+    assert.equal(original.reference,ref);
+    assert.equal(await scan('discard',original.scanId),true);
+    await db.query("update platform_private.mobilerun_llm_backend_scans set created_at=clock_timestamp()-interval '207 seconds' where id=$1",[original.scanId]);
+    await db.exec("update platform_private.mobilerun_booking_relay_jobs set updated_at=clock_timestamp()-interval '4 minutes'");
+    assert.equal(await candidate(),null,'a recent scan alone must not wake the device');
+    await db.query("update platform_private.mobilerun_reply_runtime set cycle_managed=true,cycle_tenant=$1,phone_cycle=gen_random_uuid(),cycle_started_at=clock_timestamp()-interval '1 minute'",[A]);
+    assert.equal(await scan('pending'),false,'no fresh relay in this managed cycle');
+    assert.equal(await scan('claim'),null);
+    for(const kind of ['cancelled','created'])await visionCase(async()=>{
+     await db.query("update platform_private.mobilerun_booking_relay_jobs set event_kind=$1,updated_at=clock_timestamp(),status='sent' where id=$2",[kind,oldJob]);
+     assert.equal(await candidate(),null,'a relay must not bypass the cold boot cooldown');
+     for(const change of [
+      "update platform_private.mobilerun_reply_runtime set cycle_managed=false",
+      "update platform_private.mobilerun_reply_runtime set phone_cycle=null",
+      "update platform_private.mobilerun_reply_runtime set cycle_tenant='"+B+"'",
+      "update platform_private.mobilerun_booking_relay_jobs set tenant_id='"+B+"' where id='"+oldJob+"'",
+      "update platform_private.mobilerun_booking_relay_jobs set status='review' where id='"+oldJob+"'",
+      "update platform_private.mobilerun_booking_relay_jobs set status='queued' where id='"+oldJob+"'",
+      "update platform_private.mobilerun_booking_relay_jobs set authorized=false where id='"+job+"'",
+      "update "+shop+".bookings set status='cancelled' where id='"+first+"'"
+     ])await visionCase(async()=>{
+      await db.exec(change);
+      assert.equal(await scan('pending'),change.includes("status='queued'")?null:false,change);
+      assert.equal(await scan('claim'),null,change);
+     });
+     assert.equal(await scan('pending'),true,kind+' should keep the already running phone for the other booking');
+     const retry=await scan('claim');
+     assert.equal(retry.reference,ref,'only the original pending booking can be chosen');
+     assert.equal(await scan('discard',retry.scanId),true);
+     assert.equal(await scan('pending'),false,'a repeated callback in the same boot cannot trigger a second scan');
+     assert.equal(await scan('claim'),null);
+     assert.deepEqual(await timePolicy(),before,'no change to scheduled wake-ups');
+     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+    });
+   }finally{await db.exec('rollback');}
+  });
+  await t.test('AC516-WINDOWS-SETTINGS: only a root with the current revision can set a validated schedule',async()=>{
+   const initial=await hourly('read'),day=range('09:00','19:00'),night=range('22:00','02:00',2);
+   assert.equal(initial.windows,null,'legacy policy keeps the original hourly behavior');
+   for(const role of ['anon','authenticated','service_role']){
+    assert.equal(await q("select has_function_privilege($1,'public.platform_mobilerun_llm_window_settings(text,boolean,uuid,jsonb)','execute') v",[role]),role==='service_role');
+    for(const sig of ['window_minutes(jsonb)','window_next(jsonb,timestamptz)','window_due(jsonb,timestamptz,timestamptz,timestamptz)','schedule_settings(text,text,boolean,uuid,boolean,jsonb)'])
+     assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'platform_private.mobilerun_llm_'+sig]),false);
+   }
+   await assert.rejects(saveWindows([day],initial.revision,true,'not-root'),/PLATFORM_ADMIN_REQUIRED/);
+   await db.exec('begin');
+   try{
+    const save=(windows,rev=initial.revision,enabled=true)=>saveWindows(windows,rev,enabled);
+    const before=await timePolicy();
+    assert.equal(await save([day],B),null);assert.equal(await save([day],null),null);
+    assert.equal(await save([day],initial.revision,null),null);
+    for(const bad of [[],{},day,[null],['bad'],[{}],[{...day,tenantId:B}],[day,day],
+     [range('00:00','00:00')],[range('9:00','19:00')],[range('09:60','19:00')],[range('07:00','24:00')],
+     [night,range('01:59','07:30')],[range('18:59','20:00'),day],[day,range('10:00','10:30')],[night,range('23:59','01:00')],
+     ...[null,true,'2',0,-1,1.5,25].map(intervalHours=>[{...day,intervalHours}])])
+     assert.equal(await save(bad),null,JSON.stringify(bad));
+    assert.deepEqual(await timePolicy(),before,'invalid, stale or unauthorized input cannot change any policy fields');
+    const valid=[night,range('02:00','09:00',24),day,range('19:00','22:00',3)];
+    const saved=await save(valid);
+    assert.deepEqual(saved.windows,valid);assert.equal(saved.enabled,true);
+    assert.notEqual(saved.revision,initial.revision);assert.deepEqual(await hourly('read'),saved);
+    const unchanged=await timePolicy();
+    assert.equal(await save([day]),null,'a stale editor cannot overwrite this policy');
+    assert.deepEqual(await save(valid,saved.revision),saved);
+    assert.deepEqual(await timePolicy(),unchanged,'saving the same schedule cannot restart a cycle');
+    const disabled=await hourly('save',false,saved.revision);
+    assert.deepEqual(disabled.windows,valid,'old toggle requests preserve new settings');
+    assert.equal((await timePolicy()).next_due_at,null);
+    const resumed=await hourly('save',true,disabled.revision);
+    assert.deepEqual(resumed.windows,valid);assert.ok((await timePolicy()).next_due_at);
+    const legacy=await save(null,resumed.revision);
+    assert.equal(legacy.windows,null);assert.equal(legacy.intervalMinutes,60);
+   }finally{await db.exec('rollback');}
+  });
+  await t.test('AC516-WINDOWS-TIME: local boundaries, adjacent cadences and midnight use Taipei wall time',async()=>{
+   const day=[range('09:00','19:00')],split=[range('09:00','13:00'),range('13:00','19:00',2)];
+   const night=[range('21:30','04:00',2)];
+   const next=(windows,at)=>q("select to_char(platform_private.mobilerun_llm_window_next($1::jsonb,$2) at time zone 'Asia/Taipei','DD HH24:MI:SS') v",[JSON.stringify(windows),'2031-01-10 '+at+'+08']);
+   const due=(windows,at,last=null,planned='2031-01-09 09:00+08')=>q('select platform_private.mobilerun_llm_window_due($1::jsonb,$2,$3,$4) v',[JSON.stringify(windows),planned,last,'2031-01-10 '+at+'+08']);
+   assert.equal(await next(day,'08:59:59'),'10 09:00:00');
+   assert.equal(await next(day,'09:00:59'),'10 09:00:00');
+   assert.equal(await next(day,'18:01'),'11 09:00:00');
+   assert.equal(await next(split,'12:15'),'10 13:00:00');
+   assert.equal(await next(split,'13:01'),'10 15:00:00');
+   assert.equal(await next(split,'19:00'),'11 09:00:00');
+   assert.equal(await next(night,'00:00'),'10 01:30:00','crossing midnight must not reset the interval');
+   assert.equal(await next(night,'03:31'),'10 21:30:00');
+   assert.equal(await next([range('23:30','00:00'),range('00:00','04:00',3)],'23:59'),'11 00:00:00');
+   for(const [windows,expected] of [[day,[9,10,11,12,13,14,15,16,17,18]],[split,[9,10,11,12,13,15,17]]])
+    assert.deepEqual(await q(`select array_agg(h order by h) v from generate_series(0,23) h
+     where platform_private.mobilerun_llm_window_due($1::jsonb,'2031-01-09 00:00+08',null,'2031-01-10 00:00+08'::timestamptz+h*interval '1 hour')`,[JSON.stringify(windows)]),expected);
+   assert.equal(await due(night,'01:30:59'),true);
+   assert.equal(await due(night,'01:31'),false,'a missed slot does not launch a delayed boot');
+   assert.equal(await due(day,'09:00:22','2031-01-10 09:00+08'),false,'a consumed slot cannot repeat');
+   assert.equal(await due(day,'09:00:00',null,'2031-01-10 10:00+08'),false);
+   assert.equal(await due(day,'09:00:00',null,null),false);
+  });
+  await t.test('AC516-WINDOWS-LIFECYCLE: cold starts require a slot, ordinary relay scans stay available',async()=>{
+   const idle=()=>db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null");
+   const acquire=()=>db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[lease,A]);
+   const overdue=()=>db.exec("update platform_private.mobilerun_llm_hourly_policy set next_due_at=clock_timestamp()-interval '1 day'");
+   await db.exec('begin');
+   try{
+    // Keep the real PostgreSQL worker clock. Adjacent starts cover a minute rollover during this test.
+    const minute=await q("select (extract(hour from t)*60+extract(minute from t))::int v from (select clock_timestamp() at time zone 'Asia/Taipei' t) x");
+    const hm=m=>new Date(m*60000).toISOString().slice(11,16);
+    const open=[0,1,2].map(n=>range(hm(minute+n),hm(minute+n+1)));
+    const closed=[range(hm(minute+180),hm(minute+240))];
+    const outside=await saveWindows(closed,(await hourly('read')).revision);
+    await idle();await overdue();
+    assert.equal(await nextHourly(),null,'no catch-up boot on a missed slot');
+    assert.equal((await nextHourly(true)).tenantId,A,'a phone already open can still scan');
+    await acquire();
+    assert.equal(await lifecycle('reserve'),false,'a stale timestamp cannot authorize a cold boot');
+    await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='owned'");
+    assert.equal(await q("select public.mobilerun_llm_scan_worker($1,$2,$3,'pending') v",[A,lease,device]),true,'existing relay-owned phone may still check');
+    assert.equal((await timePolicy()).last_slot_at,null);
+    await idle();
+    const inside=await saveWindows(open,outside.revision);
+    await db.exec('savepoint sources');
+    await db.query(`update ${shop}.bookings set status='cancelled' where id=$1`,[first]);
+    assert.equal(await nextHourly(),null,'no eligible booking, no cold start');
+    await db.exec('rollback to sources');
+    for(const kind of ['created','cancelled']){
+     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='queued',event_kind=$1 where id=$2",[kind,oldJob]);
+     assert.equal(await nextHourly(),null,'normal '+kind+' relay has priority');
+     await db.exec('rollback to sources');
+    }
+    assert.equal((await nextHourly()).tenantId,A);
+    await acquire();
+    await db.exec('savepoint external_ready');
+    assert.equal(await lifecycle('adopt'),true,'an external ready event can use the current slot');
+    assert.ok((await timePolicy()).last_slot_at,'adopting a ready phone consumes the due slot');
+    await db.exec('rollback to external_ready');
+    const edited=await saveWindows(closed,inside.revision);
+    await overdue();
+    assert.equal(await lifecycle('reserve'),false,'policy rechecked after work selection');
+    const enabled=await saveWindows(open,edited.revision);
+    await overdue();
+    assert.equal(await lifecycle('reserve'),true,'next valid slot remains available after downtime');
+    assert.equal(await lifecycle('reserve'),false,'duplicate worker cannot reserve');
+    assert.equal(await q("select next_due_at=platform_private.mobilerun_llm_window_next(schedule_windows,last_slot_at+interval '1 minute') v from platform_private.mobilerun_llm_hourly_policy"),true);
+    const consumed=await q("select to_char(last_slot_at at time zone 'Asia/Taipei','HH24:MI') v from platform_private.mobilerun_llm_hourly_policy");
+    const moved=await saveWindows(closed,enabled.revision);
+    assert.equal(await lifecycle('ready'),true,'a started boot can finish outside its window');
+    await idle();
+    const paused=await saveWindows(open.filter(w=>w.start===consumed),moved.revision,false);
+    await hourly('save',true,paused.revision);
+    assert.equal(await q("select next_due_at=last_slot_at+interval '24 hours' v from platform_private.mobilerun_llm_hourly_policy"),true,'only tomorrow can serve the same minute');
+    await overdue();
+    assert.equal(await nextHourly(),null,'restart cannot replay a consumed minute');
+    await acquire();
+    assert.equal(await lifecycle('reserve'),false,'a newly leased worker cannot replay the slot');
+    await db.exec('set constraints all immediate');
+    assert.equal(await q(`select not exists(select 1 from ${shop}.notice_outbox) v`),true,'scheduling alone never issues a notification');
+   }finally{await db.exec('rollback');}
+  });
   const settings=await hourly('read');assert.equal(settings.enabled,false);assert.equal(settings.intervalMinutes,60);
   await assert.rejects(hourly('save',true,settings.revision,'not-root'),/PLATFORM_ADMIN_REQUIRED/);
   await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null");
