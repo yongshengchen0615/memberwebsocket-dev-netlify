@@ -31,7 +31,8 @@ async function edge({deny=false,holdCalendar=false,calRows=[row],services=[],cat
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
  const {completeBookingServiceTypes,compactBookingConditionNames}=await import('../supabase/functions/_shared/booking-condition-category-labels.mjs');
  const {verifyPortalIdle}=await import('../supabase/functions/_shared/portal-idle-session.mjs');
- const ctx={completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
+ const ctx={
+    ...require('../supabase/functions/_shared/member-birthday.ts'),completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
   tierVisibility:()=>({visible:true,tierEligible:true}),businessContext:()=>idleRequest?{portalIdleRequest:idleRequest}:null,
   businessEnv:key=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-only'})[key]||'',
   serveBusiness(_name,fn){run=fn;},createClient(){return db;},

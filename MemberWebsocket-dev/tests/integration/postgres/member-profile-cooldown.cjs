@@ -35,7 +35,8 @@ test('AC-001/002/003/004/005: shared 14-day lock, atomic 4-field save, reason an
     const schema = tenant.runtime_schema;
     const actor = 'U' + '6'.repeat(32);
     const id = await createMember(h.db, schema, actor, '+886912345678');
-    const get = async () => (await h.db.query(`select * from ${schema}.members where id=$1`, [id])).rows[0];
+    // Compare the stored DATE, not a local midnight converted to the previous day in UTC.
+    const get = async () => (await h.db.query(`select *,birthday::text birthday_iso from ${schema}.members where id=$1`, [id])).rows[0];
     const rpc = (timestamp, fields, reason, verified = false) =>
       h.db.query(`select ${schema}.member_save_confirmed_profile($1,$2,$3::jsonb,$4,$5) result`,
         [actor, timestamp, JSON.stringify(fields), reason, verified]);
@@ -62,7 +63,7 @@ test('AC-001/002/003/004/005: shared 14-day lock, atomic 4-field save, reason an
     assert.equal(audit[0].detail.reason, '同時更正個人四項資料');
     assert.deepEqual([...audit[0].detail.profileFields].sort(), ['birthday','phone','salutation','surname']);
     await assert.rejects(rpc(updated.updated_at, { birthday: '1993-06-15' }, '再次修改生日原因'), /MEMBER_PROFILE_COOLDOWN/);
-    assert.equal(new Date((await get()).birthday).toISOString().slice(0, 10), '1992-06-15');
+    assert.equal((await get()).birthday_iso, '1992-06-15');
 
     // A no-op neither needs a reason nor moves the clock forward.
     const noop = (await rpc(updated.updated_at, { surname: '王' }, '', false)).rows[0].result;
@@ -123,10 +124,10 @@ test('AC-007: two simultaneous confirmed edits serialize to one commit and one a
     assert.equal(results.filter(r => r.status === 'rejected'
       && /PROFILE_CONFLICT|MEMBER_PROFILE_COOLDOWN/.test(r.reason.message)).length, 1,
       'the second concurrent operation must fail closed');
-    const final = (await h.db.query(`select surname,birthday,profile_confirmed_at from ${schema}.members where id=$1`, [id])).rows[0];
+    const final = (await h.db.query(`select surname,birthday::text as birthday,profile_confirmed_at from ${schema}.members where id=$1`, [id])).rows[0];
     assert.ok(final.profile_confirmed_at);
     const changes = Number(final.surname === '王') +
-      Number(new Date(final.birthday).toISOString().slice(0, 10) === '1994-06-15');
+      Number(final.birthday === '1994-06-15');
     assert.equal(changes, 1, 'losing concurrent update must not persist');
     const audit = (await h.db.query(
       `select count(*)::int n from ${schema}.audit_logs where action='MEMBER_PROFILE_UPDATED' and target_id=$1`, [id]

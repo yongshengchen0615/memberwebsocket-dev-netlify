@@ -143,6 +143,7 @@ function harness(options = {}) {
     return new Response(JSON.stringify({ status: request.body.get('Code') === verifiedCode ? 'approved' : 'pending' }), { status: 200 });
   }
   const context = vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),
     Deno: {
       serve(callback) { handler = callback; },
       env: {
@@ -699,4 +700,17 @@ test('AC898-011: adjacent Malaysia data/VoIP prefix is not broadened by the 0159
   const h=harness({provider:'bird'});
   assert.equal((await h.call('user.member.phone.send',{phone:'+601546012345'})).body.error.code,'PHONE_MOBILE_REQUIRED');
   assert.equal(h.requests.length,0);
+});
+
+test('AC467: birthday is optional with OTP and malformed input never consumes a code', async () => {
+  const h = harness();
+  const rejected = await h.call('user.member.profile.save', {...join, birthday:'04-31',otpCode:'123456'});
+  assert.equal(rejected.body.error.code,'INVALID_BIRTHDAY');
+  assert.equal(h.requests.length,0);
+  const unverified=await h.call('user.member.profile.save', {...join, birthday:''});
+  assert.equal(unverified.body.error.code,'PHONE_OTP_REQUIRED');
+  const activated=await h.call('user.member.profile.save',{...join,birthday:'',otpCode:'123456'});
+  assert.equal(activated.body.data.profile.profileComplete,true);
+  assert.equal(activated.body.data.profile.birthday,'');
+  assert.equal(activated.body.data.profile.phoneVerified,true);
 });

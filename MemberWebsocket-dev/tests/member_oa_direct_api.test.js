@@ -60,6 +60,7 @@ async function harness(slug,options={}){
  };
  const environment={SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-only',LINE_MEMBER_CHANNEL_ID:channel,MEMBER_OA_VERIFIED_LINKS_JSON:options.missingBinding?'':bindings};
  const context=vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),
   ...await import('../supabase/functions/_shared/member-invitations.mjs'),
   ...await import('../supabase/functions/_shared/monthly-tier-benefits.mjs'),
   ...await import('../supabase/functions/_shared/member-oa-registration-gate.mjs'),
@@ -264,5 +265,42 @@ test('AC-455-CATALOGUE-004: inactive membership or disabled tiers stop before te
   assert.equal(result.body.data,undefined);
   for(const table of ['membership_terms','membership_consents','membership_tier_settings'])assert.ok(!h.dbReads.includes(table),table);
   assert.equal(h.memberWrites.length,0);
+ }
+});
+
+for (const slug of ['member-profile-api','api']) {
+ test(`AC467: ${slug} accepts blank and leap day, keeps returning members active and refuses invalid days`,async()=>{
+  for (const birthday of ['',undefined,'02-29','12-31','1996-02-29']) {
+   const h=await harness(slug);
+   const joined=await h.call({birthday});
+   assert.equal(joined.status,200,JSON.stringify(joined.body));
+   assert.equal(joined.body.data.profile.birthday,birthday||'');
+   assert.equal(joined.body.data.profile.profileComplete,true);
+   const boot=await h.call({action:'user.member.bootstrap',view:'first-screen',birthday:undefined});
+   assert.equal(boot.body.data.profile.profileComplete,true);
+   assert.equal(boot.body.data.profile.membershipRequired,false);
+   assert.equal(h.hasConsent(),true);
+  }
+  for (const birthday of ['00-01','02','02-','02-30','06-31','13-01','0004-02-29','1900-02-29','2999-02-28','06-15-other',['02-29'],false]) {
+   const h=await harness(slug);
+   const r=await h.call({birthday});
+   assert.equal(r.body.error?.code,'INVALID_BIRTHDAY',JSON.stringify(birthday));
+   assert.equal(h.hasConsent(),false);
+   assert.equal(h.member.membership_status,'pending');
+  }
+ });
+}
+
+test('AC467: only stored month/day dates lose the storage marker on profile reads',async()=>{
+ for(const slug of ['member-profile-api','api']){
+  const h=await harness(slug,{active:true});
+  for(const [stored,expected] of [['0004-02-29','02-29'],[null,''],['2000-02-29','2000-02-29']]){
+   h.member.birthday=stored;
+   const r=await h.call({action:'user.member.bootstrap',view:'first-screen'});
+   assert.equal(r.status,200);
+   assert.equal(r.body.data.profile.birthday,expected);
+   assert.equal(r.body.data.profile.profileComplete,true);
+   assert.equal(JSON.stringify(r.body).includes('0004-02-29'),false);
+  }
  }
 });
