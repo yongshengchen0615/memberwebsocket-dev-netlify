@@ -37,18 +37,18 @@ async function trial(){
    h.afterRead?.();if(h.error)throw Error(h.error);
    return {screen:h.screen,chatTitle:h.title,observations:h.observations,keyboardVisible:true,responseId:'resp_12345678_'+h.model};
   }});
- const s=createLlmSourceCapture({phone,vision,recordWitness:async()=>h.witness,call:async (action,l,j,t,r,m,c)=>{
+ const s=createLlmSourceCapture({phone,reader:vision,recordWitness:async()=>h.witness,call:async (action,l,j,t,r,m,c)=>{
   if(action==='scope')return h.active?{chat,reference,remainingMs:h.time}:null;
   if(action==='seal'){assert.equal(m,msg);h.seal=c;return true;}return false;
  }});
  h.send=()=>s.sealSource(lease,jobId,taskId,{chat,reference:ticket.transportReference,displayCode:bookingCode,messageSha256:msg},snapshot);
- const recovery=createLlmPreparedRecovery({phone,vision,ownerId,call:async (action,l,j,t,r,m,c)=>{
+ const recovery=createLlmPreparedRecovery({phone,reader:vision,ownerId,call:async (action,l,j,t,r,m,c)=>{
   if(['claim','scope'].includes(action))return {...ticket,remainingMs:h.time,canNavigate:true,navTaskId:h.nav?'nav-1':null};
   if(action==='seal')h.seal=c;
   return true;
  }});
  h.recover=()=>recovery.tick({lease,snapshot,device});
- const runner=createLlmScanRunner({phone,ownerId,vision,dispatchNotice:async()=>h.notices++,
+ const runner=createLlmScanRunner({phone,ownerId,reader:vision,dispatchNotice:async()=>h.notices++,
   call:async(action,l,id,task,intent,rh,mh,ch)=>{
    h.events.push(action);
    if(action==='scope')return h.active&&h.row?{...h.row,remainingMs:h.time}:null;
@@ -118,13 +118,14 @@ test('AC513-VFLOW-05: cold foreground timeout cannot leak a screen and can use o
   assert.equal(h.images,before+1);assert.equal(h.nav,1);
  }
 });
-test('AC513-VFLOW-06: the TEST edge uses a server-only key across send, recovery and scan',()=>{
+test('AC513-VFLOW-06: the TEST edge uses the direct Mobilerun reader across send, recovery and scan',()=>{
  const {readFileSync}=require('node:fs');
  const source=readFileSync(require('node:path').resolve(__dirname,root,'index.ts'),'utf8');
- assert.match(source,/Deno.env.get\('OPENAI_API_KEY'\)/);
+ assert.doesNotMatch(source,/OPENAI_API_KEY|createLineVision|gpt-vision|vision-worker/);
+ assert.match(source,/createDirectLineReader/);
  assert.match(source,/mobilerun_llm_vision_source/);
  for(const factory of ['createLlmSourceCapture','createLlmPreparedRecovery','createLlmScanRunner'])
-   assert.ok(source.includes(factory+'({phone,vision,'));
+   assert.ok(source.includes(factory+'({phone,reader,'));
 });
 test('AC513-VFLOW-07: block pixels from other chats and verify idle and budget before navigation',async()=>{
  for(const foreground of ['different_room','unknown_room','launcher',null]){
@@ -138,7 +139,7 @@ test('AC513-VFLOW-07: block pixels from other chats and verify idle and budget b
  const x=await trial();x.foreground='different_room';assert.equal(await x.send(),false);assert.equal(x.images,0);
  const y=await trial();y.top=.59;assert.ok(await y.send());assert.equal(y.cut,.59);
 });
-test('AC513-VFLOW-08: signed TEST request alone wires one server-side vision reader to all three phases',async()=>{
+test('AC513-VFLOW-08: signed TEST request alone wires one direct reader even if a screenshot credential is present',async()=>{
  const {readFileSync}=require('node:fs'),{resolve}=require('node:path');
  const source=readFileSync(resolve(__dirname,root,'index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -146,7 +147,7 @@ test('AC513-VFLOW-08: signed TEST request alone wires one server-side vision rea
   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'worker-fixture',MOBILERUN_API_KEY:'phone-fixture',
   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:'true',
   MOBILERUN_RELAY_OWNER_ID:ownerId,OPENAI_API_KEY:'vision-fixture'};
- const requests=[],readers=[],logs=[];
+ const requests=[],readers=[],logs=[],envReads=[];
  let serve,options;
  const db={rpc:async(name,args)=>{
   requests.push({name,args});
@@ -154,21 +155,21 @@ test('AC513-VFLOW-08: signed TEST request alone wires one server-side vision rea
   if(name==='mobilerun_llm_vision_source')return {data:ticket};
   throw Error('unexpected RPC');
  }};
- const wire=x=>{readers.push(x.vision);return {};};
- const reader={};
+ const wire=x=>{readers.push(x.reader);return {};};
+ const reader={kind:'mobilerun'};
  require('node:vm').runInNewContext(script,{
-  Deno:{env:{get:key=>env[key]},serve:fn=>{serve=fn;}},Response,crypto,TextEncoder,console:{info:v=>logs.push(v),warn:v=>logs.push(v),error:v=>logs.push(v)},
+  Deno:{env:{get:key=>{envReads.push(key);return env[key];}},serve:fn=>{serve=fn;}},Response,crypto,TextEncoder,console:{info:v=>logs.push(v),warn:v=>logs.push(v),error:v=>logs.push(v)},
   MOBILERUN_TEST_DEVICE_ID:deviceId,createClient:()=>db,relayTick:async()=>{},mobilerunPhone:()=>({}),
   createLlmSourceCapture:wire,createLlmScanRunner:wire,createLlmPreparedRecovery:wire,
-  createLineVision:opts=>{options=opts;return reader;}
+  createDirectLineReader:opts=>{options=opts;return reader;}
  });
  const run=key=>serve(new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':key}}));
  assert.equal((await run('wrong')).status,401);assert.equal(requests.length,0);
  const result=await run(env.MOBILERUN_RELAY_WORKER_SECRET);
  assert.equal(result.status,204);assert.equal(await result.text(),'');assert.equal(readers.length,3);
- assert.ok(readers.every(v=>v===reader));assert.equal(options.apiKey,env.OPENAI_API_KEY);
- assert.equal(options.key,env.MOBILERUN_API_KEY);
- assert.equal(await options.origin(lease,scanId),ticket);
+ assert.ok(readers.every(v=>v===reader));assert.equal(options.apiKey,undefined);
+ assert.equal(options.key,undefined);assert.equal(options.deviceId,deviceId);
+ assert.ok(!envReads.includes('OPENAI_API_KEY'));assert.equal(await options.origin(lease,scanId),ticket);
  assert.deepEqual({...requests[1].args},{p_tenant:'tenant',p_lease:lease,p_device:deviceId,p_scan:scanId});
  assert.doesNotMatch(JSON.stringify([requests,logs]),/vision-fixture|phone-fixture/);
 });
@@ -177,7 +178,7 @@ test('AC513-VFLOW-09: external ownership only inspects an already bound legacy t
  const {relayTextSha256}=await import(root+'display-reference.mjs');
  const replyText=quote.replyText,replySha256=await relayTextSha256(replyText);
  let current=null,inspection=0;const calls=[];
- const runner=createLlmScanRunner({ownerId,vision:{},call:async action=>{calls.push(action);return current;},
+ const runner=createLlmScanRunner({ownerId,reader:{},call:async action=>{calls.push(action);return current;},
   phone:{observeConfiguredReplyCandidates:async()=>[{source:'native_quote_preview',reference,replyText}],
    inspectSemanticModel:async()=>{inspection++;return {state:'completed',intent:'not_confirmed',bookingCode,replySha256};}}});
  const tick=()=>runner.tick({lease,snapshot:{...snapshot,externalReadyOwner:true},device});

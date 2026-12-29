@@ -7,7 +7,7 @@ const validScope=s=>validRelayDestination(s?.chat)&&s?.officialAccountId==null&&
   Boolean(relayHeading({eventKind:'created',replyReference:s?.reference}))&&
   Number.isSafeInteger(s?.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000;
 const validDigest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic,vision=/** @type {ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
+export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic,reader=/** @type {ReturnType<typeof import('./direct-line.mjs').createDirectLineReader>|ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
   const observeWitness=reason=>{try{onDiagnostic?.({stage:'terminal_witness',reason});}catch{/* diagnostic delivery cannot change proof */}};
   return {
     async prepareSource(lease,job,reference,digest){
@@ -47,10 +47,10 @@ export function createLlmSourceCapture({call,phone,recordWitness,onDiagnostic,vi
           observeWitness('unavailable');
         }
       }
-      const observed=witnessed?Object.freeze({...scope,expectedMessageSha256:witnessed}):scope;
-      if(vision&&(!witnessed||snapshot?.phase!=='owned'||snapshot.externalReadyOwner!==false))return false;
+      const observed=witnessed?Object.freeze({...scope,sourceTaskId:task,expectedMessageSha256:witnessed}):scope;
+      if(reader&&(!witnessed||snapshot?.phase!=='owned'||snapshot.externalReadyOwner!==false))return false;
       const authorize=async()=>Boolean(await current()),reserve=async()=>(await current())?.remainingMs??null;
-      const evidence=vision?await vision.sent({scope:observed,authorize,reserve,handoff:true}):
+      const evidence=reader?await reader.sent({scope:observed,authorize,reserve,handoff:true}):
         await phone.verifySentConversationContinuity(observed,authorize,reserve);
       if(witnessed&&evidence?.messageSha256!==witnessed)return false;
       if(evidence?.reference!==scope.references[0]||!validDigest(evidence.messageSha256)||!validDigest(evidence.conversationSha256)||!await current())return false;
@@ -73,14 +73,14 @@ const recoveryScope=s=>recoveryUuid(s?.jobId)&&typeof s.taskId==='string'&&/^[A-
   (s.navTaskId==null||validNavigation(s.navTaskId)&&s.navTaskId!==s.taskId&&s.terminalWitness===true&&s.canNavigate===true)&&
   (s.clockRecheck!==true||s.terminalWitness===false&&s.terminalObservedAt===null)&&
   (s.terminalWitness!==true||typeof s.terminalObservedAt==='string'&&Number.isFinite(Date.parse(s.terminalObservedAt)));
-export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic,vision=/** @type {ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
+export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic,reader=/** @type {ReturnType<typeof import('./direct-line.mjs').createDirectLineReader>|ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
   const note=reason=>{try{onDiagnostic?.({stage:'prepared_recovery',reason});}catch{/* diagnostic delivery cannot change proof */}return null;};
   const configured=typeof ownerId==='string'&&Boolean(ownerId.trim())&&ownerId.length<=200;
   return {
     async pending(lease){try{return configured&&await call('pending',lease)===true;}catch{return false;}},
     async tick({lease,snapshot,device}){
       if(!configured||snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.queued!==0||snapshot.active||device?.state!=='ready'||device.busy!==false)return null;
-      if(vision&&snapshot.externalReadyOwner!==false)return null;
+      if(reader&&snapshot.externalReadyOwner!==false)return null;
       let submittingNavigation=false;
       try{
         const row=await call('claim',lease);if(row==null)return null;if(!recoveryScope(row))return note('claim_invalid');
@@ -112,12 +112,12 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic,visio
         }
         // Never reuse the pre-navigation view, the provider's navigation
         // result or a prior lease as original evidence. Every tick checks
-        // the sent task above and reads fresh native views below.
+        // the witnessed delivery and the current authorized assignment.
         const allowConfiguredNavigation=canNavigate&&fixed.navTaskId==null;
         const scope=Object.freeze({chat:fixed.chat,references:Object.freeze([fixed.reference]),
-          expectedMessageSha256:original.messageSha256,allowConfiguredNavigation});
-        if(vision&&fixed.terminalWitness!==true)return note('provider_rejected');
-        const evidence=vision?await vision.sent({scope,authorize,reserve,handoff:fixed.navTaskId!=null}):
+          sourceTaskId:fixed.taskId,expectedMessageSha256:original.messageSha256,allowConfiguredNavigation});
+        if(reader&&fixed.terminalWitness!==true)return note('provider_rejected');
+        const evidence=reader?await reader.sent({scope,authorize,reserve,handoff:fixed.navTaskId!=null}):
           await phone.verifySentConversationContinuity(scope,authorize,reserve);
         if(evidence==='configured_navigation_required'&&allowConfiguredNavigation){
           // Persist intent before the only POST. A lost task id must never
@@ -131,7 +131,7 @@ export function createLlmPreparedRecovery({call,phone,ownerId,onDiagnostic,visio
           }
           note('navigation_bound');return 'llm_recovery_navigation_submitted';
         }
-        if(evidence?.reference!==fixed.reference||evidence.messageSha256!==original.messageSha256||!validDigest(evidence.conversationSha256))return note(vision?'screenshot_rejected':'native_rejected');
+        if(evidence?.reference!==fixed.reference||evidence.messageSha256!==original.messageSha256||!validDigest(evidence.conversationSha256))return note(reader?'reader_rejected':'native_rejected');
         if(!await authorize())return note('scope_inactive');
         if(await call('seal',lease,fixed.jobId,fixed.taskId,fixed.reference,evidence.messageSha256,evidence.conversationSha256)!==true)return note('seal_rejected');
         note('sealed');return 'llm_source_recovered';

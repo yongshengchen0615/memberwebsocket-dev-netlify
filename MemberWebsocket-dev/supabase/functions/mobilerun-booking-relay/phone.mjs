@@ -1,3 +1,4 @@
+import {directLineSpec,directLineOutput} from './direct-line.mjs';
 import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import {classifyNativeReplyIntents,nativeSemanticModelTask,nativeSemanticModelResult} from './llm-reply-classifier.mjs';
 import {nativeChatInputIdle,nativeFullCitationDigest,nativeSourceFailure} from './native-reply.mjs';
@@ -875,6 +876,35 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const result={reference:replyReference,messageSha256:await relayTextSha256(message)};
       await permitted();
       return result;
+    },
+    // Navigation and reading are one read-only device task. Only the
+    // configured chat and a per-scan marker go to the agent, never a code.
+    async submitDirectRead(scope,authorize,reserve){
+      const fixed=Object.freeze({...scope}),spec=directLineSpec(fixed);
+      if(!spec||typeof authorize!=='function'||typeof reserve!=='function'||await authorize(fixed)!==true)
+        throw Error('DIRECT_READ_UNAUTHORIZED');
+      const start=now(),budget=await reserve(fixed);
+      if(!Number.isSafeInteger(budget)||budget>45000||budget-Math.ceil(now()-start)<replyPostBudgetMs||
+        await authorize(fixed)!==true||start+budget-now()<replyPostBudgetMs)throw Error('DIRECT_READ_UNAUTHORIZED');
+      const result=await observe('direct_submit_api',()=>call('/tasks','POST',{deviceId,...spec,
+        maxSteps:30,executionTimeout:115,vision:true,accessibility:true,recordingEnabled:false}));
+      if(typeof result?.id!=='string'||!TASK_ID.test(result.id))throw Error('DIRECT_READ_TASK_UNKNOWN');
+      return result.id;
+    },
+    async inspectDirectRead(scope,authorize){
+      const fixed=Object.freeze({...scope}),spec=directLineSpec(fixed);
+      const reject=reason=>{try{onSourceDiagnostic?.({stage:'direct_result',reason});}catch{/* diagnostics only */}return null;};
+      if(!spec||typeof fixed.taskId!=='string'||!TASK_ID.test(fixed.taskId)||
+        typeof authorize!=='function'||await authorize(fixed)!==true)return null;
+      const {task}=await observe('direct_inspect_api',()=>call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs))??{};
+      if(await authorize(fixed)!==true)return null;
+      if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
+         task.ownerId!==fixed.ownerId||task.task!==spec.task)return reject('task_identity');
+      if(task.terminal!==true)return {state:'running'};
+      if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
+      const replies=directLineOutput(task,fixed.chat);
+      if(!replies)return reject(task.output==null?'message_unverified':'output_unverified');
+      return await authorize(fixed)===true?{state:'observed',replies}:null;
     },
     async submitConfiguredNavigation(scope,authorize,reserve){
       const fixed=Object.freeze({...scope}),spec=configuredNavigationSpec(fixed.chat,fixed.recoverOriginal===true);
