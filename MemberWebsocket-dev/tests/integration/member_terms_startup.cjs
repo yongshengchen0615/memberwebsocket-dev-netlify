@@ -377,29 +377,40 @@ test('R3 native signup practice uses original birthday, phone, terms and submit 
  const pending={lineUserId:'DEMO-NATIVE-SIGNUP',profileComplete:false,membershipRequired:true};
  const {dom,w,calls}=await start(false,{profile:pending,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
+ const target=()=>Array.from(d.querySelectorAll('[data-native-practice-target]'),el=>el.id);
  try{
   await tick();get('profileSurname').value='未送草稿';get('profileSalutation').value='ms';get('profilePhone').value='0912-345-678';get('profileBirthday').value='1990-01-01';
   const original=['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value);
   const beforeWrites=calls.filter(c=>c.action!=='user.member.bootstrap').length;
   get('profileSetupView').querySelector('[data-user-tour-open]').click();
+  assert.deepEqual(target(),['profileSurname']);
   assert.equal(Boolean(get('app').inert),false,'native form remains usable');assert.equal(get('memberPractice').hidden,true,'no replacement form');assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(get('memberTourDialog').classList.contains('hidden'),false);
   get('profileForm').requestSubmit();await tick();assert.equal(get('profileSetupView').classList.contains('hidden'),false,'incomplete fields may not finish practice');
   get('profileSurname').value='練習';get('profileSurname').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.deepEqual(target(),['profileSalutation']);
   get('profileSalutation').value='mr';get('profileSalutation').dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.deepEqual(target(),['profileBirthdayPickerButton']);
   get('profileBirthdayPickerButton').click();assert.equal(get('profileBirthdayPickerModal').classList.contains('hidden'),false,'original picker opened');
+  assert.deepEqual(target(),['profileBirthdayYear']);
   assert.equal(get('confirmProfileBirthdayPicker').disabled,true);
   for(const [id,value] of [['profileBirthdayYear','1991'],['profileBirthdayMonth','02'],['profileBirthdayDay','03']]){get(id).value=value;get(id).dispatchEvent(new w.Event('change',{bubbles:true}));}
   get('confirmProfileBirthdayPicker').click();assert.equal(get('profileBirthday').value,'1991-02-03');
+  assert.deepEqual(target(),['profilePhone']);
   get('profileCountryCode').value='+886';get('profilePhone').value='0912000000';get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.deepEqual(target(),['profilePhoneSendCodeButton']);
   get('profilePhoneSendCodeButton').click();await tick();assert.match(get('profilePhoneVerificationMessage').textContent,/模擬/);
+  assert.deepEqual(target(),['profilePhoneCode']);
   get('profilePhoneCode').value='000000';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));
   get('joinTermsAccepted').checked=true;get('joinTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));await tick();
   get('profileForm').requestSubmit();await tick();assert.doesNotMatch(get('memberTourTitle').textContent,/模擬加入完成/,'wrong practice OTP must not finish');
-  get('profilePhoneCode').value='123456';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));get('profileForm').requestSubmit();await tick();
+  get('profilePhoneCode').value='123456';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.deepEqual(target(),['saveProfileButton']);get('profileForm').requestSubmit();await tick();
   assert.match(get('memberTourTitle').textContent,/模擬加入完成/);get('profileForm').requestSubmit();await tick();
   assert.equal(calls.filter(c=>c.action!=='user.member.bootstrap').length,beforeWrites,'no real SMS, profile or notification calls');
   assert.equal(get('memberView').classList.contains('hidden'),true,'no real join or navigation');
-  get('memberTourDismiss').click();assert.deepEqual(['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value),original);
+  assert.deepEqual(target(),['memberTourDismiss']);
+  get('memberTourDismiss').click();assert.deepEqual(target(),[]);
+  assert.deepEqual(['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value),original);
   assert.equal(get('profileSetupView').classList.contains('hidden'),false);assert.equal(get('memberTourDialog').classList.contains('hidden'),true);
  }finally{dom.window.close();}
 });
@@ -408,13 +419,18 @@ test('R3 native renewed terms practice exercises original checkbox and confirmat
  const member={lineUserId:'DEMO-NATIVE-TERMS',profileComplete:true,membershipRequired:false};
  const {dom,w,calls}=await start(true,{profile:member,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:member,terms,consentRequired:true})});
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
+ const target=()=>Array.from(d.querySelectorAll('[data-native-practice-target]'),el=>el.id);
  try{
   await tick();const original=get('renewTermsAccepted').checked;get('termsRenewView').querySelector('[data-user-tour-open]').click();
+  assert.deepEqual(target(),['renewTermsAccepted']);
   assert.equal(Boolean(get('app').inert),false);assert.equal(get('memberPractice').hidden,true);assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(get('memberTourDialog').classList.contains('hidden'),false);
   get('renewTermsForm').requestSubmit();await tick();assert.doesNotMatch(get('memberTourTitle').textContent,/模擬同意完成/);
-  get('renewTermsAccepted').checked=true;get('renewTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));get('renewTermsForm').requestSubmit();await tick();
+  get('renewTermsAccepted').checked=true;get('renewTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.deepEqual(target(),['renewTermsButton']);get('renewTermsForm').requestSubmit();await tick();
   assert.match(get('memberTourTitle').textContent,/模擬同意完成/);assert.equal(calls.filter(c=>c.action==='user.member.terms.accept').length,0);assert.equal(get('memberView').classList.contains('hidden'),true);
-  get('memberTourDismiss').click();assert.equal(get('renewTermsAccepted').checked,original);assert.equal(get('termsRenewView').classList.contains('hidden'),false);
+  assert.deepEqual(target(),['memberTourDismiss']);
+  get('memberTourDismiss').click();assert.deepEqual(target(),[]);
+  assert.equal(get('renewTermsAccepted').checked,original);assert.equal(get('termsRenewView').classList.contains('hidden'),false);
  }finally{dom.window.close();}
 });
 

@@ -434,6 +434,7 @@
     const listen=(el,type,fn,options)=>{el.addEventListener(type,fn,options);practice.cleanup.push(()=>el.removeEventListener(type,fn,options));};
     const stop=(restore, accessEnded=false)=>{
       if(nativeSignupPractice!==practice)return;
+      window.NativePagePractice?.markPracticeTarget?.(practice,null);
       nativeSignupPractice=null;practice.cleanup.forEach(fn=>fn());
       clearJoinFieldError();
       if(hint.parentNode!==originalParent)originalParent.insertBefore(hint,originalNext?.parentNode===originalParent?originalNext:null);
@@ -536,16 +537,46 @@
     const practice=nativeSignupPractice;if(!practice)return;
     const get=id=>document.getElementById(id);
     const phoneHint = practice.kind === 'memberSetup' && signupPracticePhoneHint();
-    let title,description;
-    if(practice.completed){title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';}
-    else if(practice.kind==='memberTerms'){title='閱讀並同意新版條款';description='使用原本條款與勾選按鈕，讀完後按原「同意並繼續」。';}
-    else if(!String(get('profileSurname').value||'').trim()||!get('profileSalutation').value){title='填寫姓氏及稱謂';description='在原欄位輸入練習姓氏並選擇稱謂。';}
-    else if(!practice.birthdayConfirmed){title='選擇生日';description='使用原生日選擇器，完成必要年月日。';}
-    else if(phoneHint){title='輸入練習手機';description=phoneHint;}
-    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';}
-    else if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456'){title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';}
-    else if(!els.joinTermsAccepted.checked){title='閱讀會員條款';description='閱讀原條款並勾選同意。';}
-    else{title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';}
+    let target,title,description;
+    if (practice.completed) {
+      target=get('memberTourDismiss');
+      title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';
+      description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';
+    } else if (practice.kind==='memberTerms') {
+      target=els.renewTermsAccepted.checked?els.renewTermsButton:els.renewTermsAccepted;
+      title='閱讀並同意新版條款';
+      description=els.renewTermsAccepted.checked?'按「同意並繼續」模擬完成。':'讀完條款後，勾選同意。';
+    } else if (!els.profileBirthdayPickerModal.classList.contains('hidden')) {
+      target=[els.profileBirthdayYear,els.profileBirthdayMonth,els.profileBirthdayDay].find(el=>!el.value)
+        || (els.confirmProfileBirthdayPicker.disabled?els.profileBirthdayYear:els.confirmProfileBirthdayPicker);
+      title='選擇生日';
+      description=els.profileBirthdayPickerMessage.textContent;
+    } else if (!els.profileSurname.value.trim() || !els.profileSalutation.value) {
+      target=els.profileSurname.value.trim()?els.profileSalutation:els.profileSurname;
+      title='填寫姓氏及稱謂';
+      description=target===els.profileSurname?'輸入練習姓氏，例如「林」。':'選擇練習用的稱謂。';
+    } else if (!practice.birthdayConfirmed) {
+      target=els.profileBirthdayPickerButton;
+      title='選擇生日';description='使用原生日選擇器，完成必要年月日。';
+    } else if (phoneHint) {
+      const allowed=state.profile?.phoneVerificationCountryCodes;
+      target=state.phoneVerificationRequired && Array.isArray(allowed) && !allowed.includes(els.profileCountryCode.value)
+        ? els.profileCountryCode : els.profilePhone;
+      title='輸入練習手機';description=phoneHint;
+    } else if (state.phoneVerificationRequired && !practice.otpSentTo) {
+      target=els.profilePhoneSendCodeButton;
+      title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';
+    } else if (state.phoneVerificationRequired && els.profilePhoneCode.value.trim()!=='123456') {
+      target=els.profilePhoneCode;
+      title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';
+    } else if (!els.joinTermsAccepted.checked) {
+      target=els.joinTermsAccepted;
+      title='閱讀會員條款';description='閱讀原條款並勾選同意。';
+    } else {
+      target=els.saveProfileButton;
+      title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';
+    }
+    window.NativePagePractice?.markPracticeTarget?.(practice,target);
     get('memberTourTitle').textContent=title;get('memberTourDescription').textContent='教學模式・'+description;get('memberTourProgress').textContent='使用教學';
   }
 
@@ -929,6 +960,7 @@
     updateBirthdayPickerState();
     els.profileBirthdayPickerModal.classList.remove('hidden');
     els.profileBirthdayYear.focus();
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function closeBirthdayPicker() {
@@ -936,6 +968,7 @@
     els.profileBirthdayPickerModal.classList.add('hidden');
     if (state.birthdayPicker.opener instanceof HTMLElement && document.contains(state.birthdayPicker.opener)) state.birthdayPicker.opener.focus();
     state.birthdayPicker.opener = null;
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function syncBirthdayDayOptions() {
@@ -958,6 +991,7 @@
     const valid = Number.isInteger(year) && year >= 1900 && month >= 1 && month <= 12 && day >= 1 && day <= 31 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day && date.getTime() <= Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
     els.confirmProfileBirthdayPicker.disabled = !valid;
     els.profileBirthdayPickerMessage.textContent = valid ? '日期已完整選擇，按「完成」套用。' : '請選擇完整的年月日。';
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function confirmBirthdayPicker() {
