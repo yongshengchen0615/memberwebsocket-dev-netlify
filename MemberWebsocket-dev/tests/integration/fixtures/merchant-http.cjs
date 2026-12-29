@@ -2,7 +2,7 @@ const path=require('node:path'),fs=require('node:fs');
 const {pathToFileURL}=require('node:url');
 const {setup:database,root,owner,other,features}=require('./merchant-applications.cjs');
 const shared=name=>import(pathToFileURL(path.resolve(__dirname,'../../../supabase/functions/_shared',name)));
-async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),physical}={}){
+async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),physical,loginEnvironment}={}){
  const h=await database({database:physical});
  try{
   if(context){
@@ -30,7 +30,18 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),
     '20261203133000_preserve_root_admin_identity_in_module_writes.sql'
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
    // Real isolated PostgreSQL bootstrap for the shared unscoped admin LIFF.
-   await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
+   if (loginEnvironment !== undefined) {
+    // Use the actual release planner so the browser and database see the same
+    // environment. Never copy the expected LIFF from the browser into SQL.
+    const root=path.resolve(__dirname,'../../../..');
+    const {loadReleasePlan}=await import(pathToFileURL(path.join(root,'scripts/supabase-release.mjs')));
+    const seeds=loadReleasePlan(root,loginEnvironment).migrations
+      .filter(m=>m.filename.endsWith('_platform_default_admin_login.sql'));
+    if(seeds.length!==1)throw Error('ONE_ADMIN_LOGIN_SEED_REQUIRED');
+    await h.db.exec(seeds[0].sql);
+   } else {
+    await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
+   }
    await require('./merchant-setting-permissions.cjs')(h.db);
    await h.db.exec(fs.readFileSync(path.join(dir,'20261212001953_merchant_name_rename.sql'),'utf8'));
    await h.db.exec(fs.readFileSync(path.join(dir,'20261204200500_merchant_technician_feature_contract.sql'),'utf8'));
@@ -72,7 +83,7 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),
    verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({idToken,fetchImpl:transport},channel),
    verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:transport}),
    // Mirror the deployment-pinned Login verifier: never infer trust from editable tenant data.
-   trustedAdminChannelId:async()=> '2010791619'});
+   trustedAdminChannelId:async()=>loginEnvironment==='production'?'2011356226':'2010791619'});
   h.platformCall=async(body,token='manager')=>{
    const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...body,idToken:token})}));
    return{status:response.status,body:await response.json()};

@@ -1274,14 +1274,19 @@ for(const width of [390,1280]) test('AC-TITLE-TAB-'+width+' — merchant title s
 
 for(const environment of ['production','testing'])test('GLOBAL_LIFF_'+environment+' — minimal global profile preserves management and missing merchant feature IDs never initialize LINE',async({page})=>{
  test.setTimeout(45000);
- const h=await setup({origins:[base]});
+ const h=await setup({origins:[base],loginEnvironment:environment});
  try{
+  const expected=environment==='production'?'2011356226-8ztJZFaz':'2010791619-vhevCvvD';
+  const login=await h.platformCall({action:'platform.admin-login.public'});
+  expect(login.status).toBe(200);
+  expect(login.body.data).toEqual({adminLiffId:expected,version:1});
   await h.qualify();const slug='global-liff-'+environment,a=await h.submit(h.owner,slug,'商家 LINE 設定');
   await h.review(a,'approved',h.features(['membership','points','events','calendar','booking']));
   const observed=await wire(page,h,'manager',{environment});
   await page.route('https://cdn.jsdelivr.net/**',route=>route.abort());
   await page.goto(base+'/admin/');await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
   const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8'));
+  expect(profile.adminLiffId).toBe(expected);
   expect(await page.evaluate(()=>window.liffInitIds)).toEqual([profile.adminLiffId]);
   for(const surface of ['member','points','event','calendar','booking']){
    await page.goto(base+'/'+surface+'/?business='+slug);
