@@ -30,6 +30,9 @@ test.beforeEach(async({page},info)=>{
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
   await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
+  // Keep the exact 503 response in both runners. The small HTTP fixture
+  // otherwise flattens every simulated failure into a 400.
+  if(/^AC509-00[69]/.test(info.title))await page.route(host.base+'/functions/v1/booking-api',handleFixtureRoute);
   if(info.title.startsWith('AC509-009'))await page.route(host.base+'/functions/v1/booking-contact-api',async route=>{
     await info.holdContacts?.();
     return handleFixtureRoute(route);
@@ -1655,6 +1658,7 @@ test('AC509-001 — pending cancellation appears at the stored start, independen
   expect(calls(s,'admin.booking.status.update')).toHaveLength(0);
   await cancel.click();
   await expect(row).toHaveCount(0);
+  await expect(p.locator('body[data-admin-booking-pending]')).toHaveCount(0);
   const writes=calls(s,'admin.booking.status.update');
   expect(writes).toHaveLength(1);
   expect(writes[0].payload).toMatchObject({bookingId:'booking-1',status:'cancelled',expectedUpdatedAt:version,adminNote:'預約人來電取消'});
