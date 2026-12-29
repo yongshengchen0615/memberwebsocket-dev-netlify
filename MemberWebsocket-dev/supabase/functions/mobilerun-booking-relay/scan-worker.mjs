@@ -1,7 +1,7 @@
 // Two-phase future-only semantic scan, isolated from ordinary sends. The
 // database chooses the exact sealed source under the shared live lease.
-// A screenshot result binds its Responses ID synchronously. Previously
-// launched provider tasks keep their own two-phase completion protocol.
+// The direct provider read is bound before waiting for its callback.
+// A verified decision is bound and finished under the resumed lease.
 import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import {nativeSemanticModelTask} from './llm-reply-classifier.mjs';
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
@@ -16,7 +16,7 @@ const valid=s=>uuid.test(s?.scanId??'')&&validRelayDestination(s?.chat)&&Boolean
  typeof s.expiresAt==='string'&&Number.isFinite(Date.parse(s.expiresAt))&&
  Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000;
 const same=(a,b)=>valid(b)&&['scanId','chat','reference','status','taskId','navTaskId','expiresAt','conversationSha256'].every(key=>a[key]===b[key]);
-export function createLlmScanRunner({call,phone,ownerId,dispatchNotice,vision=/** @type {ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
+export function createLlmScanRunner({call,phone,ownerId,dispatchNotice,reader=/** @type {ReturnType<typeof import('./direct-line.mjs').createDirectLineReader>|ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
   const configured=typeof ownerId==='string'&&Boolean(ownerId.trim())&&ownerId.length<=200;
   const rpc=(action,lease,scan=null,task=null,intent=null,rh=null,mh=null,ch=null)=>call(action,lease,scan,task,intent,rh,mh,ch);
   return {
@@ -28,7 +28,7 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice,vision=/*
       try{
         row=await rpc('scope',lease);
         if(row!==null&&!valid(row))return null;
-        if(vision&&snapshot.externalReadyOwner!==false&&row?.status!=='running')return null;
+        if(reader&&snapshot.externalReadyOwner!==false&&row?.status!=='running')return null;
         if(row===null){row=await rpc('claim',lease);claimed=true;if(!valid(row)||row.status!=='claimed')return null;}
         else if(!['running','navigating'].includes(row.status))return null;
         let fixed=Object.freeze({...row});
@@ -51,25 +51,29 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice,vision=/*
           try{await dispatchNotice?.();}catch{/* durable scheduler recovers */}
           return 'llm_scan_confirmed';
         }
-        // A synchronous vision request has no provider job to poll on a later
-        // lease. Never recreate a result if the earlier finish was interrupted.
-        if(fixed.status==='running'&&fixed.taskId.startsWith('vision-')){await discard();return null;}
-        const useVision=vision&&fixed.status!=='running';
-        const navScope=()=>({chat:fixed.chat,ownerId,taskId:fixed.navTaskId,...(useVision?{recoverOriginal:true}:{})});
-        if(fixed.status==='navigating'){
+        // Decision digests are not pollable provider task IDs. Never
+        // recreate a result if the earlier finish was interrupted.
+        if(fixed.status==='running'&&/^(?:vision|direct)-/.test(fixed.taskId)){await discard();return null;}
+        const useReader=reader&&fixed.status!=='running';
+        const direct=useReader&&reader.kind==='mobilerun';
+        const navScope=()=>({chat:fixed.chat,ownerId,taskId:fixed.navTaskId,...(useReader?{recoverOriginal:true}:{})});
+        if(fixed.status==='navigating'&&!direct){
           const result=await phone.inspectConfiguredNavigation(navScope(),authorize);
           if(result?.state==='running')return 'llm_navigation_wait';
           if(result?.state!=='ready'){await discard();return null;}
         }
-        const decision=useVision?await vision.reply({fixed,ownerId,lease,authorize,reserve}):null;
-        const rows=useVision?null:await phone.observeConfiguredReplyCandidates(scope,authorize);
+        const decision=useReader?await reader.reply({fixed,ownerId,lease,authorize,reserve}):null;
+        if(decision==='direct_wait')return 'llm_navigation_wait';
+        const rows=useReader?null:await phone.observeConfiguredReplyCandidates(scope,authorize);
         if((decision==='configured_navigation_required'||rows===false)&&claimed&&fixed.navTaskId==null&&snapshot.externalReadyOwner!==true){
           submissionAttempted=true;
-          const task=await phone.submitConfiguredNavigation(navScope(),authorize,reserve);
+          const task=direct
+            ?await phone.submitDirectRead({chat:fixed.chat,scanId:fixed.scanId,ownerId,reference:fixed.reference},authorize,reserve)
+            :await phone.submitConfiguredNavigation(navScope(),authorize,reserve);
           if(!taskId.test(task??'')||await rpc('bind_navigation',lease,fixed.scanId,task)!==true)return 'llm_navigation_uncertain';
           return 'llm_navigation_submitted';
         }
-        if(useVision?decision?.reference!==fixed.reference:!Array.isArray(rows)){await discard();return null;}
+        if(useReader?decision?.reference!==fixed.reference:!Array.isArray(rows)){await discard();return null;}
         if(fixed.status==='navigating'){
           // Only a recorded terminal task can resume the local claim. The
           // next steps still require evidence for the exact original.
@@ -78,9 +82,9 @@ export function createLlmScanRunner({call,phone,ownerId,dispatchNotice,vision=/*
             ['scanId','chat','reference','expiresAt','conversationSha256'].some(k=>resumed[k]!==fixed[k]))return null;
           fixed=Object.freeze({...resumed});claimed=true;
         }
-        if(useVision){
+        if(useReader){
           const {task,intent,replySha256,messageSha256,conversationSha256}=decision;
-          if(!claimed||!['confirmed','not_confirmed','uncertain'].includes(intent)||!/^vision-[0-9a-f]{64}$/.test(task)||
+          if(!claimed||!['confirmed','not_confirmed','uncertain'].includes(intent)||!(direct?/^direct-[0-9a-f]{64}$/:/^vision-[0-9a-f]{64}$/).test(task)||
              !digest.test(replySha256)||!digest.test(messageSha256)||conversationSha256!==fixed.conversationSha256||
              !await authorize()){await discard();return null;}
           submissionAttempted=true;

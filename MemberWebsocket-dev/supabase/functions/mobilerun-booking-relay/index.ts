@@ -4,7 +4,7 @@ import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
 import { createLlmSourceCapture, createLlmPreparedRecovery, createLlmExhaustedDiagnostic } from './source-worker.mjs';
-import { createLineVision } from './vision-worker.mjs';
+import { createDirectLineReader } from './direct-line.mjs';
 import { createLlmScanRunner } from './scan-worker.mjs';
 
 import { MOBILERUN_TEST_DEVICE_ID } from '../_shared/mobilerun-route-input.mjs';
@@ -119,29 +119,28 @@ Deno.serve(async request => {
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
       onSourceDiagnostic:sourceDiagnostic});
-    // TEST only. The dedicated Edge secret selects screenshot reading. Once
-    // selected, model errors cannot fall through to another provider.
-    const apiKey=sourceEnabled?Deno.env.get('OPENAI_API_KEY'):undefined;
-    const vision=apiKey?createLineVision({phone,deviceId,key:Deno.env.get('MOBILERUN_API_KEY'),apiKey,onDiagnostic:sourceDiagnostic,
+    // This service-only RPC returns the original witnessed delivery, not
+    // an image. The assigned Mobilerun AI performs the only live LINE read.
+    const reader=sourceEnabled?createDirectLineReader({phone,deviceId,onDiagnostic:sourceDiagnostic,
       origin:(p_lease:string,p_scan:string)=>rpc('mobilerun_llm_vision_source',{p_tenant:id,p_lease,p_device:deviceId,p_scan})}):null;
     // Source capture cannot turn on booking confirmation or notifications.
     const sourceCapture=sourceEnabled
-      ?createLlmSourceCapture({phone,vision,onDiagnostic:sourceDiagnostic,recordWitness:(p_lease:string,p_job:string,p_task:string,p_reference:string,p_digest:string,p_created:string|null,p_finished:string|null)=>
+      ?createLlmSourceCapture({phone,reader,onDiagnostic:sourceDiagnostic,recordWitness:(p_lease:string,p_job:string,p_task:string,p_reference:string,p_digest:string,p_created:string|null,p_finished:string|null)=>
         rpc('mobilerun_llm_terminal_witness',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_task,p_reference,p_digest,p_created,p_finished}),call:(p_action:string,p_lease:string,p_job:string,p_task:string|null,p_reference:string|null,p_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_source_worker',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_action,p_task,p_reference,p_digest,p_conversation_digest})}):{};
-    const semanticRunner=scanEnabled?createLlmScanRunner({phone,vision,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
+    const semanticRunner=scanEnabled?createLlmScanRunner({phone,reader,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
       call:(p_action:string,p_lease:string,p_scan:string|null,p_task:string|null,p_intent:string|null,p_reply_digest:string|null,p_message_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_scan_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_scan,p_task,p_intent,p_reply_digest,p_message_digest,p_conversation_digest}),
       dispatchNotice:()=>rpc('platform_dispatch_booking',{p_tenant_id:id})}):null;
-    const recovery=scanEnabled?createLlmPreparedRecovery({phone,vision,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),onDiagnostic:sourceDiagnostic,call:(p_action:string,p_lease:string,p_job:string|null=null,p_task:string|null=null,p_reference:string|null=null,p_digest:string|null=null,p_conversation_digest:string|null=null)=>
+    const recovery=scanEnabled?createLlmPreparedRecovery({phone,reader,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),onDiagnostic:sourceDiagnostic,call:(p_action:string,p_lease:string,p_job:string|null=null,p_task:string|null=null,p_reference:string|null=null,p_digest:string|null=null,p_conversation_digest:string|null=null)=>
       rpc('mobilerun_llm_recovery_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_job,p_task,p_reference,p_digest,p_conversation_digest})}):null;
     const scanRunner=semanticRunner&&recovery?{
-      managedOnly:Boolean(vision),
+      managedOnly:true,
       pending:async(l:string)=>await recovery.pending(l)||await semanticRunner.pending(l),
       // Callbacks can keep an eligible cycle alive, but they must not
       // consume an original recovery attempt or start its navigation.
       tick:async(scope:{lease:string,snapshot:{phase:string,enabled:boolean,queued:number,active:unknown,externalReadyOwner?:boolean},device:{state:string,busy:boolean}})=>
-        vision&&scope.snapshot.externalReadyOwner!==false?semanticRunner.tick(scope):
+        scope.snapshot.externalReadyOwner!==false?semanticRunner.tick(scope):
         (workerHeader!==null?await recovery.tick(scope):
           await recovery.pending(scope.lease)?'llm_recovery_wait':null)??await semanticRunner.tick(scope)
     }:semanticRunner;
