@@ -57,3 +57,70 @@ export function calendarOfferPeriods(item, dates) {
   }
   return periods;
 }
+
+// A UUID binds the published row to one ticket. A legacy link is only
+// authoritative when that UUID is absent. Never use stale mirror settings
+// after a ticket is withdrawn or an unrelated ticket reuses its code.
+export function calendarOfferSource(row, byId, byCode) {
+  if (row.item_type !== 'event') return row;
+  const code = calendarTicketCode(row.link_url);
+  if (!row.source_event_ticket_id && !code) return row;
+  const ticket = row.source_event_ticket_id ? byId.get(row.source_event_ticket_id) : byCode.get(code);
+  if (!ticket) return null;
+  return {...row, usable_dates:ticket.usable_dates, allowed_tier_keys:ticket.allowed_tier_keys,
+    visibility_policy:ticket.visibility_policy || 'eligible_only'};
+}
+
+const DAY = 86400000;
+function dateRange(item) {
+  const first = item.startsOn, last = item.endsOn || first;
+  if (!validBookingCopyDate(first) || !validBookingCopyDate(last) || last < first) return null;
+  return [Date.parse(first), Date.parse(last)];
+}
+
+// Work with inclusive UTC ranges. Never walk every day of a multi-year
+// closure, or truncate an otherwise valid event at a fixed number of days.
+export function holidayRanges(items) {
+  const ranges = [];
+  for (const item of items) {
+    if (item.itemType !== 'holiday' || (item.status && item.status !== 'active')) continue;
+    const range = dateRange(item);
+    if (range) ranges.push(range);
+  }
+  const merged = [];
+  for (const range of ranges.sort((a,b) => a[0] - b[0])) {
+    const prev = merged[merged.length - 1];
+    if (prev && range[0] <= prev[1] + DAY) prev[1] = Math.max(prev[1], range[1]);
+    else merged.push(range);
+  }
+  return merged;
+}
+
+export function splitManagedEventAroundHolidays(item, holidays) {
+  if (item.itemType !== 'event') return [item];
+  const bounds = dateRange(item);
+  if (!bounds) return [item];
+  const [first, last] = bounds;
+  const managed = calendarTicketCode(item.linkUrl);
+  const iso = day => new Date(day).toISOString().slice(0,10);
+  const segments = [];
+  let start = first;
+  const pushSegment = end => segments.push({...item, startsOn:iso(start),
+    endsOn:end === start ? '' : iso(end),
+    ...(managed ? {calendarDisplaySourceId:String(item.calendarItemId || '')} : {})});
+  for (const [from, through] of holidays) {
+    if (through < start) continue;
+    if (from > last) break;
+    if (from > start) pushSegment(from - DAY);
+    start = through + DAY;
+    if (start > last) return segments;
+  }
+  if (start <= last) pushSegment(last);
+  return segments;
+}
+
+export function applyCalendarDisplayRules(items) {
+  const holidays = holidayRanges(items);
+  if (!holidays.length) return items;
+  return items.flatMap(item => splitManagedEventAroundHolidays(item, holidays));
+}

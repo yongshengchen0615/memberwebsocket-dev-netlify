@@ -1,5 +1,5 @@
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
-import { usableDatesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode } from '../_shared/offer-usable-dates.mjs';
+import { usableDatesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -1568,10 +1568,13 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const bookingOptionsForClaim = Array.isArray(options) ? options : [];
     // The RPC appends no-booking only for direct-use tickets. A real booking
     // can coexist in the list, but cannot stand in for today's direct option.
-    const eligibleBookings = outsideUsableDates
-      ? bookingOptionsForClaim.filter((option:any) => option?.bookingId !== "no-booking")
+    const eligibleBookings = usableDatesEnabled && row.usable_dates != null
+      ? bookingOptionsForClaim.filter((option:any) => option?.bookingId === "no-booking"
+        ? !outsideUsableDates
+        : Boolean(option?.bookingId && option?.bookingDate && Array.isArray(row.usable_dates)
+          && row.usable_dates.includes(option.bookingDate)))
       : bookingOptionsForClaim;
-    const directUseDateBlocked = eligibleBookings.length !== bookingOptionsForClaim.length &&
+    const directUseDateBlocked = outsideUsableDates && bookingOptionsForClaim.some((option:any) => option?.bookingId === "no-booking") &&
       claim?.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut;
     return [{
       ticket,
@@ -1581,7 +1584,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       tierEligible,
       locked:receivedAsGift || administratorIssued ? false : visibility.locked, lockReason:receivedAsGift || administratorIssued ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
       canClaim: false,
-      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && bookingOptionsForClaim.length && !directUseDateBlocked),
+      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && eligibleBookings.length && !directUseDateBlocked),
       eligibleBookings,
       ...(directUseDateBlocked ? {directUseDateBlocked} : {}),
       usageDisabledReason: directUseDateBlocked ? "今天非指定使用日，暫時無法直接使用這張票券。"
@@ -1698,7 +1701,7 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
   const rows = data || [];
   const byId = new Map(), byCode = new Map();
   if (rows.some((row:any) => row.source_event_ticket_id || calendarTicketCode(row.link_url))) {
-    const tickets = await supabase.from("event_tickets").select("id,event_ticket_id,usable_dates",{count:"exact"})
+    const tickets = await supabase.from("event_tickets").select("id,event_ticket_id,allowed_tier_keys,visibility_policy,usable_dates",{count:"exact"})
       .eq("status","active").is("deleted_at",null).is("referral_source_event_ticket_id",null)
       .is("fixed_ticket_template_id",null);
     if (tickets.error) throw mapDatabaseError(tickets.error);
@@ -1708,10 +1711,11 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
       byCode.set(ticket.event_ticket_id,ticket);
     }
   }
-  return rows.flatMap((row:any) => {
-    const ticket = byId.get(row.source_event_ticket_id) || byCode.get(calendarTicketCode(row.link_url));
-    return calendarOfferPeriods(calendarClient(row,accentTierSettings),ticket ? ticket.usable_dates : row.usable_dates);
+  const periods = rows.flatMap((row:any) => {
+    const source = calendarOfferSource(row,byId,byCode);
+    return source ? calendarOfferPeriods(calendarClient(source,accentTierSettings),source.usable_dates) : [];
   });
+  return applyCalendarDisplayRules(periods);
 }
 
 async function summaryStats(supabase: SupabaseClient): Promise<Json> {
@@ -2851,7 +2855,13 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       calendarItems(supabase,true,undefined,settings),
     ]);
     const policy=await loadVisibilityPolicy(supabase);
-    const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy,(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
+    const tiersEnabled = typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false;
+    const visibleItems = items.flatMap((item:any) => {
+      if (item.itemType === 'holiday') return [item];
+      const visibility = tierVisibility(item.allowedTierKeys,profile.tierKey,
+        usableDatesEnabled ? item.visibilityPolicy || policy : policy,tiersEnabled);
+      return visibility.visible ? [{...item,...visibility}] : [];
+    });
     if (action === "user.calendar.bootstrap") return { profile,items:visibleItems };
     const date = asText(body.date,20);
     return { profile,items:visibleItems.filter((item:any) => item.startsOn <= date && (item.endsOn || item.startsOn) >= date) };

@@ -1,4 +1,4 @@
-import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode } from '../_shared/offer-usable-dates.mjs';
+import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
@@ -159,88 +159,6 @@ function parseIsoDate(value: unknown): Date | null {
     : null;
 }
 
-function toIsoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function isManagedEventTicketCalendarItem(item: CalendarItem): boolean {
-  if (String(item.itemType || "") !== "event") return false;
-  try {
-    const url = new URL(String(item.linkUrl || ""), "https://calendar.invalid/");
-    return url.searchParams.get("source") === "event-ticket-calendar"
-      && Boolean(asText(url.searchParams.get("eventTicketId"), 120));
-  } catch {
-    return false;
-  }
-}
-
-function holidayDateSet(items: CalendarItem[]): Set<string> {
-  const dates = new Set<string>();
-  for (const item of items) {
-    if (String(item.itemType || "") !== "holiday") continue;
-    const status = String(item.status || "");
-    if (status && status !== "active") continue;
-    const start = parseIsoDate(item.startsOn);
-    const end = parseIsoDate(item.endsOn || item.startsOn);
-    if (!start || !end || end < start) continue;
-    const current = new Date(start);
-    let guard = 0;
-    while (current <= end && guard < 370) {
-      dates.add(toIsoDate(current));
-      current.setUTCDate(current.getUTCDate() + 1);
-      guard += 1;
-    }
-  }
-  return dates;
-}
-
-function splitManagedEventAroundHolidays(item: CalendarItem, holidays: Set<string>): CalendarItem[] {
-  // All member-visible events (including ticket-synced events) yield to holidays.
-  const managedEventTicket = isManagedEventTicketCalendarItem(item);
-  if (String(item.itemType || "") !== "event") return [item];
-  const start = parseIsoDate(item.startsOn);
-  const end = parseIsoDate(item.endsOn || item.startsOn);
-  if (!start || !end || end < start) return [item];
-
-  const segments: CalendarItem[] = [];
-  let segmentStart = "";
-  let segmentEnd = "";
-  const current = new Date(start);
-  let guard = 0;
-
-  const pushSegment = () => {
-    if (!segmentStart) return;
-    segments.push({
-      ...item,
-      startsOn: segmentStart,
-      endsOn: segmentEnd === segmentStart ? "" : segmentEnd,
-      ...(managedEventTicket ? { calendarDisplaySourceId: String(item.calendarItemId || "") } : {}),
-    });
-    segmentStart = "";
-    segmentEnd = "";
-  };
-
-  while (current <= end && guard < 370) {
-    const date = toIsoDate(current);
-    if (holidays.has(date)) {
-      pushSegment();
-    } else {
-      if (!segmentStart) segmentStart = date;
-      segmentEnd = date;
-    }
-    current.setUTCDate(current.getUTCDate() + 1);
-    guard += 1;
-  }
-  pushSegment();
-  return segments;
-}
-
-function applyCalendarDisplayRules(items: CalendarItem[]): CalendarItem[] {
-  const holidays = holidayDateSet(items);
-  if (!holidays.size) return items;
-  return items.flatMap((item) => splitManagedEventAroundHolidays(item, holidays));
-}
-
 function includesDate(item: CalendarItem, date: string): boolean {
   const start = asText(item.startsOn, 10);
   const end = asText(item.endsOn || item.startsOn, 10);
@@ -395,9 +313,12 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
     const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
     const calendarEntries = rows.flatMap((row: any) => {
-      const item = calendarClient(row, tierSettingsResult.data || []);
+      const source = usableDatesEnabled ? calendarOfferSource(row,eventByUuid,eventByCode) : row;
+      if (!source) return [];
+      const item = calendarClient(source, tierSettingsResult.data || []);
       if (item.itemType !== 'event') return [item];
       item.usageConditionLabels=activityUsageLabels(item,serviceTitles,completeTypes);
+      if (usableDatesEnabled) return calendarOfferPeriods(item,source.usable_dates);
       const linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''))
         || eventByCode.get(calendarTicketCode(row.link_url));
       const entry = linkedTicket ? {
@@ -408,9 +329,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
         visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
       } : item;
-      return usableDatesEnabled
-        ? calendarOfferPeriods(entry, linkedTicket ? linkedTicket.usable_dates : row.usable_dates)
-        : [entry];
+      return [entry];
     });
     let items = calendarEntries.map((item) => decorateTierEligibility(item, profile));
     // Keep the response shape for existing clients, but never synthesize

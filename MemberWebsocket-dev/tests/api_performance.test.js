@@ -742,9 +742,10 @@ test('AC-455-CALENDAR-03: calendar reads remain request-local and deny disabled 
   await assert.rejects(call(bad),{code:'DATABASE_ERROR'});
 });
 
-test('AC449: event list and detail remove direct use outside the Taipei date without changing booking options or issuing extra reads', async () => {
+test('AC449: event list and detail remove direct use outside the Taipei date and use booking dates independently without extra reads', async () => {
   const handler = api();
-  const booking = {bookingId:'BOOK-1',bookingDate:'2028-03-02'};
+  const booking = {bookingId:'BOOK-1',bookingDate:'2028-02-29'};
+  const wrongDay = {bookingId:'BOOK-2',bookingDate:'2028-03-02'};
   const direct = {bookingId:'no-booking'};
   const dates = ['2028-02-29'];
   const offers = [
@@ -808,6 +809,16 @@ test('AC449: event list and detail remove direct use outside the Taipei date wit
   now++;
   const allowed = await list();
   assert.deepEqual(allowed,before);
+  rows.bookingOptions.event.BOOK=[wrongDay,{bookingId:'missing-day'}];
+  rows.bookingOptions.event.BOTH=[wrongDay,direct];
+  const serviceDayRestricted=await list();
+  assert.equal(serviceDayRestricted.byId.BOOK.canUse,false);
+  assert.deepEqual(Array.from(serviceDayRestricted.byId.BOOK.eligibleBookings),[]);
+  assert.deepEqual(Array.from(serviceDayRestricted.byId.BOTH.eligibleBookings),[direct]);
+  assert.equal(serviceDayRestricted.byId.BOTH.canUse,true);
+  assert.ok(!serviceDayRestricted.byId.BOTH.directUseDateBlocked);
+  rows.bookingOptions.event.BOOK=[booking];
+  rows.bookingOptions.event.BOTH=[booking,direct];
   now+=86400000;
   assert.deepEqual(await list(),{byId,calls});
 });
@@ -1002,7 +1013,22 @@ test('AC449-read-10 core fallback groups eligible activity dates and reads linke
  const all=await load([activity,linked,legacy]);
  assert.deepEqual(all.periods,[...manual.periods,['LINK','2028-02-28',''],['LEGACY','2028-02-28','']]);
  assert.equal(all.reads.length,1);
- assert.equal(all.reads[0].columns,'id,event_ticket_id,usable_dates');
+ assert.equal(all.reads[0].columns,'id,event_ticket_id,allowed_tier_keys,visibility_policy,usable_dates');
+ const unavailable=await load([{...linked,source_event_ticket_id:'missing'},
+   {...legacy,source_event_ticket_id:'stale'}, {...legacy,link_url:'?source=event-ticket-calendar&eventTicketId=retired'}]);
+ assert.deepEqual(unavailable.periods,[]);
+ assert.equal(unavailable.reads.length,1);
+ ticket.allowed_tier_keys=['platinum'];
+ ticket.visibility_policy='eligible_only';
+ assert.deepEqual((await load([linked,legacy])).periods,[]);
+ ticket.visibility_policy='higher_preview';
+ const restricted=await handler.handleAction(database({rows:{calendar_items:[linked],event_tickets:[ticket]}}),
+    identity,'user.calendar.bootstrap',{});
+ assert.equal(restricted.items.length,1);
+ assert.equal(restricted.items[0].tierEligible,false);
+ assert.equal(restricted.items[0].locked,true);
+ const holiday=calendarRow('REST',{item_type:'holiday',starts_on:'2028-02-28',ends_on:'2028-02-28'});
+ assert.deepEqual((await load([holiday,linked])).periods,[['REST','2028-02-28','2028-02-28']]);
  assert.deepEqual((await load([activity,linked,legacy],'user.calendar.date.details',{date:'2028-03-02'})).periods,[]);
  const error=database({rows:{calendar_items:[linked]},errorTable:'event_tickets'});
  await assert.rejects(handler.handleAction(error,identity,'user.calendar.bootstrap',{}),{code:'DATABASE_ERROR'});

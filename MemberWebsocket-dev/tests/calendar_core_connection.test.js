@@ -15,7 +15,7 @@ function coreSlice({denied=false}={}){
   requireJoinedMember(_db,id){calls.push('authorize');assert.equal(id.lineUserId,profile.lineUserId);if(denied)throw Object.assign(Error('terms required'),{code:'TERMS_RECONSENT_REQUIRED'});return {id:'fixture-member'};},
   tierSettings(_db,view){calls.push('tiers');assert.equal(view,'profile');return settings;},
   profileFor(_db,_member,shared){calls.push('profile');assert.equal(shared,settings);return profile;},calendarItems(_db,activeOnly,_id,shared){calls.push('items');assert.equal(activeOnly,true);assert.equal(shared,settings);return [{itemType:'holiday',startsOn:'2026-12-03'}];},
-  loadVisibilityPolicy(){calls.push('policy');return 'eligible_only';},tierVisibility:()=>({visible:true}),asText:v=>String(v||''),
+  usableDatesEnabled:false,loadVisibilityPolicy(){calls.push('policy');return 'eligible_only';},tierVisibility:()=>({visible:true}),asText:v=>String(v||''),
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
 }
@@ -276,4 +276,30 @@ test('AC449-read-09 opted-in ticket dates never widen the saved calendar window,
  assert.equal(e.dbCalls.filter(t=>t==='event_tickets').length,1);
  const partial=await edge({datesEnabled:true,calRows,tickets:[tickets[0]],ticketCount:tickets.length});
  assert.equal((await partial.call()).status,500);
+});
+
+test('AC449-read-11 periods and holiday precedence survive day 370 on the grid, details and activity tab',async()=>{
+ const dates=Array.from({length:372},(_,i)=>new Date(Date.UTC(2028,0,1+i)).toISOString().slice(0,10));
+ const event={...row,calendar_item_id:'long',item_type:'event',starts_on:dates[0],ends_on:dates.at(-1),usable_dates:dates};
+ const e=await edge({datesEnabled:true,business:shop449,calRows:[event,row]});
+ const periods=async(handler,action,target={})=>(await (await handler.call(action,target)).json()).data.items
+    .filter(i=>i.itemType==='event').map(i=>[i.startsOn,i.endsOn]);
+ for(const [action,target] of [[a,{}],[d,{date:dates.at(-1)}],[offerRead,{clientType:'event'}]]){
+  assert.deepEqual(await periods(e,action,target),[[dates[0],dates.at(-1)]]);
+ }
+ const last={...event,starts_on:dates.at(-1),usable_dates:[dates.at(-1)]};
+ const overlap=await edge({datesEnabled:true,calRows:[event,{...row,starts_on:dates[368],ends_on:dates[370]},
+   {...row,starts_on:dates[1],ends_on:dates[369]},row]});
+ assert.deepEqual(await periods(overlap,a),[[dates[0],''],[dates.at(-1),'']]);
+ const closed=await edge({datesEnabled:true,calRows:[last,{...row,starts_on:dates[0],ends_on:dates.at(-1)}]});
+ assert.deepEqual(await periods(closed,d,{date:dates.at(-1)}),[]);
+});
+
+test('AC449-read-12 missing tickets never restore a full window or substitute another legacy link',async()=>{
+ const event={...row,item_type:'event',starts_on:'2028-02-27',ends_on:'2028-03-05'};
+ const calRows=[{...event,source_event_ticket_id:'missing'}, {...event,link_url:'?source=event-ticket-calendar&eventTicketId=absent'},
+  {...event,source_event_ticket_id:'removed',link_url:'?source=event-ticket-calendar&eventTicketId=live'}];
+ const e=await edge({datesEnabled:true,calRows,tickets:[{id:'other',event_ticket_id:'live',usable_dates:['2028-03-02']}]});
+ assert.deepEqual((await (await e.call()).json()).data.items,[]);
+ assert.equal(e.dbCalls.filter(t=>t==='event_tickets').length,1);
 });
