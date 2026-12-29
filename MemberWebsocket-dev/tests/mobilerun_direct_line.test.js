@@ -164,3 +164,16 @@ test('AC513-DIRECT-07: a native quote must be opened even if the preview already
  h.patch={output:{...output,replies:[{...quote,source:'incoming_quote'}]}};
  await h.tick();assert.equal(h.finishes.length,0);assert.equal(h.notices,0);
 });
+
+test('AC513-DIRECT-08: check for competing native replies before jumping, only from latest back to the original or the 20-message limit',async()=>{
+ const {h}=await setup();assert.ok(await h.send());await h.tick();
+ const {task}=h.posts[0];
+ const check=task.indexOf('先檢查同碼');
+ assert.ok(check>0&&check<task.indexOf('必須點開'));
+ assert.match(task,/最新.*往前.*原始預約.*最多.*20/);
+ assert.match(task,/未檢查完.*不可.*回傳確認/);
+ assert.match(task,/同碼多則.*uncertain/);
+ assert.doesNotMatch(task,/找到後立即回傳/);
+ h.patch={output:{...output,replies:[quote,{...quote,replyText:'取消這一筆',intent:'not_confirmed'}]}};
+ await h.tick();assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
+});
