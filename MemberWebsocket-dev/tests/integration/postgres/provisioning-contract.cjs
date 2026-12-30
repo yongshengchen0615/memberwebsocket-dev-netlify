@@ -779,6 +779,34 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   await assert.rejects(admin({...create,participants:[{...participants[0],technicianId:otherTech}]}),/TECHNICIAN/);
   await assert.rejects(admin({...create,participants:[{...participants[0],gender:'male'}]}),/GENDER/);
   await assert.rejects(admin({...create,memberId:randomUUID()}),/PROXY_MEMBER_UNAVAILABLE/);
+  // Hold the qualification row while two independent owner lookups reach
+  // their first contended lock. A shared tenant lock followed by an upgrade
+  // would deadlock here. Use actual PG lock state, no timing assumptions.
+  const access=(await one("select pg_get_functiondef('platform_private.require_merchant_access(text,uuid,timestamptz)'::regprocedure) src")).src;
+  assert.match(access,/from platform_private\.tenants[^;]+for update/i);
+  const blocker=await db.connect(), readers=await Promise.all([db.connect(),db.connect()]);
+  await blocker.query('begin');
+  let checks;
+  try{
+    await blocker.query('select id from platform_private.admin_qualifications where applicant_line_user_id=$1 for update',[owner]);
+    await Promise.all(readers.map(c=>c.query('set role service_role')));
+    checks=Promise.allSettled(readers.map(c=>c.query(
+      'select public.platform_admin_member_booking($1,$2,clock_timestamp(),$3,$4) result',
+      [shop.id,owner,version??null,{...create,operation:'inspect',requestId:'PROXY-'+randomUUID()}])));
+    const until=performance.now()+8000;
+    let waiting=0;
+    do {
+      waiting=(await one("select count(*)::int n from pg_stat_activity where pid in ($1,$2) and wait_event_type='Lock'",
+        readers.map(c=>c.processID))).n;
+    } while(waiting<2&&performance.now()<until);
+    assert.equal(waiting,2);
+    // A qualification writer can still lock the merchant in that order.
+    await blocker.query('select id from platform_private.tenants where id=$1 for update nowait',[shop.id]);
+  }finally{ await blocker.query('rollback'); }
+  for(const check of await checks){
+    if(check.status==='rejected')throw check.reason;
+    assert.equal(check.value.rows[0].result.member.id,memberId);
+  }
   const results=await Promise.all([admin(create),admin(create)]);
   const booking=results[0].bookingId;
   assert.equal(results[1].bookingId,booking);
@@ -824,6 +852,9 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
     ['BOOK-'+randomUUID(),memberId,day,participants]);
   assert.ok(ordinary.id);
   assert.deepEqual(await dayOf(),shown);
+  const pair=await Promise.all(['12:00','13:30'].map(startTime=>admin({...create,requestId:'PROXY-'+randomUUID(),startTime})));
+  assert.equal(new Set(pair.map(r=>r.bookingId)).size,2);
+  assert.equal(pair.every(r=>r.replayed===false&&r.status==='pending'),true);
   for(const fn of ['public.platform_admin_member_booking(uuid,text,timestamptz,integer,jsonb)','public.platform_root_native_member_booking(text,text,jsonb)']){
     for(const role of ['anon','authenticated','service_role'])assert.equal((await one('select has_function_privilege($1,$2,$3) ok',[role,fn,'execute'])).ok,role==='service_role');
   }

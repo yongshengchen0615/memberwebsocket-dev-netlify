@@ -145,19 +145,32 @@ REVOKE ALL ON FUNCTION platform_private.admin_member_booking(platform_private.te
 CREATE FUNCTION public.platform_admin_member_booking(
  p_tenant_id uuid,p_actor text,p_issued_at timestamptz,p_grant_version integer,p_input jsonb
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $admin$
-DECLARE t platform_private.tenants; effective jsonb; authorized boolean; grants jsonb; current_version integer;
+DECLARE t platform_private.tenants; owner_hint text; effective jsonb; authorized boolean; grants jsonb; current_version integer;
 BEGIN
  IF coalesce(p_actor,'') !~ '^U[0-9a-f]{32}$' OR p_issued_at IS NULL OR NOT isfinite(p_issued_at)
     OR p_issued_at>clock_timestamp()+interval '60 seconds' THEN RAISE EXCEPTION 'ADMIN_REQUIRED'; END IF;
  IF p_input->>'operation'='create' THEN
   PERFORM pg_advisory_xact_lock(hashtextextended('booking-prices:business_'||replace(p_tenant_id::text,'-',''),0));
  END IF;
- SELECT * INTO t FROM platform_private.tenants WHERE id=p_tenant_id FOR SHARE;
- IF NOT FOUND OR t.status<>'active' OR t.expires_at<=clock_timestamp()
+ -- Route by an unlocked hint only. The owner helper takes qualification
+ -- before the tenant row, avoiding both inversion and shared-lock upgrades.
+ SELECT owner_line_user_id INTO owner_hint FROM platform_private.tenants WHERE id=p_tenant_id;
+ IF NOT FOUND OR owner_hint IS NULL THEN RAISE EXCEPTION 'BUSINESS_FORBIDDEN'; END IF;
+ IF owner_hint=p_actor THEN
+  t:=platform_private.require_merchant_access(p_actor,p_tenant_id,p_issued_at);
+ ELSE
+  PERFORM 1 FROM platform_private.applications ap
+    JOIN platform_private.admin_qualifications q ON q.id=ap.qualification_id
+    WHERE ap.tenant_id=p_tenant_id AND ap.applicant_line_user_id=owner_hint
+      AND ap.status='approved' AND q.status='approved' FOR SHARE OF ap,q;
+  IF NOT FOUND THEN RAISE EXCEPTION 'BUSINESS_FORBIDDEN'; END IF;
+  SELECT * INTO t FROM platform_private.tenants WHERE id=p_tenant_id FOR SHARE;
+ END IF;
+ IF t.id IS DISTINCT FROM p_tenant_id OR t.owner_line_user_id IS DISTINCT FROM owner_hint
+    OR t.status<>'active' OR t.expires_at<=clock_timestamp()
     OR p_issued_at<=t.access_revoked_before OR t.runtime_schema IS DISTINCT FROM 'business_'||replace(t.id::text,'-','')
  THEN RAISE EXCEPTION 'BUSINESS_FORBIDDEN'; END IF;
  IF t.owner_line_user_id=p_actor THEN
-  t:=platform_private.require_merchant_access(p_actor,t.id,p_issued_at);
   SELECT g.version,g.action_grants INTO current_version,grants FROM platform_private.merchant_owner_permissions g
    WHERE g.tenant_id=t.id AND g.owner_line_user_id=p_actor FOR SHARE;
   IF p_grant_version IS DISTINCT FROM current_version OR
@@ -165,11 +178,6 @@ BEGIN
        ARRAY['booking','membership'],ARRAY['booking.edit']) IS DISTINCT FROM true
   THEN RAISE EXCEPTION 'BUSINESS_FORBIDDEN'; END IF;
  ELSE
-  PERFORM 1 FROM platform_private.applications ap
-    JOIN platform_private.admin_qualifications q ON q.id=ap.qualification_id
-    WHERE ap.tenant_id=t.id AND ap.applicant_line_user_id=t.owner_line_user_id
-      AND ap.status='approved' AND q.status='approved' FOR SHARE OF ap,q;
-  IF NOT FOUND THEN RAISE EXCEPTION 'BUSINESS_FORBIDDEN'; END IF;
   PERFORM 1 FROM platform_private.merchant_admin_grants
     WHERE tenant_id=t.id AND login_line_user_id=p_actor FOR SHARE;
   effective:=public.platform_operator_authorization(p_actor,t.id,p_issued_at);
