@@ -143,6 +143,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_REQUEST_ID",400,"INVALID_REQUEST_ID","操作識別碼不正確，請重新開啟登記預約表單。"],
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],
     ["INVALID_BOOKING_TRANSITION",409,"INVALID_BOOKING_TRANSITION","預約狀態已變更，請重新整理後再操作。"],
+    ["MEMBER_BOOKING_EDIT_DISABLED", 409, "MEMBER_BOOKING_EDIT_DISABLED", "商家未開放線上修改預約，請聯絡店家。"],
     ["BOOKING_NOT_EDITABLE", 409, "BOOKING_NOT_EDITABLE", "這筆預約已開始或狀態已變更，無法修改。"],
     ["BOOKING_CANCELLATION_PENDING", 409, "BOOKING_CANCELLATION_PENDING", "這筆預約已有待確認的取消申請，請先完成取消審核後再變更預約。"],
     ["BOOKING_NOT_CANCELLABLE", 409, "BOOKING_NOT_CANCELLABLE", "這筆預約目前無法申請取消。"],
@@ -356,6 +357,8 @@ function settingsClient(row: any): Json {
     latestBookingDate: row ? bookingHorizonEnd(memberBookingToday(row), Number(row.max_advance_days || 0), row.max_advance_months) || null : null,
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     bookingNotice: String(row?.booking_notice ?? ""),
+    allowMemberBookingEdit: row?.allow_member_booking_edit !== false,
+    bookingReceiptReviewEnabled: row?.booking_receipt_review_enabled !== false,
     onsiteEditMessage: String(row?.onsite_edit_message || "此預約已超過線上可修改時間，請至現場洽詢修改預約。"),
     updatedAt: row?.updated_at || null,
   };
@@ -585,6 +588,7 @@ function assertBookingDateWindow(date: string, settings: any): void {
 }
 
 function assertOriginalBookingOnlineEditable(original: any, settings: any): void {
+  if (settings.allow_member_booking_edit === false) throw new ApiError(409, "MEMBER_BOOKING_EDIT_DISABLED", "商家未開放線上修改預約，請聯絡店家。");
   if (!['pending', 'confirmed'].includes(String(original?.status || ''))
       || (original.cancellation_requested_at && !original.cancellation_reviewed_at)) {
     throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約目前無法修改。");

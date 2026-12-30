@@ -65,7 +65,7 @@
       && ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)===true)
     : ['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
-  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminSnapshotLocationRequired'];
+  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminAllowMemberBookingEdit','bookingAdminReceiptReviewEnabled','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
   let phoneRequiredGuard, phoneMissingFields;
@@ -207,6 +207,12 @@
                   <div class="booking-admin-number-field"><input id="bookingAdminStoreServiceMinutes" type="number" min="1" max="720" step="1" value="10" required><span aria-hidden="true">分鐘</span></div>
                   <small>每位預約人的項目時間會再加上此分鐘數；只影響之後新增或修改的預約，既有預約保留原始快照。</small>
                 </label>
+              </section>
+
+              <section class="booking-admin-settings-block booking-admin-settings-rule" aria-labelledby="bookingAdminMemberOptionsHeading">
+                <div class="booking-admin-settings-block-heading"><h4 id="bookingAdminMemberOptionsHeading">會員預約</h4></div>
+                <label class="booking-admin-toggle"><input id="bookingAdminAllowMemberBookingEdit" type="checkbox"><span><strong>允許會員自行修改預約</strong><small>開啟後，會員可在原有時限內修改符合條件的預約。取消預約規則維持不變。</small></span></label>
+                <label class="booking-admin-toggle"><input id="bookingAdminReceiptReviewEnabled" type="checkbox"><span><strong>需要拍攝收據送出審核</strong><small>關閉後，一般預約由管理人員確認完成。快照預約與已送審的收據仍照原流程處理。</small></span></label>
               </section>
 
               <section id="bookingAdminFrontdeskCopySetting" class="booking-admin-settings-block booking-admin-settings-rule hidden" hidden aria-labelledby="bookingAdminFrontdeskCopyHeading">
@@ -470,7 +476,7 @@
 
   function cacheElements() {
     [
-      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
+      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminMaxAdvanceMonths','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminAppendFrontdeskCopyLink','bookingAdminAllowMemberBookingEdit','bookingAdminReceiptReviewEnabled','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
@@ -1611,6 +1617,8 @@
       updateSettingsDraft();
       return;
     }
+    els.bookingAdminAllowMemberBookingEdit.checked = settings.allowMemberBookingEdit !== false;
+    els.bookingAdminReceiptReviewEnabled.checked = settings.bookingReceiptReviewEnabled !== false;
     els.bookingAdminStartTime.value = String(settings.workStartTime || '09:00');
     els.bookingAdminEndTime.value = String(settings.workEndTime || '17:00');
     els.bookingAdminSlotInterval.value = String(Number(settings.slotIntervalMinutes || 30));
@@ -2082,6 +2090,10 @@
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
     if (state.booking.settings?.technicianHoursEnabled !== true && (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0))) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
+    const allowMemberBookingEdit=els.bookingAdminAllowMemberBookingEdit.checked;
+    const bookingReceiptReviewEnabled=els.bookingAdminReceiptReviewEnabled.checked;
+    const editChanged=allowMemberBookingEdit!==(state.booking.settings?.allowMemberBookingEdit!==false);
+    const receiptChanged=bookingReceiptReviewEnabled!==(state.booking.settings?.bookingReceiptReviewEnabled!==false);
     const appendFrontdeskCopyLink=els.bookingAdminAppendFrontdeskCopyLink.checked;
     const copySettingChanged=state.booking.settings?.frontdeskCopySettingAvailable===true&&
       appendFrontdeskCopyLink!==(state.booking.settings?.appendFrontdeskCopyLink!==false);
@@ -2111,6 +2123,8 @@
         minAdvanceDays,
         maxAdvanceDays,
         ...(monthsChanged ? { maxAdvanceMonths } : {}),
+        ...(editChanged ? { allowMemberBookingEdit } : {}),
+        ...(receiptChanged ? { bookingReceiptReviewEnabled } : {}),
         ...(copySettingChanged ? { appendFrontdeskCopyLink } : {}),
         pendingBookingLimit,
         phoneBookingNumber,
@@ -2120,7 +2134,10 @@
         snapshotLocations,
         expectedUpdatedAt: state.settingsDraftVersion,
       }, true);
-      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName) || (copySettingChanged && result.settings.appendFrontdeskCopyLink !== appendFrontdeskCopyLink))
+      if (!result.settings || !result.settings.updatedAt || (monthsChanged && result.settings.maxAdvanceMonths !== maxAdvanceMonths) || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName) ||
+          (editChanged && result.settings.allowMemberBookingEdit !== allowMemberBookingEdit) ||
+          (receiptChanged && result.settings.bookingReceiptReviewEnabled !== bookingReceiptReviewEnabled) ||
+          (copySettingChanged && result.settings.appendFrontdeskCopyLink !== appendFrontdeskCopyLink))
         throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本或名稱；請重新載入核對後再操作。');
       state.booking.settings = result.settings;
       if(copySettingChanged)window.BookingCopyText?.invalidateFrontdesk?.();

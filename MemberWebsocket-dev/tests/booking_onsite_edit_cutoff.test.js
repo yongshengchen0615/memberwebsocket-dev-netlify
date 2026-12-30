@@ -65,3 +65,11 @@ test('AC-005: public and existing tenant booking settings plus provisioning blue
   assert.match(migration, /onsite_edit_message/);
   assert.match(migration, /booking_onsite_edit_message_length_check/);
 });
+
+test('AC429-03: the merchant edit switch can restrict but never extend the existing window',()=>{
+  const allowed=settings=>policy.canModifyOnline(booking,settings,'2026-11-25',now);
+  assert.equal(allowed({allowMemberBookingEdit:false}),false);
+  assert.equal(allowed({allowMemberBookingEdit:true,minAdvanceDays:1}),false);
+  assert.equal(allowed({bookingReceiptReviewEnabled:false}),true);
+  assert.equal(allowed({allowMemberBookingEdit:true}),true);
+});

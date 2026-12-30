@@ -5,6 +5,7 @@
     ['points','events','calendar'].some(feature=>window.BusinessContext?.allows?.(feature)!==false);
   const defaultSubmitLabel = '上傳收據並送出審核';
   const state = {
+    bookingReceiptReviewEnabled: true,
     receiptsByBooking: new Map(),
     metadataByBooking: new Map(),
     accessible: false,
@@ -320,6 +321,7 @@
   }
 
   function openModal(bookingId, expectedUpdatedAt, accessible = false, options = {}) {
+    if (!accessible && !state.bookingReceiptReviewEnabled) return;
     if(window.NativeBookingPractice?.active?.()&&!window.NativeBookingPractice?.valid?.())return;
     const modal = ensureModal();
     window.dispatchEvent(new Event('booking:receipt-dialog-opening'));
@@ -945,6 +947,7 @@
   }
 
   async function submitReceipt() {
+    if (!state.accessible && !state.bookingReceiptReviewEnabled) return;
     if(!receiptVisible())return;
     if(window.NativeBookingPractice?.active?.()&&!validReceiptPractice())return;
     if (state.accessible && !snapshotModeAllowed()) return;
@@ -993,7 +996,7 @@
       const selectedBenefits = state.accessible ? [...document.querySelectorAll('[data-snapshot-id]:checked')].filter(check=>window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind)!==false).map(check=>({kind:check.dataset.snapshotKind,id:check.dataset.snapshotId})) : [];
       const featureGeneration=state.featureGeneration;
       const assertCurrentFeatures=()=>{
-        if(featureGeneration!==state.featureGeneration||window.BusinessContext?.allows?.('booking')===false||(state.accessible&&!snapshotModeAllowed()))throw Object.assign(Error('功能開通設定已更新，請確認可用項目後重新送出；收據照片已保留。'),{code:'FEATURES_CHANGED'});
+        if((!state.accessible && !state.bookingReceiptReviewEnabled)||featureGeneration!==state.featureGeneration||window.BusinessContext?.allows?.('booking')===false||(state.accessible&&!snapshotModeAllowed()))throw Object.assign(Error('功能開通設定已更新，請確認可用項目後重新送出；收據照片已保留。'),{code:'FEATURES_CHANGED'});
       };
       assertCurrentFeatures();
       const requestId = state.requestId || (state.requestId = newRequestId());
@@ -1065,6 +1068,7 @@
       }
       return;
     } catch (error) {
+      if (error?.code === 'BOOKING_RECEIPT_REVIEW_DISABLED' && !state.accessible) setBookingReceiptPolicy(false);
       if (error?.code === 'API_RESPONSE_UNCERTAIN') errorRetryLabel = '重新確認送審';
       if (error?.code === 'RECEIPT_UPLOAD_UNAVAILABLE') errorRetryLabel = '重試上傳';
       if (error?.code !== 'API_RESPONSE_UNCERTAIN' && error?.code !== 'RECEIPT_UPLOAD_UNAVAILABLE') {
@@ -1086,7 +1090,7 @@
         [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
         [retake, discard].forEach(button => { if (button) button.disabled = false; });
         if (submit) submit.textContent = errorRetryLabel;
-        if (state.accessible && !snapshotModeAllowed()) closeModal();
+        if (state.accessible ? !snapshotModeAllowed() : !state.bookingReceiptReviewEnabled) closeModal();
       }
     }
   }
@@ -1116,13 +1120,15 @@
         return;
       }
 
-      const canSubmitReceipt = Boolean(meta.canSubmitReceipt ?? meta.canComplete);
+      const canSubmitReceipt = state.bookingReceiptReviewEnabled && Boolean(meta.canSubmitReceipt ?? meta.canComplete);
 
       if (awaitingReview) {
         const note = document.createElement('p');
         note.dataset.bookingReceiptControl = '1';
         note.className = 'booking-receipt-status';
-        note.textContent = '收據已送出 · 等待管理端確認；重新拍攝會覆蓋目前快照';
+        note.textContent = state.bookingReceiptReviewEnabled
+          ? '收據已送出 · 等待管理端確認；重新拍攝會覆蓋目前快照'
+          : '收據已送出 · 等待管理端確認';
         detailBody.append(note);
       }
 
@@ -1271,6 +1277,19 @@
     if (memberId === state.listMemberId) return;
     state.listMemberId = memberId;
     invalidateReceiptList();
+  });
+  function setBookingReceiptPolicy(enabled) {
+    if (typeof enabled !== 'boolean' || enabled === state.bookingReceiptReviewEnabled) return;
+    state.bookingReceiptReviewEnabled = enabled;
+    if (!enabled && !state.accessible && state.selectedBookingId) {
+      state.featureGeneration++;
+      stopCamera();
+      if (!state.busy) closeModal();
+    }
+    decorateCards();
+  }
+  window.addEventListener('booking:settings-updated', event => {
+    setBookingReceiptPolicy(event.detail?.settings?.bookingReceiptReviewEnabled);
   });
   window.addEventListener('booking:bookings-rendered', event => {
     if (event.detail?.recordsOnly) decorateCards();

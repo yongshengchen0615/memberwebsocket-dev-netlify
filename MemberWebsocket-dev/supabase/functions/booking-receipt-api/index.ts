@@ -148,6 +148,7 @@ function dbError(error:unknown):ApiError{
     ["RECEIPT_UPLOAD_IN_PROGRESS",409,"RECEIPT_UPLOAD_IN_PROGRESS","已有收據正在上傳，請稍後再試。"],
     ["RECEIPT_AWAITING_REVIEW",409,"RECEIPT_AWAITING_REVIEW","收據已送出，請等待管理端確認。"],
     ["RECEIPT_AWAITING_REVIEW_REQUIRED",409,"RECEIPT_AWAITING_REVIEW_REQUIRED","尚無待確認的收據。"],
+    ["BOOKING_RECEIPT_REVIEW_DISABLED",409,"BOOKING_RECEIPT_REVIEW_DISABLED","商家已關閉一般預約的收據送審。"],
     ["RECEIPT_INVALID_MIME",400,"RECEIPT_INVALID_MIME","請拍攝或選擇支援的圖片格式。"],
     ["RECEIPT_FILE_TOO_LARGE",413,"RECEIPT_FILE_TOO_LARGE","收據圖片不可超過 5 MB。"],
     ["RECEIPT_INVALID_PATH",400,"RECEIPT_INVALID_PATH","收據上傳位置無效。"],
@@ -386,9 +387,12 @@ async function finalize(supabase:SupabaseClient,identity:Identity,member:any,bod
     p_actual_size_bytes:downloaded.data.size,p_sha256_hex:hash
   });
   if(finalized.error){
+    const reason=dbError(finalized.error);
+    // A policy change is not an invalid photo. Leave the existing request intact.
+    if(reason.code==="BOOKING_RECEIPT_REVIEW_DISABLED") throw reason;
     await supabase.rpc("fail_booking_receipt_request",{p_receipt_id:receiptId,p_member_id:member.id,p_actor_line_user_id:identity.lineUserId,p_reason:"receipt-finalize-failed"});
     await drainCleanupQueue(supabase);
-    throw dbError(finalized.error);
+    throw reason;
   }
   return (finalized.data||{}) as Json;
 }

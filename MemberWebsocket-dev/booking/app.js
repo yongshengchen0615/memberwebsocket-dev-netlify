@@ -319,6 +319,7 @@
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.data.today)renderNoShowHistory();});
     window.addEventListener('member:access-ended',clearNoShowHistory);
     window.addEventListener('booking:startup-failed',clearNoShowHistory);
+    window.addEventListener('booking:settings-updated', stopDisabledEdit);
     els.retryBookingHistoryButton?.addEventListener('click', loadDayHistory);
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
@@ -1280,7 +1281,9 @@
       if (!current()) return;
       syncServerClock(result.serverNow);
       if (result.settings) {
+        const editEnabled = state.data.settings?.allowMemberBookingEdit !== false;
         state.data.settings = { ...state.data.settings, ...result.settings };
+        if (editEnabled !== (state.data.settings.allowMemberBookingEdit !== false)) renderBookings({recordsOnly:true});
         window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today, technicians: state.data.technicians, practiceCapabilities: bookingPracticeCapabilities() } }));
       }
       // Settings received with the result can close an out-of-policy date.
@@ -1827,6 +1830,11 @@
         window.dispatchEvent(new Event('booking:pending-limit-reached'));
         return;
       }
+      if (error?.code === 'MEMBER_BOOKING_EDIT_DISABLED' && modifying) {
+        state.data.settings.allowMemberBookingEdit = false;
+        renderBookings({recordsOnly:true});
+        return;
+      }
       if (error?.code === 'BOOKING_ONSITE_EDIT_REQUIRED') {
         showConfirmMessage(error.message || onsiteEditMessage(), 'error');
         return;
@@ -1856,6 +1864,7 @@
     } finally {
       finishFeedback?.();
       state.submitting = false;
+      stopDisabledEdit();
       els.confirmBookingButton.disabled = false;
       els.confirmBookingButton.textContent = '確認預約送出';
       updateBenefitControls();
@@ -2102,7 +2111,7 @@
           else window.BookingSystem.showNotice(onsiteEditMessage(), { title: '現場修改預約' });
         });
         const startsAt = Date.parse(booking.startAt || `${booking.bookingDate}T${booking.startTime}:00+08:00`);
-        const mayOfferEdit = Number.isFinite(startsAt) && startsAt > currentServerTimeMs();
+        const mayOfferEdit = state.data.settings?.allowMemberBookingEdit !== false && Number.isFinite(startsAt) && startsAt > currentServerTimeMs();
         if (mayOfferEdit) actions.append(editButton);
         actions.append(cancelButton);
         item.appendChild(actions);
@@ -2231,6 +2240,14 @@
     if(state.nativePractice?.completed){state.nativePractice.completed=false;els.confirmBookingButton.disabled=false;updateBenefitControls();endEditing();window.BookingGroupUI?.restorePracticeDraft?.(state.nativePractice.group,true);}
     if (state.editing) endEditing();
     else updateEditingLabel();
+  }
+
+  function stopDisabledEdit() {
+    if (!state.editing || state.submitting || state.data.settings?.allowMemberBookingEdit !== false) return;
+    closeConfirmation();
+    window.dispatchEvent(new Event('booking:edit-online-blocked'));
+    endEditing();
+    showFormMessage('商家未開放線上修改預約，原預約仍保留。', 'error');
   }
 
   function endEditing() {

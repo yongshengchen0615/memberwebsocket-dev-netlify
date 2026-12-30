@@ -165,6 +165,8 @@ function settingsClient(row: any, storeService?: any): Json {
     bookingNotice: String(row?.booking_notice || ""),
     holidayNotice: String(row?.holiday_notice || ""),
     outOfRangeNotice: String(row?.out_of_range_notice || ""),
+    allowMemberBookingEdit: row?.allow_member_booking_edit !== false,
+    bookingReceiptReviewEnabled: row?.booking_receipt_review_enabled !== false,
     onsiteEditMessage: String(row?.onsite_edit_message || "此預約已超過線上可修改時間，請至現場洽詢修改預約。"),
     pendingMessage: String(row?.pending_message || "我們已收到您的預約申請，請等待管理員確認；確認後會再透過 LINE 通知您。"),
     reminderMessage: String(row?.reminder_message || "請準時到場；如需調整請至預約頁操作。"),
@@ -424,9 +426,18 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     if (businessContext()?.features?.frontdesk !== true)
       throw new ApiError(403,"FRONTDESK_UNAVAILABLE","櫃檯功能尚未開啟。");
   }
-  const result = await supabase.rpc(appendFrontdeskCopyLink !== undefined ? "save_booking_shared_settings_v15"
+  const {allowMemberBookingEdit, bookingReceiptReviewEnabled} = body;
+  const memberOptionsChanged = allowMemberBookingEdit !== undefined || bookingReceiptReviewEnabled !== undefined;
+  if ([allowMemberBookingEdit, bookingReceiptReviewEnabled].some(value => value !== undefined && typeof value !== "boolean"))
+    throw new ApiError(400, "PLATFORM_INVALID_INPUT", "請確認會員改約與收據送審設定。");
+  const result = await supabase.rpc(memberOptionsChanged ? "save_booking_shared_settings_v16"
+    : appendFrontdeskCopyLink !== undefined ? "save_booking_shared_settings_v15"
     : maxAdvanceMonths === undefined ? "save_booking_shared_settings_v13" : "save_booking_shared_settings_v14", {
-    ...(appendFrontdeskCopyLink !== undefined ? { p_append_frontdesk_copy_link: appendFrontdeskCopyLink,
+    ...(memberOptionsChanged ? {
+      p_allow_member_booking_edit: allowMemberBookingEdit ?? null,
+      p_booking_receipt_review_enabled: bookingReceiptReviewEnabled ?? null,
+    } : {}),
+    ...(memberOptionsChanged || appendFrontdeskCopyLink !== undefined ? { p_append_frontdesk_copy_link: appendFrontdeskCopyLink ?? null,
       p_change_max_advance_months: maxAdvanceMonths !== undefined, p_max_advance_months: maxAdvanceMonths ?? null }
       : maxAdvanceMonths === undefined ? {} : { p_max_advance_months: maxAdvanceMonths }),
     p_pending_booking_limit: pendingBookingLimit ?? null,

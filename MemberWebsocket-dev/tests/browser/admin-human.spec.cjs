@@ -1368,6 +1368,9 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
   await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
   await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
   await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminMaxAdvanceMonths','1');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await expect(p.locator('#bookingAdminAllowMemberBookingEdit')).toBeChecked();
+  await expect(p.locator('#bookingAdminReceiptReviewEnabled')).toBeChecked();
+  await p.locator('#bookingAdminAllowMemberBookingEdit').uncheck();
   await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeChecked();
   await p.locator('#bookingAdminAppendFrontdeskCopyLink').uncheck();
   await p.locator('#bookingAdminSnapshotLocationRequired').check();
@@ -1376,6 +1379,10 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
   expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',maxAdvanceMonths:1,phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30,appendFrontdeskCopyLink:false});
   await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminMaxAdvanceMonths')).toHaveValue('1');
+  await expect(p.locator('#bookingAdminAllowMemberBookingEdit')).not.toBeChecked();
+  await expect(p.locator('#bookingAdminReceiptReviewEnabled')).toBeChecked();
+  expect(Object.hasOwn(calls(info.fixture,'admin.booking.settings.save')[0].payload,'bookingReceiptReviewEnabled')).toBe(false);
+  await p.locator('#bookingAdminReceiptReviewEnabled').uncheck();
   await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).not.toBeChecked();
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
   await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
@@ -1386,10 +1393,15 @@ test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time w
   expect(info.fixture.settings).toMatchObject({slotBufferMinutes:10,maxEndOverrunMinutes:30});
   info.fixture.settings.frontdeskCopySettingAvailable=false;
   await p.reload();await booking(p,'bookingAdminSettingsSubtab');
+  await expect(p.locator('#bookingAdminAllowMemberBookingEdit')).not.toBeChecked();
+  await expect(p.locator('#bookingAdminReceiptReviewEnabled')).not.toBeChecked();
+  await p.locator('#bookingAdminReceiptReviewEnabled').check();
+  await p.locator('#bookingAdminAllowMemberBookingEdit').check();
   await expect(p.locator('#bookingAdminAppendFrontdeskCopyLink')).toBeHidden();
   await fill(p,'bookingAdminAdvanceDays','2');await click(p,'bookingAdminSaveSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(3);
   expect(Object.hasOwn(calls(info.fixture,'admin.booking.settings.save').at(-1).payload,'appendFrontdeskCopyLink')).toBe(false);
+  expect(info.fixture.settings).toMatchObject({allowMemberBookingEdit:true,bookingReceiptReviewEnabled:true});
 
 });
 test('BOOKING_MESSAGES_SETTINGS — one save, reload, invalid input and conflicting drafts',async({page:p},info)=>{

@@ -175,3 +175,23 @@ test('AC-SNAPSHOT-FIFTH-005: history exposes the associated booking CAS version,
   assert.equal(result.accessibleRecords[2].bookingUpdatedAt,null);
   assert.equal(result.accessibleRecords[2].bookingPartySize,null);
 });
+
+test('AC429: disabling receipt review between upload and finalization must not fail or delete the pending upload', async () => {
+ const calls=[];
+ const receipt={member_id:member.id,submission_mode:'booking',status:'pending_upload',declared_mime_type:'image/jpeg',
+  declared_size_bytes:100,object_path:'synthetic/receipt'};
+ const context=vm.createContext({
+  asText:String,BUCKET:'booking-receipts',MAX_FILE_BYTES:5242880,
+  sniffMime:()=>receipt.declared_mime_type,fileSha256Hex:async()=>'a'.repeat(64),
+  dbError:e=>Object.assign(new Error(e.message),{code:e.message}),
+  drainCleanupQueue:async()=>calls.push('cleanup')
+ });
+ vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('async function finalize('),source.indexOf('function selectionLimit('))),context);
+ const db={
+  from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:receipt})})})}),
+  storage:{from:()=>({download:async()=>({data:new Blob([new Uint8Array(100)])})})},
+  rpc:async name=>{calls.push(name);return {error:{message:'BOOKING_RECEIPT_REVIEW_DISABLED'}};}
+ };
+ await assert.rejects(context.finalize(db,{},member,{receiptId:'fixture'}),{code:'BOOKING_RECEIPT_REVIEW_DISABLED'});
+ assert.deepEqual(calls,['finalize_booking_receipt_request']);
+});

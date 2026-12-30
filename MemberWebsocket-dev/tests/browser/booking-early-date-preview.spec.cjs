@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,offerDetails=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null,nativeTierView=false,practiceTicket=null,companionFriends=[]}={}){
+async function fixture(page,{memberOptions={},calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,offerDetails=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null,nativeTierView=false,practiceTicket=null,companionFriends=[]}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
  if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}});});
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
@@ -91,7 +91,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       totalDurationMinutes:60,totalAmount:0,items:[],
      }]:[]};
     }else{
-     data={today,settings:{minAdvanceDays:0,maxAdvanceDays:invalidMonthHorizon?0:dateHorizon?90:25,...(invalidMonthHorizon?{maxAdvanceMonths:1,latestBookingDate:null}:dateHorizon?{maxAdvanceMonths:1,latestBookingDate:monthEnd}:{})},services:[],bookings:[],cancellationMode:'approval'};
+     data={today,settings:{...memberOptions,minAdvanceDays:0,maxAdvanceDays:invalidMonthHorizon?0:dateHorizon?90:25,...(invalidMonthHorizon?{maxAdvanceMonths:1,latestBookingDate:null}:dateHorizon?{maxAdvanceMonths:1,latestBookingDate:monthEnd}:{})},services:[],bookings:[],cancellationMode:'approval'};
      if(lazyHistory&&input.view==='date-first')data.historyMode='by-date';
      if(pointsPreview) data.settings.serviceTypeRewards=[{serviceType:'腳底',pointCardId:'foot',pointCardTitle:'腳底集點卡',minutesPerPoint:30,rewardAvailable:true,rewardExpiresOn:null}];
      if(pointsPreview&&multiPrimaryDateStaff) data.settings.serviceTypeRewards.push({
@@ -2442,3 +2442,37 @@ for(const mode of ['single','multiple','optional'])test('AC961-505: original boo
   expect(writes()).toEqual([]);
  }finally{h.hold.release();h.snapshotHold.release();h.historyHold.release();}
 });
+
+for (const [edit,receipt] of [[true,false],[false,true],[false,false]]) {
+ test(`AC429: actual booking actions respect independent edit=${edit}, receipt=${receipt} without disabling cancellation`,async({page})=>{
+  await page.setViewportSize({width:375,height:667});
+  const h=await fixture(page,{nativeSnapshot:{required:false,linked:true},nativeHistory:true,lazyHistory:true,optionalPrimary:true,
+   snapshotGrant:true,memberOptions:{allowMemberBookingEdit:edit,bookingReceiptReviewEnabled:receipt}});
+  try {
+   h.hold.release();h.historyHold.release();
+   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+   const row=page.locator('#bookingDayModal [data-booking-id="old-day"]');
+   await expect(row.getByRole('button',{name:'取消預約',exact:true})).toBeVisible();
+   await page.evaluate(()=>window.BookingReceipts.refresh());
+   await expect(row.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(edit?1:0);
+   await expect(row.getByRole('button',{name:'現場修改',exact:true})).toHaveCount(0);
+   const action=row.getByRole('button',{name:'拍攝收據送出審核',exact:true});
+   await expect(action).toHaveCount(receipt?1:0);
+   expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});
+   if (receipt) {
+    const stale=await action.elementHandle();
+    await action.click();
+    await expect(page.locator('#bookingReceiptModal')).toBeVisible();
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:settings-updated',
+     {detail:{settings:{bookingReceiptReviewEnabled:false}}})));
+    await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+    await expect(action).toHaveCount(0);
+    await stale.evaluate(button=>button.click());
+    await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+    // The initial authorized click opens the camera once. A stale button cannot reopen it.
+    expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:1});
+   }
+  } finally {h.hold.release();h.historyHold.release();h.snapshotHold.release();}
+ });
+}
