@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
-import { deskTick, DESK_DEVICE } from './desk-worker.mjs';
+import { deskTick, DESK_DEVICE, warmScheduledDesk } from './desk-worker.mjs';
 import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
@@ -48,15 +48,17 @@ Deno.serve(async request => {
       ?await rpc('mobilerun_llm_hourly_next_work',{p_device:deviceId,p_external:deviceHint}):null);
     const id = work?.tenantId;
     const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
+    const deskAdapter=(ownerId:string|undefined)=>({
+      ownerId,phone:mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:DESK_DEVICE}),
+      call:(p_action:string,p_lease:string|null=null,p_scan:string|null=null,p_task:string|null=null,p_reason:string|null=null)=>
+        rpc('mobilerun_desk_worker',{p_device:DESK_DEVICE,p_action,p_lease,p_scan,p_task,p_reason})
+    });
     // Only a signed scheduler may warm Phone 2. The database seals the
     // accumulated codes at Phone 1's normal idle boundary, before its stop.
     if(workerHeader!==null&&scanEnabled&&!deviceHint&&(!id||work?.deskPending===true)){
       const ownerId=Deno.env.get('MOBILERUN_RELAY_OWNER_ID');
-      const handled=await deskTick({ownerId,parallel:!!id,
-        phone:mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:DESK_DEVICE}),
-        call:(p_action:string,p_lease:string|null=null,p_scan:string|null=null,p_task:string|null=null,p_reason:string|null=null)=>
-          rpc('mobilerun_desk_worker',{p_device:DESK_DEVICE,p_action,p_lease,p_scan,p_task,p_reason})
-      }).catch(()=>{console.warn('Mobilerun desk reconciliation deferred.');return true;});
+      const handled=await deskTick({...deskAdapter(ownerId),parallel:!!id})
+        .catch(()=>{console.warn('Mobilerun desk reconciliation deferred.');return true;});
       if(!id&&!handled){
         const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,onSourceDiagnostic:sourceDiagnostic});
         await createLlmExhaustedDiagnostic({phone,ownerId,call:(p_action:string,p_job:string|null=null,p_claim:string|null=null)=>
@@ -154,7 +156,8 @@ Deno.serve(async request => {
     }:semanticRunner;
     const hourlyCall=(p_action:string,p_lease:string)=>rpc('mobilerun_llm_hourly_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action});
     const hourlyRunner=scanEnabled?{requested:work.llmHourly===true||work.llmExternal===true,
-      scheduled:work.llmHourly===true&&!deviceHint,reserve:(l:string)=>hourlyCall('reserve',l),
+      scheduled:workerHeader!==null&&work.llmHourly===true&&!deviceHint,reserve:(l:string)=>hourlyCall('reserve',l),
+      warmDesk:(l:string)=>warmScheduledDesk(deskAdapter(Deno.env.get('MOBILERUN_RELAY_OWNER_ID')),l),
       adopt:(l:string)=>hourlyCall('adopt',l),ready:(l:string)=>hourlyCall('ready',l),handoff:(l:string)=>hourlyCall('handoff',l)}:null;
     await relayTick({queue:{...queue,...sourceCapture},phone,scanRunner,hourlyRunner,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),

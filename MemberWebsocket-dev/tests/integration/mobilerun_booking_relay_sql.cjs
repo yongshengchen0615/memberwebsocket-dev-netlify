@@ -3405,17 +3405,6 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     await db.exec('rollback to limit_tests');
     await expectDenied(()=>setDesk(root),/CONFLICT/);
     assert.equal(await desk('acquire'),null);
-    const runner519=createLlmScanRunner({phone,reader,ownerId,call:()=>assert.fail('legacy scan'),roomCall:invoke,dispatchNotice:()=>assert.fail('no direct notices')});
-    await db.exec('savepoint before_first_room');
-    read=crypto.randomUUID();posts=[];
-    assert.equal(await runner519.tick(await rotate()),'llm_navigation_submitted');
-    const codes=jobs.slice(0,3).map(x=>code(x.r));
-    replies=codes.map(bookingCode=>({source:'visible_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
-    assert.equal(await runner519.tick(await rotate()),'desk_queued');
-    assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),0);
-    assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
-    assert.equal(await desk('acquire',null,null,null,null,device),null);
-    assert.equal(await desk('acquire'),null,'Phone 1 is still collecting replies');
     // Use the real ordering and stop guards in this isolated source fixture.
     const ordered=readFileSync(resolve(__dirname,'../../supabase/migrations/20261226203500_mobilerun_ordered_forwarding.sql'),'utf8');
     const replySql=readFileSync(resolve(__dirname,'../../supabase/migrations/20261224090800_mobilerun_reply_worker.sql'),'utf8');
@@ -3430,6 +3419,80 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     await db.exec(ordered.slice(ordered.indexOf('create or replace function platform_private.mobilerun_relay_reserve_stop('),ordered.indexOf('create or replace function platform_private.mobilerun_relay_reconcile_start(')));
     await db.exec(replySql.slice(replySql.indexOf('create function public.mobilerun_relay_next_work()'),replySql.indexOf('-- A selector is only a hint')));
     await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261230091500_line519_verified_handoff.sql'),'utf8'));
+    // AC513-DUAL: run the actual signed reservation and both device leases.
+    await db.exec('savepoint dual');
+    {
+     const cycle=readFileSync(resolve(__dirname,'../../supabase/migrations/20261224120100_mobilerun_reply_warm_cycle.sql'),'utf8');
+     await db.exec(cycle.slice(cycle.indexOf('create function platform_private.mobilerun_reply_cycle_start()'),cycle.indexOf('-- Only previously authorized exact tenant/room/epoch')));
+     await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261230105000_line513_skip_reviewed_replies.sql'),'utf8'));
+     await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261230125200_line513_scheduled_desk_start.sql'),'utf8')
+      .replaceAll('aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',device));
+     const token=lease;
+     const timer=action=>q('select public.mobilerun_llm_hourly_worker($1,$2,$3,$4) v',[A,token,device,action]);
+     const early=(l=token)=>desk('scheduled_acquire',null,l);
+     const manual=await invoke('take',token),nav=crypto.randomUUID();
+     assert.equal(await invoke('bind',token,manual.batchId,nav),true);
+     assert.equal(await invoke('discard',token,manual.batchId,nav),true);
+     await db.exec("update platform_private.mobilerun_llm_backend_scans set created_at=clock_timestamp()-interval '8 minutes';update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_id=null,lease_until=null; update platform_private.mobilerun_reply_runtime set phone_cycle=null,cycle_managed=false,cycle_started_at=null,cycle_tenant=null; update platform_private.mobilerun_llm_hourly_policy set enabled=true,next_due_at=clock_timestamp()+interval '41 minutes'");
+     await db.exec('savepoint idle_timer');
+     const claimReader=()=>db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[token,A]);
+     assert.equal(await q('select platform_private.mobilerun_llm_request_room($1,$2) v',[A,manual.batchId]),true);
+     await claimReader();assert.equal(await timer('reserve'),true);
+     assert.equal(await early(),null,'manual request never starts the second device');
+     await db.exec('rollback to idle_timer');
+     await claimReader();
+     await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='starting'");
+     assert.equal(await early(),null,'new and cancelled forwarding start only the first device');
+     await db.exec('rollback to idle_timer');
+     await claimReader();await db.exec("update platform_private.mobilerun_llm_hourly_policy set next_due_at=clock_timestamp()");
+     assert.equal(await timer('reserve'),true);
+     assert.equal(await early(crypto.randomUUID()),null,'wrong reader lease');
+     assert.equal(await desk('scheduled_acquire',null,token,null,null,device),null,'wrong desk phone');
+     const slot=await early();
+     assert.ok(slot?.lease,'timer warms the desk before any code is known');
+     assert.equal(await early(),null,'a single warm lease');
+     for(const change of [
+      "update platform_private.frontdesk_staff set status='suspended'",
+      "update platform_private.mobilerun_llm_hourly_policy set enabled=false",
+      "update platform_private.mobilerun_desk_settings set revision=gen_random_uuid()",
+      "update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid()",
+      "update platform_private.mobilerun_booking_relay_lanes set lease_id=gen_random_uuid()",
+      "update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()"
+     ]){
+      await db.exec('savepoint stale_dual');await db.exec(change);
+      assert.equal(await desk('scheduled_start',slot.lease,token),false,change);
+      await db.exec('rollback to stale_dual');
+     }
+     assert.equal(await desk('scheduled_start',slot.lease,token),true);
+     assert.equal(await desk('scheduled_start',slot.lease,token),false);
+     assert.equal(await desk('release',slot.lease),true);
+     assert.equal(await timer('ready'),true);
+     const waiting=await desk('acquire',null,null,null,'parallel');
+     assert.equal(await desk('ready',waiting.lease),true);
+     assert.equal(await desk('next',waiting.lease),null);
+     assert.equal(await desk('stop',waiting.lease),false,'no premature stop before reader ends');
+     assert.equal(await q('select count(*)::int v from platform_private.mobilerun_desk_batches'),0,'no empty batch');
+     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+     await db.exec('savepoint no_match');
+     await db.exec("update platform_private.mobilerun_llm_hourly_policy set cycle_until=clock_timestamp()-interval '1 second'");
+     assert.equal(await desk('stop',waiting.lease),true,'bounded on lost reader');
+     await db.exec('rollback to no_match');
+     await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='stopping'");
+     assert.equal(await desk('stop',waiting.lease),true,'no replies, both may stop');
+     assert.equal(await desk('stopped',waiting.lease),true);
+    }
+    await db.exec('rollback to dual');
+    const runner519=createLlmScanRunner({phone,reader,ownerId,call:()=>assert.fail('legacy scan'),roomCall:invoke,dispatchNotice:()=>assert.fail('no direct notices')});
+    await db.exec('savepoint before_first_room');
+    read=crypto.randomUUID();posts=[];
+    assert.equal(await runner519.tick(await rotate()),'llm_navigation_submitted');
+    const codes=jobs.slice(0,3).map(x=>code(x.r));
+    replies=codes.map(bookingCode=>({source:'visible_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
+    assert.equal(await runner519.tick(await rotate()),'desk_queued');
+    assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),0);
+    assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+    assert.equal(await desk('acquire',null,null,null,null,device),null);
+    assert.equal(await desk('acquire'),null,'Phone 1 is still collecting replies');
     const stop1=token=>q('select platform_private.mobilerun_relay_reserve_stop($1,$2) v',[A,token]);
     await db.exec('savepoint overlap');
     await db.exec(`create or replace function public.mobilerun_relay_next_tenant() returns uuid language sql as $$select '${A}'::uuid$$;`);

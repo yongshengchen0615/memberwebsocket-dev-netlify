@@ -742,6 +742,55 @@ test('AC513-PREVIEW: v59 already submitted reads retain exact prompt and opened-
  }
 });
 
+test('AC513-DUAL: start both phones concurrently only on a reserved timer, no forwarding or failed grant can warm the desk',async()=>{
+ const {relayTick}=await import(root+'queue.mjs');
+ for(const mode of ['timer','created','cancelled','stale','desk-offline','first-offline']){
+  const events=[],warm=['created','cancelled'].includes(mode);
+  let done;const pending=new Promise(resolve=>{done=resolve;});
+  const queue={
+   acquire:async()=>scanId,release:async()=>events.push('release'),
+   snapshot:async()=>({phase:'off',enabled:true,queued:warm?1:0,active:null}),
+   reserveResume:async()=>true
+  };
+  const phone={status:async()=>({state:'stopped',busy:false}),resume:async()=>{
+   events.push('reader');await pending;if(mode==='first-offline')throw Error('offline');
+  }};
+  const hourlyRunner={scheduled:true,reserve:async()=>mode!=='stale',warmDesk:async lease=>{
+   events.push(lease);if(mode==='desk-offline')throw Error('unavailable');
+  }};
+  const result=relayTick({phone,queue,hourlyRunner});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(events,mode==='stale'?['release']:warm?['reader']:['reader',scanId],mode);
+  done();
+  if(mode==='first-offline')await assert.rejects(result,/offline/);
+  else assert.equal(await result,mode==='stale'?'changed':'resume');
+  assert.equal(events.at(-1),'release');
+ }
+});
+
+test('AC513-DUAL: desk preheating needs the exact second grant and a stopped idle device, never touches LINE',async()=>{
+ const {warmScheduledDesk}=await import(root+'desk-worker.mjs');
+ for(const mode of ['due','one-shot','external','busy','revoked','uncertain','missing-owner']){
+  let starts=0;const calls=[];
+  const call=async(action,lease,bound)=>{
+   calls.push(action);
+   if(action==='scheduled_acquire'){
+    assert.equal(bound,scanId);return mode==='one-shot'?null:{lease:jobId};
+   }
+   assert.equal(lease,jobId);
+   if(action==='release')return true;
+   assert.equal(action,'scheduled_start');assert.equal(bound,scanId);return mode!=='revoked';
+  };
+  const phone={status:async()=>({state:mode==='external'?'ready':'stopped',busy:mode==='busy'}),
+   resume:async()=>{starts++;if(mode==='uncertain')throw Error('unknown');}};
+  const run=()=>warmScheduledDesk({call,phone,ownerId:mode==='missing-owner'?'':ownerId},scanId);
+  if(mode==='uncertain')await assert.rejects(run,/unknown/);else await run();
+  assert.equal(starts,['due','uncertain'].includes(mode)?1:0,mode);
+  assert.deepEqual(calls,mode==='missing-owner'?[]:mode==='one-shot'?['scheduled_acquire']:
+   ['external','busy'].includes(mode)?['scheduled_acquire','release']:['scheduled_acquire','scheduled_start','release']);
+ }
+});
+
 test('AC513-UNIFIED: creation, cancellation, scheduled and immediate wakes use the same visible-code reader and desk handoff',async()=>{
  const {relayTick}=await import(root+'queue.mjs');
  for(const trigger of ['created','cancelled','scheduled','immediate']){
