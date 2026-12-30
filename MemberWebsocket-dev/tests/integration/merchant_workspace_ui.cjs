@@ -832,3 +832,45 @@ for(const role of ['merchant','settings','root'])for(const mode of ['expired','v
   }finally{h.close();}
  });
 }
+
+const removalButton=h=>[...h.d.querySelectorAll('article button')].find(button=>button.textContent==='移除申請');
+for(const merchant of [true,false])test('AC473-006 '+(merchant?'owner':'reviewer')+': lost response requires explicit retry with the same payload and no extra writes',async()=>{
+ const action=merchant?'platform.merchant-application.remove':'platform.root.merchant-application.remove';
+ let failed=false;
+ const h=await mount({merchant,q:qualification(),applications:[application('a','rejected'),application('b')],handler(input){
+  if(input.action!==action)return;
+  if(!failed){failed=true;return{throw:true};}
+  return{removed:true,id:'a',version:4};
+ }});
+ try{
+  const writes=()=>h.calls.filter(call=>call.action===action);
+  removalButton(h).click();await settle();assert.equal(writes().length,1);
+  removalButton(h).click();await settle();assert.equal(writes().length,2);
+  assert.deepEqual(writes()[1],writes()[0]);assert.equal(writes()[0].applicationId,'a');assert.equal(writes()[0].slug,'merchant-a');
+  assert.equal(h.d.querySelector('[data-application-id="a"]'),null);
+  assert.ok(h.d.querySelector('[data-application-id="b"]'));
+  assert.equal(h.calls.some(call=>['platform.qualification.remove','platform.root.merchant.remove'].includes(call.action)),false);
+ }finally{h.close();}
+});
+
+test('AC473-007: a stale owner refresh cannot restore a removal, reconnect closes only a stale correction',async()=>{
+ let release,reads=0;
+ const apps=[application('a','rejected'),application('b'),application('c','rejected')];
+ const h=await mount({q:qualification(),applications:apps,handler(input){
+  if(input.action==='platform.merchant.list'&&++reads===2)return new Promise(resolve=>{release=()=>resolve({applications:apps});});
+  if(input.action==='platform.merchant-application.remove')return{removed:true,id:'a',version:4};
+ }});
+ try{
+  h.d.getElementById('refreshApplication').click();await settle();
+  removalButton(h).click();await settle();release();await settle();
+  assert.equal(h.d.querySelector('[data-application-id="a"]'),null);
+  h.d.querySelector('[data-application-id="c"] [data-resubmit-merchant]').click();
+  const dialog=h.d.getElementById('merchantApplicationDialog');
+  assert.equal(dialog.open,true);
+  h.setApplications([application('b')]);
+  h.w.dispatchEvent(new h.w.Event('online'));await settle();
+  assert.equal(dialog.open,false);assert.equal(h.d.querySelector('[data-application-id="c"]'),null);
+  assert.ok(h.d.querySelector('[data-application-id="b"] [data-manage-merchant]'));
+  assert.equal(h.calls.some(call=>call.action==='platform.merchant.submit'),false);
+ }finally{h.close();}
+});

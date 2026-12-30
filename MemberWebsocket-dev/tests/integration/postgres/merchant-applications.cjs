@@ -342,3 +342,62 @@ test('PG17 merchant rename serializes competing editors and rejects untrusted SQ
   }finally{await h.db.close();}
 });
 }
+
+const removeRejected='select public.platform_remove_merchant_application($1,$2,$3,$4,$5,$6,$7) result';
+const removalArgs=(a,actor=owner)=>[actor,a.id,a.slug,a.version,crypto.randomUUID(),actor===root,new Date().toISOString()];
+test('AC473-003 PostgreSQL 17: owner removal and reviewer removal serialize, replay is scoped, history is retained',async()=>{
+ const h=await setup();try{
+  await h.db.exec(contextMigration);
+  await h.qualify();const rejected=await h.review(await h.submit(),'rejected',null,'待補正');
+  await require('../fixtures/merchant-applications.cjs').installApplicationRemoval(h);
+  const args=removalArgs(rejected);
+  await h.first.query('begin');
+  const result=(await h.first.query(removeRejected,args)).rows[0].result;
+  assert.deepEqual(result,{id:rejected.id,removed:true,version:rejected.version+1});
+  const competing=h.second.query(removeRejected,removalArgs(rejected,root));competing.catch(()=>{});
+  await h.blocked();await h.first.query('commit');
+  await assert.rejects(competing,/PLATFORM_APPLICATION_NOT_FOUND/);
+  assert.deepEqual((await h.second.query(removeRejected,args)).rows[0].result,result);
+  assert.deepEqual(await h.list(),[]);
+  assert.equal(await h.call('platform_my_application',[owner]),null);
+  await assert.rejects(h.call('platform_my_merchant_context',[owner,rejected.slug,args.at(-1)]),/PLATFORM_APPLICATION_NOT_FOUND/);
+  await assert.rejects(h.submit(owner,rejected.slug,'舊申請',crypto.randomUUID(),rejected.id,result.version),/PLATFORM_APPLICATION_NOT_FOUND/);
+  const history=(await h.db.query('select status,review_reason,removed_at,reviewed_by from platform_private.applications where id=$1',[rejected.id])).rows[0];
+  assert.ok(history.removed_at);assert.equal(history.status,'rejected');assert.equal(history.review_reason,'待補正');assert.equal(history.reviewed_by,root);
+  const audits=await h.db.query("select actor,detail from platform_private.audit_events where action='MERCHANT_APPLICATION_REMOVED'");
+  assert.deepEqual(audits.rows,[{actor:owner,detail:{applicationId:rejected.id,version:result.version,scope:'owner'}}]);
+  for(const role of ['anon','authenticated'])await assert.rejects(h.call('platform_remove_merchant_application',args,role),/permission denied/);
+ }finally{await h.db.close();}
+});
+test('AC473-004 PostgreSQL 17: resubmission and owner revocation ahead of a waiting removal both prevent the mutation',async()=>{
+ const h=await setup();try{
+  await h.db.exec(contextMigration);await require('../fixtures/merchant-applications.cjs').installApplicationRemoval(h);
+  const q=await h.qualify(),a=await h.review(await h.submit(),'rejected',null,'補正'),args=removalArgs(a);
+  await h.first.query('begin');
+  const pending=(await h.first.query('select public.platform_submit_merchant_application($1,$2,$3,$4,$5,$6) result',
+   [owner,'商家補件',a.slug,crypto.randomUUID(),a.id,a.version])).rows[0].result;
+  const removal=h.second.query(removeRejected,args);removal.catch(()=>{});
+  await h.blocked();await h.first.query('commit');await assert.rejects(removal,/PLATFORM_CONFLICT/);
+  assert.deepEqual(await h.get(a.id),pending);
+  const rejected=await h.review(pending,'rejected',null,'補正');
+  await h.first.query('begin');
+  await h.first.query('select public.platform_review_admin_qualification($1,$2,$3,$4,$5,$6)',[root,q.id,q.version,'suspended','暫停',crypto.randomUUID()]);
+  const stale=h.second.query(removeRejected,removalArgs(rejected));stale.catch(()=>{});
+  await h.blocked();await h.first.query('commit');await assert.rejects(stale,/PLATFORM_QUALIFICATION_REQUIRED/);
+  assert.equal((await h.db.query('select removed_at from platform_private.applications where id=$1',[a.id])).rows[0].removed_at,null);
+  assert.equal((await h.db.query("select 1 from platform_private.audit_events where action='MERCHANT_APPLICATION_REMOVED'")).rowCount,0);
+ }finally{await h.db.close();}
+});
+
+test('AC473-008 PostgreSQL 17: a reviewer revoked while waiting for an application lock is refused',async()=>{
+ const h=await setup();try{
+  await h.db.exec(contextMigration);await require('../fixtures/merchant-applications.cjs').installApplicationRemoval(h);
+  await h.qualify();const a=await h.review(await h.submit(),'rejected',null,'補正');
+  await h.first.query('begin');
+  await h.first.query('select id from platform_private.applications where id=$1 for update',[a.id]);
+  const waiting=h.second.query(removeRejected,removalArgs(a,root));waiting.catch(()=>{});
+  await h.blocked();await h.db.exec('update platform_private.super_admins set enabled=false');await h.first.query('commit');
+  await assert.rejects(waiting,/PLATFORM_ADMIN_REQUIRED/);
+  assert.deepEqual(await h.get(a.id),a);
+ }finally{await h.db.close();}
+});

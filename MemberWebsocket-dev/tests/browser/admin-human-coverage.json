@@ -238,7 +238,7 @@
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
     "admin/booking-admin-ux.js": "cd518fe1bdce0c149745d34f505a9c89800b08a3151ff47006e5518d219a8fdc",
     "dialog-accessibility.js": "3b91a0a06c1d8015dc18c0b1dd18005db53ab38a66f15b0d7809e0e380b88048",
-    "admin/index.html": "53b7716f09d92d716a591a8d079cc1b36d70a94f6729dd5ca97d4eeb26d6b251",
+    "admin/index.html": "85f276050d6029cb9513cfd9b9ddb322378b631360b1e4b4e752222ceabb7958",
     "admin/app.js": "33c23537e1e87ab246ae411f07119f2c3f20c403091bdcb4eb520e3fec5c54cd",
     "admin/member-workspace-tabs.js": "ca700f51e8c718fc3546b4f3a418060fc8fa0963d20eb4c11b6182eaba1b84ae",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -257,14 +257,14 @@
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
     "admin/booking-accessible-admin.js": "83fe5555fdb845edd06c93fea94e96bb85970f7ae802983515c2e77d6c5dfe47",
     "admin/ticket-visibility.js": "c564c87732a890d1ef3f3921995246ce652dd7e49e5e7ffdd850f45808f7432b",
-    "admin/workspace.html": "ab1262c18edd8de1dae89ae73bc4e321127ba8ab1986d6010ad466bfca063c7c",
-    "platform/app.js": "84fdf57397b87e7913bc788c0d8e255d904ce544a9d124d2f495415137c3c2f8",
+    "admin/workspace.html": "2a2d974282bb0b1d51a3ecce7de162ef6a90caf97feeaf67e8b097babe20e70d",
+    "platform/app.js": "5aae18bd0b9b6a8f0ed1726a6abfbed9840d5a40fab281bd36e87b25bd9d1827",
     "admin/business-workspace.js": "805f696f845ba53a4850705a88355e496353ea0f7c37afdbfe2e6ce61a7bb620",
     "business-context.js": "0cbdd3170ffad82586aab04cba5f152145228a15a39466f03aeb51806bf91ba5",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
-    "platform/index.html": "33ed6d2866c21fd49570e90fb5d1dcd9f0df0dfbd33a5fa422f53691a9baa202",
-    "admin/productized-workspace.js": "ecb3c62e9b40e0bcaec13e71f4a4cf27eb58173a7a3dd8ce3835789d19d5c750",
+    "platform/index.html": "c89de4735b70f460e8e2dd47f727846c57760320c2bff5274c6a4e811fca1c9e",
+    "admin/productized-workspace.js": "4fd3bd28bbb5a573e784471a51d77ad0b5583b5335d9c0c4874ac58f9d1a6de8",
     "platform/mobilerun-settings.js": "e817f4e6e949fe9463b900a6bc066449a08eefb2afddafbf98eddc8431841e0f",
     "platform/platform.css": "79a256a63d3a0db8bba69f22a30edfe55e40bb1209e88869cfc53f0759cbcbe3",
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
@@ -1048,15 +1048,26 @@
     "scope": "2026-10-22 #64: new UI-only quick links reuse existing authorized legacy tabs and only show after adminView; productized merchant workspace keeps current permission-gated form/LINE navigation; CSS improves responsive focus states. No new backend mutation or additional feature grant. See admin-quick-actions.spec.cjs. Existing human inventory cases unchanged. Regression: remove text match collision with legacy 「狀態」 role locator; new browser assertion ensures scoped shortcuts don't match it."
   },
   "merchantApplicationJourney": {
-    "entry": "admin/workspace.html",
+    "entry": "admin/index.html、admin/workspace.html、platform/index.html",
+    "removalReview": "2026-12-30 #473 申請人與總管理員各自確認移除未通過的申請，保留拒絕紀錄、資格及已開通商家。新增、修正重送和背景同步沿用原工作流程，六個業務工作區的測試不變。",
     "scope": "合格管理員經 LINE 登入後，新增商家申請僅能由按鈕開啟 modal；pending 商家進入審核中商家區塊，不與其他狀態重複，也不得顯示管理入口；被拒申請可在相同 modal 修正送審並沿用原 ID/版本；撤權會清空草稿並關閉視窗。",
     "cases": [
       "AC-MERCHANT-UI-001",
       "AC-MERCHANT-UI-002",
-      "AC-MERCHANT-UI-003"
+      "AC-MERCHANT-UI-003",
+      "AC473-001",
+      "AC473-002",
+      "AC473-003",
+      "AC473-004",
+      "AC473-005",
+      "AC473-006",
+      "AC473-007",
+      "AC473-008"
     ],
     "tests": [
       "tests/integration/merchant_workspace_ui.cjs",
+      "tests/integration/merchant_application_api.cjs",
+      "tests/integration/postgres/merchant-applications.cjs",
       "tests/browser/merchant-workspace-v2.spec.cjs"
     ],
     "security": "管理入口依 ready 伺服器狀態控制，商家申請 API 的身分和資料歸屬仍在後端檢查；pending 無管理連結。"

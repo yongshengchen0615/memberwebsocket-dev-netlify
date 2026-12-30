@@ -1663,3 +1663,62 @@ test('LINE merchant picker and heading follow the current verified merchant name
   expect(observed.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}
 });
+
+test('AC473-005 mobile owner and platform reviewer confirm only a rejected application, refresh both lists and reapply',async({page,context})=>{
+ test.setTimeout(60000);
+ await page.setViewportSize({width:360,height:800});
+ const h=await setup({origins:[base]}),reviewPage=await context.newPage();
+ try{
+  await require('../integration/fixtures/merchant-applications.cjs').installApplicationRemoval(h);
+  await h.qualify();
+  const a=await h.review(await h.submit(h.owner,'merchant-a','商家甲'),'rejected',null,'請補文件');
+  const b=await h.review(await h.submit(h.owner,'merchant-b','商家乙'));
+  const c=await h.review(await h.submit(h.owner,'merchant-c','商家丙'),'rejected',null,'待修正');
+  await h.submit(h.owner,'merchant-d','等待核准商家丁');
+  const account=await wire(page,h,'manager',{environment:'testing'}),reviewer=await wire(reviewPage,h,'root',{environment:'testing'});
+  const ownerCard=app=>page.locator('#myMerchantList article').filter({hasText:app.slug});
+  const rootCard=app=>reviewPage.locator('#applicationList article').filter({hasText:app.slug});
+  const remove=card=>card.getByRole('button',{name:'移除申請',exact:true});
+  const messages=[];
+  for(const tab of [page,reviewPage]){
+   tab.removeAllListeners('dialog');
+   tab.on('dialog',d=>{messages.push(d.message());return messages.length===1?d.dismiss():d.accept();});
+  }
+  await page.goto(base+'/admin/');
+  await expect(ownerCard(a)).toContainText('請補文件');
+  await expect(remove(ownerCard(a))).toBeVisible();
+  expect(await remove(ownerCard(a)).evaluate(button=>{
+   const rect=button.getBoundingClientRect();return rect.left>=0&&rect.right<=window.innerWidth;
+  })).toBe(true);
+  await expect(remove(page.locator('#myMerchantsWorkspace'))).toHaveCount(2);
+  await expect(ownerCard(b).locator('[data-manage-merchant]')).toHaveCount(1);
+  await expect(ownerCard(a).locator('[data-resubmit-merchant]')).toBeEnabled();
+  await remove(ownerCard(a)).click();
+  expect(messages[0]).toContain(a.businessName);expect(messages[0]).toContain(a.slug);
+  await expect(ownerCard(a)).toBeVisible();
+  const writes=client=>client.calls.filter(x=>x.action.endsWith('merchant-application.remove'));
+  expect(writes(account)).toHaveLength(0);
+  await remove(ownerCard(a)).evaluate(button=>{button.click();button.click();});
+  await expect(ownerCard(a)).toHaveCount(0);
+  await expect(page.locator('#merchantApplicationStatus')).toContainText('已移除');
+  expect(writes(account)).toHaveLength(1);
+  await expect(ownerCard(b).locator('[data-manage-merchant]')).toHaveCount(1);
+  await sendMerchant(page,a.businessName);
+  await expect(page.locator('#pendingMerchantList article')).toHaveCount(2);
+  await reviewPage.goto(base+'/platform/');
+  await expect(rootCard(c)).toContainText('待修正');
+  await expect(rootCard(a)).toHaveCount(0);
+  await expect(remove(reviewPage.locator('#applicationList'))).toHaveCount(1);
+  await remove(rootCard(c)).click();
+  expect(messages.at(-1)).toContain(c.businessName);
+  await expect(rootCard(c)).toHaveCount(0);
+  await expect(reviewPage.locator('#platformStatus')).toContainText('已移除');
+  expect(writes(reviewer)).toHaveLength(1);
+  await page.bringToFront();await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(ownerCard(c)).toHaveCount(0);
+  await expect(ownerCard(b).locator('[data-manage-merchant]')).toHaveCount(1);
+  await expect(page.locator('#newMerchantApplication')).toBeEnabled();
+  expect((await h.list()).map(row=>row.id)).not.toContain(a.id);
+  expect(account.errors).toEqual([]);expect(reviewer.errors).toEqual([]);
+ }finally{await reviewPage.close();await page.close();await h.db.close();}
+});

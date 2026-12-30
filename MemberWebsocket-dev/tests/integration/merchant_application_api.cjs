@@ -229,3 +229,65 @@ test('AC-MMA-HTTP-012: Platform bootstrap sanitizes nested merchant tenant rows 
   assert.deepEqual(listed.tenant,r.body.data.tenants[0]);
  }finally{await h.db.close();}
 });
+
+const removeAction='platform.merchant-application.remove',reviewerRemoveAction='platform.root.merchant-application.remove';
+const removal=a=>({action:removeAction,applicationId:a.id,slug:a.slug,expectedVersion:a.version,requestId:crypto.randomUUID()});
+test('AC473-001: removal is restricted to an exact rejected application, replay-safe and independent of qualifications or sibling tenants',async()=>{
+ const rates=[],h=await require('./fixtures/merchant-http.cjs').setup({rate:p=>{rates.push(p);return{data:true,error:null};}});
+ try{
+  await require('./fixtures/merchant-applications.cjs').installApplicationRemoval(h);
+  const q=await h.qualify();await h.qualify(other);
+  const reviewedId=crypto.randomUUID(),original=await h.submit(owner,'rejected-shop','商家甲');
+  const a=await h.review(original,'rejected',null,'請補件',reviewedId),b=await h.review(await h.submit(owner,'active-shop','商家乙'));
+  const external=await h.review(await h.submit(other,'other-shop','其他人'),'rejected',null,'請補件');
+  const payload=removal(a),remove=extra=>h.platformCall({...payload,...extra});
+  const result=await remove();assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.deepEqual(result.body.data,{id:a.id,version:a.version+1,removed:true});
+  assert.equal(rates.at(-1).p_is_write,true);
+  assert.deepEqual(await remove(),result);
+  assert.equal((await remove({expectedVersion:a.version+1})).status,409);
+  assert.equal((await remove({requestId:crypto.randomUUID()})).status,404);
+  assert.equal((await h.platformCall({action:'platform.merchant.get',applicationId:a.id})).status,404);
+  await assert.rejects(h.review(original,'rejected',null,'請補件',reviewedId),/PLATFORM_APPLICATION_NOT_FOUND/);
+  assert.deepEqual((await h.platformCall({action:'platform.merchant.list'})).body.data.applications.map(row=>row.id),[b.id]);
+  assert.equal((await h.call('platform_my_application',[owner])).id,b.id);
+  assert.deepEqual(await h.get(b.id),b);assert.deepEqual(await h.get(external.id,other),external);assert.deepEqual(await h.call('platform_my_admin_qualification',[owner]),q);
+  const retry=await h.platformCall({action:'platform.merchant.submit',applicationId:a.id,expectedVersion:a.version,businessName:a.businessName,requestId:crypto.randomUUID()});
+  assert.equal(retry.status,404);
+  const fresh=application(await h.platformCall({action:'platform.merchant.submit',businessName:a.businessName,requestId:crypto.randomUUID()}));
+  assert.notEqual(fresh.id,a.id);assert.notEqual(fresh.slug,a.slug);assert.equal(fresh.status,'pending');assert.equal(await h.count('tenants'),1);
+ }finally{await h.db.close();}
+});
+test('AC473-002: reviewer and owner scopes are separate, status/version/slug/extra fields and stale logins fail closed',async()=>{
+ const h=await require('./fixtures/merchant-http.cjs').setup();
+ try{
+  await require('./fixtures/merchant-applications.cjs').installApplicationRemoval(h);
+  const q=await h.qualify();await h.qualify(other);
+  const a=await h.review(await h.submit(),'rejected',null,'補正');
+  const pending=await h.submit(owner,'pending-shop'),approved=await h.review(await h.submit(owner,'approved-shop'));
+  const payload=removal(a),send=(extra,token='manager')=>h.platformCall({...payload,...extra},token);
+  const counts=async()=>Promise.all(['requests','audit_events','tenants','applications'].map(name=>h.count(name)));
+  const before=await counts();
+  for(const extra of [{expectedVersion:0},{expectedVersion:'2'},{requestId:'bad'},{applicationId:3},{slug:''},{business:a.slug},{actor:owner},{tenantId:approved.tenant.id},{asReviewer:true}]){
+   assert.equal((await send(extra)).status,400);
+  }
+  assert.equal((await send({},'other')).status,404);
+  assert.equal((await send({action:reviewerRemoveAction})).status,403);
+  assert.equal((await send({slug:approved.slug})).status,404);
+  assert.equal((await send({expectedVersion:a.version-1})).status,409);
+  for(const item of [pending,approved]){
+   assert.equal((await send(removal(item))).status,409);
+   assert.equal((await send({...removal(item),action:reviewerRemoveAction},'root')).status,409);
+  }
+  assert.deepEqual(await counts(),before);
+  const suspended=await h.call('platform_review_admin_qualification',[root,q.id,q.version,'suspended','停用',crypto.randomUUID()]);
+  assert.equal((await send({})).status,403);
+  await h.call('platform_review_admin_qualification',[root,q.id,suspended.version,'approved','',crypto.randomUUID()]);
+  h.issuedAtMs=()=>Math.floor(Date.now()/1000)*1000-10000;
+  assert.equal((await send({})).status,401);
+  const removed=await send({action:reviewerRemoveAction},'root');
+  assert.equal(removed.status,200,JSON.stringify(removed.body));
+  assert.equal((await h.platformCall({action:'platform.bootstrap'},'root')).body.data.applications.some(r=>r.id===a.id),false);
+  assert.deepEqual(await h.get(approved.id),approved);assert.deepEqual(await h.get(pending.id),pending);
+ }finally{await h.db.close();}
+});

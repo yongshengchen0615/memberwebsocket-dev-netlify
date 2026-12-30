@@ -38,3 +38,11 @@ async function setup({database,before,apply=true}={}){
  }catch(error){await db.close();throw error;}
 }
 module.exports={setup,qualification,merchant,root,owner,other,features};
+
+// Exercise the current idle wrappers and the legacy lookups beneath them too.
+module.exports.installApplicationRemoval=async h=>{
+ const names=fs.readdirSync(dir).filter(name=>name.endsWith('_rejected_merchant_application_remove.sql'));
+ if(names.length!==1)throw Error('ONE_MERCHANT_APPLICATION_REMOVAL_REQUIRED');
+ for(const filename of ['20261225001800_portal_idle_policy.sql','20261225002200_member_admin_portal_idle_context.sql',names[0]])
+  await h.db.exec(fs.readFileSync(path.join(dir,filename),'utf8'));
+};
