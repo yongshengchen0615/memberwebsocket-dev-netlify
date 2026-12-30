@@ -69,14 +69,11 @@
     const visible=selector=>{const node=active(selector);return node?.getClientRects().length?node:null;};
     let target,anchor,text;
     if(p.completed){
-      target=active('#bookingBenefitModal')?els.bookingBenefitSubmitMessage:els.bookingConfirmMessage;
+      target=els.bookingConfirmMessage;
       text='教學完成：已模擬送出，沒有變更任何真實資料。可結束教學。';
-    }else if(active('#bookingBenefitModal')){
-      target=find('#bookingBenefits');
-      text='第8步：選擇適用優惠，核對後按原本的送出按鈕，或選擇「不使用優惠」。僅模擬送出。';
     }else if(active('#bookingConfirmModal')){
       target=els.confirmBookingButton;anchor=target.closest('.booking-modal-actions');
-      text='第7步：核對日期、服務、技師、時間及提醒，再按原本的確認按鈕，繼續優惠或模擬送出。';
+      text='第7步：核對日期、服務、技師、時間及提醒，再按「確認預約送出」。僅模擬送出。';
     }else if(active('#bookingReceiptModal')){
       const receiptStep=window.BookingReceipts?.practiceGuideState?.();
       const capture=visible('#bookingReceiptCapture'),submit=visible('#bookingReceiptSubmit');
@@ -124,7 +121,7 @@
         text='第5步：選擇時段。等待可預約時段載入，點選符合資格的時間；若沒有時段，請調整服務或日期。';
       }else{
         target=els.submitBookingButton;
-        text='第6步：選擇需要的提醒（選填），確認服務與時間後按「確認預約內容」。';
+        text=active('#bookingBenefits')?'第6步：在同頁勾選適用優惠（選填），選擇提醒後按「確認預約內容」。':'第6步：選擇需要的提醒（選填），確認服務與時間後按「確認預約內容」。';
       }
     }else if(active('#bookingDayModal')){
       const currentCancellation=p.cancelResultDate===state.historyDate&&visible('#bookingManagementStatus');
@@ -163,7 +160,7 @@
     if(state.nativePractice)refreshPracticeGuide();
   }
   function startNativePractice(scopeValid){
-    if(state.nativePractice||typeof scopeValid!=='function'||!scopeValid()||!state.idToken||!state.data.today||state.submitting||state.pendingBookingWrite||state.cancellationWrites.size||state.editing||state.selectedSlot||state.selections.length||state.historyOpen||els.bookingDate.value||els.memberNote.value||state.reminderWanted!=='none'||(window.BookingBenefits?.selectionPayload?.()||[]).length||document.body.classList.contains('booking-accessible-mode')||document.body.hasAttribute('data-member-idle-locked')||els.bookingView.classList.contains('hidden')||window.BusinessContext?.allows?.('booking')===false||document.querySelector('#appointmentPanel:not(.hidden),#bookingDayModal:not(.hidden),#bookingReceiptModal:not(.hidden),#bookingConfirmModal:not(.hidden),#bookingBenefitModal:not(.hidden)'))return false;
+    if(state.nativePractice||typeof scopeValid!=='function'||!scopeValid()||!state.idToken||!state.data.today||state.submitting||state.pendingBookingWrite||state.cancellationWrites.size||state.editing||state.selectedSlot||state.selections.length||state.historyOpen||els.bookingDate.value||els.memberNote.value||state.reminderWanted!=='none'||(window.BookingBenefits?.selectionPayload?.()||[]).length||document.body.classList.contains('booking-accessible-mode')||document.body.hasAttribute('data-member-idle-locked')||els.bookingView.classList.contains('hidden')||window.BusinessContext?.allows?.('booking')===false||document.querySelector('#appointmentPanel:not(.hidden),#bookingDayModal:not(.hidden),#bookingReceiptModal:not(.hidden),#bookingConfirmModal:not(.hidden)'))return false;
     const group=window.BookingGroupUI?.capturePracticeDraft?.(),calendar=window.BookingCalendarPractice?.capture?.();
     if(!group||!calendar)return false;
     const notice=document.createElement('aside');notice.id='nativeBookingPracticeNotice';notice.className='service-info';notice.setAttribute('role','status');
@@ -172,10 +169,10 @@
     // Keep the exit visible in both original booking modes.
     els.bookingView.prepend(notice);
     const exits=[];
-    for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingBenefitModal','bookingReceiptModal']){
+    for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingReceiptModal']){
       const modal=document.getElementById(id);if(!modal)continue;
       const button=exit.cloneNode(true);button.addEventListener('click',()=>stopNativePractice());button.setAttribute('data-native-practice-exit','');
-      const container=modal.querySelector('.booking-selection-modal-heading,.booking-modal-heading,.booking-modal-header,.booking-benefit-modal-header,.booking-receipt-heading')||modal.firstElementChild;
+      const container=modal.querySelector('.booking-selection-modal-heading,.booking-modal-heading,.booking-modal-header,.booking-receipt-heading')||modal.firstElementChild;
       container?.append(button);exits.push(button);
     }
     state.nativePractice={serial:++nativePracticeSerial,scope:practiceScope(),scopeValid,group,calendar,cancelled:new Set(),categoryView:window.BookingServiceCategoryPicker?.capturePracticeView?.()||[],tierView:window.NativePagePractice?.captureTierView?.(els.bookingView)||[],notice,exits,opener:document.activeElement,completed:false,ending:false,formMessage:{text:els.formMessage.textContent,className:els.formMessage.className},managementStatus:els.bookingManagementStatus?{text:els.bookingManagementStatus.textContent,className:els.bookingManagementStatus.className,hidden:els.bookingManagementStatus.hidden}:null};
@@ -189,13 +186,13 @@
     p.guideEvents?.abort();clearPracticeGuideTarget(p);p.guide?.remove();
     const sameScope=restore&&p.scope===practiceScope()&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked');
     window.BookingReceipts?.stopNativePractice?.();window.BookingAccessibility?.exitNativePractice?.();
-    invalidateSlotRead();els.bookingConfirmModal.classList.add('hidden');els.bookingBenefitModal.classList.add('hidden');clearConfirmMessage();
+    invalidateSlotRead();els.bookingConfirmModal.classList.add('hidden');clearConfirmMessage();
     state.selections=[];state.selectedSlot=null;state.editing=null;state.slotRestoration=null;state.confirmationPrices=[];state.reminderReviewedPreference=null;els.memberNote.value='';
     window.BookingCalendarPractice?.restore?.(p.calendar,sameScope);
     resetReminderPreference();window.BookingBenefits?.setBookingContext?.('');window.BookingBenefits?.clearSelection?.();
     window.BookingServiceCategoryPicker?.restorePracticeView?.(sameScope?p.categoryView:[]);
     window.BookingGroupUI?.restorePracticeDraft?.(p.group,sameScope);
-    if(sameScope){els.confirmBookingButton.disabled=false;updateBenefitSubmitButtons();updateEditingLabel();renderServices();applySelectionConstraints(false);els.formMessage.textContent=p.formMessage.text;els.formMessage.className=p.formMessage.className;if(els.bookingManagementStatus&&p.managementStatus){els.bookingManagementStatus.textContent=p.managementStatus.text;els.bookingManagementStatus.className=p.managementStatus.className;els.bookingManagementStatus.hidden=p.managementStatus.hidden;}}
+    if(sameScope){els.confirmBookingButton.disabled=false;updateBenefitControls();updateEditingLabel();renderServices();applySelectionConstraints(false);els.formMessage.textContent=p.formMessage.text;els.formMessage.className=p.formMessage.className;if(els.bookingManagementStatus&&p.managementStatus){els.bookingManagementStatus.textContent=p.managementStatus.text;els.bookingManagementStatus.className=p.managementStatus.className;els.bookingManagementStatus.hidden=p.managementStatus.hidden;}}
     for(const button of p.exits)button.remove();p.notice.remove();document.body.removeAttribute('data-native-booking-practice');state.nativePractice=null;
     if(sameScope){window.NativePagePractice?.restoreTierView?.(p.tierView);if(p.opener?.isConnected)p.opener.focus({preventScroll:true});}
   }
@@ -216,7 +213,7 @@
     }catch(error){showConfirmMessage(error?.message||'請完整選擇必要資料。','error');return;}
     state.nativePractice.completed=true;
     showConfirmMessage(state.editing?'模擬修改預約完成。原預約、時段、優惠與通知都沒有變更。':'模擬預約送出完成。沒有建立預約、保留時段、使用優惠或發送通知。','success');
-    els.confirmBookingButton.disabled=true;els.useBookingBenefitsButton.disabled=true;els.skipBookingBenefitsButton.disabled=true;refreshPracticeGuide();
+    els.confirmBookingButton.disabled=true;refreshPracticeGuide();
   }
 
 
@@ -258,8 +255,7 @@
       'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderLeadHours', 'bookingReminderUnavailable', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
       'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
-      'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
-      'useBookingBenefitsButton', 'skipBookingBenefitsButton', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus'
+      'bookingBenefits', 'bookingBenefitSelectionStatus', 'clearBookingBenefitsButton'
     ].forEach((id) => { els[id] = document.getElementById(id); });
 
     els.retryButton.addEventListener('click', () => window.location.reload());
@@ -292,14 +288,15 @@
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
     window.addEventListener('booking:restriction-changed',event=>{
       if(!event.detail?.restricted||state.editing||state.submitting)return;
-      els.bookingConfirmModal?.classList.add('hidden');els.bookingBenefitModal?.classList.add('hidden');
+      els.bookingConfirmModal?.classList.add('hidden');
       state.selectedSlot=null;refreshReminderOptions();state.slotRestoration=null;invalidateSlotRead();
+      els.bookingBenefits.hidden=true;
     });
     window.addEventListener('booking:pending-limit-blocked', () => {
       if (state.editing) return;
       els.bookingConfirmModal.classList.add('hidden');
-      els.bookingBenefitModal.classList.add('hidden');
       state.selectedSlot = null;
+      els.bookingBenefits.hidden = true;
       refreshReminderOptions();
       state.slotRestoration = null;
       invalidateSlotRead();
@@ -338,24 +335,16 @@
     });
     els.closeBookingConfirmButton.addEventListener('click', closeConfirmation);
     els.cancelBookingConfirmButton.addEventListener('click', closeConfirmation);
-    els.confirmBookingButton.addEventListener('click', openBenefitStep);
-    els.closeBookingBenefitButton.addEventListener('click', closeBenefitStep);
-    els.backToBookingReviewButton.addEventListener('click', closeBenefitStep);
-    els.useBookingBenefitsButton.addEventListener('click', () => confirmBooking(true));
-    els.skipBookingBenefitsButton.addEventListener('click', () => confirmBooking(false));
+    els.confirmBookingButton.addEventListener('click', confirmBooking);
+    els.clearBookingBenefitsButton.addEventListener('click', () => {
+      if (state.submitting || !els.bookingConfirmModal.classList.contains('hidden')) return;
+      window.BookingBenefits?.clearSelection?.();
+      document.getElementById('bookingBenefitsStatus')?.focus();
+    });
     els.bookingConfirmModal.addEventListener('click', (event) => {
       if (event.target === els.bookingConfirmModal && window.matchMedia('(max-width: 768px)').matches) closeConfirmation();
     });
-    els.bookingBenefitModal.addEventListener('click', (event) => {
-      if (event.target === els.bookingBenefitModal && window.matchMedia('(max-width: 768px)').matches) closeBenefitStep();
-    });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !els.bookingBenefitModal.classList.contains('hidden')) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        closeBenefitStep();
-        return;
-      }
       if (event.key === 'Escape' && !els.bookingConfirmModal.classList.contains('hidden')) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -363,7 +352,7 @@
         return;
       }
       if (event.key !== 'Tab') return;
-      const modal = [document.getElementById('bookingNoticeModal'), els.bookingBenefitModal, els.bookingConfirmModal, document.getElementById('bookingHolidayModal'), document.getElementById('appointmentPanel')]
+      const modal = [document.getElementById('bookingNoticeModal'), els.bookingConfirmModal, document.getElementById('bookingHolidayModal'), document.getElementById('appointmentPanel')]
         .find((node) => node && !node.classList.contains('hidden'));
       if (!modal) return;
       const focusable = [...modal.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')]
@@ -1149,9 +1138,11 @@
   function applySelectionConstraints(loadAfter) {
     const rows = selectedServiceRows();
     // Invalidate any in-flight result when an item is added or removed.
+    if (loadAfter) state.benefitSlot = null;
     invalidateSlotRead();
     els.slotGrid.replaceChildren();
     state.selectedSlot = null;
+    if (els.bookingBenefits) els.bookingBenefits.hidden = true;
     refreshReminderOptions();
     els.submitBookingButton.disabled = true;
     const minimumDate = globalMinimumDate();
@@ -1190,8 +1181,10 @@
 
   async function dateChanged() {
     state.slotRestoration = null;
+    state.benefitSlot = null;
     clearFormMessage();
     state.selectedSlot = null;
+    if (els.bookingBenefits) els.bookingBenefits.hidden = true;
     refreshReminderOptions();
     await loadSlots();
   }
@@ -1217,6 +1210,7 @@
         ? restore.startTime : ''
     );
     state.selectedSlot = null;
+    if (els.bookingBenefits) els.bookingBenefits.hidden = true;
     refreshReminderOptions();
     els.submitBookingButton.disabled = true;
     els.slotGrid.replaceChildren();
@@ -1320,6 +1314,7 @@
   function selectSlot(button, slot) {
     state.slotRestoration = null;
     state.selectedSlot = { startTime: slot.startTime, endTime: slot.endTime, startAt: slot.startAt, endAt: slot.endAt };
+    syncInlineBenefits();
     refreshReminderOptions();
     els.slotGrid.querySelectorAll('.slot-button').forEach((item) => {
       const selected = item === button;
@@ -1480,10 +1475,10 @@
       }catch(error){return showFormMessage(error?.message||'請完整選擇必要資料。','error');}
     }
     renderConfirmation(items);
-    updateConfirmationAction();
     clearConfirmMessage();
     els.bookingConfirmModal.classList.remove('hidden');
-    els.confirmBookingButton.focus();
+    updateConfirmationAction();
+    (els.confirmBookingButton.disabled ? els.cancelBookingConfirmButton : els.confirmBookingButton).focus();
     if(state.nativePractice)refreshPracticeGuide();
   }
 
@@ -1494,18 +1489,62 @@
     return noBenefitFeature || window.BookingGroupUI?.skipsBenefitReview?.() === true;
   }
 
-  function updateConfirmationAction() {
-    state.confirmationDirect = skipsBenefitReview();
-    els.confirmBookingButton.textContent = state.confirmationDirect ? '確認預約送出' : '下一步：選擇優惠';
+  function currentBenefits() {
+    return skipsBenefitReview() ? [] : (window.BookingBenefits?.selectionPayload?.() || []);
   }
 
-  function syncConfirmationBenefitFeatures() {
-    if (state.submitting || !els.confirmBookingButton) return;
-    if (skipsBenefitReview() && !els.bookingBenefitModal.classList.contains('hidden')) {
-      closeBenefitStep();
-      showConfirmMessage('目前不需選擇優惠，請確認預約內容後送出。', 'success');
-    } else if (!els.bookingConfirmModal.classList.contains('hidden')) {
-      updateConfirmationAction();
+  function syncInlineBenefits() {
+    if (!els.bookingBenefits) return;
+    const visible = Boolean(state.selectedSlot && els.bookingDate.value && !skipsBenefitReview());
+    els.bookingBenefits.hidden = !visible;
+    els.bookingBenefits.inert = !els.bookingConfirmModal.classList.contains('hidden');
+    if (visible) {
+      const slot = [state.editing?.bookingId, els.bookingDate.value, state.selectedSlot.startTime].join('|');
+      // A background slot repaint must not request the same inventory again.
+      if (slot !== state.benefitSlot) {
+        state.benefitSlot = slot;
+        window.BookingBenefits?.setBookingDate?.(els.bookingDate.value);
+        window.BookingBenefits?.syncNow?.(false);
+      }
+    }
+    updateBenefitControls();
+  }
+
+  function updateConfirmationAction() {
+    state.confirmationDirect = skipsBenefitReview();
+    state.confirmationBenefits = JSON.stringify(currentBenefits());
+    window.BookingBenefits?.renderSummary?.(els.bookingConfirmSummary);
+    els.bookingBenefits.inert = true;
+    updateBenefitControls();
+  }
+
+  function benefitsReviewChanged() {
+    return state.confirmationDirect !== skipsBenefitReview() ||
+      state.confirmationBenefits !== JSON.stringify(currentBenefits());
+  }
+
+  function updateBenefitControls() {
+    if (!els.bookingBenefits) return;
+    const selectedCount = currentBenefits().length;
+    const dayReady = !selectedCount || window.BookingBenefits?.isBookingDateReady?.() !== false;
+    const locked = state.submitting || Boolean(state.nativePractice?.completed || state.nativePractice?.checkingEdit);
+    const total = els.selectionSummary?.querySelector('[data-booking-total]')?.dataset.bookingTotal;
+    els.bookingBenefitSelectionStatus.textContent = selectedCount
+      ? `已選 ${selectedCount} 張優惠票券` + (total ? ` · 預約金額 ${total}` : '') : '';
+    els.clearBookingBenefitsButton.hidden = !selectedCount;
+    els.clearBookingBenefitsButton.disabled = locked;
+    const reviewing = !els.bookingConfirmModal.classList.contains('hidden');
+    const changed = reviewing && benefitsReviewChanged();
+    els.confirmBookingButton.disabled = locked || changed || !dayReady;
+    if (locked || !reviewing) return;
+    if (changed) {
+      els.bookingConfirmSummary.querySelector('.booking-selected-offers')?.remove();
+      if (!els.bookingConfirmMessage.textContent.startsWith('優惠已變更'))
+        showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
+    } else if (!dayReady) {
+      showConfirmMessage('尚未確認此預約日期的票卷張數，請返回重新載入或取消勾選。', 'error');
+    } else if (els.bookingConfirmMessage.textContent.startsWith('尚未確認此預約日期')) {
+      clearConfirmMessage();
     }
   }
 
@@ -1549,70 +1588,10 @@
     els.bookingConfirmSummary.replaceChildren(box);
   }
 
-  function updateBenefitSubmitButtons() {
-    const selectedCount = (window.BookingBenefits?.selectionPayload?.() || []).length;
-    const hasSelectedBenefits = selectedCount > 0;
-    if (els.bookingBenefitSelectionStatus) {
-      els.bookingBenefitSelectionStatus.textContent = hasSelectedBenefits ? `已選 ${selectedCount} 張優惠票券` : '';
-    }
-    const dayReady = window.BookingBenefits?.isBookingDateReady?.() !== false;
-    const locked = state.submitting || Boolean(state.nativePractice?.completed || state.nativePractice?.checkingEdit);
-    els.useBookingBenefitsButton.disabled = locked || !dayReady || !hasSelectedBenefits;
-    els.skipBookingBenefitsButton.disabled = locked;
-  }
-
-  async function openBenefitStep() {
-    if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
-    const practiceAtEntry=state.nativePractice;
-    if(practiceAtEntry&&(!practiceValid()||practiceAtEntry.completed))return;
-    const editReview=practiceAtEntry?.editReview;
-    // Realtime may refresh availability after the review was rendered.
-    // Wait for that same request rather than mistaking its temporary empty
-    // selectedSlot for a user edit or starting another slots request.
-    if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
-    if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
-    if(practiceAtEntry!==state.nativePractice||(practiceAtEntry&&!practiceValid()))return;
-    if(editReview!==practiceAtEntry?.editReview || (editReview && editReview.editing!==state.editing))return;
-    if(editReview && !currentPracticeEditSlot(editReview))
-      return showConfirmMessage('原預約時段已變更，請返回重新選擇時間。','error');
-    if (!state.selectedSlot && state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
-    if (pendingBookingLimitReached()) return showConfirmMessage(pendingBookingLimitMessage(), 'error');
-    if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。', 'error');
-    if (state.reminderReviewedPreference != null) refreshReminderOptions();
-    if (!selectedItems().length || !els.bookingDate.value || reminderError() || reminderReviewChanged()) {
-      return showConfirmMessage('預約內容已變更，請返回重新確認。', 'error');
-    }
-    if (!state.selectedSlot) {
-      return showConfirmMessage('原預約時段已無法使用，請返回重新選擇時間。', 'error');
-    }
-    const direct = state.confirmationDirect === true;
-    if (direct !== skipsBenefitReview()) {
-      return showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
-    }
-    if (direct) return confirmBooking(false, true);
-    clearConfirmMessage();
-    els.bookingConfirmModal.classList.add('hidden');
-    els.bookingBenefitModal.classList.remove('hidden');
-    window.BookingBenefits?.setBookingDate?.(els.bookingDate.value);
-    window.BookingBenefits?.syncNow?.(false);
-    updateBenefitSubmitButtons();
-    els.closeBookingBenefitButton.focus();
-    if(state.nativePractice)refreshPracticeGuide();
-  }
-
-  function closeBenefitStep() {
-    if (state.submitting || els.bookingBenefitModal.classList.contains('hidden')) return;
-    els.bookingBenefitModal.classList.add('hidden');
-    els.bookingConfirmModal.classList.remove('hidden');
-    updateConfirmationAction();
-    clearConfirmMessage();
-    els.confirmBookingButton.focus();
-    if(state.nativePractice)refreshPracticeGuide();
-  }
-
   function closeConfirmation() {
     if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
     els.bookingConfirmModal.classList.add('hidden');
+    els.bookingBenefits.inert = false;
     clearConfirmMessage();
     els.submitBookingButton.focus();
     if(state.nativePractice)refreshPracticeGuide();
@@ -1690,11 +1669,11 @@
     }
   }
 
-  async function confirmBooking(useBenefits, direct = false) {
+  async function confirmBooking() {
     const practiceAtEntry=state.nativePractice;
     if(practiceAtEntry&&(!practiceValid()||practiceAtEntry.completed))return;
     const editReview=practiceAtEntry?.editReview;
-    const modal = direct ? els.bookingConfirmModal : els.bookingBenefitModal;
+    const modal = els.bookingConfirmModal;
     if (state.submitting || modal.classList.contains('hidden')) return;
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || modal.classList.contains('hidden')) return;
@@ -1702,15 +1681,15 @@
     if(editReview!==practiceAtEntry?.editReview || (editReview && editReview.editing!==state.editing))return;
     if(editReview && !currentPracticeEditSlot(editReview))
       return showConfirmMessage('原預約時段已變更，請返回重新選擇時間。','error');
-    if ((direct && !skipsBenefitReview()) || (useBenefits && skipsBenefitReview()))
-      return showConfirmMessage('預約內容已變更，請返回重新確認優惠資格。', 'error');
-    if (useBenefits && window.BookingBenefits?.isBookingDateReady?.() === false)
-      return showConfirmMessage('尚未確認此預約日期的票卷張數，請稍候。', 'error');
-    const benefits = useBenefits ? (window.BookingBenefits?.selectionPayload?.() || []) : [];
-    if (useBenefits && !benefits.length) {
-      showConfirmMessage('請先勾選本次要使用的優惠，或選擇不使用優惠送出。', 'error');
-      return;
-    }
+    if (!state.selectedSlot && state.loadingSlots)
+      return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
+    if (!state.selectedSlot)
+      return showConfirmMessage('原預約時段已無法使用，請返回重新選擇時間。', 'error');
+    if (benefitsReviewChanged())
+      return showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
+    const benefits = currentBenefits();
+    if (benefits.length && window.BookingBenefits?.isBookingDateReady?.() === false)
+      return showConfirmMessage('尚未確認此預約日期的票卷張數，請返回重新載入或取消勾選。', 'error');
     if (state.editing && !canEditOnline({
       status: state.editing.originalStatus,
       bookingDate: state.editing.originalDate,
@@ -1734,36 +1713,35 @@
       return;
     }
 
+    return submitReviewedBooking({ practiceAtEntry, editReview, modal, benefits, items, bookingDate, startTime });
+  }
+
+  async function submitReviewedBooking({ practiceAtEntry, editReview, modal, benefits, items, bookingDate, startTime }) {
     if(practiceAtEntry){
       if(state.editing){
         if(practiceAtEntry.checkingEdit || practiceAtEntry.completed)return;
         const editing=state.editing;
         practiceAtEntry.checkingEdit=true;
-        updateBenefitSubmitButtons();
+        updateBenefitControls();
         try{
           const latest=await window.BookingSystem.request(state.config,'member',state.idToken,'user.booking.bootstrap',{view:'day-history',bookingDate:editing.originalDate});
           if(practiceAtEntry!==state.nativePractice||!practiceValid()||state.editing!==editing||practiceAtEntry.editReview!==editReview||modal.classList.contains('hidden'))return;
           if(!currentPracticeEditSlot(editReview,latest?.serverNow))
             return showConfirmMessage('原預約時段已變更，請返回重新選擇時間。','error');
-          if(reminderReviewChanged()||reminderError()||pendingBookingLimitReached()||bookingRestricted()||
-             (direct && !skipsBenefitReview())||(useBenefits && skipsBenefitReview()))
+          if(reminderReviewChanged()||reminderError()||pendingBookingLimitReached()||bookingRestricted())
             return showConfirmMessage('預約內容已變更，請返回重新確認。','error');
           const row=(latest?.bookings||[]).find(booking=>booking.bookingId===editing.bookingId&&String(booking.updatedAt||'')===String(editing.updatedAt||'')&&booking.status===editing.originalStatus&&booking.bookingDate===editing.originalDate&&booking.startTime===editing.originalStartTime);
           if(!row||!canEditOnline(row))return showConfirmMessage('原預約資料已變更，請返回重新確認。','error');
           // A quota or eligibility refresh can remove the selected tickets during the history read.
-          if(useBenefits){
-            const current=window.BookingBenefits?.selectionPayload?.() || [];
-            if(!window.BookingBenefits?.isBookingDateReady?.() || current.length!==benefits.length ||
-               current.some((item,i)=>item.kind!==benefits[i].kind || item.id!==benefits[i].id))
-              return showConfirmMessage('優惠已變更，請重新選擇，或選擇不使用優惠送出。','error');
-          }
+          if(benefitsReviewChanged() || (benefits.length && !window.BookingBenefits?.isBookingDateReady?.()))
+            return showConfirmMessage('優惠已變更，請返回重新選擇或取消勾選。','error');
         }catch(_){
           if(practiceAtEntry===state.nativePractice&&practiceValid()&&state.editing===editing&&practiceAtEntry.editReview===editReview&&!modal.classList.contains('hidden'))
             showConfirmMessage('目前無法確認原預約，請返回重新查看。','error');
           return;
         }finally{
           practiceAtEntry.checkingEdit=false;
-          if(practiceAtEntry===state.nativePractice && practiceValid())updateBenefitSubmitButtons();
+          if(practiceAtEntry===state.nativePractice && practiceValid())updateBenefitControls();
         }
       }
       finishNativePractice(items);return;
@@ -1778,9 +1756,8 @@
     state.submitting = true;
     const finishFeedback = window.AsyncActionFeedback?.begin(modifying ? '正在送出修改預約申請…' : '正在送出預約並更新資料…');
     els.confirmBookingButton.disabled = true;
-    els.useBookingBenefitsButton.textContent = '送出中…';
-    els.skipBookingBenefitsButton.textContent = '送出中…';
-    updateBenefitSubmitButtons();
+    els.confirmBookingButton.textContent = '送出中…';
+    updateBenefitControls();
     els.submitBookingButton.disabled = true;
     clearConfirmMessage();
     try {
@@ -1799,7 +1776,6 @@
       state.pendingBookingWrite = null;
       if (state.data?.historyMode === 'by-date') state.historyRequest = null;
       state.data.bookings = [result.booking, ...(state.data.bookings || []).filter((item) => item.bookingId !== result.booking.bookingId)];
-      els.bookingBenefitModal.classList.add('hidden');
       els.bookingConfirmModal.classList.add('hidden');
       state.editing = null;
       updateEditingLabel();
@@ -1821,7 +1797,6 @@
         const recovered = await recoverUncertainBookingWrite(requestId);
         if (recovered) {
           state.pendingBookingWrite = null;
-          els.bookingBenefitModal.classList.add('hidden');
           els.bookingConfirmModal.classList.add('hidden');
           state.editing = null;
           resetReminderPreference();
@@ -1860,7 +1835,6 @@
         refreshReminderOptions();
         state.slotRestoration = null;
         await refresh(false);
-        els.bookingBenefitModal.classList.add('hidden');
         if (state.selectedSlot) {
           renderConfirmation(selectedServiceRows());
           updateConfirmationAction();
@@ -1880,10 +1854,8 @@
       finishFeedback?.();
       state.submitting = false;
       els.confirmBookingButton.disabled = false;
-      els.useBookingBenefitsButton.textContent = '確認使用優惠送出預約';
-      els.skipBookingBenefitsButton.textContent = '不使用優惠送出預約';
-      updateBenefitSubmitButtons();
-      syncConfirmationBenefitFeatures();
+      els.confirmBookingButton.textContent = '確認預約送出';
+      updateBenefitControls();
       els.submitBookingButton.disabled = !state.selectedSlot || bookingRestricted();
     }
   }
@@ -2253,7 +2225,7 @@
   }
 
   function beginNewBookingFromDateSelection() {
-    if(state.nativePractice?.completed){state.nativePractice.completed=false;els.confirmBookingButton.disabled=false;updateBenefitSubmitButtons();endEditing();window.BookingGroupUI?.restorePracticeDraft?.(state.nativePractice.group,true);}
+    if(state.nativePractice?.completed){state.nativePractice.completed=false;els.confirmBookingButton.disabled=false;updateBenefitControls();endEditing();window.BookingGroupUI?.restorePracticeDraft?.(state.nativePractice.group,true);}
     if (state.editing) endEditing();
     else updateEditingLabel();
   }
@@ -2262,7 +2234,9 @@
     if (state.submitting) return;
     state.editing = null;
     state.selections = [];
+    state.benefitSlot = null;
     state.selectedSlot = null;
+    if (els.bookingBenefits) els.bookingBenefits.hidden = true;
     refreshReminderOptions();
     invalidateSlotRead();
     els.memberNote.value = '';
@@ -2294,6 +2268,7 @@
     state.selections = bookingVisibleItems(booking).filter((item) => activeIds.has(item.serviceId))
       .flatMap((item) => Array.from({ length: Number(item.quantity || 1) }, () => ({ serviceId: item.serviceId, selectionId: crypto.randomUUID() })));
     els.memberNote.value = booking.memberNote || '';
+    window.BookingBenefits?.setBookingDate?.(booking.bookingDate);
     window.BookingBenefits?.setBookingContext?.(booking.bookingId);
     window.BookingBenefits?.setSelection?.(booking.benefits || []);
     els.bookingDate.value = booking.bookingDate;
@@ -2377,17 +2352,14 @@
   }
 
   function showConfirmMessage(message, type) {
-    const target = els.bookingBenefitModal && !els.bookingBenefitModal.classList.contains('hidden')
-      ? els.bookingBenefitSubmitMessage : els.bookingConfirmMessage;
+    const target = els.bookingConfirmMessage;
     target.textContent = message;
     target.className = `form-message ${type || ''}`;
   }
 
   function clearConfirmMessage() {
-    [els.bookingConfirmMessage, els.bookingBenefitSubmitMessage].forEach((target) => {
-      target.textContent = '';
-      target.className = 'form-message hidden';
-    });
+    els.bookingConfirmMessage.textContent = '';
+    els.bookingConfirmMessage.className = 'form-message hidden';
   }
 
   function showView(view) {
@@ -2420,13 +2392,16 @@
   }
 
   window.addEventListener('pagehide', () => {window.clearTimeout(state.priceRefreshTimer);window.clearTimeout(state.restrictionExpiryTimer);window.clearTimeout(state.noShowHistoryTimer);});
-  window.addEventListener('business:features-changed', syncConfirmationBenefitFeatures);
-  window.addEventListener('booking:benefits-readiness',()=>{
-    if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();
-  });
+  window.addEventListener('business:features-changed', syncInlineBenefits);
+  window.addEventListener('booking:date-technicians-updated', syncInlineBenefits);
+  window.addEventListener('booking:benefits-readiness', updateBenefitControls);
   window.addEventListener('booking:benefits-changed',event=>{
     if(!state.submitting&&!event.detail?.readinessOnly)state.pendingBookingWrite=null;
-    if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();
+    if (!els.bookingBenefits) return;
+    if (event.detail?.removed && !state.submitting)
+      showFormMessage('優惠資格或可用張數已變更，已取消不適用的票券。', 'error');
+    window.BookingBenefits?.renderSummary?.(els.selectionSummary);
+    updateBenefitControls();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) {schedulePriceRefresh();if(state.data?.today)renderBookingRestriction();} });
   window.MemberBookingGrace = Object.freeze({deadline:noShowDeadline, now:currentServerTimeMs});

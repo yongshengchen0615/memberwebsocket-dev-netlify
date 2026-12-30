@@ -19,9 +19,10 @@ test.afterAll(async () => {
 const root = path.resolve(__dirname, '../..');
 const application = fs.readFileSync(path.join(root, 'booking/app.js'), 'utf8');
 const bookingPage = fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8');
-const benefitMarkup = bookingPage.slice(bookingPage.indexOf('<div id="bookingBenefitModal"'), bookingPage.indexOf('</body>'));
-if (!benefitMarkup.includes('id="backToBookingReviewButton"')) throw Error('Booking benefits markup is missing');
-const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitStep, closeBenefitStep, confirmBooking, updateBenefitSubmitButtons, reminderPreference, reminderError, restoreReminderPreference, refreshReminderOptions, reminderReviewChanged };\n})();';
+const benefitMarkup = bookingPage.match(/<section id="bookingBenefits"[\s\S]*?<\/section>/)[0];
+const confirmationMarkup = bookingPage.slice(bookingPage.indexOf('<div id="bookingConfirmModal"'),bookingPage.indexOf('</body>'));
+if (!benefitMarkup.includes('id="clearBookingBenefitsButton"')) throw Error('Booking benefits markup is missing');
+const hook = '\n  window.__bookingBenefitFlowTest = { state, els, syncInlineBenefits, closeConfirmation, updateConfirmationAction, confirmBooking, reminderPreference, reminderError, restoreReminderPreference, refreshReminderOptions, reminderReviewChanged };\n})();';
 if (!application.trimEnd().endsWith('})();')) throw Error('Unable to install read-only booking-flow test hooks');
 const instrumented = application.trimEnd().slice(0, -5) + hook;
 
@@ -30,15 +31,23 @@ async function setup(page, width = 390, url = origin) {
   await page.goto(url);
   await page.setContent(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <input id="bookingDate" type="date" value="2026-12-12">
-    ${bookingPage.match(/<fieldset class="booking-reminder-fieldset">[\s\S]*?<\/fieldset>/)[0]}
-    <textarea id="memberNote"></textarea>
-    <button id="submitBookingButton">確認預約內容</button>
-    <div id="bookingConfirmModal" class="booking-modal" role="dialog">
-      <button id="confirmBookingButton" type="button">下一步：選擇優惠</button>
-      <div id="bookingConfirmMessage" class="form-message hidden"></div>
-    </div>
-    ${benefitMarkup}
+    <section id="appointmentPanel" role="dialog" class="booking-selection-modal">
+      <div class="booking-selection-modal-card">
+        <div class="booking-selection-modal-heading"><h2>預約</h2></div>
+        <div class="booking-selection-modal-body">
+          <input id="bookingDate" type="date" value="2026-12-12">
+          <div id="selectionSummary"></div>
+          ${benefitMarkup}
+          ${bookingPage.match(/<fieldset class="booking-reminder-fieldset">[\s\S]*?<\/fieldset>/)[0]}
+          <textarea id="memberNote"></textarea>
+        </div>
+        <div class="booking-selection-modal-footer">
+          <div id="formMessage" class="form-message hidden"></div>
+          <button id="submitBookingButton" type="button" class="button button-dark button-wide">確認預約內容</button>
+        </div>
+      </div>
+    </section>
+    ${confirmationMarkup}
     </html>`);
   await page.evaluate(() => {
     if (!window.isSecureContext || typeof crypto.randomUUID !== 'function') {
@@ -46,17 +55,14 @@ async function setup(page, width = 390, url = origin) {
     }
   });
   await page.addStyleTag({ path: path.join(root, 'booking/styles.css') });
+  await page.addStyleTag({ path: path.join(root, 'booking/calendar-flow.css') });
+  await page.addStyleTag({ path: path.join(root, 'booking/booking-mobile.css') });
   await page.addStyleTag({ path: path.join(root, 'booking/booking-benefits.css') });
   await page.addStyleTag({ path: path.join(root, 'booking/reminder-choice.css') });
   await page.addScriptTag({ content: instrumented });
   await page.evaluate(() => {
     const { state, els } = window.__bookingBenefitFlowTest;
-    for (const id of ['bookingConfirmModal', 'bookingBenefitModal', 'bookingDate',
-      'bookingReminderLeadHours', 'bookingReminderUnavailable', 'memberNote', 'submitBookingButton',
-      'confirmBookingButton', 'closeBookingBenefitButton', 'backToBookingReviewButton', 'skipBookingBenefitsButton',
-      'useBookingBenefitsButton', 'bookingConfirmMessage', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus']) {
-      els[id] = document.getElementById(id);
-    }
+    for (const node of document.querySelectorAll('[id]')) els[node.id] = node;
     state.config = { pricePublishing: false };
     state.data = { settings: {}, services: [] };
     state.selections = [{ serviceId: 'S-TEST' }];
@@ -74,38 +80,50 @@ async function setup(page, width = 390, url = origin) {
         throw Error('fixture: deliberately stop after capturing the submitted intent');
       },
     };
-    els.confirmBookingButton.addEventListener('click', window.__bookingBenefitFlowTest.openBenefitStep);
-    els.closeBookingBenefitButton.addEventListener('click', window.__bookingBenefitFlowTest.closeBenefitStep);
-    els.backToBookingReviewButton.addEventListener('click', window.__bookingBenefitFlowTest.closeBenefitStep);
-    els.useBookingBenefitsButton.addEventListener('click', () => window.__bookingBenefitFlowTest.confirmBooking(true));
-    els.skipBookingBenefitsButton.addEventListener('click', () => window.__bookingBenefitFlowTest.confirmBooking(false));
+    const flow=window.__bookingBenefitFlowTest;
+    els.submitBookingButton.addEventListener('click',()=>{
+      els.bookingConfirmModal.classList.remove('hidden');
+      flow.updateConfirmationAction();
+      els.confirmBookingButton.focus();
+    });
+    els.closeBookingConfirmButton.addEventListener('click',flow.closeConfirmation);
+    els.cancelBookingConfirmButton.addEventListener('click',flow.closeConfirmation);
+    els.clearBookingBenefitsButton.addEventListener('click',()=>window.BookingBenefits.clearSelection());
+    els.confirmBookingButton.addEventListener('click',flow.confirmBooking);
   });
 }
 
+const selectSlot = page=>page.evaluate(()=>window.__bookingBenefitFlowTest.syncInlineBenefits());
+const review = page=>page.locator('#submitBookingButton').click();
+const submit = page=>page.locator('#confirmBookingButton').click();
+const back = page=>page.locator('#cancelBookingConfirmButton').click();
+
 for (const width of [390, 1280]) {
-  test(`AC-001/002/003: post-review modal sends explicit used or unused benefit intent (${width}px)`, async ({ page }) => {
+  test(`AC-001/002/003: inline choices send explicit used or unused benefit intent (${width}px)`, async ({ page }) => {
     await setup(page, width);
-    await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-    const dialog = page.getByRole('dialog', { name: '選擇優惠', exact: true });
+    await page.evaluate(()=>{window.__selected=[];});
+    await selectSlot(page);
+    const dialog = page.locator('#bookingBenefits');
     await expect(dialog).toBeVisible();
     expect(await page.evaluate(() => window.__benefitSyncCount)).toBe(1);
-
-    await dialog.getByRole('button', { name: '不使用優惠送出預約' }).click();
-    await expect(dialog.locator('#bookingBenefitSubmitMessage')).toContainText('fixture:');
+    await review(page);
+    await submit(page);
+    await expect(page.locator('#bookingConfirmMessage')).toContainText('fixture:');
     const noBenefit = await page.evaluate(() => window.__writes.at(-1));
     expect(noBenefit.action).toBe('user.booking.create');
     expect(noBenefit.payload.benefits).toEqual([]);
-
-    await dialog.getByRole('button', { name: '確認使用優惠送出預約' }).click();
+    await back(page);
+    await page.evaluate(()=>{window.__selected=[{kind:'event',id:'E-TEST'}];});
+    await review(page);
+    await submit(page);
     const withBenefit = await page.evaluate(() => window.__writes.at(-1));
     expect(withBenefit.payload.benefits).toEqual([{ kind: 'event', id: 'E-TEST' }]);
     expect(withBenefit.payload.requestId).not.toEqual(noBenefit.payload.requestId);
-    // Assert the feature's visible modal and both choices fit the viewport, without
-    // conflating unrelated standalone fixture elements with discount-dialog layout.
+    // Both return and submit controls must fit the final review.
     const bounds = await page.evaluate(() => {
-      const modal = document.getElementById('bookingBenefitModal');
-      const card = modal.querySelector('.booking-benefit-modal-card');
-      const buttons = ['skipBookingBenefitsButton', 'useBookingBenefitsButton']
+      const modal = document.getElementById('bookingConfirmModal');
+      const card = modal.querySelector('.booking-modal-card');
+      const buttons = ['cancelBookingConfirmButton', 'confirmBookingButton']
         .map((id) => document.getElementById(id).getBoundingClientRect());
       const rect = card.getBoundingClientRect();
       return {
@@ -123,26 +141,36 @@ for (const width of [390, 1280]) {
   });
 }
 
-test('AC-004: closing discount modal returns to appointment review and restores keyboard focus', async ({ page }) => {
+test('AC-004: closing the final review returns to inline choices and restores keyboard focus', async ({page})=>{
   await setup(page);
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-  await page.getByRole('dialog', { name: '選擇優惠', exact: true })
-    .locator('#closeBookingBenefitButton').click();
-  await expect(page.getByRole('dialog', { name: '選擇優惠', exact: true })).toBeHidden();
-  await expect(page.getByRole('button', { name: '下一步：選擇優惠' })).toBeFocused();
+  await selectSlot(page);
+  await review(page);
+  await page.locator('#closeBookingConfirmButton').click();
+  await expect(page.locator('#bookingConfirmModal')).toBeHidden();
+  await expect(page.locator('#bookingBenefits')).toBeVisible();
+  await expect(page.locator('#submitBookingButton')).toBeFocused();
 });
 
-test('AC-006: selected-benefit submission is disabled with no selected tickets', async ({ page }) => {
+test('AC-006: a dropped reviewed choice cannot become a silent no-ticket submission', async ({page})=>{
   await setup(page);
-  await page.evaluate(() => { window.__selected = []; });
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-  await expect(page.getByRole('button', { name: '確認使用優惠送出預約' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '不使用優惠送出預約' })).toBeEnabled();
+  await selectSlot(page);
+  await review(page);
+  await page.evaluate(()=>{
+    window.__selected=[];
+    window.dispatchEvent(new CustomEvent('booking:benefits-changed',{detail:{benefits:[]}}));
+    return window.__bookingBenefitFlowTest.confirmBooking();
+  });
+  await expect(page.locator('#confirmBookingButton')).toBeDisabled();
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('優惠資格已變更');
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+  await back(page);
+  await review(page);
+  await expect(page.locator('#confirmBookingButton')).toBeEnabled();
 });
 test('AC-007: selection status shows a short selected count and omits unselected help', async ({ page }) => {
   await setup(page);
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-  const dialog = page.getByRole('dialog', { name: '選擇優惠', exact: true });
+  await selectSlot(page);
+  const dialog = page.locator('#bookingBenefits');
   const status = dialog.locator('#bookingBenefitSelectionStatus');
   await expect(status).toContainText('已選 1 張優惠票券');
   await page.evaluate(() => {
@@ -150,38 +178,39 @@ test('AC-007: selection status shows a short selected count and omits unselected
     window.dispatchEvent(new CustomEvent('booking:benefits-changed', { detail: { benefits: [] } }));
   });
   await expect(status).toBeEmpty();
-  await expect(dialog.getByRole('button', { name: '確認使用優惠送出預約' })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: '不使用優惠送出預約' })).toBeEnabled();
+  await expect(dialog.locator('#clearBookingBenefitsButton')).toBeHidden();
+  await expect(page.locator('#submitBookingButton')).toBeEnabled();
   await page.evaluate(() => {
     window.__selected = [{ kind: 'event', id: 'E-TEST' }, { kind: 'points', id: 'P-TEST' }];
     window.dispatchEvent(new CustomEvent('booking:benefits-changed', { detail: { benefits: window.__selected } }));
   });
   await expect(status).toContainText('已選 2 張優惠票券');
-  await expect(dialog.getByRole('button', { name: '確認使用優惠送出預約' })).toBeEnabled();
+  await expect(dialog.locator('#clearBookingBenefitsButton')).toBeEnabled();
 });
 
 test('AC-COMPACT-COPY: real modal omits repeated copy and has a visible back button', async ({ page }) => {
   await setup(page);
   await page.evaluate(() => { window.__selected = []; });
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-  const dialog = page.locator('#bookingBenefitModal');
+  await selectSlot(page);
+  const dialog = page.locator('#bookingBenefits');
   for (const text of [
     '本次可使用優惠', '可選擇的優惠', '僅顯示本次可用集點券。', '僅顯示符合條件的票卷。',
     '尚未選擇優惠；可以直接不使用優惠送出預約。', '送出後仍須等待店家確認；優惠於服務完成時再次驗證。',
   ]) {
     await expect(dialog.getByText(text, { exact: true })).toHaveCount(0);
   }
-  const back = dialog.locator('#backToBookingReviewButton');
+  await review(page);
+  const back = page.locator('#cancelBookingConfirmButton');
   await expect(back).toHaveClass(/\bbutton-light\b/);
   expect(await back.evaluate(button => button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   await back.click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('button', { name: '下一步：選擇優惠' })).toBeFocused();
+  await expect(page.locator('#bookingConfirmModal')).toBeHidden();
+  await expect(page.locator('#submitBookingButton')).toBeFocused();
 });
 
 test('AC-COMPACT-TICKETS: real offers keep their checkboxes without ready-state counts', async ({ page }) => {
   await setup(page);
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await selectSlot(page);
   await page.evaluate(() => {
     window.BookingSystem.bookingBenefits = async () => ({ items: [
       { kind: 'event', id: 'E-AVAILABLE', selectionId: 'EC-AVAILABLE', title: '本次贈券', selectable: true },
@@ -190,7 +219,7 @@ test('AC-COMPACT-TICKETS: real offers keep their checkboxes without ready-state 
   });
   await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
   await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
-  const dialog = page.getByRole('dialog', { name: '選擇優惠', exact: true });
+  const dialog = page.locator('#bookingBenefits');
   const available = dialog.getByRole('checkbox', { name: '本次預約使用本次贈券' });
   await expect(available).toBeVisible();
   await expect(dialog.getByText('未解鎖贈券')).toHaveCount(0);
@@ -206,7 +235,7 @@ test('AC-COMPACT-TICKETS: real offers keep their checkboxes without ready-state 
 test('AC-008: long mobile offer list scrolls without hiding final actions', async ({ page }) => {
   await setup(page);
   await page.setViewportSize({ width: 390, height: 640 });
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await selectSlot(page);
   const bounds = await page.evaluate(() => {
     const list = document.getElementById('bookingBenefitsList');
     for (let n = 0; n < 24; n++) {
@@ -215,21 +244,23 @@ test('AC-008: long mobile offer list scrolls without hiding final actions', asyn
       item.textContent = '優惠票券 ' + n + ' 使用條件與詳細說明';
       list.append(item);
     }
-    const card = document.querySelector('#bookingBenefitModal .booking-benefit-modal-card').getBoundingClientRect();
-    const scroll = document.getElementById('bookingBenefits');
-    const submit = document.getElementById('useBookingBenefitsButton').getBoundingClientRect();
-    const skip = document.getElementById('skipBookingBenefitsButton').getBoundingClientRect();
+    const card = document.querySelector('#appointmentPanel .booking-selection-modal-card').getBoundingClientRect();
+    const scroll = document.querySelector('.booking-selection-modal-body');
+    const submit = document.getElementById('submitBookingButton').getBoundingClientRect();
+    const skip = document.getElementById('clearBookingBenefitsButton').getBoundingClientRect();
     return { height: innerHeight, cardTop: card.top, cardBottom: card.bottom,
       scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight,
-      submitTop: submit.top, submitBottom: submit.bottom, skipTop: skip.top, skipBottom: skip.bottom };
+      submitTop: submit.top, submitBottom: submit.bottom, clearHeight: skip.height };
   });
   expect(bounds.scrollHeight).toBeGreaterThan(bounds.clientHeight);
   expect(bounds.cardTop).toBeGreaterThanOrEqual(0);
   expect(bounds.cardBottom).toBeLessThanOrEqual(bounds.height);
-  expect(bounds.skipTop).toBeGreaterThanOrEqual(bounds.cardTop);
+  expect(bounds.clearHeight).toBeGreaterThanOrEqual(44);
   expect(bounds.submitTop).toBeGreaterThanOrEqual(bounds.cardTop);
   expect(bounds.submitBottom).toBeLessThanOrEqual(bounds.cardBottom);
-  expect(bounds.skipBottom).toBeLessThanOrEqual(bounds.cardBottom);
+  await page.locator('#clearBookingBenefitsButton').scrollIntoViewIfNeeded();
+  await expect(page.locator('#clearBookingBenefitsButton')).toBeInViewport();
+  await expect(page.locator('#submitBookingButton')).toBeInViewport();
 });
 
 test('BOOKING-OFFERS-OFF: direct confirmation does not load old offers even on an eager entry', async ({ page }) => {
@@ -249,9 +280,10 @@ test('BOOKING-OFFERS-OFF: direct confirmation does not load old offers even on a
     window.BookingBenefits.syncNow(false);
     window.dispatchEvent(new Event('business:features-changed'));
   });
+  await review(page);
   const submit=page.getByRole('button',{name:'確認預約送出',exact:true});
   await expect(submit).toBeVisible();
-  await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+  await expect(page.locator('#bookingBenefits')).toBeHidden();
   await submit.click();
   await expect(page.locator('#bookingConfirmMessage')).toContainText('fixture:');
   const result=await page.evaluate(()=>({reads:window.__benefitSyncCount,writes:window.__writes}));
@@ -269,15 +301,16 @@ test('BOOKING-OFFERS-REVOKED: late inventory cannot reopen review or attach a re
   });
   await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
   await page.evaluate(()=>window.BookingBenefits.start({},'fixture',{defer:true}));
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
-  await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+  await selectSlot(page);
+  await expect(page.locator('#bookingBenefits')).toBeVisible();
   await page.evaluate(()=>{
     window.BookingBenefits.setSelection([{kind:'event',id:'EC-OLD'}]);
     window.__allowedBenefits.clear();
     window.dispatchEvent(new Event('business:features-changed'));
     window.__completeBenefits({items:[{kind:'event',selectionId:'EC-OLD',title:'既有贈券',selectable:true}]});
   });
-  await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+  await expect(page.locator('#bookingBenefits')).toBeHidden();
+  await review(page);
   await expect(page.getByRole('button',{name:'確認預約送出',exact:true})).toBeFocused();
   expect(await page.evaluate(()=>[window.BookingBenefits.getItems(), window.BookingBenefits.selectionPayload(),window.__writes])).toEqual([[],[],[]]);
 });
@@ -295,8 +328,8 @@ test('BOOKING-OFFERS-PARTIAL: keep enabled offers, hide disabled ones, and honor
   });
   await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
   await page.evaluate(()=>window.BookingBenefits.start({},'fixture',{defer:true}));
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
-  const modal=page.locator('#bookingBenefitModal');
+  await selectSlot(page);
+  const modal=page.locator('#bookingBenefits');
   await expect(modal.getByRole('checkbox',{name:'本次預約使用啟用的票券'})).toBeVisible();
   await expect(modal.locator('.booking-benefit')).toHaveCount(1);
   await page.evaluate(()=>{
@@ -304,12 +337,13 @@ test('BOOKING-OFFERS-PARTIAL: keep enabled offers, hide disabled ones, and honor
     window.dispatchEvent(new Event('business:features-changed'));
   });
   await expect(modal).toBeHidden();
+  await review(page);
   await expect(page.getByRole('button',{name:'確認預約送出',exact:true})).toBeVisible();
 });
 
 test('AC-PUBLIC-OFFER-DESCRIPTIONS: compact mobile offers show public copy with existing controls', async ({ page }) => {
   await setup(page, 320);
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await selectSlot(page);
   await page.evaluate(() => {
     window.MemberUI = { ...window.MemberUI, pointCardStyleKey: () => 'ocean' };
     window.BookingSystem.bookingBenefits = async () => ({ eventTicketMaxPerDay: 0, items: [
@@ -322,7 +356,7 @@ test('AC-PUBLIC-OFFER-DESCRIPTIONS: compact mobile offers show public copy with 
   });
   await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
   await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
-  const dialog = page.getByRole('dialog', { name: '選擇優惠', exact:true });
+  const dialog = page.locator('#bookingBenefits');
   const description = dialog.locator('.booking-benefit-description');
   await expect(description).toHaveCount(3);
   const activity = dialog.locator('article[data-benefit-kind="calendar"]');
@@ -348,7 +382,7 @@ for (const theme of ['light', 'dark']) {
     await setup(page, 320);
     await page.addStyleTag({ path: path.join(root, 'theme.css') });
     await page.addStyleTag({ path: path.join(root, 'experience.css') });
-    await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+    await selectSlot(page);
     const styles = ['citrus','coral','lagoon','skyline','violet','berry','cocoa','lime','denim','peach'];
     await page.evaluate(({ theme, styles }) => {
       document.documentElement.dataset.theme = theme;
@@ -389,7 +423,7 @@ for (const theme of ['light', 'dark']) {
 
 test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and show remaining space', async ({ page }) => {
   await setup(page, 320);
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await selectSlot(page);
   await page.evaluate(() => {
     window.MemberUI = { ...window.MemberUI, pointCardStyleKey: () => 'citrus' };
     window.BookingSystem.bookingBenefits = async () => ({
@@ -403,7 +437,7 @@ test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and 
   });
   await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
   await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
-  const dialog = page.getByRole('dialog', { name:'選擇優惠', exact:true });
+  const dialog = page.locator('#bookingBenefits');
   const hint = dialog.locator('#bookingBenefitLimits');
   await expect(hint).toContainText('集點卡每日最多 3 張，當日還可選 2 張集點卡券');
   await expect(hint).toContainText('活動票卷每日最多 3 張');
@@ -422,7 +456,7 @@ test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and 
 
 test('AC448-COUNT-05: mobile keyboard swaps the last ticket across kinds and submits exactly 20', async ({ page }) => {
   await setup(page, 320);
-  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await selectSlot(page);
   await page.addScriptTag({ path: path.join(root, 'ui-components.js') });
   await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
   await page.evaluate(() => {
@@ -436,7 +470,7 @@ test('AC448-COUNT-05: mobile keyboard swaps the last ticket across kinds and sub
     window.BookingBenefits.setSelection(events.slice(0,19).map(item => ({kind:item.kind,id:item.selectionId})));
     window.BookingBenefits.start({},'fixture');
   });
-  const dialog = page.getByRole('dialog', { name:'選擇優惠', exact:true });
+  const dialog = page.locator('#bookingBenefits');
   const point = dialog.getByRole('checkbox', { name:'本次預約使用集點券' });
   const last = dialog.locator('[data-booking-benefit-id="E19"]');
   await dialog.locator('#bookingBenefitConditions summary').press('Enter');
@@ -448,7 +482,8 @@ test('AC448-COUNT-05: mobile keyboard swaps the last ticket across kinds and sub
   await last.press('Space');
   await expect(point).toHaveCount(0);
   await expect(dialog.locator('#bookingBenefitConditionsList')).toContainText('已選 20 張，還可選 0 張');
-  await dialog.getByRole('button', { name:'確認使用優惠送出預約' }).click();
+  await review(page);
+  await submit(page);
   const submitted = await page.evaluate(() => window.__writes.at(-1).payload.benefits);
   expect(submitted).toEqual(Array.from({length:20}, (_, i) => ({kind:'event',id:'E'+i})));
 });
@@ -468,12 +503,13 @@ test('AC-DATED-TICKET-LIMITS: switching the booking date discards an earlier dai
     window.BookingBenefits.start({},'fixture',{defer:true});
     window.BookingBenefits.setSelection([{kind:'event',id:'OLD-TICKET'}]);
   });
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  await selectSlot(page);
   await expect.poll(()=>page.evaluate(()=>window.__benefitReads.map(r=>r.date))).toEqual(['2026-12-12']);
-  await expect(page.locator('#useBookingBenefitsButton')).toBeDisabled();
-  await page.locator('#backToBookingReviewButton').click();
+  await review(page);
+  await expect(page.locator('#confirmBookingButton')).toBeDisabled();
+  await back(page);
   await page.locator('#bookingDate').fill('2026-12-13');
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  await selectSlot(page);
   await page.evaluate(()=>window.__benefitResolvers[0]({
     eventTicketMaxPerDay:1,eventTicketRemaining:1,items:[
       {kind:'event',id:'OLD',selectionId:'OLD-TICKET',title:'舊日期票卷',selectable:true},
@@ -486,12 +522,12 @@ test('AC-DATED-TICKET-LIMITS: switching the booking date discards an earlier dai
       {kind:'event',id:'NEW',selectionId:'OLD-TICKET',title:'現行日期票卷',selectable:true},
     ],
   }));
-  const modal=page.locator('#bookingBenefitModal');
+  const modal=page.locator('#bookingBenefits');
   await expect(modal.locator('#bookingBenefitLimits')).toContainText('當日還可選 0 張活動票卷');
   await expect(modal.getByRole('checkbox')).toHaveCount(0);
   expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([]);
   await expect(modal.locator('#bookingBenefitsStatus')).toContainText('已取消勾選');
-  await expect(modal.locator('#useBookingBenefitsButton')).toBeDisabled();
+  await expect(modal.locator('#clearBookingBenefitsButton')).toBeHidden();
 });
 
 
@@ -618,13 +654,14 @@ for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light']]){
    refreshReminderOptions('1');state.reminderReviewedPreference=JSON.stringify({reminderEnabled:true,reminderLeadHours:1});
    state.serverClockEpochMs=Date.parse('2026-12-13T02:00:00+08:00');state.serverClockMonotonicMs=performance.now();refreshReminderOptions();
   });
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
-  await expect(page.locator('#bookingConfirmMessage')).toContainText('預約內容已變更');
+  await review(page);
+  await submit(page);
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('提醒時間已更新');
   expect(await page.evaluate(()=>window.__writes.length)).toBe(0);
  });
 }
 
-test('AC-REMINDER-REVIEW: expiry during benefits review blocks the write until explicitly re-reviewed',async({page})=>{
+test('AC-REMINDER-REVIEW: expiry during final review blocks the write until explicitly re-reviewed',async({page})=>{
  await setup(page);
  await page.evaluate(()=>{
   const {state,refreshReminderOptions}=window.__bookingBenefitFlowTest;
@@ -632,15 +669,15 @@ test('AC-REMINDER-REVIEW: expiry during benefits review blocks the write until e
   state.serverClockEpochMs=Date.parse('2026-12-12T23:00:00+08:00');state.serverClockMonotonicMs=performance.now();
   refreshReminderOptions('1');state.reminderReviewedPreference=JSON.stringify({reminderEnabled:true,reminderLeadHours:1});
  });
- await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
- await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+ await review(page);
+ await expect(page.locator('#bookingConfirmModal')).toBeVisible();
  await page.evaluate(()=>{
   const {state,refreshReminderOptions}=window.__bookingBenefitFlowTest;
   state.serverClockEpochMs=Date.parse('2026-12-12T23:30:00+08:00');state.serverClockMonotonicMs=performance.now();
   refreshReminderOptions();
  });
- await page.locator('#skipBookingBenefitsButton').click();
- await expect(page.locator('#bookingBenefitSubmitMessage')).toContainText('提醒時間已更新');
+ await submit(page);
+ await expect(page.locator('#bookingConfirmMessage')).toContainText('提醒時間已更新');
  expect(await page.evaluate(()=>window.__writes.length)).toBe(0);
 });
 
@@ -667,8 +704,9 @@ async function preparationFixture(page,query,{site=preparationSite,direct=false}
       window.dispatchEvent(new Event('business:features-changed'));
     }
   },direct);
-  if(!direct)await page.locator('#confirmBookingButton').click();
-  const button=page.locator(direct?'#confirmBookingButton':'#useBookingBenefitsButton');
+  await selectSlot(page);
+  await review(page);
+  const button=page.locator('#confirmBookingButton');
   return async(answer=null)=>{
     const dialogs=[];
     const handler=async dialog=>{
@@ -707,7 +745,7 @@ test('AC-952-PREP-01 opt-in prepares locally first and sends the identical revie
     };
   });
   await submit('已核准送出');
-  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
+  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking());
   const writes=await page.evaluate(()=>window.__writes);
   expect(writes).toHaveLength(1);
   expect(writes[0].action).toBe('user.booking.create');
@@ -788,9 +826,9 @@ test('AC448-COUNT-07: offline benefit retry gates ticket use but keeps the no-be
     };
     window.BookingBenefits.start({},'fixture',{defer:true});
   });
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
-  const modal=page.locator('#bookingBenefitModal'), use=modal.locator('#useBookingBenefitsButton');
-  const retry=modal.getByRole('button',{name:'重新載入'}), skip=modal.locator('#skipBookingBenefitsButton');
+  await selectSlot(page);
+  const modal=page.locator('#bookingBenefits'), use=page.locator('#confirmBookingButton');
+  const retry=modal.getByRole('button',{name:'重新載入'}), skip=modal.locator('#clearBookingBenefitsButton');
   await modal.getByRole('checkbox').press('Space');
   await expect(use).toBeEnabled();
   await modal.locator('#bookingBenefitConditions summary').press('Enter');
@@ -798,13 +836,19 @@ test('AC448-COUNT-07: offline benefit retry gates ticket use but keeps the no-be
   await expect(modal.locator('#bookingBenefitsStatus')).toContainText('重新載入');
   await expect(modal.locator('#bookingBenefitConditionsList')).toBeVisible();
   await expect(modal.locator('#bookingBenefitConditionsList')).toContainText('限指壓 60 分');
-  await expect(use).toBeDisabled();await expect(skip).toBeEnabled();
-  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
-  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
-  await skip.click();
-  await expect(modal.locator('#bookingBenefitSubmitMessage')).toContainText('fixture:');
-  expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.benefits))).toEqual([[]]);
+  await expect(skip).toBeEnabled();
+  await review(page);
   await expect(use).toBeDisabled();
+  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking());
+  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+  await back(page);
+  await skip.click();
+  await review(page);
+  await submit(page);
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('fixture:');
+  expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.benefits))).toEqual([[]]);
+  await back(page);
+  await expect(skip).toBeHidden();
   await page.evaluate(()=>{
     window.__offline=false;
     window.BookingSystem.request=async(_config,_role,_token,action,payload)=>{
@@ -814,9 +858,12 @@ test('AC448-COUNT-07: offline benefit retry gates ticket use but keeps the no-be
     };
   });
   await retry.press('Enter');
-  await expect(use).toBeEnabled();await expect(retry).toBeHidden();
+  await expect(retry).toBeHidden();
+  await modal.getByRole('checkbox').press('Space');
+  await review(page);
+  await expect(use).toBeEnabled();
   await use.click();
-  await expect(modal.locator('#bookingBenefitSubmitMessage')).toContainText('目前無法確認');
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('目前無法確認');
   expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.benefits))).toEqual([[],[{kind:'event',id:'A'}]]);
   // Keep the deduplication key of that uncertain write through a pending refresh.
   const requestId=await page.evaluate(()=>window.__writes[1].payload.requestId);
@@ -827,13 +874,15 @@ test('AC448-COUNT-07: offline benefit retry gates ticket use but keeps the no-be
     window.BookingBenefits.syncNow();
   });
   await expect(use).toBeDisabled();
-  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking(true));
+  await page.evaluate(()=>window.__bookingBenefitFlowTest.confirmBooking());
   expect(await page.evaluate(()=>window.__writes.length)).toBe(2);
   await page.evaluate(()=>{window.__offline=true;window.__release();});
-  await expect(retry).toBeVisible();
   await expect(use).toBeDisabled();
+  await back(page);
+  await expect(retry).toBeVisible();
   await page.evaluate(()=>{window.__offline=false;window.BookingSystem.bookingBenefits=window.__load;});
   await retry.press('Enter');
+  await review(page);
   await expect(use).toBeEnabled();
   await use.click();
   expect(await page.evaluate(()=>window.__writes[2].payload.requestId)).toBe(requestId);
@@ -856,34 +905,36 @@ test('AC448-COUNT-07: recovering the first read preserves a no-ticket retry ID u
     };
     window.BookingBenefits.start({},'fixture',{defer:true});
   });
-  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
-  const modal=page.locator('#bookingBenefitModal');
+  await selectSlot(page);
+  const modal=page.locator('#bookingBenefits');
   const retry=modal.getByRole('button',{name:'重新載入'});
-  const send=async id=>{
-    await modal.locator('#'+id).click();
-    await expect(modal.locator('#bookingBenefitSubmitMessage')).toContainText('目前無法確認');
+  const send=async()=>{
+    await review(page);
+    await submit(page);
+    await expect(page.locator('#bookingConfirmMessage')).toContainText('目前無法確認');
+    await back(page);
     return page.evaluate(()=>window.__writes.at(-1).payload);
   };
   await expect(retry).toBeVisible();
   await page.evaluate(()=>window.BookingBenefits.setServiceContext(['S-TEST']));
   await expect(retry).toBeVisible();
-  const first=await send('skipBookingBenefitsButton');
+  const first=await send();
   expect(first.requestId).toBeTruthy();expect(first.benefits).toEqual([]);
   await retry.press('Enter');
   await expect(modal.getByRole('checkbox')).toHaveCount(2);
-  expect(await send('skipBookingBenefitsButton')).toEqual(first);
+  expect(await send()).toEqual(first);
   await page.evaluate(()=>window.dispatchEvent(new Event('business:features-changed')));
   await expect(modal.locator('#bookingBenefitsList')).toHaveAttribute('aria-busy','false');
-  expect(await send('skipBookingBenefitsButton')).toEqual(first);
+  expect(await send()).toEqual(first);
   const pick=id=>modal.locator('[data-booking-benefit-id="'+id+'"]').press('Space');
   await pick('A');
-  const useA=await send('useBookingBenefitsButton');
+  const useA=await send();
   expect(useA.requestId).not.toEqual(first.requestId);
   expect(useA.benefits).toEqual([{kind:'event',id:'A'}]);
   await pick('A');
-  await expect(modal.locator('#useBookingBenefitsButton')).toBeDisabled();
+  await expect(modal.locator('#clearBookingBenefitsButton')).toBeHidden();
   await pick('B');
-  const useB=await send('useBookingBenefitsButton');
+  const useB=await send();
   expect(useB.requestId).not.toEqual(useA.requestId);
   expect(useB.benefits).toEqual([{kind:'event',id:'B'}]);
   expect(await page.evaluate(()=>[window.__reads,window.__writes.length])).toEqual([3,5]);

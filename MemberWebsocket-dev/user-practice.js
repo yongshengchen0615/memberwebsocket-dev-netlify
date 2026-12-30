@@ -59,8 +59,7 @@
         input('note','備註（選填）','練習備註',{required:false,maxLength:500})
       ]);
     };
-    const benefits=id=>fields(id,'本次可使用優惠','選擇優惠或不使用優惠，再模擬送出。',[choice('benefit','優惠',[['none','不使用優惠'],...(has('benefits')?[['demo','練習優惠：折抵100元']]:[])])],{action:'送出預約（模擬）'});
-    const time=(id,options)=>fields(id,'選擇可預約時間','點選示例時間。',[choice('time','可預約時間',options),...(has('reminder')?[choice('reminder','LINE 預約提醒',[['none','不提醒'],['hour','提前一小時']])]:[]),input('note','備註（選填）','練習預約',{required:false,maxLength:500})]);
+    const time=(id,options)=>fields(id,'選擇可預約時間','點選示例時間。',[choice('time','可預約時間',options),...(has('benefits')?[choice('benefit','優惠（選填）',[['none','不使用優惠'],['demo','練習票券（核銷時確認）']],{required:false})]:[]),...(has('reminder')?[choice('reminder','LINE 預約提醒',[['none','不提醒'],['hour','提前一小時']])]:[]),input('note','備註（選填）','練習預約',{required:false,maxLength:500})]);
     switch(surface){
     case 'memberSetup':
       add(fields('setup-profile','填寫會員資料','以下是練習資料，不要輸入自己的真實電話。',profileFields));if(has('setupOtp'))add(otp('setup-verify'));
@@ -99,11 +98,11 @@
       if(!has('bookingBlocked')){
         add(act('booking-notice','預約說明','先閱讀練習預約規則。','確認',{details:'示例：預約日期、項目及服務時間由店家確認。'}),fields('booking-date','選擇預約日期','從練習日期卡片選擇，不占用名額。',[choice('date','可預約日期',[['tomorrow','明日・可預約'],['later','後日・可預約']])]),act('booking-day','日期預約資料','這一天尚有練習名額。','線上預約'),person('booking-person','第一位預約人（本人）'));
         if(has('groupBooking'))add(act('booking-add','多人預約','練習增加第二位預約人，逐位選擇。','增加預約人'),person('booking-companion','第二位預約人'));
-        add(time('booking-time',[['10','10:00'],['14','14:00']]),act('booking-review','確認預約內容','核對每位練習預約人、服務、日期與時間。','下一步：選擇優惠',{reviewFrom:'booking-date'}),benefits('booking-benefits'),result('booking-result','模擬預約已送出','未占用名額、未扣點、未發出 LINE 通知。'));
+        add(time('booking-time',[['10','10:00'],['14','14:00']]),act('booking-review','確認預約內容','核對每位練習預約人、服務、日期與時間。','確認預約送出（模擬）',{reviewFrom:'booking-date'}),result('booking-result','模擬預約已送出','未占用名額、未扣點、未發出 LINE 通知。'));
       }else add(act('booking-blocked','目前無法新增預約','查看店家設定的限制原因。','查看原因',{details:has('noShowRestricted')?'示例：因爽約次數達限制，暫時無法線上預約；既有預約仍可查詢。':'示例：待確認預約已達上限，現有預約仍可查詢。'}));
       add(act('booking-history','我的預約','查看練習日期中的預約紀錄。','查看預約資料',{details:'示例：明日10:00・已確認・腳底按摩'}));
       if(has('noShowHistory'))add(fields('booking-no-show-history','爽約紀錄','點選練習日期查看紀錄。',[choice('date','爽約日期',[['past','昨日・爽約']])]),act('booking-no-show-record','查看爽約資料','查看練習紀錄；不變更正式狀態。','查看預約資料',{details:'示例：已過預約日期、由管理員確認為爽約；可查看原預約資料。'}));
-      if(has('modifyBooking'))add(act('booking-edit-open','修改預約','開啟允許修改的示例預約。','修改預約'),person('booking-edit-person','修改預約項目'),time('booking-edit-time',[['14','14:00'],['15','15:00']]),act('booking-edit-review','確認修改內容','核對修改後的練習預約。','下一步：選擇優惠',{reviewFrom:'booking-edit-person'}),benefits('booking-edit-submit'),result('booking-edit-result','模擬改約完成','正式預約不受影響。'));
+      if(has('modifyBooking'))add(act('booking-edit-open','修改預約','開啟允許修改的示例預約。','修改預約'),person('booking-edit-person','修改預約項目'),time('booking-edit-time',[['14','14:00'],['15','15:00']]),act('booking-edit-review','確認修改內容','核對修改後的練習預約。','確認預約送出（模擬）',{reviewFrom:'booking-edit-person'}),result('booking-edit-result','模擬改約完成','正式預約不受影響。'));
       if(has('cancelBooking'))add(act('booking-cancel-open','取消預約','開啟允許取消的示例預約。','取消預約'),act('booking-cancel-submit','確認取消預約','核對示例預約。','確認取消（模擬）'),result('booking-cancel-result','模擬取消完成','未取消正式預約或通知任何人。'));
       if(has('bookingReceipt'))add(act('booking-receipt-open','拍攝收據送出審核','在示例已確認預約中開啟收據。','拍攝收據送出審核'),act('booking-receipt-photo','拍攝收據','使用示例收據，不啟用相機。','拍攝收據（模擬）',{details:'示例收據：腳底按摩800元。'}),act('booking-receipt-submit','確認送出審核','已核對示例收據。','送出審核（模擬）'),result('booking-receipt-result','模擬收據送審完成','未上傳相片或變更預約。'));
       if(has('snapshot')){
@@ -233,7 +232,6 @@
           }
           if(f.service){const selected=f.options.find(([key])=>key===values[f.key]);group.querySelector('[data-selected-service]').textContent=selected?'目前選擇：'+selected[1].replace('　增加',''):'尚未選擇預約項目';group.querySelector('[data-remove-service]').hidden=!selected;}
         }
-        if(['booking-benefits','booking-edit-submit'].includes(step.id)&&primaryAction)primaryAction.textContent=values.benefit==='demo'?'確認使用優惠送出預約（模擬）':'不使用優惠送出預約（模擬）';
         error.textContent='';
       }
       const actions=make('div','','member-practice-actions');body.append(error);

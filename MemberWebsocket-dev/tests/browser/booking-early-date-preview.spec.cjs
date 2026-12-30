@@ -424,11 +424,11 @@ test('first available batch can be selected before the latter batch and completi
   await expect(first).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('#slotGrid')).toHaveAttribute('data-loading','true');
   await expect(page.locator('#submitBookingButton')).toBeEnabled();
-  await page.locator('#submitBookingButton').click();
-  await page.locator('#confirmBookingButton').click();
-  await expect(page.locator('#skipBookingBenefitsButton')).toBeEnabled();
+  await expect(page.locator('#appointmentPanel #bookingBenefits')).toBeVisible();
   await expect.poll(()=>h.calls.includes('user.booking.benefits')).toBe(true);
-  await page.locator('#backToBookingReviewButton').click();
+  await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#confirmBookingButton')).toBeEnabled();
+  await expect(page.locator('#confirmBookingButton')).toHaveText('確認預約送出');
   await page.locator('#closeBookingConfirmButton').click();
   await page.evaluate(slot=>fixtureSlotStreams[0].push({type:'batch',slots:[slot]}),available('14'));
   await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'})).toBeVisible();
@@ -853,7 +853,7 @@ test('only the expanded date shows its own roster envelope, without an additiona
  }finally{h.hold.release();}
 });
 
-async function openBenefitReview(page,h,named){
+async function pickBenefitSlot(page,h,named){
   h.hold.release();
   await expect(page.locator('#bookingView')).toBeVisible();
   await page.locator(`#calendarGrid [data-date="${h.open}"]`).click();
@@ -870,8 +870,117 @@ async function openBenefitReview(page,h,named){
    stream.finish({totalDurationMinutes:40});
   },h.open);
   await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+}
+
+for (const [width, colorScheme] of [[320, 'light'],[390, 'dark'],[1280, 'light'],[1280, 'dark']]) {
+ test('AC507-01: inline benefits update the quote before the only confirmation '+width+'/'+colorScheme, async ({page})=>{
+  await page.setViewportSize({width,height:780});
+  await page.emulateMedia({colorScheme});
+  const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,offerDetails:true});
+  try {
+   await pickBenefitSlot(page,h,true);
+   const offers=page.locator('#appointmentPanel #bookingBenefits');
+   await expect(offers).toBeVisible();
+   await expect(page.locator('#bookingBenefitModal')).toHaveCount(0);
+   await expect(page.locator('#bookingConfirmModal')).toBeHidden();
+   const choice=offers.getByRole('checkbox');
+   await expect(choice).toHaveCount(1);
+   await choice.check();
+   await expect(choice).toBeChecked();
+   await expect(page.locator('#bookingBenefitSelectionStatus')).toContainText('已選 1 張');
+   await expect(page.locator('#bookingBenefitSelectionStatus')).toContainText('NT 600');
+   await expect(page.locator('#selectionSummary')).toContainText('腳底優惠券');
+   await expect(page.locator('#selectionSummary')).toContainText('600');
+   await expect(page.locator('#selectionSummary')).not.toContainText('不符合指壓券');
+   expect(await offers.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+   await page.locator('#submitBookingButton').click();
+   await expect(page.locator('#bookingConfirmSummary')).toContainText('腳底優惠券');
+   await expect(page.locator('#bookingConfirmSummary')).toContainText('600');
+   const confirm=page.locator('#confirmBookingButton');
+   await expect(confirm).toBeFocused();
+   await expect(confirm).toHaveText('確認預約送出');
+   await page.keyboard.press('Escape');
+   await expect(page.locator('#submitBookingButton')).toBeFocused();
+   await expect(choice).toBeChecked();
+   await choice.uncheck();
+   await expect(page.locator('#selectionSummary')).not.toContainText('腳底優惠券');
+   await choice.check();
+   await page.locator('#submitBookingButton').click();
+   const writes=()=>h.requests.filter(x=>x.action==='user.booking.group.create');
+   expect(writes()).toHaveLength(0);
+   await confirm.evaluate(button=>{button.click();button.click();});
+   await expect.poll(()=>writes().length).toBe(1);
+   expect(writes()[0].benefits).toEqual([{kind:'event',id:'fixture-offer-claim'}]);
+   expect(h.requests.filter(x=>x.action==='user.booking.benefits'&&x.bookingDate===h.open)).toHaveLength(1);
+  } finally {h.hold.release();}
+ });
+}
+
+test('AC507-02: merchant grants revalidate mixed selections and cannot silently drop reviewed tickets',async({page})=>{
+ await page.setViewportSize({width:390,height:780});
+ const offerDetails={eventTicketMaxPerDay:1,eventTicketRemaining:1,pointTicketMaxPerRedemption:1,pointTicketRemaining:1,items:[
+  {kind:'event',id:'offer',selectionId:'event-claim',title:'合成活動票',selectable:true},
+  {kind:'points',id:'reward',selectionId:'points-claim',title:'合成集點券',cardId:'test-card',pointCost:1,pointBalance:2,selectable:true},
+  {kind:'calendar',id:'activity',title:'合成會員活動',selectable:false},
+  {kind:'event',id:'expired',selectionId:'expired',title:'過期的活動券',locked:true,selectable:false},
+ ]};
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,offerDetails});
+ const refresh=async grants=>{
+  h.setFeatureGrants(grants);
+  await page.evaluate(cfg=>window.BusinessContext.refresh(cfg),config);
+ };
+ try {
+  await pickBenefitSlot(page,h,true);
+  const region=page.locator('#appointmentPanel #bookingBenefits');
+  const selected=()=>page.evaluate(()=>BookingBenefits.selectionPayload());
+  const submit=page.locator('#submitBookingButton'),confirm=page.locator('#confirmBookingButton');
+  const writes=()=>h.requests.filter(x=>x.action==='user.booking.group.create');
+  await expect(region).toBeHidden();
+  expect(h.calls).not.toContain('user.booking.benefits');
+  await refresh({events:true,points:true,calendar:true});
+  await expect(region).toBeVisible();
+  await expect(region.getByRole('checkbox')).toHaveCount(2);
+  await expect(region).not.toContainText('過期的活動券');
+  await expect(region).toContainText('合成會員活動');
+  await expect(region.locator('[data-benefit-kind="calendar"] input')).toHaveCount(0);
+  await region.locator('[data-booking-benefit-id="event-claim"]').check();
+  await region.locator('[data-booking-benefit-id="points-claim"]').check();
+  await expect(page.locator('#bookingBenefitSelectionStatus')).toContainText('已選 2 張');
+  await submit.click();
+  await expect(page.locator('#bookingConfirmSummary')).toContainText('合成活動票、合成集點券');
+  await refresh({events:false,points:true,calendar:false});
+  await expect(confirm).toBeDisabled();
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('優惠資格已變更');
+  await expect(page.locator('#bookingConfirmSummary')).not.toContainText('合成活動票');
+  await page.locator('#cancelBookingConfirmButton').click();
+  await expect(region.getByRole('checkbox')).toHaveCount(1);
+  expect(await selected()).toEqual([{kind:'points',id:'points-claim'}]);
+  await expect(page.locator('#selectionSummary')).not.toContainText('合成活動票');
+  await expect(page.locator('#selectionSummary')).toContainText('合成集點券');
+  await refresh({events:false,points:false,calendar:false});
+  await expect(region).toBeHidden();
+  await expect(page.locator('#formMessage')).toContainText('已取消不適用');
+  await expect(page.locator('#selectionSummary')).not.toContainText('合成集點券');
+  expect(await selected()).toEqual([]);
+  expect(writes()).toHaveLength(0);
+  await submit.click();
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect.poll(()=>writes().length).toBe(1);
+  expect(writes()[0].benefits).toEqual([]);
+ }finally{h.hold.release();}
+});
+
+async function openBenefitReview(page,h,named){
+  await pickBenefitSlot(page,h,named);
+  if(named) {
+    await expect(page.locator('#bookingConfirmModal')).toBeHidden();
+    await expect(page.locator('#bookingBenefits')).toBeVisible();
+    return;
+  }
+  await expect(page.locator('#bookingBenefits')).toBeHidden();
   await page.locator('#submitBookingButton').click();
-  await expect(page.locator('#confirmBookingButton')).toHaveText(named?'下一步：選擇優惠':'確認預約送出');
+  await expect(page.locator('#confirmBookingButton')).toHaveText('確認預約送出');
   await page.locator('#confirmBookingButton').click();
 }
 
@@ -921,7 +1030,7 @@ test('AC448-CATALOG-05: saved admin alternatives reach the real member review th
   try {
     await openBenefitReview(page,h,true);
     const details=page.locator('#bookingBenefitConditions');
-    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+    await expect(page.locator('#bookingBenefits')).toBeVisible();
     await expect(details).toBeVisible();
     await details.locator('summary').focus();
     await expect(details.locator('summary')).toBeFocused();
@@ -950,8 +1059,8 @@ for (const width of [390,1280]) test('AC448-CATALOG-06: delayed inventory and a 
   try {
     await openBenefitReview(page,h,true);
     const details=page.locator('#bookingBenefitConditions'),summary=details.locator('summary');
-    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
-    await expect(page.locator('#closeBookingBenefitButton')).toBeFocused();
+    await expect(page.locator('#bookingBenefits')).toBeVisible();
+    await expect(page.locator('#slotGrid .slot-button.selected')).toBeFocused();
     await expect(details).toBeHidden();
     h.benefitsHold.release();
     await expect(details).toBeVisible();
@@ -983,7 +1092,7 @@ for(const [named,race,none] of [[false,false,false],[true,false,false],[false,tr
  try{
   await openBenefitReview(page,h,named);
   if(named) {
-   await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+   await expect(page.locator('#bookingBenefits')).toBeVisible();
    const details=page.locator('#bookingBenefitConditions'),summary=details.locator('summary');
    await expect(summary).toBeVisible();
    await expect(page.locator('#bookingBenefitsList')).not.toContainText('預約項目限制');
@@ -1014,7 +1123,7 @@ for(const [named,race,none] of [[false,false,false],[true,false,false],[false,tr
    await expect.poll(()=>h.requests.filter(x=>x.action==='user.booking.group.create').length).toBe(1);
    expect(h.requests.find(x=>x.action==='user.booking.group.create').benefits).toEqual([]);
    expect(h.calls).not.toContain('user.booking.benefits');
-   await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+   await expect(page.locator('#bookingBenefits')).toBeHidden();
    if(race){
     await expect(page.locator('#bookingConfirmModal')).toBeHidden();
     await expect(page.locator('#bookingPendingLimitNotice')).toBeVisible();
@@ -1805,16 +1914,15 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
   },{date:h.open,group});
   expect(await page.evaluate(()=>JSON.stringify(fixtureSlotStreams.map(f=>f.input)))).not.toContain('只在教學畫面');
   await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  if(group){
+   await expect(page.locator('#bookingBenefits')).toBeVisible();
+   await expect(page.locator('[data-booking-practice-step]')).toContainText('適用優惠');
+  }
   await page.locator('#submitBookingButton').click();
   await expect(page.locator('#bookingConfirmModal')).toBeVisible();
   await expect(page.locator('#bookingConfirmSummary')).toContainText('只在教學畫面顯示的測試備註');
   await page.locator('#confirmBookingButton').click();
-  if(group){
-   await expect(page.locator('#bookingBenefitModal')).toBeVisible();
-   await expect(page.locator('[data-booking-practice-step]')).toContainText('適用優惠');
-   await page.locator('#skipBookingBenefitsButton').click();
-   await expect(page.locator('#bookingBenefitSubmitMessage')).toContainText('模擬預約送出完成');
-  }else await expect(page.locator('#bookingConfirmMessage')).toContainText('模擬預約送出完成');
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('模擬預約送出完成');
   expect(writes()).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
@@ -1874,17 +1982,19 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
    await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'13:00',endTime:'13:40',startAt:date+'T13:00',endAt:date+'T13:40',available:true},{startTime:'14:00',endTime:'14:40',startAt:date+'T14:00',endAt:date+'T14:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
    await page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'}).click();
    await expect(page.locator('#slotGrid .selected')).toHaveText('14:00–14:40');
-   await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
-   await expect(page.locator('#bookingBenefitModal')).toBeVisible();
-   const skip=page.locator('#skipBookingBenefitsButton'),use=page.locator('#useBookingBenefitsButton');
-   const result=page.locator('#bookingBenefitSubmitMessage');
+   await expect(page.locator('#bookingBenefits')).toBeVisible();
+   const review=page.locator('#submitBookingButton'),use=page.locator('#confirmBookingButton');
+   const clear=page.locator('#clearBookingBenefitsButton'),result=page.locator('#bookingConfirmMessage');
    if(practiceTicket){
     const ticket=page.locator('[data-booking-benefit-id="EC-TEST"]');
-    await page.locator('#bookingBenefitsList').getByText('合成活動券',{exact:true}).click();await expect(ticket).toBeChecked();await expect(use).toBeEnabled();
+    await page.locator('#bookingBenefitsList').getByText('合成活動券',{exact:true}).click();await expect(ticket).toBeChecked();
+    await review.click();
+    await expect(page.locator('#bookingConfirmSummary')).toContainText('合成活動券');
+    await expect(use).toBeEnabled();
     practiceTicket.pending=gate();
     await use.click();
     await practiceTicket.requested.wait;
-    await expect(use).toBeDisabled();await expect(skip).toBeDisabled();
+    await expect(use).toBeDisabled();await expect(clear).toBeDisabled();
     if(operation==='edit-expired'){
      practiceTicket.remaining=0;
      await page.evaluate(()=>window.BookingBenefits.syncNow());
@@ -1909,7 +2019,7 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      await expect(page.locator('#nativeBookingPracticeNotice')).toHaveCount(0);
      practiceTicket.pending.release();
      await (await response).finished();
-     await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+     await expect(page.locator('#bookingBenefits')).toBeHidden();
      await expect(result).not.toContainText('模擬修改預約完成');
      expect(writes()).toEqual([]);
      return;
@@ -1929,10 +2039,10 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      await expect(note).toHaveValue('只改教學備註');
      if(operation==='edit-slot-changed'){
       await expect(page.locator('#slotGrid .selected')).toHaveText('13:00–13:40');
-      await page.locator('#backToBookingReviewButton').click();await page.locator('#closeBookingConfirmButton').click();
+      await page.locator('#closeBookingConfirmButton').click();
       await page.locator('#slotGrid .slot-button').first().click();
-      await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
-      await skip.click();await expect(result).toContainText('模擬修改預約完成');
+      await review.click();await use.click();
+      await expect(result).toContainText('模擬修改預約完成');
      }
      expect(writes()).toEqual([]);
      return;
@@ -1941,15 +2051,18 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      await expect(result).toContainText('優惠已變更');
      await expect(result).not.toContainText('模擬修改預約完成');
      expect(writes()).toEqual([]);
-     await skip.click();
+     await page.locator('#cancelBookingConfirmButton').click();
+     await expect(clear).toBeHidden();
+     await review.click();
+     await use.click();
     }
-   }else await skip.click();
+   }else {await review.click();await use.click();}
    await expect(result).toContainText('模擬修改預約完成');
    if(operation==='edit-valid'){
     practiceTicket.remaining=0;
     await page.evaluate(()=>window.BookingBenefits.syncNow());
     await expect(page.locator('#bookingBenefitsStatus')).toContainText('已取消勾選');
-    await expect(use).toBeDisabled();await expect(skip).toBeDisabled();
+    await expect(use).toBeDisabled();await expect(clear).toBeDisabled();
     await expect(result).toContainText('模擬修改預約完成');
    }
   }

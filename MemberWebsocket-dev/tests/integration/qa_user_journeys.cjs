@@ -134,12 +134,12 @@ test('recipient runtime cancels without debit, fails friend fetch, and blocks se
  }finally{w.close();}
 });
 
-test('Human E2E booking runner completes either final-benefits choice after review',async()=>{
+test('Human E2E booking runner completes inline benefits or no selection through the final review',async()=>{
  const d=await page('booking'),w=d.window;
  try{
   const get=id=>w.document.getElementById(id);
-  const dialog=get('bookingBenefitModal'),review=get('confirmBookingButton');
-  assert.ok(dialog && review && get('useBookingBenefitsButton') && get('skipBookingBenefitsButton'));
+  const dialog=get('bookingConfirmModal'),review=get('confirmBookingButton');
+  assert.ok(dialog && review && get('bookingBenefits') && get('clearBookingBenefitsButton'));
   const group=w.document.createElement('div');
   group.className='booking-benefit-group';
   group.dataset.benefitKind='points';
@@ -154,12 +154,12 @@ test('Human E2E booking runner completes either final-benefits choice after revi
   const submitted=[];
   w.BookingBenefits={selectionPayload:()=>chosen?[{kind:'points',id:'PT-QA'}]:[]};
   review.disabled=false;
-  review.addEventListener('click',()=>dialog.classList.remove('hidden'));
-  const use=get('useBookingBenefitsButton'),skip=get('skipBookingBenefitsButton');
-  use.disabled=true;
-  checkbox.addEventListener('change',()=>{chosen=checkbox.checked;use.disabled=!chosen;});
-  use.addEventListener('click',()=>submitted.push({used:true,benefits:w.BookingBenefits.selectionPayload()}));
-  skip.addEventListener('click',()=>submitted.push({used:false,benefits:[]}));
+  get('bookingBenefits').hidden=false;
+  get('submitBookingButton').disabled=false;
+  get('submitBookingButton').addEventListener('click',e=>{e.preventDefault();dialog.classList.remove('hidden');});
+  checkbox.addEventListener('change',()=>{assert.ok(dialog.classList.contains('hidden'));chosen=checkbox.checked;});
+  review.addEventListener('click',()=>submitted.push({used:chosen,benefits:w.BookingBenefits.selectionPayload()}));
+  get('submitBookingButton').click();
 
   const runner=nodes(w);
   const skipped=await runner.finishBookingAfterBenefitReview();

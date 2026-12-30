@@ -673,8 +673,9 @@ test('R2 booking full workflow with enabled options and isolated real modal, man
  try{
   await current.ready();const toggle=d.getElementById('bookingAccessibleToggle');toggle.hidden=false;toggle.disabled=false;toggle.classList.remove('hidden');
   w.dispatchEvent(new w.CustomEvent('user-tour:ready',{detail:{surface:'booking',profile:profile(),practiceCapabilities:{groupBooking:true,modifyBooking:true,cancelBooking:true,reminder:true}}}));await tick();w.BookingReceipts={getPracticeSnapshotLocationPolicy:async()=>false};d.getElementById('openMemberTour').click();await tick();
-  const visited=completePractice(current,(id,p)=>{if(id==='booking-person'){assert.equal(p.querySelector('[data-field="technician"]').hidden,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}if(id==='booking-edit-submit'){p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}});
-  for(const id of ['booking-date','booking-person','booking-companion','booking-time','booking-review','booking-benefits','booking-result','booking-history','booking-edit-review','booking-edit-submit','booking-cancel-submit','booking-snapshot-submit','booking-snapshot-withdraw-result','booking-done'])assert.ok(visited.includes(id),id);
+  const visited=completePractice(current,(id,p)=>{if(id==='booking-person'){assert.equal(p.querySelector('[data-field="technician"]').hidden,true);p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}if(id==='booking-time'||id==='booking-edit-time'){assert.ok(p.querySelector('[data-field="benefit"]'));p.querySelector('.member-practice-actions button:last-child').click();assert.equal(p.dataset.step,id);}});
+  for(const id of ['booking-date','booking-person','booking-companion','booking-time','booking-review','booking-result','booking-history','booking-edit-time','booking-edit-review','booking-edit-result','booking-cancel-submit','booking-snapshot-submit','booking-snapshot-withdraw-result','booking-done'])assert.ok(visited.includes(id),id);
+  assert.equal(visited.includes('booking-benefits')||visited.includes('booking-edit-submit'),false);
   for(const id of ['appointmentPanel','bookingAccessiblePanel','bookingDayModal'])assert.equal(d.getElementById(id).classList.contains('hidden'),true);
  }finally{current.dom.window.close();}
 });
@@ -803,7 +804,7 @@ test('AC505-practice: the booking settings projection passes only rule flags to 
 
 test('R2 disabled features are not practiced and new real modal closes practice',async()=>{
  const current=await page({surface:'booking',query:''});const {w,dialog}=current,d=w.document;
- try{await current.ready();d.getElementById('openMemberTour').click();const visited=completePractice(current);for(const id of ['booking-companion','booking-edit-submit','booking-cancel-submit','booking-snapshot-submit'])assert.ok(!visited.includes(id),id);d.getElementById('openMemberTour').click();d.getElementById('bookingNoticeModal').classList.remove('hidden');await tick();assert.equal(dialog.classList.contains('hidden'),true);}
+ try{await current.ready();d.getElementById('openMemberTour').click();const visited=completePractice(current);for(const id of ['booking-companion','booking-edit-time','booking-cancel-submit','booking-snapshot-submit'])assert.ok(!visited.includes(id),id);d.getElementById('openMemberTour').click();d.getElementById('bookingNoticeModal').classList.remove('hidden');await tick();assert.equal(dialog.classList.contains('hidden'),true);}
  finally{current.dom.window.close();}
 });
 test('R2 legacy cross-page handoff is consumed without opening a journey; paired point history remains observational',async()=>{

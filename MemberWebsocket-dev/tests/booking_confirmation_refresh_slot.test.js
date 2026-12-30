@@ -40,7 +40,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
       startTime: '15:30', endTime: '17:50',
       startAt: '2026-11-29T15:30:00+08:00', endAt: '2026-11-29T17:50:00+08:00',
     }, data: { today: '2026-11-28', settings: {}, services: [], bookings: [] },
-    profile: {}, editing: null, submitting: false, loadingSlots: false,
+    confirmationDirect:false, confirmationBenefits:"[]", profile: {}, editing: null, submitting: false, loadingSlots: false,
   };
   const els = {
     bookingDate: { value: '2026-11-29' },
@@ -48,9 +48,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     slotHint: element(),
     submitBookingButton: element(),
     bookingConfirmModal: element(),
-    bookingBenefitModal: element(['hidden']),
     confirmBookingButton: element(),
-    closeBookingBenefitButton: element(),
   };
   const messages = [];
   const requests = [];
@@ -106,7 +104,8 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     totalDurationMinutes() { return 140; }, storeServiceMinutes() { return 10; },
     currentServerTimeMs() { return Date.now(); }, reminderError() { return ''; },
     clearFormMessage: noop, clearConfirmMessage: noop,
-    showFormMessage: noop, updateBenefitSubmitButtons: noop,
+    showFormMessage: noop, updateBenefitControls: noop,
+    submitReviewedBooking(payload) {requests.push({action:"submit-reviewed",payload});els.bookingConfirmModal.classList.add("hidden");},
     showConfirmMessage(message) { messages.push(message); },
     AsyncActionFeedback: null,
   };
@@ -118,8 +117,9 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     section('  function reminderStart(', '\n  function resetReminderPreference('),
     section('  function reminderReviewChanged(', '\n  function openConfirmation('),
     section('  function skipsBenefitReview(', '\n  function updateConfirmationAction('),
-    section('  async function openBenefitStep(', '\n  function closeBenefitStep('),
-    '({refresh, loadSlots, selectSlot, openBenefitStep})',
+    section('  function benefitsReviewChanged(', '\n  function updateBenefitControls('),
+    section('  async function confirmBooking(', '\n  async function submitReviewedBooking('),
+    '({refresh, loadSlots, selectSlot, confirmBooking})',
   ].join('\n'), context);
   return { state, els, messages, requests, functions, setSkipReview(value) { window.BookingGroupUI.skipsBenefitReview=()=>value; } };
 }
@@ -130,9 +130,9 @@ test('AC-001: a background booking refresh retains an unchanged available slot o
   assert.equal(h.state.selectedSlot?.startTime, '15:30');
   assert.equal(h.els.slotGrid.children.filter((node) => node.classList.contains('selected')).length, 1);
   assert.equal(h.els.submitBookingButton.disabled, false);
-  await h.functions.openBenefitStep();
+  await h.functions.confirmBooking();
   assert.equal(h.els.bookingConfirmModal.classList.contains('hidden'), true);
-  assert.equal(h.els.bookingBenefitModal.classList.contains('hidden'), false);
+  assert.equal(h.requests.filter(r=>r.action==='submit-reviewed').length,1);
   assert.deepEqual(h.messages, []);
 });
 
@@ -140,25 +140,25 @@ test('AC-002: an actually unavailable slot is not restored after background refr
   const h = createHarness({ slotAvailable: false });
   await h.functions.refresh(false);
   assert.equal(h.state.selectedSlot, null);
-  await h.functions.openBenefitStep();
+  await h.functions.confirmBooking();
   assert.equal(h.els.bookingConfirmModal.classList.contains('hidden'), false);
-  assert.equal(h.els.bookingBenefitModal.classList.contains('hidden'), true);
+  assert.equal(h.requests.filter(r=>r.action==='submit-reviewed').length,0);
   assert.equal(h.messages.length, 1);
 });
 
-test('AC-003: tapping next while automatic slot revalidation is pending waits for its latest result', async () => {
+test('AC-003: tapping submit while automatic slot revalidation is pending waits for its latest result', async () => {
   const deferredSlot = Promise.withResolvers();
   const h = createHarness({ deferredSlot });
   const refreshPromise = h.functions.refresh(false);
   for (let i = 0; i < 10 && !h.state.loadingSlots; i++) await Promise.resolve();
   assert.equal(h.state.loadingSlots, true);
-  const nextPromise = h.functions.openBenefitStep();
-  assert.equal(h.els.bookingBenefitModal.classList.contains('hidden'), true);
+  const nextPromise = h.functions.confirmBooking();
+  assert.equal(h.requests.filter(r=>r.action==='submit-reviewed').length,0);
   deferredSlot.resolve();
   assert.equal(await refreshPromise, true);
   await nextPromise;
   assert.equal(h.state.selectedSlot?.startTime, '15:30');
-  assert.equal(h.els.bookingBenefitModal.classList.contains('hidden'), false);
+  assert.equal(h.requests.filter(r=>r.action==='submit-reviewed').length,1);
   assert.deepEqual(h.messages, []);
 });
 
@@ -177,13 +177,13 @@ test('AC-004: an outdated slot candidate never restores for a different date or 
   }
 });
 
-test('a refreshed primary rule never turns the reviewed next-step button into a direct submit',async()=>{
+test('a refreshed primary rule never turns the reviewed benefit choice into a direct submit',async()=>{
   const h=createHarness();
   h.state.confirmationDirect=false;
   h.setSkipReview(true);
-  await h.functions.openBenefitStep();
+  await h.functions.confirmBooking();
   assert.equal(h.els.bookingConfirmModal.classList.contains('hidden'),false);
-  assert.equal(h.els.bookingBenefitModal.classList.contains('hidden'),true);
+  assert.equal(h.requests.filter(r=>r.action==='submit-reviewed').length,0);
   assert.match(h.messages[0],/優惠資格已變更/);
   assert.deepEqual(h.requests,[]);
 });

@@ -146,7 +146,7 @@ test('a pending target inventory preserves restored selection until its empty re
   } finally { h.close(); }
 });
 
-test('0/1/N benefit cards render safely in the post-review dialog and expose only eligible selectors', async () => {
+test('0/1/N benefit cards render safely in the appointment form and expose only eligible selectors', async () => {
   for (const count of [0, 1, 3]) {
     let calls = 0;
     const h = fixture(async () => { calls++; return { eventTicketMaxPerDay: 2, items: items.slice(0, count) }; });
@@ -155,11 +155,11 @@ test('0/1/N benefit cards render safely in the post-review dialog and expose onl
       assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, count);
       assert.equal(h.el('bookingBenefits').dataset.state, count ? 'ready' : 'empty');
       assert.equal(h.el('bookingBenefitsList').getAttribute('aria-busy'), 'false');
-      assert.equal(h.el('bookingBenefits').closest('form'), null, 'no discounts are shown inside appointment inputs');
-      assert.equal(h.el('bookingBenefits').closest('[role="dialog"]')?.id, 'bookingBenefitModal', 'discounts belong in the final dialog');
+      assert.equal(h.el('bookingBenefits').closest('form')?.id, 'bookingForm', 'discounts appear in the normal appointment form');
+      assert.equal(h.el('bookingBenefits').closest('[role="dialog"]')?.id, 'appointmentPanel', 'discounts belong in the draft dialog');
       const note = h.el('memberNote');
       assert.ok(h.el('bookingForm').contains(note), 'booking note remains editable before confirmation');
-      assert.equal(h.el('bookingForm').contains(h.el('bookingBenefits')), false, 'discount selector stays outside the form');
+      assert.equal(h.el('bookingConfirmModal').contains(h.el('bookingBenefits')), false, 'discount choices stay outside the read-only review');
       assert.equal(h.el('bookingBenefitsList').querySelector('img'), null);
       const links = h.el('bookingBenefitsList').querySelectorAll('a');
        assert.equal(links.length, 0, 'booking benefit cards must have no detail navigation, including calendar activities');
@@ -234,7 +234,7 @@ test('regular booking can select GPS-restricted point and event tickets without 
     assert.ok(point && event);
     assert.equal(point.disabled, false);
     assert.equal(event.disabled, false);
-    assert.doesNotMatch(h.el('bookingBenefitsList').textContent, /現場單獨使用需 GPS 定位/, 'ticket conditions stay off the compact booking modal');
+    assert.doesNotMatch(h.el('bookingBenefitsList').textContent, /現場單獨使用需 GPS 定位/, 'ticket conditions stay off the compact booking list');
     point.click();
     h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="EC-GPS"]').click();
     await tick(15);
@@ -730,13 +730,16 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService, option
       assert.match(el('bookingConfirmSummary').textContent, /本次預約 2 位/);
     };
     const review = async () => {
-      confirm();
-      el('confirmBookingButton').click();
+      el('slotGrid').querySelector('button').click();
       await nextTurn();
-      assert.equal(el('bookingBenefitModal').classList.contains('hidden'), false);
+      assert.equal(el('bookingBenefits').hidden, false);
+      assert.equal(el('bookingConfirmModal').classList.contains('hidden'), true);
     };
     const goBack = () => {
-      el('backToBookingReviewButton').click();
+      el('submitBookingButton').click();
+      assert.match(el('bookingConfirmSummary').textContent, /本次預約 2 位/);
+      assert.equal(el('confirmBookingButton').disabled, false);
+      assert.equal(el('bookingConfirmModal').classList.contains('hidden'), false);
       el('cancelBookingConfirmButton').click();
     };
     const ticket = () => el('bookingBenefitsList').querySelector('[data-booking-benefit-id="EC-1"]');
@@ -857,7 +860,7 @@ for (const { name, primaryTechnicianIds, requirement, retireGuestService, option
       assert.ok(ticket(), 'the same ticket is still eligible under the new technician');
       assert.deepEqual(chosen(), ['EC-1'], 'the original selection must survive returning to review');
       assert.equal(ticket().checked, true);
-      assert.equal(el('useBookingBenefitsButton').disabled, false);
+      assert.equal(el('clearBookingBenefitsButton').hidden, false);
       goBack();
       w.document.querySelector('.participant-remove-button').click();
       assert.equal(ticket(), null, 'one participant no longer qualifies');
