@@ -48,9 +48,14 @@
   }
   const invalidPractice = () => { if(practice&&!practiceValid()){stopPractice(false);return true;}return false; };
   const normalize = phone => window.MemberPhone?.normalizeStored?.(phone) || String(phone || '').trim();
-  const phoneValue = () => hasLegacyControls && $('allProfilePhoneFields').classList.contains('hidden')
-    ? normalize(workingProfile()?.phone)
-    : window.MemberPhone?.compose?.(val('allProfileCountryCode'), val('allProfilePhone')) || '';
+  function phoneValue() {
+    const country = val('allProfileCountryCode'), number = val('allProfilePhone');
+    const stored = normalize(workingProfile()?.phone);
+    if (hasLegacyControls ? $('allProfilePhoneFields').classList.contains('hidden') : !country && number === stored) {
+      return stored;
+    }
+    return window.MemberPhone?.compose?.(country, number) || '';
+  }
   const editAt = p => p?.profileNextEditableAt || '';
   const locked = p => Boolean(p?.profileComplete && editAt(p) && Date.parse(editAt(p)) > Date.now());
   const dateLabel = iso => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei',
@@ -152,6 +157,9 @@
       $('allProfileLegacyContact').classList.toggle('hidden', !legacy);
       $('allProfileStoredPhone').textContent = legacy ? normalize(p.phone) : '';
       retainPhone(legacy);
+    } else {
+      // The older form has no keep button. A blank prefix only preserves the exact stored value.
+      country.required = Boolean(country.value) || !normalize(p.phone);
     }
     markSmsRegions();
     $('allProfilePhone').value = legacy ? '' : parts.localNumber;

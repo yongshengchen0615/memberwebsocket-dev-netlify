@@ -667,3 +667,24 @@ test('AC457-006: a merchant with SMS disabled allows a replacement without sendi
   expect(calls[1].payload.phone).toBe('+85261234567');
   expect(calls[1].payload.otpCode).toBeUndefined();
 });
+
+test('AC457-008: cached markup without retention controls preserves an unlisted number only when unchanged', async ({ page }) => {
+  await page.route('https://**', route => route.abort());
+  await page.goto(base + '/member/?legacy&oldShell&otherPrefix&cachedPhone');
+  await page.locator('#editAllProfileButton').click();
+  const phone = page.locator('#allProfilePhone');
+  await expect(page.locator('#allProfileCountryCode')).toHaveValue('');
+  await expect(phone).toHaveValue('+393331234567');
+  await page.locator('#allProfileSurname').fill('王');
+  await page.locator('#allProfileReason').fill('只需要更正姓氏');
+  await phone.fill('+393331234568');
+  await page.locator('#saveAllProfileEditButton').click();
+  expect(await page.evaluate(() => window.memberQaCalls.map(c => c.action))).toEqual(['user.member.bootstrap']);
+  await phone.fill('+393331234567');
+  await page.locator('#saveAllProfileEditButton').click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  const calls = await page.evaluate(() => window.memberQaCalls);
+  expect(calls.map(c => c.action)).toEqual(['user.member.bootstrap', 'user.member.profile.save']);
+  expect(calls[1].payload.phone).toBe('+393331234567');
+  expect(calls[1].payload.otpCode).toBeUndefined();
+});
