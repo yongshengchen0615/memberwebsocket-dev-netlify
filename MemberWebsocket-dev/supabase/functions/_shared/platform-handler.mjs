@@ -1,3 +1,4 @@
+import { membershipRewardsEnabled, membershipRewardInput, membershipRewardResult } from './membership-reward-settings.mjs';
 import { readMerchantForwardingUsage } from './merchant-forwarding-usage.mjs';
 import { directFrontdeskCancellationEnabled } from './frontdesk-cancellation-mode.mjs';
 import { validRelayDestination } from './mobilerun-route-input.mjs';
@@ -445,14 +446,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readServiceGrantPreview=body.action==='admin.service-grants.preview';
         const writeServiceGrant=body.action==='admin.service-grants.add';
         const readNoticePresets=body.action==='admin.member-grants.notice-presets';
+        const readMembershipRewards=body.action==='admin.membership-rewards.get';
+        const writeMembershipRewards=body.action==='admin.membership-rewards.save';
         const readGrantPresets=body.action==='admin.grant-message-presets.list';
         const writeGrantPreset=body.action==='admin.grant-message-presets.save';
         const readModuleLine=body.action==='platform.native-line.get';
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readSentRooms||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingNoShowRestore||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readSentRooms||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readMembershipRewards||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingNoShowRestore||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeMembershipRewards||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -1320,6 +1323,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(saved.error)throw databaseError(saved.error);
             return json({ok:true,data:{member:{lineUserId,status:saved.data.status,updatedAt:saved.data.updatedAt}}});
           }
+          if(readMembershipRewards||writeMembershipRewards){
+            if(tenant.settingsOnly===true)throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','開通會員功能後才可管理獎勵。');
+            const fields=['action','business','surface','workbenchSession',...(writeMembershipRewards?['requestId','expectedVersion','setting']:[])];
+            if(Object.keys(body).some(key=>!fields.includes(key)))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認會員獎勵設定。');
+            const p_input=membershipRewardInput(body,tenant.features);
+            const result=await db.rpc('platform_root_native_membership_reward_settings',{p_slug:tenant.business,p_session_hash:digest,p_input});
+            const data=membershipRewardResult(result,p_input);
+            if(!data)throw databaseError(result.error);
+            return json({ok:true,data});
+          }
           if(readGrantPresets||writeGrantPreset){
             let input={};
             if(writeGrantPreset){
@@ -1749,6 +1762,12 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','商家功能設定已更新，請重新開啟。');
             }
             const data=panels.reduce((prev,panel)=>({...prev,...panel,stats:{...prev.stats,...panel.stats}}),native.data);
+            if(membershipRewardsEnabled&&tenant.settingsOnly!==true&&tenant.features?.membership===true&&f?.membership===true){
+              data.operatorCapabilities={...data.operatorCapabilities,
+                membershipSettings:{...data.operatorCapabilities?.membershipSettings,rewards:true},
+                memberGrantOptions:{...data.operatorCapabilities?.memberGrantOptions,
+                  points:tenant.features.points===true&&f.points===true,serviceTime:true}};
+            }
             return json({ok:true,data:{...data,syncRevision,...(relayDeliveryRevision?{relayDeliveryRevision}:{}),configurableFeatures:{...data.configurableFeatures,membership:data.tierSettingsPending===true,booking:true,events:true,eventDefinitions:true,activityDefinitions:true}}});
           }
           return json({ok:true,data:native.data});

@@ -281,5 +281,64 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.equal((await one("select count(*)::int n from S.companion_booking_service_credits where booking_id=$1",[revoked])).n,0);
   });
 
+  await tests.test('AC448-BOTH-01 both directions, same-store grouping and immutable prior bookings',async()=>{
+   const credits=async()=>q('select * from S.friend_booking_service_credits order by booking_id,recommender_id');
+   const book=async(who,time)=>(await one("select (S.create_group_booking_request_v2($1,$2,current_date+6,$3,$4,'')).id id",
+     ['BOOK-'+crypto.randomUUID(),who,time,JSON.stringify([{...firstItem,technicianId:tech}])])).id;
+   const awarded=async id=>q("select u.display_name name,e.minutes from S.service_time_entries e join S.members u on u.id=e.member_id where e.request_id like $1 order by u.display_name",['friend-service:'+id+':%']);
+   const historical=await book(b,'14:00');
+   await complete(historical,await confirm(historical));
+   const paid=[{name:'QA general inviter',minutes:3},{name:'QA general second',minutes:3}];
+   assert.deepEqual(await awarded(historical),paid,'only the original inviters under the previous policy');
+   const old=await credits();
+   assert.equal(old.filter(x=>x.booking_id===historical).length,2);
+   const upgrade=migration('20261230024500_bidirectional_friend_rewards.sql');
+   // An approval holds ROW EXCLUSIVE from its tenant INSERT until the
+   // business provisioning transaction commits. Do not miss a new shop.
+   await db.transaction(async tx=>{
+    await tx.exec('lock table platform_private.tenants in row exclusive mode');
+    await assert.rejects(db.exec(upgrade),{code:'55P03'});
+   });
+   await db.exec(upgrade);
+   assert.deepEqual(await credits(),old);
+   assert.deepEqual(await awarded(historical),paid);
+   assert.deepEqual((await one('select '+other.runtime_schema+'.booking_owner_friend_reward_preview($1,$2,60,null) result',[b,tech])).result,[]);
+   const names=async(who,staff=tech,minutes=60)=>(
+    await one('select S.booking_owner_friend_reward_preview($1,$2,$3,null) result',[who,staff,minutes])).result;
+   const passive=(await one("select id from S.members where display_name='QA passive friend'")).id;
+   const general=(await one("select id from S.members where display_name='QA general inviter'")).id;
+   assert.deepEqual(await names(b),[{minutes:6,names:['QA general inviter','QA general second','QA passive friend']}]);
+   assert.deepEqual(await names(passive),[{minutes:6,names:['QA linked friend']}]);
+   assert.deepEqual(await names(b,ordinary),[]);
+   await q("update S.member_friendships set status='accepted',updated_at=now() where member_a=least($1::uuid,$2::uuid) and member_b=greatest($1::uuid,$2::uuid)",[m,b]);
+   assert.deepEqual(await names(m),[{minutes:6,names:['QA linked friend']}]);
+   assert.deepEqual(await names(b),[{minutes:6,names:['QA general inviter','QA general second','QA passive friend']},{minutes:12,names:['QA owner']}]);
+   assert.deepEqual(await credits(),old,'preview must not create/alter any credits');
+   const a=await book(m,'10:00'),otherSide=await book(b,'12:00');
+   const v=await confirm(a);
+   assert.deepEqual(await awarded(a),[]);
+   await complete(a,v);
+   await assert.rejects(complete(a,v),/BOOKING_CONFLICT/);
+   assert.deepEqual(await awarded(a),[{name:'QA linked friend',minutes:3}]);
+   await q("update S.member_friendships set status='blocked',updated_at=now() where member_a=least($1::uuid,$2::uuid) and member_b=greatest($1::uuid,$2::uuid)",[b,general]);
+   await complete(otherSide,await confirm(otherSide));
+   assert.deepEqual(await awarded(otherSide),[{name:'QA general second',minutes:3},{name:'QA owner',minutes:6},{name:'QA passive friend',minutes:3}]);
+   // An old completion never picks up a newly eligible recipient or rate.
+   await q('update S.membership_tier_settings set friend_booking_bonus_percent=99');
+   const cfg=(await one('select version from platform_private.tenants where id=$1',[t.id])).version;
+   const version=(await one('select updated_at::text from S.bookings where id=$1',[historical])).updated_at;
+   const parts=[{position:1,items:[{serviceId:svc,quantity:1,minutes:19}]}];
+   const correct=async(expected=null)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query('select public.platform_root_native_completed_booking_correct($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
+      [t.slug,token,historical,version,'AC448-OLD-FRIEND-CREDIT','QA historical attribution',JSON.stringify(parts),!!expected,expected&&JSON.stringify(expected),cfg])).rows[0].result.adjustment;
+   });
+   const quote=await correct();
+   assert.equal(quote.friendBookingBonusMinutesDelta,-4);
+   await correct(quote);
+   assert.equal((await correct(quote)).alreadyApplied,true);
+   assert.deepEqual((await credits()).filter(r=>r.booking_id===historical),old.filter(r=>r.booking_id===historical).map(r=>({...r,credited_minutes:1})));
+  });
+
  }finally{await db.close();}
 });

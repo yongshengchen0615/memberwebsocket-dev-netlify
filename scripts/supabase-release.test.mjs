@@ -354,9 +354,10 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     assert.equal(testPlan.migrations.filter(m=>m.filename===file).length,1,'AC516: publish each migration once in TEST');
     assert.ok(!prod.migrations.some(m=>m.filename===file),'AC516: custom windows and warm checks remain TEST only');
   }
-  const roomScan='20261229162000_line513_room_scan.sql';
-  assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
-  assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
+  for(const roomScan of ['20261229162000_line513_room_scan.sql','20261230031500_line513_bounded_room_recheck.sql']){
+    assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
+    assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
+  }
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');

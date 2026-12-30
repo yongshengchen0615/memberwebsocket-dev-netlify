@@ -8,10 +8,11 @@ const EVENT_HISTORY = [
   { id: 11, created_at: NOW, scope: 'admin', event_type: 'member.presence.changed' },
 ];
 
-async function revisionFor(history = EVENT_HISTORY, surface = 'admin', authorized = true) {
+async function revisionFor(history = EVENT_HISTORY, surface = 'admin', authorized = true, businessFeatures) {
   const { syncRevision } = await import('../supabase/functions/_shared/sync-revision.mjs');
   const calls = [];
   const db = {
+    businessFeatures,
     from(table) {
       let rows = history;
       return {
@@ -33,7 +34,7 @@ async function revisionFor(history = EVENT_HISTORY, surface = 'admin', authorize
         async maybeSingle() {
           calls.push(table);
           if (table === 'admins') return { data: { role: authorized ? 'admin' : 'member', status: 'active' }, error: null };
-          if (table === 'members') return { data: { status: 'active' }, error: null };
+          if (table === 'members') return { data: { status: authorized ? 'active' : 'disabled' }, error: null };
           return { data: rows[0] || null, error: null };
         },
       };
@@ -74,4 +75,48 @@ test('AC-429-005: presence-only history has a stable empty admin revision', asyn
     { id: 2, created_at: NOW, scope: 'admin', event_type: 'member.presence.changed' },
   ]);
   assert.equal((await run()).revision, '0');
+});
+
+test('AC449-sync-01 dual-feature event revisions include calendar changes in the same lookup until revocation', async () => {
+  const grants = { events: true, calendar: true };
+  const history = [{ id: 1, created_at: NOW, scope: 'event' }];
+  const { run, calls } = await revisionFor(history, 'event', true, grants);
+  const read = async () => {
+    const { revision } = await run();
+    assert.deepEqual(calls.splice(0), ['members', 'realtime_events']);
+    return revision;
+  };
+  const before = await read();
+  history.push({ id: 2, created_at: NOW, scope: 'calendar', event_type: 'admin.calendar-items.save' },
+    { id: 3, created_at: NOW, scope: 'admin' }, { id: 4, created_at: NOW, scope: 'points' });
+  const updated = await read();
+  assert.notEqual(updated, before);
+  assert.equal(updated.split(':')[0], '2');
+  grants.calendar = false;
+  const revoked = await read();
+  assert.notEqual(revoked, updated);
+  history.push({ id: 5, created_at: NOW, scope: 'calendar', event_type: 'admin.calendar-items.delete' });
+  assert.equal(await read(), revoked);
+  grants.calendar = true;
+  assert.equal((await read()).split(':')[0], '5');
+  history.push({ id: 6, created_at: NOW, scope: 'event' });
+  assert.equal((await read()).split(':')[0], '6');
+  history.push({ id: 7, created_at: NOW, scope: 'all' });
+  assert.equal((await read()).split(':')[0], '7');
+});
+
+test('AC449-sync-02 no legacy or single-feature scope expansion and no reads for disabled members', async () => {
+  const history = [{ id: 1, created_at: NOW, scope: 'all' }, { id: 2, created_at: NOW, scope: 'calendar' }];
+  for (const grants of [undefined, { events: true }, { calendar: true }, { events: true, calendar: 'true' },
+    { events: false, calendar: true }, { events: true, calendar: false }]) {
+    const { run } = await revisionFor(history, 'event', true, grants);
+    assert.equal((await run()).revision.split(':')[0], '1');
+  }
+  const grants = { events: true, calendar: true };
+  history.push({ id: 3, created_at: NOW, scope: 'event' });
+  const calendar = await revisionFor(history, 'calendar', true, grants);
+  assert.equal((await calendar.run()).revision.split(':')[0], '2');
+  const denied = await revisionFor(history, 'event', false, grants);
+  await assert.rejects(denied.run, { code: 'MEMBER_DISABLED' });
+  assert.deepEqual(denied.calls, ['members']);
 });

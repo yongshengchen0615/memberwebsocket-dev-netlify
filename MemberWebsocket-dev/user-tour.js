@@ -269,6 +269,13 @@
         [secondary && !done.has('redeem') && visible('[data-ticket-select]'),'勾選可使用的票券，查看所需點數。'],
         reservation,[visible('#ticketHistoryDisclosure:not([open]) > summary'),'展開票券使用紀錄，查看已經使用過的票券。']);
     }
+    const panel=visible('#memberOfferTabs [role="tabpanel"]');
+    if (panel && ui.view.dataset.offerMode==='calendar') {
+      return [panel,'查看會員活動的日期、適用條件與所需階級。'];
+    }
+    if (!primary && panel && visible('#emptyView')) {
+      return [visible('#memberOfferTabs [role="tab"][aria-selected="false"]'),'點選「會員活動」，查看活動內容與參加條件。'];
+    }
     return first(
       [primary && !done.has('use') && visible('#eventList [data-ticket-action="use"], #eventList [data-ticket-action="bind-booking"]'),'開啟可用票券，依使用條件練習核對或綁定預約。'],
       [primary && !done.has('transfer') && visible('#eventList [data-ticket-action="transfer"]'),'點選轉贈，練習選擇收件好友。'],
@@ -306,10 +313,25 @@
     session.step.remove();
   }
 
+  const practiceIntro='請依照外框旁的提示操作。所有結果皆為模擬，不會送出真實資料。';
   function showNativeStep(session) {
     if (nativePage!==session || session.ending || !nativePageValid(session)) return;
+    if (session.surface==='event') {
+      // Ticket practice locks the panel. An empty wallet has no such lock.
+      const mode=ui.view.dataset.offerMode;
+      let intro=practiceIntro;
+      if (mode==='calendar' || mode==='events') {
+        if (session.adapters[0].api.active()) {
+          intro+=mode==='calendar'?'結束教學後可切換到「優惠券」。':'結束教學後可切換到「會員活動」。';
+        } else if (ui.view.querySelector('#emptyView:not(.hidden)')) {
+          intro+='目前沒有票券，可直接切換分頁查看會員活動。';
+        }
+      }
+      const message=session.hint.querySelector('p');
+      if (message.textContent!==intro) message.textContent=intro;
+    }
     const [target,copy]=nativeStep(session)||[];
-    const anchor=target?.closest('label,.profile-edit-modal-actions,.ticket-batch-actions,.point-transfer-heading,.ticket-modal-topline,.profile-edit-modal-heading,.event-ticket-action-buttons,.ticket-overview-toolbar,.member-ticket-footer,.member-friend-actions,[data-member-monthly-tier-tabs]') ||
+    const anchor=target?.closest('label,.profile-edit-modal-actions,.ticket-batch-actions,.point-transfer-heading,.ticket-modal-topline,.profile-edit-modal-heading,.event-ticket-action-buttons,.ticket-overview-toolbar,.member-ticket-footer,.member-friend-actions,[data-member-monthly-tier-tabs],.offer-entry-tabs') ||
       (target?.tagName==='SUMMARY'?target.parentElement:target);
     const {step,hint}=session;
     const text=copy || (session.done.size?'已練習目前可用的操作。可重看或結束教學，原資料不會變更。'
@@ -337,7 +359,7 @@
     const hint=document.createElement('aside');hint.id='nativePagePracticeNotice';hint.className='member-native-inline member-tour-dialog';hint.setAttribute('role','region');hint.setAttribute('aria-label','使用教學');
     const title=document.createElement('h2');title.textContent='使用教學・練習模式';
     const copy=document.createElement('p');
-    copy.textContent='請依照外框旁的提示操作。所有結果皆為模擬，不會送出真實資料。';
+    copy.textContent=practiceIntro;
     const step=document.createElement('p');
     step.id='nativePracticeStep';
     step.setAttribute('role','status');

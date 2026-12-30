@@ -7,6 +7,7 @@ const adminFlow = read('MemberWebsocket-dev/admin/grant-automation.js');
 const adminCalendarStyles = read('MemberWebsocket-dev/admin/calendar-responsive.css');
 const userCalendar = read('MemberWebsocket-dev/calendar/app.js');
 const calendarApi = read('MemberWebsocket-dev/supabase/functions/member-calendar-api/index.ts');
+const rules = read('MemberWebsocket-dev/supabase/functions/_shared/offer-usable-dates.mjs');
 const edge = read('MemberWebsocket-dev/supabase/functions/grant-automation/index.ts');
 
 assert.match(adminFlow, /EVENT_TICKET_CALENDAR_MANAGED/);
@@ -38,17 +39,17 @@ assert.match(userCalendar, /window\.location\.assign\(url\)/);
 assert.doesNotMatch(userCalendar, /link\.target = '_blank'/);
 assert.doesNotMatch(userCalendar, /link\.rel = 'noopener noreferrer'/);
 
-assert.match(calendarApi, /splitManagedEventAroundHolidays/);
-assert.match(calendarApi, /holidayDateSet/);
+assert.match(rules, /splitManagedEventAroundHolidays/);
+assert.match(rules, /holidayRanges/);
 assert.match(calendarApi, /source.*event-ticket-calendar/);
 assert.match(calendarApi, /applyCalendarDisplayRules/);
-assert.match(calendarApi, /calendarDisplaySourceId/);
+assert.match(rules, /calendarDisplaySourceId/);
 assert.doesNotMatch(edge, /findActiveHolidayOverlap/);
 assert.doesNotMatch(edge, /removeManagedEventTicketCalendarItems/);
 assert.doesNotMatch(edge, /event_ticket_holiday_overlap/);
 
 
-assert.match(calendarApi, /if \(holidays\.has\(date\)\) \{[\s\S]*?pushSegment\(\)/);
+assert.match(rules, /if \(from > start\) pushSegment\(from - DAY\)/);
 assert.match(calendarApi, /items = applyCalendarDisplayRules\(items\)/);
 assert.match(calendarApi, /if \(!parseIsoDate\(date\)\)/);
 assert.match(calendarApi, /items = items\.filter\(\(item\) => includesDate\(item, date\)\)/);

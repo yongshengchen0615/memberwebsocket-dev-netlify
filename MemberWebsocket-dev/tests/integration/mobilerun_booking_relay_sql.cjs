@@ -3083,6 +3083,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
   await db.exec(scheduleSql);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229143000_line516_relay_cycle_recheck.sql'),'utf8'));
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261229162000_line513_room_scan.sql'),'utf8'));
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261230031500_line513_bounded_room_recheck.sql'),'utf8'));
   const conversation='e'.repeat(64);
   const worker=(action,j=job,l=lease,t=null,r=null,h=null,c=null)=>q('select public.mobilerun_llm_source_worker($1,$2,$3,$4,$5,$6,$7,$8,$9) v',[A,l,j,device,action,t,r,h,c]);
   const prepare=(j=job,r=ref,oa=account,l=lease,h=digest)=>q('select platform_private.mobilerun_llm_source_prepare($1,$2,$3,$4,$5,$6,$7) v',[A,l,j,device,r,oa,h]);
@@ -3293,7 +3294,8 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     if(options.method==='GET'){
      if(url===host+'/devices/'+device)return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null});
      if(url===host+'/tasks/'+read)return Response.json({task:{...terminal,id:read,task:posts[0],
-       output:{outcome:'observed',chat:room,replies}}});
+       ...(replies===null?{status:'failed',succeeded:false,message:'Task execution timed out after 115 seconds'}:
+        {output:{outcome:'observed',chat:room,coverage:'partial',replies}})}});
      const original=originals.get(url.split('/').at(-1));
      if(original)return Response.json({task:original});
     }
@@ -3340,6 +3342,112 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     assert.equal(await invoke('take',lease),null,'ordinary delivery has priority');
     await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent' where id=$1",[oldJob]);
     await db.exec('savepoint originals');
+    // The signed worker receives no replies from a failed provider task.
+    // Only an explicit terminal timeout can release a bounded smaller group.
+    const tick=async()=>invoke('take',lease);
+    const expireRoom=async row=>{
+     const task=crypto.randomUUID(),l=lease;
+     assert.equal(await invoke('bind',l,row.batchId,task),true);
+     assert.equal(await invoke('timeout',l,row.batchId,crypto.randomUUID()),null);
+     assert.equal(await invoke('timeout',l,row.batchId,task),true);
+     assert.equal(await invoke('timeout',l,row.batchId,task),null);
+    };
+    // Use the actual boot transition. A manual request may only wake the
+    // signed worker, never supply its lease or a confirmation.
+    const warm=readFileSync(resolve(__dirname,'../../supabase/migrations/20261224120100_mobilerun_reply_warm_cycle.sql'),'utf8');
+    await db.exec(warm.slice(warm.indexOf('create function platform_private.mobilerun_reply_cycle_start()'),warm.indexOf('-- Only previously authorized exact tenant/room/epoch')));
+    const failed=await tick();
+    assert.equal(failed.items.length,3);
+    await expireRoom(failed);
+    const two=await tick();
+    assert.equal(two.items.length,2);
+    await expireRoom(two);
+    const single=await tick();
+    assert.equal(single.items.length,1);
+    assert.deepEqual([...two.items,...single.items].map(x=>x.reference).sort(),failed.items.map(x=>x.reference).sort());
+    await expireRoom(single);
+    const another=await tick();
+    assert.deepEqual(another.items.map(x=>x.reference),[jobs[3].r]);
+    await expireRoom(another);
+    assert.equal(await tick(),null,'no third read or single timeout loop');
+    assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+    await db.exec('rollback to originals');
+    await db.exec(warm.slice(warm.indexOf('create function platform_private.mobilerun_reply_cycle_start()'),warm.indexOf('-- Only previously authorized exact tenant/room/epoch')));
+    const discard=await tick(),previous=crypto.randomUUID(),locked=lease;
+    assert.equal(await invoke('bind',locked,discard.batchId,previous),true);
+    assert.equal(await invoke('discard',locked,discard.batchId,previous),true);
+    const arm=(tenant=A,batch=discard.batchId)=>q('select platform_private.mobilerun_llm_request_room($1,$2) v',[tenant,batch]);
+    const next=()=>q('select public.mobilerun_llm_hourly_next_work($1,false) v',[device]);
+    const life=(action,l=lease)=>q('select public.mobilerun_llm_hourly_worker($1,$2,$3,$4) v',[A,l,device,action]);
+    for(const role of ['anon','authenticated','service_role']){
+     assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_request_room(uuid,uuid)','execute') v",[role]),false);
+    }
+    assert.equal(await arm(),false,'in use');
+    await db.exec("update platform_private.mobilerun_booking_relay_lanes set phase='off',lease_until=null,lease_id=null; update platform_private.mobilerun_reply_runtime set phone_cycle=null,cycle_managed=false,cycle_started_at=null,cycle_tenant=null");
+    assert.equal(await arm(),false,'disabled');
+    await db.exec("update platform_private.mobilerun_llm_hourly_policy set enabled=true,next_due_at=clock_timestamp()+interval '41 minutes'");
+    assert.equal(await arm(),false,'cooldown');
+    await db.exec("update platform_private.mobilerun_llm_backend_scans set created_at=clock_timestamp()-interval '8 minutes'");
+    const policy=()=>q('select jsonb_build_array(revision,enabled,schedule_windows,last_slot_at,next_due_at) v from platform_private.mobilerun_llm_hourly_policy');
+    const before=await policy();
+    assert.equal(await arm(crypto.randomUUID()),false,'foreign tenant');
+    assert.equal(await arm(A,crypto.randomUUID()),false,'unknown batch');
+    assert.equal(await next(),null);
+    assert.equal(await arm(),true);
+    assert.equal(await arm(),false,'already requested');
+    assert.equal((await next()).tenantId,A);
+    await db.exec('savepoint armed');
+    await db.exec("update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()");
+    assert.equal(await next(),null,'revoked after reservation');
+    await db.exec('rollback to armed');
+    await db.exec("update platform_private.mobilerun_llm_hourly_policy set revision=gen_random_uuid()");
+    assert.equal(await next(),null,'settings changed');
+    await db.exec('rollback to armed');
+    await db.exec("update platform_private.mobilerun_llm_room_requests set requested_at=clock_timestamp()-interval '6 minutes'");
+    assert.equal(await next(),null,'expired');
+    await db.exec('rollback to armed');
+    await db.query("update platform_private.mobilerun_booking_relay_lanes set lease_id=$1,lease_until=clock_timestamp()+interval '45 seconds' where tenant_id=$2",[lease,A]);
+    assert.equal(await life('reserve',crypto.randomUUID()),false);
+    assert.equal(await life('reserve'),true);
+    assert.equal(await life('reserve'),false);
+    assert.equal(await life('ready'),true);
+    assert.deepEqual(await policy(),before,'does not move the scheduled slot');
+    // Real reserve, lease rotation, provider timeout and successful smaller
+    // reads in one managed boot. No resubmission of the timed-out task.
+    await db.exec('savepoint owned');
+    const wakes=[];
+    const retry=createLlmScanRunner({phone,reader,ownerId,call:()=>assert.fail('no single scan'),roomCall:invoke,
+     dispatchNotice:async()=>wakes.push(await q('select count(*)::int v from '+shop+'.notice_outbox'))});
+    const seen=new Set();
+    for(const size of [3,2,1]){
+     read=crypto.randomUUID();posts=[];
+     const start=await rotate();
+     assert.equal(await retry.tick(start),'llm_navigation_submitted');
+     const batch=await q("select id v from platform_private.mobilerun_llm_backend_scans where navigation_task_id=$1",[read]);
+     const group=await invoke('scope',start.lease,batch);
+     assert.equal(group.items.length,size);
+     replies=size===3?null:group.items.map(({reference})=>{
+      assert.equal(seen.has(reference),false);seen.add(reference);
+      return {source:'opened_incoming_quote',bookingCode:code(reference),
+       replyText:reference===ref?'預約成功':'已登記',intent:'confirmed'};
+     });
+     const finish=await rotate();
+     assert.equal(await retry.tick(finish),size===3?null:'llm_scan_confirmed');
+     assert.equal(posts.length,1);
+     assert.equal(await q('select platform_private.mobilerun_llm_scan_pending($1,$2,$3) v',[A,finish.lease,device]),size!==1);
+    }
+    assert.deepEqual([...seen].sort(),jobs.slice(0,3).map(x=>x.r).sort());
+    assert.deepEqual(wakes,[2,3]);
+    assert.deepEqual((await db.query('select booking_id,recipient from '+shop+'.notice_outbox order by recipient')).rows,
+     jobs.slice(0,3).map(x=>({booking_id:x.b,recipient:x.recipient})));
+    await db.exec('rollback to owned');
+    const scoped=await invoke('take',lease);
+    assert.deepEqual(scoped.items.map(x=>x.reference).sort(),discard.items.map(x=>x.reference).sort());
+    assert.equal(await invoke('discard',lease,scoped.batchId),true);
+    assert.equal(await invoke('take',lease),null,'another room stays out of the requested cycle');
+    assert.equal(await life('handoff'),false);
+    assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+    await db.exec('rollback to originals');
     for(const mode of ['mixed','conflict','leader-cancelled','revoked','outbox-conflict','wrong-binding','duplicate','registered','all']){
      read=crypto.randomUUID();posts=[];
      let completed=null;
@@ -3375,7 +3483,10 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
        {...quote(1),replyText:'已登記候補',intent:'confirmed'},
        {...quote(0),replyText:'有幫您保留時段',intent:'uncertain'}];
      }
-     if(mode==='all'){replies.push(quote(1));accepted=[0,1,2];}
+     if(mode==='all'){
+      replies=[{...quote(2),replyText:'已登記'},quote(3),{...quote(0),replyText:'預約成功'},{...quote(1),replyText:'已登記'}];
+      accepted=[0,1,2];
+     }
      if(mode==='conflict'){replies.push({...quote(0),replyText:'尚未確定',intent:'not_confirmed'});accepted=[2];}
      if(mode==='revoked'){await db.exec('update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()');accepted=[];}
      if(mode==='leader-cancelled'){

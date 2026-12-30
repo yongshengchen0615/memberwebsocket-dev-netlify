@@ -397,7 +397,15 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
     const booking=await create('BOOK-friend-qa-first','10:00');
     assert.equal(await sum(a),600,'no minutes at booking creation');
     await friendship(later,b);
-    await one(`update ${s}.member_friendships set updated_at=clock_timestamp()+interval '1 second' where requested_by=$1`,[later]);
+    // Keep the friendship accepted, but just after the booking being tested.
+    // Bind each scenario to its own stored timestamp regardless of runner speed.
+    const acceptedAfter=async id=>{
+      const row=await one(`update ${s}.member_friendships f set updated_at=o.created_at+interval '1 microsecond'
+        from ${s}.bookings o where o.id=$1 and f.requested_by=$2 and o.member_id in (f.member_a,f.member_b)
+        returning f.status,f.updated_at>o.created_at as late`,[id,later]);
+      assert.deepEqual(row,{status:'accepted',late:true});
+    };
+    await acceptedAfter(booking);
     await confirm(booking);
     assert.equal((await settle(booking)).serviceMinutes,60);
     assert.equal(await sum(a),619,'A gets floor(60×33%), not B’s 10%');
@@ -454,6 +462,7 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       // Reuse the proven morning slot: confirm() moved the earlier booking
       // to yesterday, and the race should not depend on late-day availability.
       const sameBooking=await create('BOOK-friend-qa-postgres-race','10:00');
+      await acceptedAfter(sameBooking);
       await confirm(sameBooking);
       const clients=await Promise.all([h.db.connect(),h.db.connect()]);
       const results=await Promise.allSettled(clients.map(c=>c.query(`select ${s}.complete_booking_with_rewards_request(
@@ -498,10 +507,8 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       }
       assert.equal(await sum(a),804);
     }
-    // The earlier post-booking acceptance becomes eligible for newer
-    // bookings as the clock advances. Explicitly end that independent
-    // relation so this final fixture measures only A's frozen 33% rate,
-    // rather than relying on completing the suite within a one-second window.
+    // New bookings may postdate that acceptance. End the independent
+    // relation so this final fixture measures only A's frozen 33% rate.
     await one(`update ${s}.member_friendships set status='removed' where requested_by=$1
       and member_a=least($1::uuid,$2::uuid) and member_b=greatest($1::uuid,$2::uuid)`,[later,b]);
     const tier=(await one(`select ${s}.current_tier_key($1) k`,[a])).k;
@@ -740,4 +747,269 @@ test('AC-006: real group completion awards qualified companions once, and correc
   for(const role of ['anon','authenticated','service_role'])
     assert.equal((await one("select has_table_privilege($1,$2,'update') v",[role,s+'.companion_booking_service_credits'])).v,false);
  }finally{await db.close();}
+});
+
+test('AC449-LEGACY: omitting the retired activity rate never zeroes a merchant tier or unpublished draft',async t=>{
+  const usePostgres=process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const db=h.db, one=(query,args=[])=>db.query(query,args).then(r=>r.rows[0]);
+  const actor='U'+'2'.repeat(32),issuedAt=new Date().toISOString();
+  const root=async(tenant,rows=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+    [h.root,tenant.slug,issuedAt,rows&&JSON.stringify(rows)])).r.tiers;
+  const rates=[0,7,16,100];
+  const setup=rows=>input(rows).map((row,i)=>({...row,activityBonusPercent:rates[i]}));
+  const edit=rows=>input(rows).map(({activityBonusPercent,...row})=>({...row,activityBonusPoints:4}));
+  const check=rows=>{
+    assert.deepEqual(rows.map(r=>r.activityBonusPercent),rates);
+    assert.deepEqual(rows.map(r=>r.activityBonusPoints),[4,4,4,4]);
+  };
+  try{
+    const active=await h.approve(actor,'legacy-active');
+    const closed=await h.approve('U'+'3'.repeat(32),'legacy-closed',{membership:false,booking:true,points:true,events:true,calendar:false,integrations:false,testing:false,usage:false});
+    const draft=async(rows=null)=>(await one(`select platform_private.root_closed_member_tiers(t,$2::jsonb,$3::jsonb) r
+      from platform_private.tenants t where id=$1`,[closed.id,JSON.stringify({actor:h.root,issuedAt,
+      sessionExpiresAt:'2099-01-01T00:00:00Z'}),rows&&JSON.stringify({draftOnly:true,tierSettings:rows})])).r.tierSettings;
+    await installTierSettings(db);
+    await db.exec(migration('20261226010700_tier_daily_ticket_settings.sql'));
+    const scope=active.runtime_schema;
+    const member=await one(`insert into ${scope}.members(line_user_id,member_code,status,membership_status,is_test_account)
+      values($1,'OLD-RATE','active','active',true) returning id`,['U'+'9'.repeat(32)]);
+    await one(`insert into ${scope}.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id)
+      values(${scope}.new_public_id('SE'),$1,120,'synthetic','synthetic','booking-tier-activity:legacy-449') returning id`,[member.id]);
+    const ledger=async()=> (await db.query(`select * from ${scope}.service_time_entries where member_id=$1`,[member.id])).rows;
+    const before=await ledger();
+    assert.equal(before.length,1);
+    const existing=await root(active,setup(await root(active)));
+    const uncommitted=await draft(setup(await draft()));
+    await db.exec(migration('20261229173147_preserve_legacy_activity_rates.sql'));
+    assert.deepEqual(await root(active),existing);
+    assert.deepEqual(await draft(),uncommitted);
+    await t.test('AC449-LEGACY-01 native owner retains all four rates and direct browser RPC stays disabled',async()=>{
+      const save=who=>one('select '+active.runtime_schema+'.save_tier_settings_with_privileges($1,$2)',[who,JSON.stringify(edit(existing))]);
+      for(const role of ['anon','authenticated']){
+        assert.equal((await one("select has_function_privilege($1,$2,'EXECUTE') allowed",
+          [role,active.runtime_schema+'.save_tier_settings_with_privileges(text,jsonb)'])).allowed,false);
+      }
+      await save(actor);
+      check(await root(active));
+    });
+    await t.test('AC449-LEGACY-02 root retains rates and optimistic concurrency checks',async()=>{
+      const form=edit(await root(active,setup(await root(active))));
+      check(await root(active,form));
+      await assert.rejects(root(active,form),/PLATFORM_CONFLICT/);
+    });
+    await t.test('AC449-LEGACY-03 draft retains its own unpublished rates through activation',async()=>{
+      check(await draft(edit(uncommitted)));
+      await assert.rejects(draft(edit(uncommitted)),/PLATFORM_CONFLICT/);
+      await one("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[closed.id]);
+      check(await root(closed));
+    });
+    await t.test('AC449-LEGACY-04 new merchant starts at zero, explicit zero remains distinct from omission',async()=>{
+      const fresh=await h.approve('U'+'4'.repeat(32),'legacy-future');
+      assert.deepEqual((await root(fresh)).map(row=>row.activityBonusPercent),[0,0,0,0]);
+      const saved=await root(fresh,setup(await root(fresh)));
+      const kept=await root(fresh,edit(saved));
+      check(kept);
+      const changed=edit(kept);
+      changed[2].activityBonusPercent=0;
+      assert.deepEqual((await root(fresh,changed)).map(row=>row.activityBonusPercent),[0,7,0,100]);
+      check(await root(active));
+    });
+    await t.test('AC449-LEGACY-05 a provision retry cannot reset rates or rewrite credited minutes',async()=>{
+      await one('select public.platform_provision_business($1)',[active.id]);
+      check(await root(active,edit(await root(active))));
+      assert.deepEqual(await ledger(),before);
+      for(const role of ['anon','authenticated','service_role']){
+        assert.equal((await one("select has_function_privilege($1,'platform_private.install_legacy_activity_rate_compat(text)','EXECUTE') ok",[role])).ok,false);
+      }
+    });
+  }finally{await db.close();}
+});
+
+test('AC449-POINTS: locked activity points on merchant and both root tier forms leave preconfiguration intact',async t=>{
+  const usePostgres=process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const db=h.db, one=async(sql,args=[],client=db)=>(await client.query(sql,args)).rows[0];
+  try{
+    const owner='U'+'2'.repeat(32),shop=await h.approve(owner,'root-tier-points');
+    await installTierSettings(db);
+    // Exercise the real workbench handoff and both settings RPCs. The shared
+    // fixture installed the draft functions before the native editor existed.
+    const authority=migration('20261023235000_platform_super_admins_supabase_managed.sql');
+    await db.exec(authority.slice(authority.indexOf('CREATE OR REPLACE FUNCTION public.platform_is_root_super_admin'),
+      authority.indexOf('CREATE OR REPLACE FUNCTION public.platform_is_super_admin')));
+    for(const file of ['20261205163260_root_merchant_entry_read_only.sql','20261205164040_root_merchant_membership_terms.sql',
+      '20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+      '20261205164240_root_native_admin_workspace.sql','20261205164500_root_native_shared_member_terms.sql'])await db.exec(migration(file));
+    const drafts=migration('20261205164529_root_preconfigure_membership_tiers.sql');
+    await db.exec(drafts.slice(drafts.indexOf('DO $patch$')));
+    await db.exec(migration('20261226010700_tier_daily_ticket_settings.sql'));
+    await db.exec(migration('20261229173147_preserve_legacy_activity_rates.sql'));
+
+    const issued=new Date().toISOString(),session='a'.repeat(64),handoff='b'.repeat(64);
+    const api=usePostgres?await db.connect():db;
+    if(usePostgres)await api.query('set role service_role');
+    await one("select public.platform_root_merchant_workbench_handoff($1,$2,$3,clock_timestamp()+interval '5 minutes','admin',$4)",
+      [h.root,shop.slug,issued,handoff],api);
+    await one("select public.platform_root_merchant_workbench_exchange($1,'admin',$2,$3)",[shop.slug,handoff,session],api);
+    const root=async(rows=null,client=api)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+      [h.root,shop.slug,issued,rows&&JSON.stringify(rows)],client)).r.tiers;
+    const native=async(rows=null,draftOnly=false)=>(await one('select public.platform_root_native_admin_settings($1,$2,$3,$4) r',
+      [shop.slug,session,rows?'admin.member-tiers.save':'admin.bootstrap',
+        JSON.stringify(rows?{tierSettings:rows,...(draftOnly?{draftOnly}:{})}:{})],api)).r.tierSettings;
+    const merchantWrite=(target,actor,rows,client=api)=>one('select '+target.runtime_schema+'.save_tier_settings_with_privileges($1,$2)',
+      [actor,JSON.stringify(rows)],client);
+    const merchant=async(rows=null)=>{
+      if(rows)await merchantWrite(shop,owner,rows);
+      return root(); // Read the committed values and versions back through the other editor.
+    };
+    const points=rows=>rows.map(row=>row.activityBonusPoints);
+    const form=rows=>input(rows).map((row,i)=>({...row,activityBonusPoints:rows[i].activityBonusPoints}));
+    const enable=(name,value,client=db)=>one('update platform_private.tenants set features=jsonb_set(features,array[$2::text],$3::jsonb) where id=$1 returning features',
+      [shop.id,name,JSON.stringify(value)],client);
+    const audits=()=>one(`select
+      (select count(*)::int from platform_private.audit_events where tenant_id=$1 and action='ROOT_MERCHANT_MEMBERSHIP_TIERS_UPDATED') platform,
+      (select count(*)::int from ${shop.runtime_schema}.audit_logs where action='admin.member-tiers.save') merchant`,[shop.id]);
+    const original=[0,3,4,50];
+    const seed=async()=>root(input(await root()).map((row,i)=>({...row,activityBonusPoints:original[i]})));
+    const initial=await seed();
+    await enable('points',false);
+    await db.exec(migration('20261229173152_guard_root_activity_bonus_points.sql'));
+    assert.deepEqual(await root(),initial);
+    t.beforeEach(async()=>{
+      await enable('points',true);
+      await seed();
+      await enable('points',false);
+    });
+
+    const whileLocked=async(lock,write)=>{
+      const blocker=await db.connect();
+      await blocker.query('begin');
+      try{
+        await lock(blocker);
+        const result=write().then(()=>null,error=>error.message);
+        const deadline=Date.now()+5000;
+        while(!(await one('select $1::int=any(pg_blocking_pids($2::int)) blocked',[blocker.processID,api.processID])).blocked){
+          assert.ok(Date.now()<deadline,'tier writer must wait on the other transaction');
+        }
+        await blocker.query('commit');
+        return await result;
+      }finally{await blocker.query('rollback');}
+    };
+    for(const save of [root,native,merchant]){
+      await t.test('AC449-POINTS-01 '+save.name+' accepts unchanged or omitted points and still rejects stale forms',async()=>{
+        const same=form(await save());
+        same[0].styleKey='mint';
+        const saved=await save(same);
+        assert.equal(saved[0].styleKey,'mint');
+        assert.deepEqual(points(saved),original);
+        if(save===merchant)await assert.rejects(save(same),e=>e.message==='CONFLICT');
+        else await assert.rejects(save(same),/PLATFORM_CONFLICT/);
+        const omitted=form(saved).map(({activityBonusPoints,...row})=>row);
+        omitted[0].styleKey='rose';
+        const updated=await save(omitted);
+        assert.equal(updated[0].styleKey,'rose');
+        assert.deepEqual(points(updated),original);
+        assert.deepEqual(points(await root()),original);
+      });
+      await t.test('AC449-POINTS-02 '+save.name+' rejects the whole edit including audit if points change',async()=>{
+        const before=await root(),audit=await audits();
+        const changed=form(await save());
+        changed[0].styleKey='midnight';
+        for(const value of [0,8,null]){
+          changed[1].activityBonusPoints=value;
+          await assert.rejects(save(changed),/INVALID_TIER_PRIVILEGES/);
+          assert.deepEqual(await root(),before);
+          assert.deepEqual(await audits(),audit);
+        }
+      });
+      if(usePostgres)await t.test('AC449-POINTS-03 '+save.name+' observes a committed points shutdown after waiting for the tenant',async()=>{
+        await enable('points',true);
+        const before=await root(),audit=await audits(),changed=form(await save());
+        changed[2].activityBonusPoints=17;
+        const error=await whileLocked(blocker=>enable('points',false,blocker),
+          ()=>save===merchant?merchantWrite(shop,owner,changed):save(changed));
+        assert.equal(error,'INVALID_TIER_PRIVILEGES');
+        assert.deepEqual(await root(),before);
+        assert.deepEqual(await audits(),audit);
+      });
+    }
+    await t.test('AC449-POINTS-04 draft is isolated and applies at membership activation even while points are off',async()=>{
+      await enable('membership',false);
+      const draft=form(await native());
+      draft[1].activityBonusPoints=7;
+      const staged=await native(draft,true);
+      assert.equal(staged[1].activityBonusPoints,7);
+      assert.deepEqual(await native(),staged);
+      await assert.rejects(native(draft,true),/PLATFORM_CONFLICT/);
+      assert.equal((await one("select activity_bonus_points as n from "+shop.runtime_schema+".membership_tier_settings where tier_key='silver'")).n,3);
+      assert.equal((await enable('membership',true)).features.points,false);
+      assert.deepEqual(points(await root()),[0,7,4,50]);
+      await assert.rejects(native(draft,true),/PLATFORM_CONFLICT/);
+      const changed=form(await root());
+      changed[1].activityBonusPoints=0;
+      await assert.rejects(root(changed),/INVALID_TIER_PRIVILEGES/);
+      await enable('points',true);
+      assert.deepEqual(points(await root(changed)),[0,0,4,50]);
+    });
+    await t.test('AC449-POINTS-06 merchant keeps the existing editable field when points are open',async()=>{
+      await enable('points',true);
+      const editable=form(await merchant());
+      editable[1].activityBonusPoints=0;
+      editable[2].activityBonusPoints=16;
+      assert.deepEqual(points(await merchant(editable)),[0,0,16,50]);
+      const invalid=form(await merchant());
+      invalid[2].activityBonusPoints=51;
+      await assert.rejects(merchant(invalid),/INVALID_TIER_PRIVILEGES/);
+      assert.deepEqual(points(await root()),[0,0,16,50]);
+    });
+    if(usePostgres)await t.test('AC449-POINTS-07 merchant and root serialize edits in either order without losing a newer version',async()=>{
+      for(const first of [root,merchant]){
+        const before=await root(),early=form(before),late=form(before);
+        early[0].styleKey=first===root?'mint':'rose';
+        late[0].styleKey='ocean';
+        const error=await whileLocked(async blocker=>{
+          await blocker.query('set local role service_role');
+          if(first===root)await root(early,blocker);
+          else await merchantWrite(shop,owner,early,blocker);
+        },()=>first===root?merchantWrite(shop,owner,late):root(late));
+        assert.equal(error,first===root?'CONFLICT':'PLATFORM_CONFLICT');
+        const saved=await root();
+        assert.equal(saved[0].styleKey,early[0].styleKey);
+        assert.deepEqual(points(saved),original);
+      }
+    });
+    await t.test('AC449-POINTS-08 provisioning again keeps the guard and current values',async()=>{
+      const before=await root();
+      await one('select public.platform_provision_business($1)',[shop.id]);
+      assert.deepEqual(await root(),before);
+      const changed=form(before);
+      changed[0].activityBonusPoints=1;
+      await assert.rejects(merchant(changed),/INVALID_TIER_PRIVILEGES/);
+      for(const role of ['anon','authenticated','service_role']){
+        assert.equal((await one("select has_function_privilege($1,'platform_private.guard_tier_activity_points(text,text)','execute') ok",[role])).ok,false);
+      }
+    });
+    await t.test('AC449-POINTS-05 a new merchant, a wrong workbench and a revoked root retain their boundaries',async()=>{
+      const other=await h.approve('U'+'3'.repeat(32),'other-tier-points');
+      await one("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[other.id]);
+      const otherRoot=async(rows=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+        [h.root,other.slug,issued,rows&&JSON.stringify(rows)],api)).r.tiers;
+      const fresh=await otherRoot(),rows=form(fresh);
+      rows[3].activityBonusPoints=9;
+      await assert.rejects(otherRoot(rows),/INVALID_TIER_PRIVILEGES/);
+      await assert.rejects(merchantWrite(other,'U'+'3'.repeat(32),rows),/INVALID_TIER_PRIVILEGES/);
+      await assert.rejects(one("select public.platform_root_native_admin_settings($1,$2,'admin.member-tiers.save',$3)",
+        [other.slug,session,JSON.stringify({tierSettings:rows})],api),/WORKBENCH_SESSION_INVALID/);
+      assert.deepEqual(await otherRoot(),fresh);
+      const same=form(await root()),audit=await audits();
+      for(const role of ['anon','authenticated','service_role']){
+        const grants=await one("select has_function_privilege($1,'public.platform_root_merchant_membership_tiers(text,text,timestamptz,jsonb)','execute') can_save",[role]);
+        assert.equal(grants.can_save,role==='service_role');
+      }
+      await one('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+      for(const save of [root,native])await assert.rejects(save(same),/PLATFORM_ADMIN_REQUIRED/);
+      assert.deepEqual(await audits(),audit);
+    });
+  }finally{await db.close();}
 });

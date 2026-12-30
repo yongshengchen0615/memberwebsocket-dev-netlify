@@ -26,12 +26,12 @@
     'admin.calendar-items.batch','admin.calendar-items.save','admin.calendar-items.delete',
     'admin.member.update','admin.grant-message-presets.save',
     'admin.service-grants.add','admin.member-grants.add',
-    'admin.terms.draft.save','admin.terms.activate',
+    'admin.terms.draft.save','admin.terms.activate','admin.membership-rewards.save',
     'admin.fixed-tickets.save','admin.fixed-tickets.run',
     'admin.fixed-tickets.delete','admin.settings.save',
   ]);
   const platformWrites = new Set([
-    'platform.title.save','platform.line.save',
+    'platform.title.save','platform.line.save','admin.membership-rewards.save',
     'platform.notifications.save','platform.notifications.test',
     'platform.frontdesk.settings.save','platform.frontdesk.preferences.save',
     'platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save',
@@ -62,14 +62,16 @@
     element.setAttribute('role', 'status');
     element.setAttribute('aria-live', 'polite');
     element.setAttribute('aria-atomic', 'true');
-    element.textContent = '正在處理預約操作… 請勿重複點擊，正在等待處理結果。';
     document.body.append(element);
     return element;
   }
 
-  function begin() {
+  function begin(action) {
     pending += 1;
     const screen = overlay();
+    screen.textContent = action === 'admin.membership-rewards.save'
+      ? '正在儲存會員獎勵，請稍候。'
+      : '正在處理預約操作… 請勿重複點擊，正在等待處理結果。';
     screen.hidden = false;
     for (const node of document.body.children || []) {
       if (node === screen || originalInert.has(node)) continue;
@@ -106,9 +108,9 @@
         bookingWrites.has(action) || administrativeWrites.has(action)
         || ((action === 'admin.approve' || action === 'admin.reject')
           && url.includes('/booking-cancellation-api'))
-      )) return true;
-      if (url.includes('/platform-api') && platformWrites.has(action)) return true;
-      if (url.includes('/fixed-ticket-automation') && administrativeWrites.has(action)) return true;
+      )) return action;
+      if (url.includes('/platform-api') && platformWrites.has(action)) return action;
+      if (url.includes('/fixed-ticket-automation') && administrativeWrites.has(action)) return action;
       return url.includes('/event-ticket-extension-api')
         && body?.operation === 'admin.settings.save';
     } catch {
@@ -117,8 +119,9 @@
   }
 
   window.fetch = function bookingFeedbackFetch(input, options) {
-    if (!trackedRequest(input, options)) return originalFetch.call(this, input, options);
-    const finish = begin();
+    const action = trackedRequest(input, options);
+    if (!action) return originalFetch.call(this, input, options);
+    const finish = begin(action);
     try {
       return Promise.resolve(originalFetch.call(this, input, options)).finally(finish);
     } catch (error) {

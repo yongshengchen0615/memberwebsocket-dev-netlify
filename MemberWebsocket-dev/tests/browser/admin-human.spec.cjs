@@ -246,6 +246,12 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await click(p,'memberTierSettingsTab');
   const tierCards=p.locator('#tierSettingsForm .tier-combined-card');
   await expect(tierCards).toHaveCount(4);
+  // AC448-BOTH-UI: the recipient's own rate applies in either direction, independently of companions.
+  const rewardHelp=p.locator('#tierSettingsForm').locator('p').filter({hasText:'回饋好友時數'});
+  await expect(rewardHelp).toBeVisible();
+  await expect(rewardHelp).toContainText(/不論誰邀請誰.*本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+  await expect(rewardHelp).toContainText(/好友同行加贈時數.*第二位起.*完成服務.*預約人.*設為 0.*不加贈/);
+  await expect(rewardHelp).not.toContainText(/受邀好友|邀請人的階級|推薦人/);
   for(const [tierKey,suffix] of [['general','General'],['silver','Silver'],['gold','Gold'],['platinum','Platinum']]){
     const card=p.locator('#tierSettingsForm .tier-combined-card[data-tier-group="'+tierKey+'"]');
     await expect(card).toHaveCount(1);
@@ -270,6 +276,11 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
   await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');
+  for (const tier of ['general', 'silver', 'gold', 'platinum']) {
+    const card=p.locator('[data-tier-group="'+tier+'"]');
+    await expect(card.getByLabel('回饋好友時數（%）')).toHaveAttribute('data-tier-perk','friendBookingBonusPercent');
+    await expect(card.getByLabel('好友同行加贈時數（%）')).toHaveAttribute('data-tier-perk','companionBookingBonusPercent');
+  }
   const privileged = {
     pointTicketsPerUse:'4',
     eventTicketsPerDay:'3',
@@ -2728,7 +2739,7 @@ for(const width of [320,390])test('BOOKING_COMPLETED_CORRECTION'+(width===320?'_
  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(1);
  expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.reason).toBe('QA actual service minutes');expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.expectedPreview.serviceMinutesDelta).toBe(60);
- expect(confirmText).toContain('好友預約服務時數加成：+12 分鐘');
+ expect(confirmText).toContain('回饋好友時數：+12 分鐘');
  expect(info.fixture.bookings[0].items[0].unitDurationMinutes).toBe(90);expect(info.fixture.bookings[0].status).toBe('completed');
  if(typeof p.screenshot==='function')await info.attach('completed-correction',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});
 });

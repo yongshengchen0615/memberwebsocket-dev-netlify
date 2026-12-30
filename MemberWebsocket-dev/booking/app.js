@@ -2421,8 +2421,11 @@
 
   window.addEventListener('pagehide', () => {window.clearTimeout(state.priceRefreshTimer);window.clearTimeout(state.restrictionExpiryTimer);window.clearTimeout(state.noShowHistoryTimer);});
   window.addEventListener('business:features-changed', syncConfirmationBenefitFeatures);
-  window.addEventListener('booking:benefits-changed',()=>{
-    if(!state.submitting)state.pendingBookingWrite=null;
+  window.addEventListener('booking:benefits-readiness',()=>{
+    if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();
+  });
+  window.addEventListener('booking:benefits-changed',event=>{
+    if(!state.submitting&&!event.detail?.readinessOnly)state.pendingBookingWrite=null;
     if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) {schedulePriceRefresh();if(state.data?.today)renderBookingRestriction();} });

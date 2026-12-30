@@ -121,10 +121,11 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    if(practiceTicket.serverNow)data.serverNow=practiceTicket.serverNow;
   }
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
-  if(input.action==='user.booking.benefits'&&offerDetails)data={eventTicketMaxPerDay:2,eventTicketRemaining:1,pointTicketMaxPerRedemption:1,items:[
+  if(input.action==='user.booking.benefits'&&offerDetails===true)data={eventTicketMaxPerDay:2,eventTicketRemaining:1,pointTicketMaxPerRedemption:1,items:[
     {kind:'event',id:'fixture-offer',selectionId:'fixture-offer-claim',title:'腳底優惠券',selectable:true,locked:false,requiredServiceIds:['80000000-0000-4000-8000-000000000001'],requiredServiceMatchMode:'any',conditionLabel:'每日最多使用 2 張 · 預約項目限制：需預約「腳底」項目類型'},
     {kind:'event',id:'fixture-other',selectionId:'fixture-other-claim',title:'不符合指壓券',selectable:true,locked:false,requiredServiceIds:['80000000-0000-4000-8000-000000000002'],requiredServiceMatchMode:'any',conditionLabel:'不符合不顯示'}
   ]};
+  if(input.action==='user.booking.benefits'&&offerDetails?.items)data=offerDetails;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
   if((technicianFilter||optionalPrimary||dateStaffFilter||limitedDateStaff||primaryDateStaffFilter||multiPrimaryDateStaff)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={
    settings:{maxPartySize:2,requirePrimaryTechnician:!(optionalPrimary||dateStaffFilter||limitedDateStaff),primaryTechnicianId:(dateStaffFilter||limitedDateStaff||noDesignation)?'':'tech-foot',...(noDesignation?{primaryTechnicianIds:[]}:{}),...(multiPrimaryDateStaff?{primaryTechnicianIds:['tech-foot','tech-body']}:{}),...(multiPrimaryDateStaff&&optionalPrimary?{memberPrimaryOptional:true}:{}),...(limitedDateStaff?{memberTechnicianRestricted:true,allowMemberOnsiteGeneral:false,allowMemberOnsiteFemale:false}:requiredEmptyWorkingScoped?{memberTechnicianRestricted:true}:{}),...((requiredPrimaryDated||primaryDateStaffFilter)?{allowMemberOnsiteGeneral:!restrictedOnsiteDisabled,allowMemberOnsiteFemale:!restrictedOnsiteDisabled}:{})},
@@ -852,16 +853,15 @@ test('only the expanded date shows its own roster envelope, without an additiona
  }finally{h.hold.release();}
 });
 
-for(const [named,race,none] of [[false,false,false],[true,false,false],[false,true,false],[false,false,true]]) test('optional primary benefit review uses the selected participants: '+named+' / cap race '+race+' / no designation '+none,async({page})=>{
- await page.setViewportSize({width:named?320:390,height:844});
- const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race,benefitGrant:true,noDesignation:none,offerDetails:named});
- try{
+async function openBenefitReview(page,h,named){
   h.hold.release();
   await expect(page.locator('#bookingView')).toBeVisible();
   await page.locator(`#calendarGrid [data-date="${h.open}"]`).click();
   await page.locator('#startDayBookingButton').click();
   if(named) await page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select').selectOption('tech-foot');
-  await page.locator('#servicePicker .service-category-trigger').first().click();
+  const category=page.locator('#servicePicker .service-category-trigger').first();
+  if (page.viewportSize().width<=768) await category.click();
+  else await expect(category).toBeHidden(); // The desktop list is already expanded.
   await page.getByRole('button',{name:'增加 腳底服務'}).click();
   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBeGreaterThanOrEqual(1);
   await page.evaluate(date=>{
@@ -873,6 +873,115 @@ for(const [named,race,none] of [[false,false,false],[true,false,false],[false,tr
   await page.locator('#submitBookingButton').click();
   await expect(page.locator('#confirmBookingButton')).toHaveText(named?'下一步：選擇優惠':'確認預約送出');
   await page.locator('#confirmBookingButton').click();
+}
+
+test('AC448-CATALOG-05: saved admin alternatives reach the real member review through the booking projection', async ({page,context}, info) => {
+  const {startFixture,fixture:adminFixture}=require('./admin-fixture.cjs');
+  const {execFileSync}=require('node:child_process');
+  const host=await startFixture(), session=adminFixture();
+  const [first,second]=session.services;
+  Object.assign(first,{serviceId:'80000000-0000-4000-8000-000000000001',title:'腳底服務',serviceType:'腳底'});
+  Object.assign(second,{serviceId:'80000000-0000-4000-8000-000000000003',title:'腳底 90 分',serviceType:'腳底'});
+  session.serviceTypes[0].name='腳底';
+  host.sessions.set(info.testId,session);
+  const admin=await context.newPage();
+  try {
+    await admin.route('https://**', route=>route.abort());
+    await admin.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+    await admin.locator('#eventsTab').click();
+    await admin.locator('#newEventTicketButton').click();
+    await admin.locator('#eventTicketTitle').fill('組合足浴券');
+    await admin.locator('#eventTicketDescription').fill('活動組合');
+    await admin.locator('#eventTicketUsageMethod').fill('預約使用');
+    await admin.locator('#eventTicketUsageInstructions').fill('符合任一組合');
+    await admin.locator('#eventTicketStatus').selectOption('active');
+    await admin.locator('#eventTicketRequiredServiceMatchMode').selectOption('groups');
+    const groups=admin.locator('#eventTicketRequiredServiceGroups [data-service-combination]');
+    for(const service of session.services) await groups.first().locator('input[value="'+service.serviceId+'"]').check();
+    await admin.locator('.ticket-service-group-add:visible').click();
+    await groups.nth(1).locator('input[value="'+first.serviceId+'"]').check();
+    admin.once('dialog',d=>d.accept());
+    await admin.locator('#saveEventTicketButton').click();
+    await expect.poll(()=>session.eventTickets.length).toBe(1);
+    expect(session.unexpected).toEqual([]);
+  } finally { await admin.close(); await host.close(); }
+  const [saved]=session.eventTickets;
+  expect(saved.requiredServiceGroups).toEqual([[first.serviceId,second.serviceId],[first.serviceId]]);
+  // Model persistence and an already-issued ticket. The Edge projection and both UI flows run unchanged.
+  const rows={
+    booking_services:session.services.map(s=>({id:s.serviceId,title:s.title,service_type:s.serviceType})),
+    event_tickets:[{id:'event',event_ticket_id:saved.eventTicketId,title:saved.title,status:saved.status,
+      allowed_tier_keys:saved.allowedTierKeys,required_service_groups:saved.requiredServiceGroups,
+      required_service_match_mode:saved.requiredServiceMatchMode,required_service_ids:saved.requiredServiceIds}],
+  };
+  const offerDetails=JSON.parse(execFileSync(process.execPath,[require.resolve('../helpers/booking-benefits-db.cjs')],{input:JSON.stringify(rows),encoding:'utf8'}));
+  expect(offerDetails.items.map(item=>item.title)).toEqual([saved.title]);
+  await page.setViewportSize({width:320,height:844});
+  const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,offerDetails});
+  try {
+    await openBenefitReview(page,h,true);
+    const details=page.locator('#bookingBenefitConditions');
+    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+    await expect(details).toBeVisible();
+    await details.locator('summary').focus();
+    await expect(details.locator('summary')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(details).toHaveJSProperty('open',true);
+    await expect(details).toContainText('腳底（所有項目） 或 腳底服務，符合其中一組即可');
+    await expect(details).not.toContainText('腳底 90 分');
+    await expect(details).toContainText('本次可選 1 張');
+    await expect(page.locator('#bookingBenefitLimits')).toContainText('當日還可選 2 張');
+    const choice=page.locator('#bookingBenefitsList input');
+    await expect(choice).toBeVisible();
+    await choice.focus();
+    await expect(choice).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(choice).toBeChecked();
+    await expect(choice).toBeFocused();
+    await expect(details).toContainText('已選 1 張，還可選 0 張');
+    expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'EC-AUTO'}]);
+    expect(h.calls).not.toContain('user.booking.group.create');
+  } finally {h.hold.release();}
+});
+
+for (const width of [390,1280]) test('AC448-CATALOG-06: delayed inventory and a service repaint preserve only an eligible keyboard choice '+width,async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,offerDetails:true,holdBenefits:true});
+  try {
+    await openBenefitReview(page,h,true);
+    const details=page.locator('#bookingBenefitConditions'),summary=details.locator('summary');
+    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+    await expect(page.locator('#closeBookingBenefitButton')).toBeFocused();
+    await expect(details).toBeHidden();
+    h.benefitsHold.release();
+    await expect(details).toBeVisible();
+    await summary.focus();
+    await expect(summary).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(details).toHaveJSProperty('open',true);
+    const choice=page.locator('#bookingBenefitsList input');
+    await expect(choice).toBeVisible();
+    await choice.focus();
+    const repaint=id=>page.evaluate(serviceId=>BookingBenefits.setServiceContext([{serviceId,amount:600}],1),id);
+    await repaint('80000000-0000-4000-8000-000000000001');
+    await expect(choice).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(choice).toBeChecked();
+    await expect(choice).toBeFocused();
+    await repaint('80000000-0000-4000-8000-000000000002');
+    await expect(choice).toHaveAttribute('data-booking-benefit-id','fixture-other-claim');
+    await expect(choice).not.toBeFocused();
+    await expect(choice).not.toBeChecked();
+    expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([]);
+    expect(h.calls).not.toContain('user.booking.group.create');
+  }finally{h.hold.release();h.benefitsHold.release();}
+});
+
+for(const [named,race,none] of [[false,false,false],[true,false,false],[false,true,false],[false,false,true]]) test('optional primary benefit review uses the selected participants: '+named+' / cap race '+race+' / no designation '+none,async({page})=>{
+ await page.setViewportSize({width:named?320:390,height:844});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race,benefitGrant:true,noDesignation:none,offerDetails:named});
+ try{
+  await openBenefitReview(page,h,named);
   if(named) {
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
    const details=page.locator('#bookingBenefitConditions'),summary=details.locator('summary');
@@ -1338,6 +1447,35 @@ for (const width of [320,1280]) test('AC505-031: multi-activity technician date 
  }finally{h.hold.release();}
 });
 
+test('AC505-C07: keyboard focus keeps enlarged tablet technician labels inside the viewport',async({page})=>{
+ await page.setViewportSize({width:820,height:828});
+ const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true,manyDateStaff:true});
+ h.hold.release();
+ const tracks=page.locator('#bookingDateTechnicianChoices .booking-date-technician-track');
+ const boxes=tracks.nth(1).locator('input');
+ await expect(boxes).toHaveCount(7);
+ await tracks.locator('label span').evaluateAll(names=>{
+  for(const name of names)name.style.fontSize=parseFloat(getComputedStyle(name).fontSize)*2+'px';
+ });
+ const next=boxes.nth(3);
+ await boxes.nth(2).focus();
+ // Leave the checkbox inside the viewport but the bottom of its label below it.
+ const height=await next.evaluate(el=>Math.ceil(el.getBoundingClientRect().bottom)+2);
+ await page.setViewportSize({width:820,height});
+ const bounds=()=>next.evaluate(el=>{
+  const label=el.closest('label').getBoundingClientRect();
+  return {top:label.top,bottom:innerHeight-label.bottom,control:innerHeight-el.getBoundingClientRect().bottom};
+ });
+ expect((await bounds()).control).toBeGreaterThan(0);
+ expect((await bounds()).bottom).toBeLessThan(0);
+ await page.keyboard.press('Tab');
+ await expect(next).toBeFocused();
+ expect((await bounds()).bottom).toBeGreaterThanOrEqual(4);
+ expect((await bounds()).top).toBeGreaterThanOrEqual(4);
+ await expect(next).not.toBeChecked();
+ await expect(tracks.nth(0).locator('input:checked')).toHaveCount(0);
+});
+
 for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigation reveals complete grouped technician labels '+width+'x'+scale,async({page})=>{
  await page.setViewportSize({width,height:844});
  const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true,manyDateStaff:true});
@@ -1550,7 +1688,15 @@ test('AC448-FRIEND-UI-02 real mobile stream keeps first slots usable, shows grou
   await expect(first).toBeVisible();
   await expect(page.locator('#bookingRewardSummary')).toBeHidden();
   await first.click();await expect(first).toHaveAttribute('aria-pressed','true');
-  await page.evaluate(()=>fixtureSlotStreams.at(-1).finish({totalDurationMinutes:40,ownerRewardPreview:{friendRewards:[{minutes:3,names:['合成甲','合成乙']},{minutes:6,names:['合成丙']}],activityMinutes:12,activityPoints:[{pointCardTitle:'腳底卡',points:2}]}}));
+  // AC448-BOTH-UI: the server groups names by tier and minutes without disclosing a friend's tier.
+  // Two distinct tiers can yield the same number of minutes. Do not merge their separate rows.
+  await page.evaluate(()=>fixtureSlotStreams.at(-1).finish({totalDurationMinutes:40,ownerRewardPreview:{
+    friendRewards:[
+      {minutes:3,names:['合成甲','合成乙']},{minutes:3,names:['合成丁']},{minutes:6,names:['合成丙']},
+      {minutes:0,names:['未啟用']},{minutes:5,names:['']},
+    ],
+    activityMinutes:12,activityPoints:[{pointCardTitle:'腳底卡',points:2}],
+  }}));
   const summary=page.locator('#bookingRewardSummary');
   await expect(summary).toBeVisible();
   await expect(summary).toContainText('回饋好友時數');
@@ -1560,6 +1706,12 @@ test('AC448-FRIEND-UI-02 real mobile stream keeps first slots usable, shows grou
   await expect(summary).toContainText('（合成甲、合成乙）');
   await expect(summary).toContainText('每人 +6 分鐘');
   await expect(summary).toContainText('（合成丙）');
+  const friends=summary.locator('.booking-reward-friends').filter({hasText:'回饋好友時數'});
+  await expect(friends.locator('strong')).toHaveText(['每人 +3 分鐘','每人 +3 分鐘','每人 +6 分鐘']);
+  await expect(friends.locator('span')).toHaveText(['（合成甲、合成乙）','（合成丁）','（合成丙）']);
+  await expect(summary).not.toContainText(/未啟用|好友同行加贈時數|\+0 分鐘/);
+  await expect(summary).toContainText('依完成服務當時資格發放');
+  expect(await page.evaluate(()=>JSON.stringify(fixtureSlotStreams.map(f=>f.input)))).not.toMatch(/friendMemberId|friendRewards|合成甲/);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await tech.selectOption('tech-all');
   await expect(summary).toBeHidden();
