@@ -557,10 +557,12 @@ for(const theme of ['light','dark'])test('AC515 date and day statuses wrap witho
   window.fixtureNoShowPolicy={restricted:false,policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:1,durationUnit:'months',graceMinutes:15}};
  },theme);
  await page.goto(base+'/booking/');
+ // The shared fixture uses ISO dates. Render the same weekday suffix as the booking page.
+ await page.addScriptTag({url:base+'/booking/booking-date-display.js'});
  const day=page.locator('[data-date="2026-10-30"]');
  const times=day.locator('.calendar-booking-times [data-booking-time-status]');
  const badges=page.locator('#bookingList .booking-item-top .status-badge');
- const widths=[[320,16],[360,16],[390,16],[1280,16],[320,32]];
+ const widths=[[320,16],[330,16],[335,16],[336,16],[360,16],[390,16],[1280,16],[320,32]];
  const viewport=async(width,rootSize)=>{
   await page.setViewportSize({width,height:844});
   await page.evaluate(px=>document.documentElement.style.fontSize=px+'px',rootSize);
@@ -577,21 +579,25 @@ for(const theme of ['light','dark'])test('AC515 date and day statuses wrap witho
  for(const [i,status] of statuses.entries())await expect(summaries.nth(i)).toHaveAccessibleDescription(status);
  const waiting=page.locator('#bookingList [data-booking-id="waiting"]');
  const details=waiting.locator('details.booking-history-native');
+ const header=waiting.locator('.booking-item-top .member-booking-format-value');
+ await expect(header).toHaveText(['2026/10/30（星期五）','17:00']);
+ await expect(details.locator('summary')).toHaveAccessibleName('展開預約詳細資料 2026/10/30（星期五） 17:00');
  await expect(details).not.toHaveAttribute('open','');
  for(const [width,rootSize] of widths){
   await viewport(width,rootSize);
   await checkMemberStatus(badges,rootSize);
   // A readable status must not squeeze the corresponding date or start time.
-  const lines=await waiting.locator('.booking-item-top .member-booking-format-value').evaluateAll(cells=>cells.map(cell=>{
+  const lines=await header.evaluateAll(cells=>cells.map(cell=>{
    const range=document.createRange();range.selectNodeContents(cell);
    return new Set([...range.getClientRects()].map(rect=>Math.round(rect.top))).size;
   }));
-  expect(lines).toEqual([1,1]);
+  expect(lines,theme+' '+width+'px at '+rootSize+'px root').toEqual([1,1]);
  }
  await details.locator('summary').focus();
  await page.keyboard.press('Enter');
  await expect(details).toHaveAttribute('open','');
  await expect(details.locator('summary')).toHaveAccessibleDescription('等待管理端確認');
+ await expect(details.locator('summary')).toHaveAccessibleName('收合預約詳細資料 2026/10/30（星期五） 17:00');
  await checkMemberStatus(badges,32);
  await expect(waiting.locator('.booking-actions button').first()).toBeVisible();
  await page.keyboard.press('Escape');
