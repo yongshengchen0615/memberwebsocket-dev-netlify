@@ -2845,3 +2845,43 @@ test('AC-456-DESK history colors current bookings separately from staff actions 
  await expect(cards.first().locator('[data-booking-tone]')).not.toContainText('合成客人');
  expect(reads).toEqual(['confirmed','rejected']);
 });
+
+test('AC519 one narrow-screen review searches five codes, skips misses and uses only the displayed matches',async({page})=>{
+ const writes=[],scan='10000000-0000-4000-8000-000000000001';
+ const codes=['1234567890','bbbbb00001','ccc0011223','fff0011223','0000011223'];
+ const bookings=codes.slice(0,4).map((bookingCode,i)=>({id:'10000000-0000-4000-8000-00000000000'+(i+1),
+  deskScan:scan,bookingCode,reviewKind:'new',cancellationPending:false,status:'pending',updatedAt:'2026-11-18T12:00:00+08:00',
+  startAt:'2027-01-02T11:30:00',startTime:'11:30',name:'合成',services:[]}));
+ await page.setViewportSize({width:320,height:720});
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"fixture"}'}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const b=route.request().postDataJSON();let data;
+  if(b.action==='frontdesk.public')data={name:'合成商家',frontdesk:{enabled:true,liffId:'2010999999-desk',codeSearch:true}};
+  else if(b.action==='frontdesk.bootstrap')data={staff:{id:scan,displayName:'櫃檯',status:'approved',permissionMode:'review'}};
+  else if(b.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(b.action==='frontdesk.bookings'){
+   if(b.bookingCodes)expect(b.bookingCodes).toEqual(codes);
+   data={bookings,limit:5,merchant:'合成商家'};
+  }else if(b.action==='frontdesk.booking.update'){
+   writes.push(b);data={booking: {...bookings.find(x=>x.id===b.bookingId),status:'confirmed'}};
+  }else throw Error(b.action);
+  await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ const input=page.getByLabel('預約識別碼',{exact:true});
+ await expect(page.locator('.frontdesk-code-label').first()).toContainText(codes[0]);
+ await input.fill('1234567890 1234567890');await input.press('Enter');
+ await expect(page.locator('#frontdeskCodeHint')).toContainText('不重複');
+ await input.fill(codes.join(' '));await input.press('Enter');
+ const dialog=page.locator('#frontdeskCodeResults');
+ await expect(dialog).toContainText('LINE 查驗 10000000');
+ await expect(dialog).toContainText('待確認 4 筆，跳過 1 筆');
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ page.once('dialog',async d=>{expect(d.message()).toContain(codes[3]);expect(d.message()).not.toContain(codes[4]);await d.accept();});
+ await page.getByRole('button',{name:'一次確認 4 筆預約'}).click();
+ await expect(dialog).toContainText('已確認 4 筆，跳過 1 筆');
+ expect(writes.map(x=>x.bookingCodes[0])).toEqual(codes.slice(0,4));
+ expect(writes.every(x=>x.deskScan===scan&&x.status==='confirmed')).toBe(true);
+ expect(new Set(writes.map(x=>x.requestId)).size).toBe(4);
+ await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
+});

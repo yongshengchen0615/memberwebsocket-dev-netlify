@@ -1241,12 +1241,14 @@ test('AC513-EXHAUSTED-DIAGNOSTIC-EDGE only authenticated idle TEST tick may insp
   require('node:vm').runInNewContext(script,{
    Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
    MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,createLlmExhaustedDiagnostic,
+   ...await import('../supabase/functions/mobilerun-booking-relay/desk-worker.mjs'),
    relayTick:()=>assert.fail('no phone lifecycle'),
    mobilerunPhone:()=>({diagnoseCompletedTaskTime:async(s,o,authorize)=>{assert.equal(s.taskId,row.taskId);assert.equal(await authorize(s),true);reads++;return await authorize(s);}})
   });
   const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':scenario==='unauthorized'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}});
   assert.equal((await handle(request)).status,scenario==='unauthorized'?401:204);
   assert.equal(reads,scenario==='enabled'?1:0);
+  assert.equal(calls.filter(([n,args])=>n==='mobilerun_desk_worker'&&args.p_action==='acquire').length,scenario==='enabled'?1:0);
   assert.equal(calls.filter(([n])=>n==='mobilerun_llm_diagnostic_worker').length,scenario==='enabled'?3:0);
   assert.equal(calls.filter(([n])=>n==='platform_dispatch_booking'||n==='mobilerun_llm_recovery_worker').length,0);
  }
