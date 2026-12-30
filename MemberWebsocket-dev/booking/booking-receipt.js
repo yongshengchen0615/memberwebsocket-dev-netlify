@@ -30,6 +30,7 @@
     ticketsLoading: false,
     busy: false,
     practiceGeneration: 0,
+    practiceSubmitted: false,
     validatePracticeTickets: null,
     listReads: new Map(),
     listGeneration: 0,
@@ -235,6 +236,7 @@
     target.textContent = String(message || '');
     target.classList.toggle('hidden', !message);
     target.classList.toggle('error', Boolean(error));
+    if(validReceiptPractice())window.dispatchEvent(new Event('booking:receipt-practice-changed'));
   }
 
   function cleanupPreview() {
@@ -251,6 +253,7 @@
     cleanupPreview();
     state.selectedFile = null;
     state.photoCanSubmit = false;
+    state.practiceSubmitted = false;
     state.requestId = '';
     state.prepared = null;
     state.uploaded = false;
@@ -311,7 +314,9 @@
     if (opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
     state.selectedBookingId = '';
     state.selectedExpectedUpdatedAt = '';
+    const wasPractice=Boolean(state.practiceGeneration);
     state.practiceGeneration=0;
+    if(wasPractice)window.dispatchEvent(new Event('booking:receipt-practice-changed'));
   }
 
   function openModal(bookingId, expectedUpdatedAt, accessible = false, options = {}) {
@@ -752,6 +757,7 @@
     stopCamera();
     setCameraVisible(false);
     state.photoCanSubmit = true;
+    state.practiceSubmitted = false;
     const preview = document.getElementById('bookingReceiptPreview');
     const meta = document.getElementById('bookingReceiptFileMeta');
     if (preview) preview.src = state.previewUrl;
@@ -878,6 +884,7 @@
     if (state.accessible && !state.snapshotReady) { void authorizeSnapshot(); return; }
     ++state.photoGeneration;
     state.photoCanSubmit = false;
+    state.practiceSubmitted = false;
     document.getElementById('bookingReceiptPreviewWrap')?.classList.add('hidden');
     document.getElementById('bookingReceiptDiscard')?.classList.add('hidden');
     document.getElementById('bookingReceiptCapture')?.classList.remove('hidden');
@@ -953,6 +960,7 @@
         return setMessage('請重新確認目前可使用的票券。', true);
       }
       state.photoCanSubmit = false;
+      state.practiceSubmitted = true;
       document.getElementById('bookingReceiptSubmit').disabled = true;
       const message = '模擬送出審核完成。未上傳收據、扣除點數、使用票券或發送通知。';
       setMessage(message);
@@ -1209,6 +1217,7 @@
     endSnapshotMode,
     openAccessibleE2ESnapshot,
     openBooking: openModal,
+    practiceGuideState:()=>validReceiptPractice()&&receiptVisible()?(state.practiceSubmitted?'complete':'active'):null,
     stopNativePractice:()=>{if(state.practiceGeneration)closeModal();if(snapshotModeActive||practiceModeReady||modeLocationRequired!==null)endSnapshotMode();},
     refresh: refreshListAndDecorate,
   });
