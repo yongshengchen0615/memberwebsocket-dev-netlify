@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
-import { deskTick, DESK_DEVICE, warmScheduledDesk } from './desk-worker.mjs';
+import { deskTick, DESK_DEVICE, warmSignalDesk } from './desk-worker.mjs';
 import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
@@ -53,7 +53,7 @@ Deno.serve(async request => {
       call:(p_action:string,p_lease:string|null=null,p_scan:string|null=null,p_task:string|null=null,p_reason:string|null=null)=>
         rpc('mobilerun_desk_worker',{p_device:DESK_DEVICE,p_action,p_lease,p_scan,p_task,p_reason})
     });
-    // Only a signed scheduler may warm Phone 2. The database seals the
+    // A signed worker reconciles Phone 2. The database seals the
     // accumulated codes at Phone 1's normal idle boundary, before its stop.
     if(workerHeader!==null&&scanEnabled&&!deviceHint&&(!id||work?.deskPending===true)){
       const ownerId=Deno.env.get('MOBILERUN_RELAY_OWNER_ID');
@@ -127,8 +127,8 @@ Deno.serve(async request => {
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
       onSourceDiagnostic:sourceDiagnostic});
-    // This service-only RPC returns the original witnessed delivery, not
-    // an image. The assigned Mobilerun AI performs the only live LINE read.
+    // The original delivery stays bound to the server receipt. Only the
+    // assigned Mobilerun reader discovers replies and traces originals.
     const reader=sourceEnabled?createDirectLineReader({phone,deviceId,onDiagnostic:sourceDiagnostic,
       origin:(p_lease:string,p_scan:string)=>rpc('mobilerun_llm_vision_source',{p_tenant:id,p_lease,p_device:deviceId,p_scan})}):null;
     // Source capture cannot turn on booking confirmation or notifications.
@@ -137,8 +137,9 @@ Deno.serve(async request => {
         rpc('mobilerun_llm_terminal_witness',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_task,p_reference,p_digest,p_created,p_finished}),call:(p_action:string,p_lease:string,p_job:string,p_task:string|null,p_reference:string|null,p_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_source_worker',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_action,p_task,p_reference,p_digest,p_conversation_digest})}):{};
     const semanticRunner=scanEnabled?createLlmScanRunner({phone,reader,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
+      warmDesk:(l:string)=>warmSignalDesk(deskAdapter(Deno.env.get('MOBILERUN_RELAY_OWNER_ID')),l),
       roomCall:(p_action:string,p_lease:string,p_batch:string|null,p_task:string|null,p_results:unknown)=>
-        rpc('mobilerun_llm_room_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_batch,p_task,p_results}),
+        rpc('mobilerun_llm_room_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_batch,p_task:p_action==='take'?'signals-v1':p_task,p_results}),
       call:(p_action:string,p_lease:string,p_scan:string|null,p_task:string|null,p_intent:string|null,p_reply_digest:string|null,p_message_digest:string|null,p_conversation_digest:string|null=null)=>
         rpc('mobilerun_llm_scan_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_scan,p_task,p_intent,p_reply_digest,p_message_digest,p_conversation_digest}),
       dispatchNotice:()=>rpc('platform_dispatch_booking',{p_tenant_id:id})}):null;
@@ -157,7 +158,6 @@ Deno.serve(async request => {
     const hourlyCall=(p_action:string,p_lease:string)=>rpc('mobilerun_llm_hourly_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action});
     const hourlyRunner=scanEnabled?{requested:work.llmHourly===true||work.llmExternal===true,
       scheduled:workerHeader!==null&&work.llmHourly===true&&!deviceHint,reserve:(l:string)=>hourlyCall('reserve',l),
-      warmDesk:(l:string)=>warmScheduledDesk(deskAdapter(Deno.env.get('MOBILERUN_RELAY_OWNER_ID')),l),
       adopt:(l:string)=>hourlyCall('adopt',l),ready:(l:string)=>hourlyCall('ready',l),handoff:(l:string)=>hourlyCall('handoff',l)}:null;
     await relayTick({queue:{...queue,...sourceCapture},phone,scanRunner,hourlyRunner,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),

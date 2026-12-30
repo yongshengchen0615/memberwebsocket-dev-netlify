@@ -1,4 +1,5 @@
-import {DESK_DEVICE,deskSpec,outcomes} from './desk-worker.mjs';
+import {DESK_DEVICE,deskSpec,standbySpec,outcomes} from './desk-worker.mjs';
+import {parseSignals} from './line-signals.mjs';
 import {directLineSpec,directLineObservation} from './direct-line.mjs';
 import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import {classifyNativeReplyIntents,nativeSemanticModelTask,nativeSemanticModelResult} from './llm-reply-classifier.mjs';
@@ -900,6 +901,19 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         (_,outcome,status)=>{opened=outcome==='ok'&&status===204;});
       if(!opened)throw Error('DESK_LINE_FAILED');
     },
+    async submitStandby(routeInfo){
+      const spec=standbySpec(routeInfo);
+      if(deviceId!==DESK_DEVICE||!spec)throw Error('DESK_UNAVAILABLE');
+      const result=await call('/tasks','POST',{deviceId,...spec,apps:[linePackage],maxSteps:18,executionTimeout:90,
+        vision:true,accessibility:true,recordingEnabled:false});
+      if(typeof result?.id!=='string'||!TASK_ID.test(result.id))throw Error('DESK_TASK_UNKNOWN');
+      return result.id;
+    },
+    async standbyEnded(taskId,ownerId){
+      if(deviceId!==DESK_DEVICE||!TASK_ID.test(taskId)||!ownerId)return false;
+      const {task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{};
+      return task?.id===taskId&&task.deviceId===deviceId&&task.ownerId===ownerId&&task.source==='api'&&task.terminal===true;
+    },
     async submitDesk(item){
       const spec=deskSpec(item);
       if(deviceId!==DESK_DEVICE||!spec)throw Error('DESK_UNAVAILABLE');
@@ -975,6 +989,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
          task.ownerId!==fixed.ownerId)return reject('task_identity');
       const current=task.task===spec.task;
+      if(fixed.timeline&&!current)return reject('task_identity');
       const previous=!current&&(task.task===directLineSpec(fixed,'v59')?.task||
         fixed.references&&['foreground','v57'].some(v=>task.task===directLineSpec(fixed,v)?.task));
       if(!current&&!previous&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
@@ -986,7 +1001,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
          (task.failureCode==='execution_timeout'||(task.failureCode==null&&task.message==='Task execution timed out after 115 seconds')))
         return {state:'timeout'};
       if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
-      const observed=directLineObservation(task,fixed.chat,Boolean((current||previous)&&fixed.references),!current);
+      const observed=fixed.timeline?await parseSignals(task,fixed.chat,fixed.timeline):
+        directLineObservation(task,fixed.chat,Boolean((current||previous)&&fixed.references),!current);
       if(!observed)return reject(task.output==null?'message_unverified':'output_unverified');
       return await authorize(fixed)===true?{state:'observed',...observed}:unavailable();
     },
