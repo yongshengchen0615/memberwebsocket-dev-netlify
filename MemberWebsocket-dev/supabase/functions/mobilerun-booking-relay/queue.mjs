@@ -92,7 +92,7 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
 // Each adapter write must use the lease and compare expected state on the server.
 // Only an atomic claim may move a queued entry to submitting; a lost provider
 // response leaves the entry reviewable, never put back automatically.
-export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?:boolean,tick:(scope:any)=>Promise<string|null>,pending?:(lease:string)=>Promise<boolean>}|null} */(null),hourlyRunner=/** @type {{requested:boolean,scheduled:boolean,reserve:(lease:string)=>Promise<boolean>,ready:(lease:string)=>Promise<boolean>,adopt:(lease:string)=>Promise<boolean>,handoff?:(lease:string)=>Promise<boolean>}|null} */(null),onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
+export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?:boolean,tick:(scope:any)=>Promise<string|null>,pending?:(lease:string)=>Promise<boolean>}|null} */(null),hourlyRunner=/** @type {{requested:boolean,scheduled:boolean,reserve:(lease:string)=>Promise<boolean>,ready:(lease:string)=>Promise<boolean>,adopt:(lease:string)=>Promise<boolean>,handoff?:(lease:string)=>Promise<boolean>,warmDesk?:(lease:string)=>Promise<void>}|null} */(null),onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
   const started=now();
   const observePhase=(stage,elapsedMs)=>{
     if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0){
@@ -229,7 +229,12 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
     if(hourlyRunner?.scheduled===true&&phase==='off'&&snapshot.enabled===true&&snapshot.queued===0&&
       !snapshot.active&&device.state==='stopped'&&device.busy===false){
       if(await hourlyRunner.reserve(lease)!==true)return 'changed';
-      await phone.resume();return 'resume';
+      // Hold the reader lease through both starts. A desk outage must not
+      // suppress the reader or cause a second resume on an ambiguous POST.
+      const [reader,desk]=await Promise.allSettled([phone.resume(),Promise.resolve().then(()=>hourlyRunner.warmDesk?.(lease))]);
+      if(desk.status==='rejected')console.warn('Scheduled desk start deferred.');
+      if(reader.status==='rejected')throw reader.reason;
+      return 'resume';
     }
     const action=nextRelayAction({...snapshot,ownsDevice:phase==='owned',device});
     if(action==='wait'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&

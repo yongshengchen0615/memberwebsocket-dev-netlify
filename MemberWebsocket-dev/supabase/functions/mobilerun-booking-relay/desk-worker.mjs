@@ -3,6 +3,19 @@ import {relayTextSha256} from './display-reference.mjs';
 
 export const DESK_DEVICE='5866182a-5645-41e3-b7c8-2f00391cfc25';
 export const outcomes=['confirmed','partial','not_found','unavailable','login','menu','failed','unverified','timeout'];
+// A timer may power on the second device, never open LINE or prepare an
+// empty batch. Its normal leased worker owns readiness, handoff and stop.
+export async function warmScheduledDesk({call,phone,ownerId},readerLease){
+ if(typeof ownerId!=='string'||!ownerId.trim()||!readerLease)return;
+ const work=await call('scheduled_acquire',null,readerLease);
+ if(!work?.lease)return;
+ try{
+  const device=await phone.status();
+  if(device.state!=='stopped'||device.busy!==false)return;
+  if(await call('scheduled_start',work.lease,readerLease)===true)await phone.resume();
+ }finally{await call('release',work.lease);}
+}
+
 const label=s=>validRelayDestination(s)&&!s.includes('://');
 
 export function deskSpec({chat,menu,merchant,scanId,codes,limit}){

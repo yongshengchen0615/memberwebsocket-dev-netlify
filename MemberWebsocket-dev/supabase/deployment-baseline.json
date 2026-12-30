@@ -423,7 +423,8 @@
     "20261230031500_line513_bounded_room_recheck.sql",
     "20261230061000_line519_frontdesk_handoff.sql",
     "20261230091500_line519_verified_handoff.sql",
-    "20261230105000_line513_skip_reviewed_replies.sql"],
+    "20261230105000_line513_skip_reviewed_replies.sql",
+    "20261230125200_line513_scheduled_desk_start.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

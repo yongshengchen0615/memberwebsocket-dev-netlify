@@ -1301,21 +1301,25 @@ test('AC513-HOURLY-QUEUE-03 externally ready phone is adopted only with live app
 });
 test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a server-selected due tenant; default gate never boots',async()=>{
  const {relayTick}=await load();
+ const {warmScheduledDesk,DESK_DEVICE}=await import('../supabase/functions/mobilerun-booking-relay/desk-worker.mjs');
  const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
- for(const enabled of [false,true]){
+ for(const mode of ['disabled','due','requested','denied']){
+  const enabled=mode!=='disabled';
   const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
    MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',
    MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:enabled?'true':'false',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
-  const tenant=crypto.randomUUID(),lease=crypto.randomUUID(),calls=[];let handle,resumes=0;
+  const tenant=crypto.randomUUID(),lease=crypto.randomUUID(),deskLease=crypto.randomUUID(),calls=[],resumes=[];let handle;
   const db={rpc:async(name,args)=>{
    calls.push([name,{...args}]);
    if(name==='mobilerun_relay_next_work')return {data:null};
    if(name==='mobilerun_llm_hourly_next_work')return {data:{tenantId:tenant,llmHourly:true,llmExternal:false}};
+   if(name==='mobilerun_desk_worker'&&args.p_action==='scheduled_acquire')return {data:mode==='requested'?null:{lease:deskLease}};
+   if(name==='mobilerun_desk_worker'&&args.p_action==='scheduled_start')return {data:mode!=='denied'};
    if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
    if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'off',enabled:true,queued:0,active:null}};
    return {data:true};
@@ -1323,11 +1327,16 @@ test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a se
   require('node:vm').runInNewContext(script,{
    Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
    MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
-   mobilerunPhone:()=>({status:async()=>({state:'stopped',busy:false}),resume:async()=>{resumes++;}})
+   DESK_DEVICE,warmScheduledDesk,
+   mobilerunPhone:({deviceId})=>({status:async()=>({state:'stopped',busy:false}),resume:async()=>{resumes.push(deviceId);}})
   });
   const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}});
   assert.equal((await handle(request)).status,204);
-  assert.equal(resumes,enabled?1:0);
+  assert.deepEqual(resumes,mode==='due'?[MOBILERUN_TEST_DEVICE_ID,DESK_DEVICE]:enabled?[MOBILERUN_TEST_DEVICE_ID]:[]);
+  const actions=calls.filter(([name])=>name==='mobilerun_desk_worker').map(([,args])=>args);
+  assert.deepEqual(actions.map(a=>a.p_action),!enabled?[]:mode==='requested'?['scheduled_acquire']:['scheduled_acquire','scheduled_start','release']);
+  assert.ok(actions.every(a=>a.p_device===DESK_DEVICE&&(a.p_action==='release'||a.p_scan===lease)&&
+   (a.p_action==='scheduled_acquire'||a.p_lease===deskLease)));
   assert.equal(calls.filter(([name])=>name==='mobilerun_llm_hourly_next_work').length,enabled?1:0);
   if(enabled)assert.ok(calls.some(([name,args])=>name==='mobilerun_llm_hourly_worker'&&args.p_action==='reserve'&&args.p_tenant===tenant&&args.p_device===MOBILERUN_TEST_DEVICE_ID&&args.p_lease===lease));
  }
