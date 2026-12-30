@@ -1,4 +1,5 @@
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
+import {relayTextSha256} from './display-reference.mjs';
 
 export const DESK_DEVICE='5866182a-5645-41e3-b7c8-2f00391cfc25';
 export const outcomes=['confirmed','partial','not_found','unavailable','login','menu','failed','unverified','timeout'];
@@ -15,21 +16,29 @@ export function deskSpec({chat,menu,merchant,scanId,codes,limit}){
   '在櫃檯的「預約識別碼」搜尋框一次輸入以下完整文字，按「搜尋」：'+codes.join(' '),
   '只看搜尋結果視窗。核對商家為 '+JSON.stringify(merchant)+'，有「LINE 查驗 '+scanId.slice(0,8)+'」。核對列出的每個完整十碼都在上述清單，沒有其他碼，僅限待確認的新預約。',
   '找不到的跳過。全無符合回 not_found。商家或標記不符、重複、模糊、權限不足回 unavailable。禁止從下方一般列表操作。',
-  '確認預約時只按一次視窗內的「一次確認 N 筆預約」，N 必須等於實際符合筆數，再核對彈窗碼與標記並按確定。不得重按。讀回「已確認」筆數，全數回 confirmed，部分回 partial，不明回 unverified。',
+  '確認預約前核對視窗內的十碼、商家、標記與筆數。只按一次「一次確認 N 筆預約並通知」，N 必須等於實際符合筆數。點擊即送出，不需再次確認。不得重按。等候並讀回「已確認」筆數，全數回 confirmed，部分回 partial，不明回 unverified。',
   '禁止傳訊息、申請資格、付款、修改其他資料、其他 App 或外部連結。僅回 outcome，不回傳個資或畫面內容。'
  ].join('\n'),outputSchema:{type:'object',additionalProperties:false,required:['outcome'],properties:{outcome:{type:'string',enum:outcomes}}}};
 }
 
 // One signed, short tick. No sleeping under a lease, adopting an external
 // boot or dispatching a notification from a task result.
-export async function deskTick({phone,ownerId,call}){
+export async function deskTick({phone,ownerId,call,parallel=false}){
  if(typeof ownerId!=='string'||!ownerId.trim())return false;
- const work=await call('acquire');
+ const work=await call('acquire',null,null,null,parallel?'parallel':null);
  if(!work?.lease)return false;
  const {phase,active,seconds}=work;
  const run=(action,scan=null,task=null,reason=null)=>call(action,work.lease,scan,task,reason);
  const cancel=reason=>run('cancel',null,null,reason);
  const finish=reason=>run('finish',active.scanId,active.taskId,reason);
+ async function acknowledge(scanId,taskId,receiptHash){
+  // An accepted POST is not proof that the assigned device received
+  // every code. Retry only the read under a later lease, never the POST.
+  try{
+   if(await phone.verifyDeskReceipt(taskId,ownerId,receiptHash))
+    await run('received',scanId,taskId,receiptHash);
+  }catch{/* A later signed tick can read the same task. */}
+ }
  try{
   const {state,busy}=await phone.status();
   if(phase==='off'){
@@ -43,6 +52,8 @@ export async function deskTick({phone,ownerId,call}){
    if(phase!=='stopping')await cancel(phase==='starting'?'startup':'stopped');
    await run('stopped');return true;
   }
+  if(phase==='owned'&&active?.taskId&&active.receiptHash&&!active.expired)
+   await acknowledge(active.scanId,active.taskId,active.receiptHash);
   if(state!=='ready'||busy)return true;
   if(phase==='stopping'){
    if(seconds>=45&&await run('stop')===true)await phone.stop();
@@ -65,12 +76,15 @@ export async function deskTick({phone,ownerId,call}){
    if(await run('stop')===true)await phone.stop();
    return true;
   }
-  if(!deskSpec(item)){await cancel('unavailable');return true;}
+  const spec=deskSpec(item);
+  if(!spec){await cancel('unavailable');return true;}
+  const receiptHash=await relayTextSha256(spec.task);
   try{await phone.openDesk();}
   catch{await cancel('unavailable');return true;}
-  if(await run('submit',item.scanId)!==true)return true;
+  if(await run('submit',item.scanId,null,item.codes.join(' '))!==true)return true;
   const task=await phone.submitDesk(item);
-  await run('bind',item.scanId,task);
+  if(await run('bind',item.scanId,task,receiptHash)===true)
+   await acknowledge(item.scanId,task,receiptHash);
   return true;
  }finally{await run('release');}
 }
