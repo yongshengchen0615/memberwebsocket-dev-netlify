@@ -239,9 +239,9 @@ async function roomFixture(n){
   if(action==='discard'||action==='timeout'){h.active=false;return true;}
   if(action==='finish'){
    assert.equal(task,navId);h.active=false;
-   h.deferred=results.filter(d=>d.deferred);
-   for(const d of h.deferred)assert.deepEqual(d,{scanId:d.scanId,deferred:true});
-   h.finishes.push(...results.filter(d=>!d.deferred));return h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
+   h.skipped=results.filter(d=>d.skipped);
+   for(const d of h.skipped)assert.deepEqual(d,{scanId:d.scanId,skipped:true});
+   h.finishes.push(...results.filter(d=>!d.skipped));return h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
   }
   assert.fail(action);
  };
@@ -496,7 +496,7 @@ test('AC513-BOUND-05: coverage counts corroborated unique quotes independently o
   await h.tick();
   const complete=mode==='complete';
   assert.deepEqual(h.finishes.map(x=>x.intent),complete?['confirmed','not_confirmed','uncertain']:['not_confirmed','uncertain'],mode);
-  assert.deepEqual(h.deferred.map(d=>d.scanId),['revoked','missing-source'].includes(mode)?[h.row.items[0].scanId]:[],mode);
+  assert.deepEqual(h.skipped.map(d=>d.scanId),mode==='duplicate'?[h.row.items[0].scanId]:[],mode);
   assert.equal(h.notices,complete?1:0,mode);
   assert.deepEqual(h.logged.map(x=>x.reason).filter(r=>r==='room_all_verified'||r==='room_partial'),
    [complete?'room_all_verified':'room_partial'],mode);
@@ -686,6 +686,7 @@ test('AC513-SKIP: a bound partial miss finishes once without a confirmation, unr
   await h.tick();
   const skipped=['unmatched','uncertain','duplicate'].includes(mode);
   assert.equal(h.events.includes('finish'),skipped,mode);
+  assert.deepEqual(h.skipped??[],skipped?[{scanId:h.row.items[0].scanId,skipped:true}]:[],mode);
   assert.equal(h.events.includes('discard'),!skipped,mode);
   assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
   assert.equal(await h.tick(),null);assert.equal(h.posts.length,1);

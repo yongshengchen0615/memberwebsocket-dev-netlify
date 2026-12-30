@@ -41,13 +41,6 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   await rpc('discard');
   return null;
  };
- const skip=async(deferred=[])=>{
-  if(await active()){
-   await rpc('finish',navTaskId,deferred);
-   reader.diagnostic('room_no_match');
-  }
-  return null;
- };
  let submitted=false;
  try{
   if(!items.some(live))return await discard('room_inactive');
@@ -60,9 +53,9 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
     reader.diagnostic(split===true?'room_timeout_closed':'room_timeout_stale');
     return null;
    }
-   if(result?.state==='unmatched')return await skip();
-   if(result?.state!=='observed'||!Array.isArray(result.replies))return await discard('room_unverified');
-   replies=result.replies;
+   if(result?.state==='unmatched')replies=[];
+   else if(result?.state==='observed'&&Array.isArray(result.replies))replies=result.replies;
+   else return await discard('room_unverified');
    if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
    if(!replies.length&&result.coverage==='unable_to_open')return await discard('room_unable_to_open');
   }
@@ -93,16 +86,8 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   // Coverage counts unique quotes corroborated against live originals,
   // including negative or uncertain replies. Only finish counts bookings.
   if(replies)reader.diagnostic(proofs.length===items.length?'room_all_verified':'room_partial');
-  // A receipt GET can fail for just one of the quotes. Keep that item
-  // retryable even in a mixed batch. A scan id alone can never pass the
-  // server's proof checks. Absent or conflicting codes are final skips.
-  const deferred=replies?items.filter(item=>
-   !proofs.some(p=>p.scanId===item.scanId)&&
-   replies.filter(r=>r.bookingCode===code(item.reference)).length===1
-  ).map(({scanId})=>({scanId,deferred:true})):[];
-  if(replies&&!proofs.length&&deferred.length<items.length)return await skip(deferred);
-  if(!proofs.length)return await discard(replies?'room_no_match':'room_source_missing');
   if(!navTaskId){
+   if(!proofs.length)return await discard('room_source_missing');
    if(await phone.foregroundDirectRoom(scope,active,reserve)!==true)return await discard('room_launch_unverified');
    submitted=true;
    const task=await phone.submitDirectRead(scope,active,reserve);
@@ -110,8 +95,16 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    reader.diagnostic('room_submitted');
    return 'llm_navigation_submitted';
   }
-  if(!await active())return null;
-  const count=await rpc('finish',navTaskId,[...proofs,...deferred]);
+  const fresh=await current();
+  if(!fresh?.items.some(live))return null;
+  // Only an explicit miss or conflict after a bound read is a skip.
+  // A uniquely matched quote whose receipt GET failed remains retryable.
+  const skipped=fresh.items.filter((item,i)=>live(item,i)&&
+   replies.filter(r=>r.bookingCode===code(item.reference)).length!==1
+  ).map(({scanId})=>({scanId,skipped:true}));
+  if(!proofs.length&&!skipped.length)return await discard('room_no_match');
+  const count=await rpc('finish',navTaskId,[...proofs,...skipped]);
+  if(!proofs.length){reader.diagnostic('room_no_match');return null;}
   if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
    reader.diagnostic('room_handoff');
    return 'desk_queued';

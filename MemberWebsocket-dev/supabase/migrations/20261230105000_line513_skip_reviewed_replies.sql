@@ -5,25 +5,21 @@ alter table platform_private.mobilerun_llm_backend_scans
  check (not reply_skipped or (status='discarded' and room_scan_id is not null));
 create index mobilerun_llm_scan_reference on platform_private.mobilerun_llm_backend_scans(tenant_id,reference,job_id);
 
--- Existing partial reads are identifiable by a bound room task and at
--- least one independently validated decision in that very room read.
--- No IDs, dates or chat names are used to infer the skipped booking.
+-- Pre-upgrade omissions could be failed receipt GETs. Only backfill a
+-- decision bound to this exact scan. A sibling's success proves nothing.
 update platform_private.mobilerun_llm_backend_scans s set reply_skipped=true
 where s.status='discarded' and s.room_scan_id is not null and s.split_size is null
+ and s.model_task_id like 'direct-%' and s.reply_fingerprint is not null
  and exists(select 1 from platform_private.mobilerun_llm_backend_scans lead
-   join platform_private.mobilerun_llm_backend_scans verified on verified.room_scan_id=lead.id
-    and verified.tenant_id=lead.tenant_id and verified.device_id=lead.device_id
-    and verified.route_identity_id=lead.route_identity_id
    where lead.id=s.room_scan_id and lead.room_scan_id=lead.id and lead.navigation_task_id is not null
-    and lead.tenant_id=s.tenant_id and lead.device_id=s.device_id and lead.route_identity_id=s.route_identity_id
-    and verified.model_task_id like 'direct-%' and verified.reply_fingerprint is not null);
+    and lead.tenant_id=s.tenant_id and lead.device_id=s.device_id and lead.route_identity_id=s.route_identity_id);
 
 do $install$
 declare definition text; anchor text;
 begin
  -- The signed room worker holds the lease and verifies the bound read
- -- before finish. An empty finish denotes an observed, unmatchable
- -- reply. A no-quote/transport discard never calls this function.
+ -- before finish. Skip-only entries cannot satisfy the decision proof
+ -- checks. Older workers that omit a row never mark it as a skip.
  definition:=pg_get_functiondef('platform_private.mobilerun_llm_finish_room(platform_private.mobilerun_llm_backend_scans,uuid,jsonb)'::regprocedure);
  anchor:='return successes;';
  if length(definition)-length(replace(definition,anchor,''))<>length(anchor) then raise exception 'LINE513_FINISH_DRIFT';end if;
@@ -32,8 +28,10 @@ begin
    where s.room_scan_id=lead.id and s.tenant_id=lead.tenant_id and s.device_id=lead.device_id
     and s.route_identity_id=lead.route_identity_id and lead.navigation_task_id is not null
     and s.status='discarded' and s.split_size is null
-    and (s.model_task_id is not null or not exists(
-     select 1 from jsonb_array_elements(p_results) proof where proof->>'scanId'=s.id::text));
+    and (s.model_task_id is not null or
+     (p_results @> jsonb_build_array(jsonb_build_object('scanId',s.id,'skipped',true))
+      and (select count(*)=1 and bool_and(proof=jsonb_build_object('scanId',s.id,'skipped',true))
+           from jsonb_array_elements(p_results) proof where proof->>'scanId'=s.id::text)));
   return successes;
  $skip$);
 
