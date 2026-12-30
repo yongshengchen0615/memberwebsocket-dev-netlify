@@ -1498,6 +1498,8 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
   expect(margin).toBeGreaterThanOrEqual(3); // Allow subpixel rounding.
  }
  const left=i=>tracks.nth(i).evaluate(el=>el.scrollLeft);
+ // Assistive technology can center the checkbox again after focus or a state change.
+ const centerCheckbox=box=>box.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'}));
  await boxes(0).first().focus();
  for(const i of [0,1]){
   const other=await left(1-i);
@@ -1512,13 +1514,20 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
    await visible(boxes(i).nth(n));
   }
   const last=boxes(i).last();
+  await centerCheckbox(last);
+  await visible(last);
   // User pans the list while the checkbox retains keyboard focus.
+  await tracks.nth(i).dispatchEvent(i===0?'wheel':'pointerdown');
   await tracks.nth(i).evaluate(el=>{el.scrollLeft=0;});
+  expect(await left(i)).toBe(0);
   await page.keyboard.press('Space');
   await expect(last).toBeChecked();
   await visible(last);
+  await centerCheckbox(last);
+  await visible(last);
   expect(await left(1-i)).toBe(other);
  }
+ await expect(tracks.first()).toHaveCSS('scroll-snap-type','none');
  await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
  await expect(page.locator('#calendarGrid [data-date]')).toHaveAttribute('data-date',h.secondOpen);
  await page.keyboard.press('Space');
