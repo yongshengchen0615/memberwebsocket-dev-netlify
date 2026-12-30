@@ -9,6 +9,22 @@ function harness(path='/event/'){
  const succeed=(i,business='shop-a')=>calls[i].resolve({ok:true,json:async()=>({ok:true,data:{business,name:business,features:{events:true},line:{eventLiffId:'event-id',adminLiffId:'2010791619-shop-a',adminChannelId:'2010791619'}}})});
  return{context:window.BusinessContext,calls,timers,config,succeed,async flush(){for(let i=0;i<30;i++)await Promise.resolve();}};
 }
+test('AC457-016: a signed member denial invalidates pending discovery and only applies to its own shop',async()=>{
+ const h=harness('/member/'),config=h.config(),context=h.context;
+ const allow=i=>h.calls[i].resolve({ok:true,json:async()=>({ok:true,data:{business:'shop-a',features:{membership:true,points:true}}})});
+ const initial=context.configure(config);await h.flush();allow(0);await initial;
+ const old=context.refresh(config);await h.flush();
+ context.suspendMember({...config});
+ assert.equal(context.allows('membership'),true);
+ const generation=context.generation;
+ context.suspendMember(config);
+ assert.ok(context.generation>generation);
+ assert.equal(context.allows('membership'),false);
+ assert.equal(context.allows('points'),true);
+ allow(1);await assert.rejects(old,/入口已變更/);
+ const fresh=context.refresh(config);await h.flush();allow(2);await fresh;
+ assert.equal(context.allows('membership'),true);
+});
 test('AC449 event denial invalidates older discovery and binds recovery to the current merchant and config',async()=>{
  const h=harness(),config=h.config(),context=h.context;
  const initial=context.configure(config);await h.flush();h.succeed(0);await initial;

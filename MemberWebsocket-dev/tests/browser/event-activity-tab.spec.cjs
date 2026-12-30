@@ -26,8 +26,9 @@ async function open(page,options = {}) {
     assets.add(file);
     return route.fulfill({path:path.join(root,file)});
   });
-  await page.addInitScript(({calendar=true,capability=true,hold=false,fail=false,bookings=[]}) => {
+  await page.addInitScript(({calendar=true,capability=true,hold=false,fail=false,bookings=[],empty=false,tiers=true}) => {
     const config = {business:'shop-a',supabaseUrl:location.origin,grantedFeatures:{events:true,calendar,membership:true,booking:bookings.length > 0}};
+    if (!tiers) config.membershipTierEnabled=false;
     const idToken = 'synthetic-event-session';
     const f = window.fixture = {actions:[],hold,fail,config};
     window.BusinessContext = {
@@ -56,8 +57,8 @@ async function open(page,options = {}) {
         }
         f.actions.push(action);
         if (action === 'user.event.bootstrap') return {
-          profile,offers:[offer('A','已領取體驗券',false)],usedTickets:[offer('B','歷史折抵券',true)],
-          usedTicketCount:1,bookingSelections:[],...(capability ? {memberActivitiesAvailable:true} : {})
+          profile,offers:empty?[]:[offer('A','已領取體驗券',false)],usedTickets:empty?[]:[offer('B','歷史折抵券',true)],
+          usedTicketCount:empty?0:1,bookingSelections:[],...(capability ? {memberActivitiesAvailable:true} : {})
         };
         if (action !== 'user.event.member-activities') throw Error('Unexpected action ' + action);
         if (f.hold) await new Promise(resolve => {f.release=resolve;});
@@ -73,11 +74,58 @@ async function open(page,options = {}) {
   },options);
   await page.goto(site+'/event/?business=shop-a');
   await expect(page.locator('#eventView')).toBeVisible();
-  await expect(page.locator('#eventList .event-ticket')).toContainText('已領取體驗券');
-  await expect(page.locator('#usedTicketHistory')).toBeVisible();
+  if (options.empty) {
+    await expect(page.locator('#emptyView')).toBeVisible();
+    await expect(page.locator('#usedTicketHistory')).toBeHidden();
+  } else {
+    await expect(page.locator('#eventList .event-ticket')).toContainText('已領取體驗券');
+    await expect(page.locator('#usedTicketHistory')).toBeVisible();
+  }
   expect(await calls(page)).toEqual([bootstrap]);
   return {assets,errors};
 }
+
+for (const tab of ['優惠券','會員活動','無券']) test('AC961-449 original offer tabs in practice / '+tab,async ({page}) => {
+  const empty=tab==='無券', fromActivities=tab==='會員活動';
+  await page.setViewportSize({width:fromActivities?1280:320,height:800});
+  const {errors}=await open(page,{empty,tiers:false});
+  const tickets=choose(page,'優惠券'), calendar=choose(page,'會員活動');
+  const original=fromActivities?calendar:tickets, other=fromActivities?tickets:calendar;
+  if (fromActivities) await calendar.click();
+  const launch=page.locator('#openMemberTour');
+  await launch.click();
+  const help=page.locator('#nativePagePracticeNotice');
+  await expect(help).toBeVisible();
+  if (empty) {
+    await expect(help).toContainText('目前沒有票券');
+    await expect(help).not.toContainText('結束教學後');
+    await expect(calendar).toHaveAttribute('data-native-practice-target','true');
+  } else {
+    await expect(help).toContainText('結束教學後');
+    await expect(help).toContainText(fromActivities?'優惠券':'會員活動');
+  }
+  await original.focus();
+  await page.keyboard.press(fromActivities?'ArrowLeft':'ArrowRight');
+  await expect(other).toBeFocused();
+  await page.keyboard.press('Enter');
+  await other.click();
+  await expect(empty?other:original).toHaveAttribute('aria-selected','true');
+  if (empty||fromActivities) {
+    const panel=page.getByRole('tabpanel',{name:'會員活動'});
+    await expect(panel).toContainText('本月會員體驗');
+    await expect(panel).toHaveAttribute('data-native-practice-target','true');
+    await expect(page.locator('#nativePracticeStep')).toBeVisible();
+    await expect(page.locator('#eventList [data-native-practice-target]')).toHaveCount(0);
+  }
+  expect(await calls(page)).toEqual(empty||fromActivities?[bootstrap,activities]:[bootstrap]);
+  await help.getByRole('button',{name:'結束教學'}).click();
+  await expect(page.locator('[data-native-practice-target]')).toHaveCount(0);
+  await expect(launch).toBeFocused();
+  if (!empty) await other.click();
+  await expect(other).toHaveAttribute('aria-selected','true');
+  expect(await calls(page)).toEqual([bootstrap,activities]);
+  expect(errors).toEqual([]);
+});
 
 for (const width of [320,1280]) test('AC-449-event-01 original ticket page loads activities on demand at '+width+'px',async ({page}) => {
   await page.setViewportSize({width,height:800});
