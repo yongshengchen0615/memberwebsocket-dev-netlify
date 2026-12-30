@@ -390,7 +390,7 @@ for (const [id, change] of [['007', 'enable'], ['008', 'disable'], ['009', 'regi
     const message = page.locator('#allProfileEditMessage'), hint = page.locator('#allProfileOtpMessage');
     const reason = page.locator('#allProfileReason');
     const refresh = (required, codes, type = 'member-profile-ready') => page.evaluate(({ required, codes, type }) => {
-      const profile = { lineUserId: 'synthetic-member', profileComplete: true,
+      const profile = { lineUserId: 'QA-PROFILE-IDENTITY', profileComplete: true,
         phoneVerificationRequired: required, phoneVerificationCountryCodes: codes };
       window.dispatchEvent(new CustomEvent(type, { detail: { profile } }));
     }, { required, codes, type });

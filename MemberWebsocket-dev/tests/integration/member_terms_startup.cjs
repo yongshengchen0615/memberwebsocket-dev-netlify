@@ -502,6 +502,138 @@ test('AC444-002 OTP signup focuses the usable action or phone when cooldown disa
  }finally{dom.window.close();}
 });
 
+const legacyMember = { ...profile, lineUserId:'first-member', phone:'+819012345678', phoneVerified:true,
+  phoneVerificationRequired:true, surname:'陳', salutation:'mr', birthday:'05-12' };
+const otherMember = { ...profile, lineUserId:'next-member', phone:'+886912345678', surname:'李', salutation:'ms' };
+async function startProfileEdit(t, options = {}) {
+  const fixture = await start(false, { profile:legacyMember, loadTour:true, loadNativeMember:true, loadProfileExtension:true, recordCardOpen:true, ...options });
+  const {w, dom} = fixture, get = id => w.document.getElementById(id);
+  t.after(() => dom.window.close());
+  const open = async () => { get('editAllProfileButton').click(); await new Promise(setImmediate); };
+  const submit = () => get('allProfileEditForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  const ready = profile => w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile}}));
+  return {...fixture,get,open,submit,ready};
+}
+
+function assertProfileCleared(get) {
+  assert.equal(get('allProfileStoredPhone').textContent,'');
+  assert.ok(get('allProfileLegacyContact').classList.contains('hidden'));
+  for (const id of ['Surname','Salutation','BirthdayMonth','BirthdayDay','Phone','Reason','OtpCode']) {
+    assert.equal(get('allProfile'+id).value,'',id);
+  }
+  assert.ok(get('saveAllProfileEditButton').disabled);
+}
+
+for (const mode of ['realtime','no phone','timeout']) test('AC457-009: switching member clears the previous draft before bootstrap, '+mode,async t=>{
+  const next = {...otherMember,phone:mode==='no phone'?'':otherMember.phone};
+  const pending = Promise.withResolvers();
+  const {w,get,open,calls,update,submit} = await startProfileEdit(t,{
+    bootstrapResult:n=>n<3?{profile:legacyMember,terms}:mode==='realtime'&&n===3?{profile:next,terms}:pending.promise
+  });
+  await open();
+  assert.equal(get('allProfileStoredPhone').textContent,legacyMember.phone);
+  get('allProfileReason').value='舊會員的修改草稿';
+  get('cancelAllProfileEditButton').click();
+  if (mode==='realtime') await update();
+  else w.dispatchEvent(new w.CustomEvent('member-profile-updated',{detail:{profile:next}}));
+  assert.equal(get('phoneEditInput').value,next.phone?'0912345678':'');
+  get('editAllProfileButton').click();
+  assert.ok(!get('allProfileEditModal').classList.contains('hidden'));
+  assertProfileCleared(get);
+  submit();
+  if(mode==='timeout') pending.reject(new Error('讀取逾時'));
+  else pending.resolve({profile:next,terms});
+  await new Promise(setImmediate);
+  if(mode==='timeout') assertProfileCleared(get);
+  else {
+    assert.equal(get('allProfileSurname').value,next.surname);
+    assert.equal(get('allProfilePhone').value,next.phone?'0912345678':'');
+    assert.equal(get('allProfileStoredPhone').textContent,'');
+  }
+  assert.ok(calls.every(c=>['user.member.bootstrap','user.member.card.open'].includes(c.action)));
+});
+
+for (const otp of [false,true]) test('AC457-013: same member keeps the latest contact after realtime refresh, SMS '+otp, async t=>{
+  let latest = {...legacyMember,phoneVerificationRequired:otp};
+  const {get,open,update,calls,submit} = await startProfileEdit(t,{
+    bootstrapResult:()=>({profile:latest,terms,phoneVerificationRequired:otp})
+  });
+  await open();
+  get('allProfileSurname').value='王';
+  get('allProfileReason').value='僅更新本人姓氏';
+  latest = {...latest,phone:'+447700900123'};
+  await update();
+  assert.equal(get('memberPhone').textContent,latest.phone);
+  assert.equal(get('allProfileStoredPhone').textContent,latest.phone);
+  assert.equal(get('allProfileSurname').value,'王');
+  submit();
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,0);
+  assert.equal(calls.find(c=>c.action==='user.member.profile.save')?.payload.phone,latest.phone);
+});
+
+for (const mode of ['member','access ended','shop','revoked']) test('AC457-010: invalidate an open draft on '+mode, async t=>{
+  const {w,get,open,ready,submit,calls} = await startProfileEdit(t);
+  await open();
+  get('allProfileSurname').value='王';
+  get('allProfileReason').value='僅更新本人姓氏';
+  ready({...legacyMember});
+  assert.equal(get('allProfileSurname').value,'王');
+  assert.equal(get('allProfileStoredPhone').textContent,legacyMember.phone);
+  if(mode==='member') ready(otherMember);
+  if(mode==='access ended') w.dispatchEvent(new w.Event('member:access-ended'));
+  if(mode==='shop') w.BusinessContext={slug:'new-shop',generation:1};
+  if(mode==='revoked') w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{membership:false}}}));
+  submit();
+  assert.ok(calls.every(c=>['user.member.bootstrap','user.member.card.open'].includes(c.action)));
+  assertProfileCleared(get);
+  assert.ok(get('allProfileEditModal').classList.contains('hidden'));
+});
+
+test('AC457-011: an earlier bootstrap cannot restore or unlock a later editor',async t=>{
+  const old = Promise.withResolvers(), fresh = Promise.withResolvers();
+  const {get,open,ready} = await startProfileEdit(t,{
+    bootstrapResult:n=>n===1?{profile:legacyMember,terms}:n===2?old.promise:fresh.promise
+  });
+  await open();
+  ready(otherMember);
+  await open();
+  old.resolve({profile:legacyMember});
+  await new Promise(setImmediate);
+  assertProfileCleared(get);
+  fresh.resolve({profile:otherMember});
+  await new Promise(setImmediate);
+  assert.equal(get('allProfileSurname').value,otherMember.surname);
+  assert.equal(get('saveAllProfileEditButton').disabled,false);
+});
+
+for (const mode of ['retain','reopen','failure']) test('AC457-012: cancelled OTP cannot reactivate on same number after '+mode,async t=>{
+  const pending = Promise.withResolvers();
+  const {w,get,open,calls,submit} = await startProfileEdit(t,{phoneSendResult:()=>pending.promise});
+  const enter = () => {
+    get('allProfileChangePhone').click();
+    get('allProfilePhone').value='0912234567';
+    get('allProfilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
+  };
+  await open();
+  enter();
+  get('allProfileSendCodeButton').click();
+  if(mode==='reopen'){get('cancelAllProfileEditButton').click();await open();}
+  else get('allProfileChangePhone').click();
+  enter();
+  if(mode==='failure') pending.reject(Object.assign(new Error('過時的失敗'),{code:'PHONE_VERIFY_COOLDOWN',details:{retryAfterSeconds:120}}));
+  else pending.resolve({sent:true,retryAfterSeconds:120});
+  await new Promise(setImmediate);
+  assert.equal(get('allProfileOtpMessage').textContent,'');
+  assert.equal(get('allProfileEditMessage').textContent,'');
+  assert.ok(w.MemberPhone.smsCooldownRemaining()>0);
+  get('allProfileOtpCode').value='123456';
+  get('allProfileReason').value='修改本人聯絡電話';
+  submit();
+  assert.match(get('allProfileEditMessage').textContent,/簡訊驗證/);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+  assert.equal(calls.filter(c=>c.action==='user.member.profile.save').length,0);
+});
+
 async function startRegionalPractice(required = true, codes = ['+886', '+86', '+852', '+853', '+65', '+60']) {
   const pending = { lineUserId: 'DEMO-NATIVE-REGIONS', profileComplete: false, membershipRequired: true, phoneVerificationCountryCodes: codes };
   const fixture = await start(false, {

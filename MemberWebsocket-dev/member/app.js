@@ -210,6 +210,7 @@
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
       if (!profile || signupScopeExpired) return;
       const previousPolicy = smsPolicy();
+      const contactChanged = state.profile?.lineUserId !== profile.lineUserId || state.profile?.phone !== profile.phone;
       state.profile = profile;
       state.phoneVerificationRequired = latest.phoneVerificationRequired === true;
       nativeSignupPractice?.checkScope();
@@ -233,7 +234,7 @@
       const changed = els.memberView.classList.contains('hidden');
       renderProfile(profile);
       setView('member');
-      if (changed || previousPolicy !== smsPolicy()) announceTourReady(profile);
+      if (changed || contactChanged || previousPolicy !== smsPolicy()) announceTourReady(profile);
     };
     // Subscribe regardless of the initial view so later authorization and
     // membership changes render even while setup or new terms are open.

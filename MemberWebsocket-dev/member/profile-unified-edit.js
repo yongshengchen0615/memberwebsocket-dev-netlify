@@ -11,6 +11,7 @@
   let profile = null, saving = false, uncertain = false, sentPhone = '', sending = false, opener = null;
   let practice = null, birthdayPicker, profileLoaded = false;
   let hasLegacyControls = false;
+  let profileScope = '', ownerVersion = 0, phoneVersion = 0;
   const birthdayError = '請選擇完整的生日月日，或清空月份。';
   const workingProfile = () => practice?.sample || profile;
   // Only the editable fields are synthetic. SMS rules follow the live profile.
@@ -20,9 +21,9 @@
   };
   const markSmsRegions = () => window.MemberPhone?.markSmsRegions?.($('allProfileCountryCode'),
     profile?.phoneVerificationRequired, profile?.phoneVerificationCountryCodes);
-  const scopeKey = () => {
+  const scopeKey = (member = profile) => {
     const session = window.MemberSystem?.getSession?.('member');
-    return JSON.stringify([session?.idToken || '',session?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,profile?.lineUserId || '']);
+    return JSON.stringify([session?.idToken || '',session?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,member?.lineUserId || '']);
   };
   const practiceValid = () => Boolean(practice && practice.scope === scopeKey() && practice.scopeValid() && profile?.profileComplete && !locked(profile) && !document.body.hasAttribute('data-member-idle-locked'));
   function startPractice(scopeValid, onComplete) {
@@ -36,7 +37,7 @@
   function stopPractice(restore=true) {
     const previous=practice;if(!previous)return;
     practice=null;
-    const same=previous.scope===scopeKey();
+    const same=previous.scope===profileScope && profileScope===scopeKey();
     $('allProfileEditModal').classList.add('hidden');document.body.classList.remove('profile-modal-open');
     if(same){for(const {el,value,disabled,text} of previous.fields){el.value=value;el.disabled=disabled;if(text!==null)el.textContent=text;}
       for(const {el,text,className} of previous.messages){if(text!==null)el.textContent=text;el.className=className;}}
@@ -89,13 +90,44 @@
     $('allProfileOtpCode').value = '';
     $('allProfileOtpMessage').textContent = '';
   }
+  // Access can end before the old session is removed. Invalidate pending work even
+  // if the same member signs in again before an earlier response arrives.
+  function discardEditor() {
+    ownerVersion++;
+    profileScope = '';
+    profile = null;
+    stopPractice(false);
+    if (!$('allProfileEditModal').classList.contains('hidden')) {
+      $('allProfileEditModal').classList.add('hidden');
+      document.body.classList.remove('profile-modal-open');
+    }
+    opener = null;
+    profileLoaded = sending = uncertain = false;
+    fill({});
+    window.MemberPhone?.pauseSmsCountdown?.($('allProfileSendCodeButton'));
+    message('');
+    busy(false);
+  }
+  function ownsEditor(version) {
+    if (version !== ownerVersion || !profileScope) return false;
+    if (profileScope === scopeKey() && !document.body.hasAttribute('data-member-idle-locked')) return true;
+    discardEditor();
+    return false;
+  }
   function updateProfile(event) {
-    profile = event?.detail?.profile;
+    const next = event?.detail?.profile;
+    if (!next?.profileComplete || next.membershipRequired) return discardEditor();
+    if (profileScope && profileScope !== scopeKey(next)) discardEditor();
+    const previousPhone = normalize(profile?.phone);
+    const keep = !practice && profileLoaded && phoneValue() === previousPhone;
+    profile = next;
+    profileScope = scopeKey();
     if (practice && !practiceValid()) return stopPractice(false);
     const editing = !$('allProfileEditModal').classList.contains('hidden');
     if (editing && !practice && profileLoaded && !saving) {
       // Refresh the policy for both regular and retained numbers without replacing the draft.
-      if (hasLegacyControls && !$('allProfileLegacyContact').classList.contains('hidden')) {
+      if (keep && previousPhone !== normalize(profile.phone)) fillPhone(profile);
+      else if (hasLegacyControls && !$('allProfileLegacyContact').classList.contains('hidden')) {
         $('allProfileStoredPhone').textContent = normalize(profile?.phone);
       }
       if (sentPhone && (!profile?.phoneVerificationRequired ||
@@ -147,6 +179,19 @@
     $('allProfileSurname').value = String(p.surname || '');
     $('allProfileSalutation').value = String(p.salutation || '');
     birthdayPicker.set(p.birthday);
+    fillPhone(p);
+    $('allProfileReason').value = '';
+    if (practice) {
+      practice.smsPolicy = smsPolicyKey();
+      clearPracticeCode();
+    } else {
+      sentPhone = '';
+      $('allProfileOtpCode').value = '';
+      $('allProfileOtpMessage').textContent = '';
+    }
+    refreshPhone();
+  }
+  function fillPhone(p) {
     const country = $('allProfileCountryCode');
     const parts = window.MemberPhone?.splitForSelect?.(p.phone, country)
       || window.MemberPhone?.split?.(p.phone, p.phone ? '' : '+886') || { countryCode: '+886', localNumber: p.phone || '' };
@@ -163,17 +208,10 @@
     }
     markSmsRegions();
     $('allProfilePhone').value = legacy ? '' : parts.localNumber;
-    $('allProfileReason').value = '';
-    if (practice) {
-      practice.smsPolicy = smsPolicyKey();
-      clearPracticeCode();
-    } else {
-      sentPhone = '';
-      $('allProfileOtpCode').value = '';
-    }
-    refreshPhone();
   }
   async function open(event) {
+    const owner = ownerVersion;
+    if (!ownsEditor(owner)) return;
     if (saving || uncertain || locked(profile)) return;
     if(invalidPractice()) return;
     opener = event.currentTarget;
@@ -186,7 +224,8 @@
     message('正在確認最新會員資料…');
     try {
       const data = await request('user.member.bootstrap');
-      if ($('allProfileEditModal').classList.contains('hidden')) return;
+      if (!ownsEditor(owner) || $('allProfileEditModal').classList.contains('hidden')) return;
+      if (scopeKey(data.profile) !== profileScope) return discardEditor();
       profile = data.profile;
       status();
       if (!profile?.profileComplete) return message('請先完成會員申請。');
@@ -194,13 +233,14 @@
       fill(profile);
       profileLoaded = true;
       message('');
-    } catch (e) { message(e?.message || '無法讀取會員資料。'); }
-    finally { busy(false); }
-    if (profileLoaded) $('allProfileSurname').focus();
+    } catch (e) { if (ownsEditor(owner)) message(e?.message || '無法讀取會員資料。'); }
+    finally { if (ownsEditor(owner)) busy(false); }
+    if (ownsEditor(owner) && profileLoaded) $('allProfileSurname').focus();
   }
   function close() {
     if(practice){stopPractice();return;}
     if (saving || $('allProfileEditModal').classList.contains('hidden')) return;
+    phoneVersion++;
     $('allProfileEditModal').classList.add('hidden');
     document.body.classList.remove('profile-modal-open');
     message('');
@@ -208,6 +248,8 @@
     opener = null;
   }
   async function sendCode() {
+    const owner = ownerVersion, attempt = phoneVersion;
+    if (!ownsEditor(owner)) return;
     if (!practice && !profileLoaded) return;
     if(invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||sending||locked(profile)||(!practice&&(window.MemberPhone?.smsCooldownRemaining?.()||0)>0))return;
     const next = phoneValue();
@@ -228,20 +270,27 @@
     const finish = window.AsyncActionFeedback?.begin?.('正在發送新電話驗證碼…');
     try {
       const result = await request('user.member.phone.send', { phone: next });
+      if (!ownsEditor(owner)) return;
       if (result?.sent) window.MemberPhone?.rememberSmsCooldown?.(result.retryAfterSeconds);
-      if (phoneValue() === next && profile?.phoneVerificationRequired &&
+      if (attempt === phoneVersion && phoneValue() === next && profile?.phoneVerificationRequired &&
           !window.MemberPhone?.smsValidationMessage?.(next, profile.phoneVerificationCountryCodes)) {
         sentPhone = next;
         $('allProfileOtpCode').value = '';
         $('allProfileOtpMessage').textContent = '簡訊已發送，請輸入 6 位數驗證碼。';
       }
     } catch (e) {
+      if (!ownsEditor(owner)) return;
       if (e?.code === 'PHONE_VERIFY_COOLDOWN') window.MemberPhone?.rememberSmsCooldown?.(e?.details?.retryAfterSeconds);
-      message(e?.message || '驗證碼發送失敗。');
-    } finally { finish?.(); sending = false; refreshPhone(); }
+      if (attempt === phoneVersion) message(e?.message || '驗證碼發送失敗。');
+    } finally {
+      finish?.();
+      if (ownsEditor(owner)) { sending = false; refreshPhone(); }
+    }
   }
   async function save(event) {
     event.preventDefault();
+    const owner = ownerVersion;
+    if (!ownsEditor(owner)) return;
     if (!practice && !profileLoaded) return;
     if (invalidPractice()||$('allProfileEditModal').classList.contains('hidden')||saving||uncertain||!profile||locked(profile)||practice?.completed) return;
     const working=workingProfile();
@@ -274,10 +323,13 @@
     try {
       const result = await request('user.member.profile.save', { surname, salutation, birthday, phone, reason,
         ...(phoneChanged && profile.phoneVerificationRequired === true ? { otpCode } : {}) });
+      if (!ownsEditor(owner)) return;
+      if (scopeKey(result.profile) !== profileScope) return discardEditor();
       profile = result.profile;
       window.dispatchEvent(new CustomEvent('member-profile-updated', { detail: { profile } }));
       busy(false); close();
     } catch (e) {
+      if (!ownsEditor(owner)) return;
       if (e?.code === 'API_RESPONSE_UNCERTAIN' || e?.code === 'PROFILE_SAVE_UNAVAILABLE') {
         uncertain = true;
         message('無法確認資料是否已儲存。請重新整理確認，勿重複送出。');
@@ -287,7 +339,7 @@
           profile = { ...profile, profileNextEditableAt: e.details.nextEditableAt };
         }
       }
-    } finally { finish?.(); busy(false); }
+    } finally { finish?.(); if (ownsEditor(owner)) busy(false); }
   }
   window.addEventListener('DOMContentLoaded', () => {
     const codes = $('phoneEditCountryCode');
@@ -303,25 +355,31 @@
     $('allProfileSendCodeButton').addEventListener('click', sendCode);
     // Cached HTML can still contain the original country/phone pair without the retention UI.
     hasLegacyControls = ['allProfileLegacyContact','allProfileStoredPhone','allProfilePhoneFields','allProfileChangePhone'].every($);
+    const phoneEdited = () => { phoneVersion++; refreshPhone(); };
     if (hasLegacyControls) $('allProfileChangePhone').addEventListener('click', () => {
       if ($('allProfileLegacyContact').classList.contains('hidden')) return;
       const keep = !$('allProfilePhoneFields').classList.contains('hidden');
       retainPhone(keep);
       $('allProfileCountryCode').value = keep ? '' : '+886';
       $('allProfilePhone').value = '';
-      refreshPhone();
+      phoneEdited();
       message('');
       if (!keep) $('allProfileCountryCode').focus();
     });
-    $('allProfilePhone').addEventListener('input', refreshPhone);
-    $('allProfileCountryCode').addEventListener('change', refreshPhone);
+    $('allProfilePhone').addEventListener('input', phoneEdited);
+    $('allProfileCountryCode').addEventListener('change', phoneEdited);
     $('allProfileEditModal').addEventListener('click', event => { if (event.target === $('allProfileEditModal')) close(); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
     window.addEventListener('member-profile-ready', updateProfile);
     window.addEventListener('member-profile-updated', updateProfile);
     {
        window.MemberNativeProfilePractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!saving&&!uncertain&&!sending&&$('allProfileEditModal').classList.contains('hidden')});
-      for(const type of ['member:access-ended','business:features-changed','pagehide'])window.addEventListener(type,()=>stopPractice(false));
+      window.addEventListener('member:access-ended',discardEditor);
+      window.addEventListener('business:features-changed',event=>{
+        if (event.detail?.features?.membership === false || profileScope !== scopeKey()) discardEditor();
+        else stopPractice(false);
+      });
+      window.addEventListener('pagehide',()=>stopPractice(false));
     }
     window.addEventListener('focus', status);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) status(); });
