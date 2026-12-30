@@ -75,7 +75,7 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.css[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.js[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.js[^"]+offer-guide=20261230-1/,relativePath);
-    for(const asset of ['user-tour.js','user-tour.css',...(['member/index.html','booking/index.html'].includes(relativePath)?['./app.js']:[])]){
+    for(const asset of ['user-tour.js','user-tour.css',...(['member/index.html','booking/index.html','calendar/index.html'].includes(relativePath)?['./app.js']:[])]){
       const url=html.split(asset+'?')[1]?.split('"')[0];
       assert.ok(url?.includes('practice-spotlight=20261230-1'),relativePath+' '+asset);
     }
