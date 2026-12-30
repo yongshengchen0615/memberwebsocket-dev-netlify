@@ -1,4 +1,5 @@
 {
+  "line519MobileReview": "2026-12-30 #513／#519 櫃檯核碼沿用原授權、查詢及確認。frontdesk-booking.spec.cjs 兩個 AC519 情境覆蓋窄螢幕十碼輸入、按鈕對比、精確查詢、同店同員工重新核權後僅保留文字、更換身分與降權清除。重新載入不沿用舊結果、不自動送出。管理端 63 項流程與 236 案例對應不變。",
   "line519DeskReview": "2026-12-30 #513／#519 使用既有商家轉傳設定。mobilerun-legacy-contact.spec.cjs AC519 覆蓋總管設定聊天室、選單名稱、每批筆數、儲存及回應核對。frontdesk-booking.spec.cjs AC519 驗證 320px 櫃檯顯示完整十碼、精確搜尋、跳過未命中、核對結果後單鍵確認並通知、連按防重與逐筆更新。frontdesk_handler 與 platform_root_admin_line 補驗權限、資料範圍和輸入。一般管理端既有 63 項流程及 236 個案例對應不變。",
   "memberRegrant961Review": "2026-12-30 #961、#898 已核對 business-context.js。停用及清除會員讀取只適用同店的會員頁，管理端操作流程不變。member-feature-grants.spec.cjs 的 AC457-014 分別測試同版本與變更版本復權，重新取得授權資料才恢復編輯和教學。",
   "membershipRewards449Review": "#449 一般管理員與總管理員共用入會與好友獎勵分頁。監看有效授權，核對存檔版本，保留另一項草稿與重試識別。admin-membership-rewards.spec.cjs 覆蓋權限、分頁與按需讀取、點數和時數、雙方同步與衝突、無回覆重送、切店撤權、卡片失效及亮暗窄屏。既有會員頁與預約遮罩操作保留。",
@@ -269,9 +270,9 @@
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
     "booking/common.js": "9d0484dbb5b41d28ebc9a80af04eb310a7d92de3ba810f0947c444be45d1d4af",
     "admin/frontdesk-settings.js": "ac77615d994aac7a4053cdf2f9283eefeb660aa7b0cd5690c6c4ce12df6d0f7e",
-    "frontdesk/app.js": "fa03031d27437455959383a7a3c5696a803fc5031abe8dffd9a0c9286e82af23",
-    "frontdesk/styles.css": "e14a70d599dbe6480541a28fce5f7680fd33d659cab5e75a9a5efade88308939",
-    "frontdesk/index.html": "9b7a37ed683eaed9cc05535ba907c80e6480500b1b80214fa4ff25ce809c9d55",
+    "frontdesk/app.js": "e34c8faecab3c96514a923f53c65a3ce647f0c09053a2036ed62246880e0c93b",
+    "frontdesk/styles.css": "a9c07c3bafa313a1d4b6cea622028d8e16a39091ebc7b637d2d3c24d0535cdc9",
+    "frontdesk/index.html": "ef75ac2e3af51f0036828d1c284c974c8fd8f03b1a054052373ee542423db7d2",
     "admin/frontdesk-settings/index.html": "eb17f6bb86e4cddacb3f1dd250531a6427911b077ddf21c87142a0340e8eb58f",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "70745d9b69a45f4667a4e23373b35accf66960bcd71fb435d56d4fec0279bbcc",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "991bdfd07de138f6aaa782fd83afbab90fd383804146e652f3d98f6a58078b33",
