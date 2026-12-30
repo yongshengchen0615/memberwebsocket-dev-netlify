@@ -53,9 +53,12 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
     reader.diagnostic(split===true?'room_timeout_closed':'room_timeout_stale');
     return null;
    }
-   if(result?.state==='unmatched')replies=[];
-   else if(result?.state==='observed'&&Array.isArray(result.replies))replies=result.replies;
-   else return await discard('room_unverified');
+   if(result?.state==='scope_unavailable'){
+    reader.diagnostic('room_scope_unavailable');
+    return 'llm_navigation_wait';
+   }
+   if(result?.state!=='observed'||!Array.isArray(result.replies))return await discard('room_unverified');
+   replies=result.replies;
    if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
    if(!replies.length&&result.coverage==='unable_to_open')return await discard('room_unable_to_open');
   }
@@ -97,10 +100,10 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   }
   const fresh=await current();
   if(!fresh?.items.some(live))return null;
-  // Only an explicit miss or conflict after a bound read is a skip.
-  // A uniquely matched quote whose receipt GET failed remains retryable.
+  // Only an actual conflict for this exact code is a skip. Missing and
+  // incomplete quotes (including new sends) or failed GETs stay eligible.
   const skipped=fresh.items.filter((item,i)=>live(item,i)&&
-   replies.filter(r=>r.bookingCode===code(item.reference)).length!==1
+   replies.filter(r=>r.bookingCode===code(item.reference)).length>1
   ).map(({scanId})=>({scanId,skipped:true}));
   if(!proofs.length&&!skipped.length)return await discard('room_no_match');
   const count=await rpc('finish',navTaskId,[...proofs,...skipped]);

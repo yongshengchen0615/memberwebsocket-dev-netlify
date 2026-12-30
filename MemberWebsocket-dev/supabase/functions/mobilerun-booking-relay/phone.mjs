@@ -952,14 +952,19 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const fixed=Object.freeze({...scope}),spec=directLineSpec(fixed);
       const reject=reason=>{try{onSourceDiagnostic?.({stage:'direct_result',reason});}catch{/* diagnostics only */}return null;};
       if(!spec||typeof fixed.taskId!=='string'||!TASK_ID.test(fixed.taskId)||
-        typeof authorize!=='function'||await authorize(fixed)!==true)return null;
+        typeof authorize!=='function')return reject('invalid_scope');
+      // A transient lock can withhold the lease projection. Do not discard
+      // the already bound result or use it until a fresh grant is available.
+      const unavailable=()=>fixed.references?{state:'scope_unavailable'}:null;
+      if(await authorize(fixed)!==true)return unavailable();
       const {task}=await observe('direct_inspect_api',()=>call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs))??{};
-      if(await authorize(fixed)!==true)return null;
+      if(await authorize(fixed)!==true)return unavailable();
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
          task.ownerId!==fixed.ownerId)return reject('task_identity');
       const current=task.task===spec.task;
-      const v57=!current&&fixed.references&&['foreground','v57'].some(v=>task.task===directLineSpec(fixed,v)?.task);
-      if(!current&&!v57&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
+      const previous=!current&&(task.task===directLineSpec(fixed,'v59')?.task||
+        fixed.references&&['foreground','v57'].some(v=>task.task===directLineSpec(fixed,v)?.task));
+      if(!current&&!previous&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
         return reject('task_identity');
       if(task.terminal!==true)return {state:'running'};
       // A failed provider execution is different from a lost POST, a busy
@@ -968,16 +973,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
          (task.failureCode==='execution_timeout'||(task.failureCode==null&&task.message==='Task execution timed out after 115 seconds')))
         return {state:'timeout'};
       if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
-      // A completed, bound read may report an uncertain partial with
-      // no usable pairs. It can only close this batch, never approve it.
-      const out=task.output;
-      if(current&&fixed.references&&out?.outcome==='uncertain'&&out.chat===fixed.chat&&
-         out.coverage==='partial'&&Array.isArray(out.replies)&&out.replies.length===0&&
-         Object.keys(out).length===4)
-        return await authorize(fixed)===true?{state:'unmatched'}:null;
-      const observed=directLineObservation(task,fixed.chat,Boolean((current||v57)&&fixed.references));
+      const observed=directLineObservation(task,fixed.chat,Boolean((current||previous)&&fixed.references),!current);
       if(!observed)return reject(task.output==null?'message_unverified':'output_unverified');
-      return await authorize(fixed)===true?{state:'observed',...observed}:null;
+      return await authorize(fixed)===true?{state:'observed',...observed}:unavailable();
     },
     async submitConfiguredNavigation(scope,authorize,reserve){
       const fixed=Object.freeze({...scope}),spec=configuredNavigationSpec(fixed.chat,fixed.recoverOriginal===true);

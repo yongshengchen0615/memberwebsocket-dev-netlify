@@ -3213,7 +3213,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    };
    for(const scenario of ['wrong-code','declined','confirmed']){
     const sent=crypto.randomUUID(),read=crypto.randomUUID(),posts=[],dispatches=[],unexpected=[];
-    const reply={source:'opened_incoming_quote',bookingCode:code(scenario==='wrong-code'?oldRef:ref),
+    const reply={source:'visible_incoming_quote',bookingCode:code(scenario==='wrong-code'?oldRef:ref),
      replyText:scenario==='declined'?'這筆還沒確認':'已經幫您安排好了',intent:scenario==='declined'?'not_confirmed':'confirmed'};
     const fetchImpl=async(url,options)=>{
      const host='https://api.mobilerun.ai/v1';
@@ -3405,7 +3405,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     read=crypto.randomUUID();posts=[];
     assert.equal(await runner519.tick(await rotate()),'llm_navigation_submitted');
     const codes=jobs.slice(0,3).map(x=>code(x.r));
-    replies=codes.map(bookingCode=>({source:'opened_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
+    replies=codes.map(bookingCode=>({source:'visible_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
     assert.equal(await runner519.tick(await rotate()),'desk_queued');
     assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),0);
     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
@@ -3545,8 +3545,8 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      read=crypto.randomUUID();posts=[];
      assert.equal(await runner519.tick(await rotate()),'llm_navigation_submitted');
      const roomId=await q('select room_scan_id v from platform_private.mobilerun_llm_backend_scans where navigation_task_id=$1',[read]);
-     replies=codes.slice(0,2).map(bookingCode=>({source:'opened_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
-     if(mode.endsWith('negative'))replies.push({source:'opened_incoming_quote',bookingCode:codes[2],replyText:'先登記候補',intent:'not_confirmed'});
+     replies=codes.slice(0,2).map(bookingCode=>({source:'visible_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
+     if(mode.endsWith('negative'))replies.push({source:'visible_incoming_quote',bookingCode:codes[2],replyText:'先登記候補',intent:'not_confirmed'});
      const receipt=originals.get(jobs[2].id);
      if(mode.endsWith('receipt-unavailable')){
       replies.push({...replies[0],bookingCode:codes[2]});
@@ -3558,7 +3558,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      else await runner519.tick(await rotate());
      if(upgrade)await skippedMigration();
      if(mode.endsWith('receipt-unavailable'))originals.set(jobs[2].id,receipt);
-     const skipped=!['no-quote','transport'].includes(mode)&&!mode.endsWith('receipt-unavailable');
+     const skipped=mode.endsWith('negative');
      assert.equal(await eligible(jobs[2].j),!skipped,mode+' matched room skip');
      assert.equal(await eligible(jobs[3].j),true,'independent booking still eligible');
      await sameBookingOtherRoom(jobs[2]);
@@ -3671,7 +3671,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      assert.equal(group.items.length,size);
      replies=size===3?null:group.items.map(({reference})=>{
       assert.equal(seen.has(reference),false);seen.add(reference);
-      return {source:'opened_incoming_quote',bookingCode:code(reference),
+      return {source:'visible_incoming_quote',bookingCode:code(reference),
        replyText:reference===ref?'預約成功':'已登記',intent:'confirmed'};
      });
      const finish=await rotate();
@@ -3718,7 +3718,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      const finish=await rotate();
      assert.equal(await invoke('scope',start.lease,batch),null);
      assert.equal(await invoke('finish',finish.lease,batch,crypto.randomUUID(),[]),null);
-     const quote=i=>({source:'opened_incoming_quote',bookingCode:code(jobs[i].r),replyText:'確認預約',intent:'confirmed'});
+     const quote=i=>({source:'visible_incoming_quote',bookingCode:code(jobs[i].r),replyText:'確認預約',intent:'confirmed'});
      replies=[quote(2),quote(3),quote(0)];
      let accepted=['wrong-binding','duplicate'].includes(mode)?[2]:[0,2];
      if(mode==='registered'){
