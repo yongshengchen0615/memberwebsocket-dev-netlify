@@ -57,9 +57,6 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    replies=result.replies;
    if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
    if(!replies.length&&result.coverage==='unable_to_open')return await discard('room_unable_to_open');
-   // AI coverage is diagnostic only. Count actual, unambiguous matches.
-   const complete=items.every(item=>replies.filter(r=>r.bookingCode===code(item.reference)).length===1);
-   reader.diagnostic(complete?'room_all_verified':'room_partial');
   }
   // Verify the outgoing task before asking for a read. At completion only
   // matching codes need another corroboration. Bound concurrent GETs and
@@ -85,8 +82,12 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    }));
    proofs.push(...group.filter(Boolean));
   }
+  // Coverage counts unique quotes corroborated against live originals,
+  // including negative or uncertain replies. Only finish counts bookings.
+  if(replies)reader.diagnostic(proofs.length===items.length?'room_all_verified':'room_partial');
   if(!proofs.length)return await discard(replies?'room_no_match':'room_source_missing');
   if(!navTaskId){
+   if(await phone.foregroundDirectRoom(scope,active,reserve)!==true)return await discard('room_launch_unverified');
    submitted=true;
    const task=await phone.submitDirectRead(scope,active,reserve);
    if(!validTask(task)||await rpc('bind',task)!==true)return 'llm_navigation_uncertain';
@@ -95,6 +96,10 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   }
   if(!await active())return null;
   const count=await rpc('finish',navTaskId,proofs);
+  if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
+   reader.diagnostic('room_handoff');
+   return 'desk_queued';
+  }
   if(!Number.isSafeInteger(count)||count<=0||count>proofs.length)return null;
   // The transaction already enqueued each recipient. Wake the tenant's
   // durable dispatcher once, even if multiple originals were confirmed.

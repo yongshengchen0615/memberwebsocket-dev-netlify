@@ -468,3 +468,25 @@ for(const mode of ['conflict','mismatch']){
   await expect(field(1,'間隔小時')).toHaveValue(mode==='conflict'?'1':'4');
  });
 }
+
+test('AC519 merchant settings save room, exact menu label and an adjustable positive batch size',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.writes=[];
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   if(action.endsWith('settings.desk')){window.writes.push(body);return {...body,revision:'new'};}
+   return {configured:false,names:[],desk:{chat:null,menu:null,limit:3,revision:null}};
+  },{id:'shop-a',name:'合成商家'});
+ });
+ await page.getByLabel('櫃檯官方帳號聊天室完整名稱').fill('合成櫃檯');
+ await page.getByLabel('圖文選單按鈕名稱').fill('資格申請');
+ const limit=page.getByLabel('每次最多確認幾筆預約');
+ await expect(limit).toHaveValue('3');await limit.fill('0');
+ const save=page.getByRole('button',{name:'儲存櫃檯設定'});
+ await save.click();expect(await page.evaluate(()=>window.writes)).toEqual([]);
+ await limit.fill('12');await save.click();
+ await expect(page.getByText('已設定每次最多確認 12 筆。')).toBeVisible();
+ expect(await page.evaluate(()=>window.writes)).toEqual([{tenantId:'shop-a',chat:'合成櫃檯',menu:'資格申請',limit:12,revision:null}]);
+});

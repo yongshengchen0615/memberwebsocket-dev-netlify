@@ -15,17 +15,26 @@ async function setup(){
  const {createDirectLineReader}=await import(root+'direct-line.mjs');
  const {createLlmScanRunner}=await import(root+'scan-worker.mjs');
  const {createLlmSourceCapture}=await import(root+'source-worker.mjs');
- const h={posts:[],gets:[],logged:[],notices:0,finishes:[],events:[],active:true,witness:true,origin:original,
+ const h={posts:[],opens:[],gets:[],logged:[],notices:0,finishes:[],events:[],active:true,witness:true,origin:original,
   patch:{},receipt:{reference,messageSha256:msg},ms:45000,device:{state:'ready',busy:false},accepted:true,
   snapshot:{enabled:true,phase:'owned',queued:0,externalReadyOwner:false}};
  const phone=mobilerunPhone({key:'fixture',deviceId,fetchImpl:async(url,opts)=>{
+  if(opts.method==='PUT'){
+   h.opens.push({url,body:JSON.parse(opts.body),method:opts.method,redirect:opts.redirect,tasks:h.posts.length});
+   h.onOpen?.();
+   if(h.openLost)throw Error('untrusted');
+   return new Response(null,{status:h.openStatus??204});
+  }
   if(url.endsWith('/tasks')&&opts.method==='POST'){
    h.posts.push(JSON.parse(opts.body));
    if(h.lost)throw Error('untrusted-content');
    return Response.json({id:navId});
   }
   h.gets.push(url);
-  if(url.endsWith('/devices/'+deviceId))return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  if(url.endsWith('/devices/'+deviceId)){
+   h.onIdle?.();
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null,...h.currentDevice});
+  }
   assert.ok(url.endsWith('/tasks/'+navId));assert.equal(opts.method,'GET');
   h.onRead?.();
   return Response.json({task:{id:navId,ownerId,deviceId,source:'api',terminal:true,status:'completed',
@@ -367,6 +376,30 @@ test('AC513-REGISTER-05: even an overconfident classification cannot approve a q
  }
 });
 
+test('AC513-REGISTER-06: contradictory, pending and acknowledgement-only replies veto an overconfident model',async()=>{
+ const accepted=[];
+ for(const replyText of ['這筆沒排到','沒辦法幫您排','排不到喔','已登記，改到明天','改時間，明天下午','預約成功，但要改時間',
+  '已登記，請等技師確認','排好了，但還要等技師確認','請幫忙確認','會幫您排','稍後幫您登記','確認後才幫您保留',
+  '已登記，但還不確定','已登記，先候補','這筆沒\n排到','好的，收到','收到，謝謝','👍','ＯＫ～🙏','不清楚',
+  '沒問題','已收到預約','還要確認','未幫您登記','已安排好了，但時段要改','好像已經登記了','請先付款才可預約']){
+  const h=await roomFixture(1);await h.tick();
+  h.patch.output.replies=[{...h.candidates[0],replyText,intent:'confirmed'}];
+  await h.tick();
+  if(h.notices||h.finishes[0]?.intent!=='uncertain')accepted.push(replyText);
+ }
+ assert.deepEqual(accepted,[]);
+});
+
+test('AC513-REGISTER-07: retain clear model-confirmed paraphrases beyond exact wording',async()=>{
+ const h=await roomFixture(3);await h.tick();
+ const [a,b,c]=h.candidates;
+ h.patch.output.replies=[{...b,replyText:'星期五下午的位子幫您留好了，當天見😊'},
+  {...a,replyText:'沒問題，已經幫您排到囉！'},{...c,replyText:'名額已經替您留下來了，謝謝！'}];
+ assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.deepEqual(h.finishes.map(x=>x.intent),['confirmed','confirmed','confirmed']);
+ assert.equal(h.notices,1);
+});
+
 test('AC513-BOUND-01: three manual-style replies arrive out of order with real coverage and no preview shortcut',async()=>{
  const h=await roomFixture(3);
  await h.tick();
@@ -448,4 +481,148 @@ test('AC513-BOUND-04: an exactly bound v56 room completes during rollout, never 
   }
   await h.tick();assert.equal(h.notices,Number(['v56','text'].includes(mode)),mode);
  }
+});
+
+test('AC513-BOUND-05: coverage counts corroborated unique quotes independently of confirmation intent',async()=>{
+ for(const mode of ['complete','missing-source','revoked','duplicate']){
+  const h=await roomFixture(3);await h.tick();
+  const [a,b,c]=h.candidates;
+  h.patch.output.replies=[{...c,replyText:'已登記嗎？',intent:'uncertain'},a,{...b,replyText:'取消',intent:'not_confirmed'}];
+  if(mode==='missing-source')h.badSend=h.row.items[0].source.taskId;
+  if(mode==='revoked')h.row.items[0].source=null;
+  if(mode==='duplicate')h.patch.output.replies.push({...a,replyText:'取消',intent:'not_confirmed'});
+  await h.tick();
+  const complete=mode==='complete';
+  assert.deepEqual(h.finishes.map(x=>x.intent),complete?['confirmed','not_confirmed','uncertain']:['not_confirmed','uncertain'],mode);
+  assert.equal(h.notices,complete?1:0,mode);
+  assert.deepEqual(h.logged.map(x=>x.reason).filter(r=>r==='room_all_verified'||r==='room_partial'),
+   [complete?'room_all_verified':'room_partial'],mode);
+ }
+});
+
+test('AC513-OPEN-01: foreground native LINE once under a managed lease before a three-quote read, never on result polling',async()=>{
+ const h=await roomFixture(3);
+ assert.equal(await h.tick(),'llm_navigation_submitted');
+ assert.deepEqual(h.opens,[{method:'PUT',url:'https://api.mobilerun.ai/v1/devices/'+deviceId+'/apps/jp.naver.line.android',
+  body:{},redirect:'error',tasks:0}]);
+ assert.deepEqual(h.gets,['https://api.mobilerun.ai/v1/devices/'+deviceId]);
+ assert.match(h.posts[0].task,/聊天分頁/);
+ assert.match(h.posts[0].task,/空白.*提示字/);
+ assert.match(h.posts[0].task,/聊天室.*搜尋/);
+ h.patch.terminal=false;assert.equal(await h.tick(),'llm_navigation_wait');
+ h.patch.terminal=true;assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.equal(h.opens.length,1);assert.equal(h.posts.length,1);assert.equal(h.finishes.length,3);
+ assert.ok(h.gets.every(x=>!x.includes('ui-state')&&!x.includes('screenshot')));
+ const legacy=await setup();await legacy.h.send();await legacy.h.tick();
+ assert.equal(legacy.h.posts.length,1);assert.equal(legacy.h.opens.length,0);
+});
+
+test('AC513-OPEN-02: no cold launch on stale, busy or external scopes, no task after denied or unacknowledged launch',async()=>{
+ for(const mode of ['external','queued','expired','busy','owner','switched','revoked','forbidden','lost','unexpected','after','short']){
+  const h=await roomFixture(3);
+  if(mode==='external')h.snapshot.externalReadyOwner=true;
+  if(mode==='queued')h.snapshot.queued=1;
+  if(mode==='expired')h.ms=12500;
+  if(mode==='busy')h.currentDevice={activeTaskId:crypto.randomUUID()};
+  if(mode==='owner')h.currentDevice={id:crypto.randomUUID()};
+  if(mode==='switched')h.currentDevice={state:'stopped'};
+  if(mode==='revoked')h.onIdle=()=>{h.active=false;};
+  if(mode==='forbidden')h.openStatus=403;
+  if(mode==='lost')h.openLost=true;
+  if(mode==='unexpected')h.openStatus=200;
+  if(mode==='after')h.onOpen=()=>{h.active=false;};
+  if(mode==='short')h.onOpen=()=>{h.ms=17000;};
+  await h.tick();
+  assert.equal(h.opens.length,Number(['forbidden','lost','unexpected','after','short'].includes(mode)),mode);
+  assert.equal(h.posts.length,0,mode);assert.equal(h.notices,0,mode);
+  assert.equal(h.events.includes('timeout'),false,mode);
+  assert.doesNotMatch(JSON.stringify(h.logged),/untrusted|fixture|測試櫃檯/);
+ }
+});
+
+test('AC513-OPEN-03: preserve the exact v57 task and its coverage contract without relaunching LINE',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ for(const mode of ['exact','altered','no-coverage','unable']){
+  const h=await roomFixture(3);
+  await h.tick();
+  const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v57');
+  assert.match(old.task,/未在前景先開 LINE/);
+  assert.notEqual(h.posts[0].task,old.task);
+  h.patch.task=old.task+(mode==='altered'?' ':'');
+  if(mode==='no-coverage')delete h.patch.output.coverage;
+  if(mode==='unable')h.patch.output={outcome:'uncertain',chat:'unknown',coverage:'unable_to_open',replies:[]};
+  await h.tick();
+  assert.equal(h.opens.length,1,mode);
+  assert.equal(h.notices,Number(mode==='exact'),mode);
+ }
+});
+
+test('AC519 read three incoming replies, match a configured rich menu label and skip a missed search',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ const {task}=directLineSpec({chat,ownerId,scanId,references:[reference,sendId,jobId]});
+ assert.match(task,/最多三則/);
+ const {deskSpec,deskTick,DESK_DEVICE}=await import(root+'desk-worker.mjs');
+ const entry={chat,menu:'資格申請',limit:3,codes:[bookingCode,'1234567890','fff011bee1'],merchant:'合成商家',scanId};
+ const spec=deskSpec(entry);
+ for(const part of [chat,entry.menu,entry.codes.join(' '),'預約識別碼','確認預約','找不到','LINE 查驗 '+scanId.slice(0,8)])assert.ok(spec.task.includes(part),part);
+ assert.ok(deskSpec({...entry,limit:5,codes:[...entry.codes,'0000000000','0000000001']}));
+ for(const bad of [{menu:''},{chat:'a\nb'},{codes:['123']},{codes:[bookingCode,bookingCode]},{codes:[...entry.codes,'0000000000']},{scanId:''}])assert.equal(deskSpec({...entry,...bad}),null);
+ assert.notEqual(DESK_DEVICE,deviceId);
+ const calls=[],call=async(action,l,scan,task,reason)=>{
+  calls.push([action,l,scan,task,reason]);
+  if(action==='acquire')return {lease:'held',phase:'owned',active:{scanId,taskId:navId}};
+  if(action==='next')return null;
+  return true;
+ };
+ let stopped=0;
+ const phone={status:async()=>({state:'ready',busy:false}),inspectDesk:async()=> 'not_found',stop:async()=>stopped++};
+ await deskTick({phone,ownerId,call});
+ assert.ok(calls.some(c=>c[0]==='finish'&&c[2]===scanId&&c[3]===navId&&c[4]==='not_found'));
+ assert.equal(calls.at(-1)[0],'release');
+ assert.equal(stopped,1);
+});
+
+test('AC519 Phone2 boots only when stopped, sends one bound task, waits through ambiguity and closes only its boot',async()=>{
+ const {deskTick,DESK_DEVICE}=await import(root+'desk-worker.mjs');
+ const {mobilerunPhone}=await import(root+'phone.mjs');
+ const item={merchant:'合成商家',chat,menu:'資格申請',scanId,codes:[bookingCode],limit:12};
+ const calls=[],api=[];
+ let work=null,state='stopped',running=false,submitted=false,queued=true;
+ const phone=mobilerunPhone({key:'fixture',deviceId:DESK_DEVICE,fetchImpl:async(url,options)=>{
+  const path=url.split('/v1/')[1];api.push([path,options.method]);
+  if(path==='devices/'+DESK_DEVICE)return Response.json({id:DESK_DEVICE,platform:'android',state,activeTaskId:running?navId:null});
+  if(path.endsWith('/resume')||path.endsWith('/stop')||path.endsWith('/apps/jp.naver.line.android'))return new Response(null,{status:204});
+  if(path==='tasks'){
+   const request=JSON.parse(options.body);
+   assert.equal(request.deviceId,DESK_DEVICE);assert.equal(request.recordingEnabled,false);
+   assert.deepEqual(request.apps,['jp.naver.line.android']);assert.equal(submitted,false);submitted=true;
+   return Response.json({id:navId});
+  }
+  if(path==='tasks/'+navId)return Response.json({task:{id:navId,ownerId,deviceId:DESK_DEVICE,source:'api',status:'completed',terminal:true,succeeded:true,output:{outcome:'confirmed'}}});
+  assert.fail('unexpected provider call');
+ }});
+ const call=async(a,l,s,t,r)=>{
+  calls.push([a,s,t,r]);
+  if(a==='acquire')return work;
+  if(a==='next')return queued?item:null;
+  if(a==='bind'){assert.equal(s,scanId);assert.equal(t,navId);queued=false;}
+  return true;
+ };
+ const tick=()=>deskTick({call,ownerId,phone});
+ assert.equal(await tick(),false);assert.equal(api.length,0);
+ work={lease:'1',phase:'off'};state='ready';await tick();
+ assert.equal(calls.at(-2)[3],'external_busy');assert.equal(api.length,1);
+ state='stopped';await tick();assert.ok(api.at(-1)[0].endsWith('/resume'));
+ state='ready';work={lease:'2',phase:'starting'};await tick();
+ assert.deepEqual(calls.slice(-4).map(x=>x[0]),['next','submit','bind','release']);
+ work={lease:'3',phase:'owned',active:{scanId,taskId:null,expired:false}};
+ await tick();assert.equal(calls.at(-2)[0],'acquire');
+ work.active.taskId=navId;running=true;await tick();
+ assert.equal(calls.at(-2)[0],'acquire');
+ running=false;await tick();
+ assert.deepEqual(calls.slice(-4).map(x=>x[0]),['finish','next','stop','release']);
+ assert.equal(calls.at(-4)[3],'confirmed');
+ assert.ok(api.at(-1)[0].endsWith('/stop'));assert.equal(api.filter(x=>x[0]==='tasks').length,1);
+ work={lease:'4',phase:'stopping'};state='stopped';await tick();
+ assert.equal(calls.at(-2)[0],'stopped');
 });
