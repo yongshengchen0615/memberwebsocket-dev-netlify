@@ -200,6 +200,11 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
     position: relative; column-gap: 9px; row-gap: 5px;
     padding: 11px 32px 11px 12px;
   }
+  /* Only the date line needs to leave room for the navigation chevron. */
+  #bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item.has-booking {
+    padding-right: 12px;
+  }
+  .booking-date-item.has-booking .booking-date-label { padding-right: 20px; }
   :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .booking-date-item::after {
     content: ''; position: absolute; inset-inline-end: 13px; inset-block-start: 18px;
     width: 7px; height: 7px; border-block-start: 2px solid currentColor;
@@ -220,6 +225,7 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   overflow-wrap: anywhere; overflow: visible; text-align: left;
   background: var(--theme-surface-muted); color: var(--theme-text);
   font-size: 12px; line-height: 1.5; font-weight: 750;
+  word-break: keep-all;
 }
 #bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .calendar-booking-times small[data-booking-time-status="pending"] {
   background: var(--theme-warning-soft); color: var(--theme-warning-text);

@@ -106,6 +106,7 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
   calls.push({path:url.pathname,headers,body});
   const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_admin_platinum_exchange')||url.pathname.endsWith('/platform_member_platinum_exchange'))return reply({enabled:false});
   if(url.pathname.endsWith('/platform_admin_membership_reward_settings'))return reply({settings:[],alreadyApplied:false});
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(body.p_slug==='merchant-b'||body.p_actor===ownerB?b:latestA);
@@ -145,6 +146,28 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   const rewardArgs=rewardCalls[0].body;
   assert(rewardArgs.p_tenant_id===a.id&&rewardArgs.p_actor===ownerA&&rewardArgs.p_grant_version===null);
   assert(Number.isFinite(Date.parse(rewardArgs.p_issued_at))&&Object.keys(rewardArgs.p_input).length===0);
+  // AC450 control RPCs use the current tenant even when extra fields are
+  // provided by an internal caller. Only the verified admin can configure.
+  const platinum=businessHandler('api',async()=>{
+   const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+   const mismatch=await db.rpc('platform_admin_platinum_exchange',{p_actor:ownerB,p_input:{}});
+   assert(mismatch.error?.message==='ADMIN_REQUIRED');
+   const admin=await db.rpc('platform_admin_platinum_exchange',{
+    p_actor:ownerA,p_tenant_id:b.id,p_grant_version:42,p_issued_at:'bad',p_input:{offset:50},
+   });
+   const member=await db.rpc('platform_member_platinum_exchange',{
+    p_actor:ownerA,p_member_id:'fixture-member',p_tenant_id:b.id,p_input:{},
+   });
+   assert(!admin.error&&!member.error);
+   return Response.json({ok:true,data:{}});
+  });
+  Object.assign(latestA,{entitlements:{membershipTiers:['platinum']}});
+  assert((await platinum(request('merchant-a','admin.platinum.get'))).status===200);
+  const exchanges=calls.filter(call=>call.path.endsWith('_platinum_exchange'));
+  assert(exchanges.length===2);
+  assert(exchanges.every(call=>call.body.p_tenant_id===a.id&&call.body.p_actor===ownerA));
+  assert(exchanges[0].body.p_grant_version===null&&exchanges[0].body.p_input.offset===50);
+  assert(Number.isFinite(Date.parse(exchanges[0].body.p_issued_at))&&exchanges[1].body.p_member_id==='fixture-member');
   const before=invoked;latestA.features.points=false;
   assert((await handler(request())).status===403);assert(invoked===before,'disabled action must not execute its handler');
   latestA=structuredClone(a);latestA.status='suspended';assert((await handler(request())).status===403);

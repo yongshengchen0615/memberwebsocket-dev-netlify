@@ -59,6 +59,16 @@ for(const width of [390,1280])test(`AC-SYNC-001..005_${width}: root SQL grant ch
    }catch(e){if(action==='admin.sync.status')errors.push({action,code:e.code||'',message:e.message||'',status:e.status||400});return route.fulfill({status:e.status||400,json:{ok:false,error:{code:e.code,message:e.message}}});}
   });
   await page.goto(base+'/admin/?business='+t.slug);await expect(page.locator('#adminView')).toBeVisible();
+  // Establish the read cursor with the actual browser operation. Permission
+  // toggles can revoke access before a clicked panel finishes its async read.
+  // No fixture cursor is mutated here; the real read call must complete.
+  await expect(page.locator('#bookingTab')).toHaveAccessibleName('預約，1 筆未讀更新');
+  expect(s.bookingNotificationReadId).toBe(0);
+  await page.locator('#bookingTab').click();
+  await expect.poll(()=>calls.filter(action=>action==='admin.booking.notifications.read').length).toBeGreaterThan(0);
+  await expect.poll(()=>s.bookingNotificationReadId).toBe(1);
+  expect(transport(s,'admin.booking.summary').unreadCount).toBe(0);
+  await expect(page.locator('#bookingTab')).toHaveAccessibleName('預約');
   await page.locator('#technicianTab').click();await page.locator('#bookingAdminServicesSubtab').click();await page.locator('#bookingAdminNewTypeButton').click();
   const reward=page.locator('[data-type-reward-enabled]');await expect(reward).toBeVisible();
   await page.locator('[data-type-name]').fill('尚未儲存的類型');await reward.check();await page.locator('[data-type-reward-minutes]').fill('75');

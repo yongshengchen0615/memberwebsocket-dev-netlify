@@ -125,7 +125,7 @@ for (const width of [320,1280]) {
       {supabaseUrl:'https://example.supabase.co',business:'qa'},'test-token',
       {lineUserId:'qa-member',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'member'));
     await page.locator('summary').click();
-    await expect(page.locator('.member-monthly-privilege-title')).toHaveText('階級特權');
+    await expect(page.locator('.member-monthly-privilege-title')).toHaveText('會員專屬禮遇');
     await expect(page.locator('.member-monthly-privilege-item dt')).toHaveText([
       '最遠線上預約','會員活動服務時數加成','回饋好友時數','好友同行加贈時數','會員活動額外獎勵點數'
     ]);

@@ -169,6 +169,8 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   display: flex; align-items: center; min-height: 48px; padding: 0; gap: 0;
   border-radius: 12px; background: var(--theme-surface-muted); color: var(--theme-text);
 }
+/* Keep the shared ticket decoration out of the checkbox's hit area. */
+#bookingBenefitModal .booking-benefit-compact.event-ticket::before { pointer-events: none; }
 #bookingBenefitModal .booking-benefit-compact .booking-benefit-select {
   display: flex; align-items: center; justify-content: space-between;
   width: 100%; min-height: 48px; padding: 10px 12px; gap: 12px;
