@@ -24,6 +24,23 @@
   let practice=null;
   const practiceScope=()=>JSON.stringify([session()?.idToken || '',session()?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,state.memberCode]);
   const practiceValid=()=>Boolean(practice&&practice.scope===practiceScope()&&practice.scopeValid()&&session()&&!state.pending&&!document.body.hasAttribute('data-member-idle-locked')&&practice.cardId===currentCardId()&&transferableBalance(practice.cardId)===practice.balance&&practice.balance>0);
+  function practiceStep() {
+    const get=id=>document.getElementById(id);
+    if (!practiceValid() || get('pointTransferModal').classList.contains('hidden')) return;
+    if (practice.completed) return ['pointTransferClose','模擬轉贈完成。關閉後可繼續練習使用票券。'];
+    const choice=get('pointTransferFriendSelect');
+    if (!get('pointTransferFriendPicker').hidden && choice.getClientRects().length) {
+      return choice.value ? ['pointTransferUseFriend','使用這位練習好友的編號。']
+        : ['pointTransferFriendSelect','選擇練習好友，不會讀取真實好友名單。'];
+    }
+    const code=get('pointTransferMemberCode').value.trim().toUpperCase();
+    if (code!=='PRACTICE-RECEIVER') return ['pointTransferMemberCode','第 1 步・從好友名單選擇練習好友，或填入 PRACTICE-RECEIVER。'];
+    const amount=get('pointTransferAmount');
+    if (!amount.validity.valid || !Number.isSafeInteger(amount.valueAsNumber) || amount.valueAsNumber>practice.balance)
+      return ['pointTransferAmount','第 2 步・填入可用點數以內的正整數，例如 1 點。'];
+    if (state.receiver?.memberCode!==code) return ['pointTransferLookup','第 3 步・確認收件會員。改過點數或編號要重新確認。'];
+    return ['pointTransferSubmit','第 4 步・核對收件人和點數，送出後再確認。這次不會扣點。'];
+  }
   function startPractice(scopeValid){
     const cardId=currentCardId(),balance=transferableBalance(cardId);
     if(practice||state.pending||state.busy||!session()||!state.memberCode||balance<=0||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked')||!document.getElementById('pointTransferModal')?.classList.contains('hidden'))return false;
@@ -662,7 +679,7 @@
   });
 
   {
-     window.NativePointTransferPractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!state.pending&&!state.busy&&Boolean(document.getElementById('pointTransferModal')?.classList.contains('hidden'))});
+     window.NativePointTransferPractice=Object.freeze({practiceStep,start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!state.pending&&!state.busy&&Boolean(document.getElementById('pointTransferModal')?.classList.contains('hidden'))});
     for(const type of ['business:features-changed','pagehide'])window.addEventListener(type,stopPractice);
   }
   window.addEventListener('online', () => {

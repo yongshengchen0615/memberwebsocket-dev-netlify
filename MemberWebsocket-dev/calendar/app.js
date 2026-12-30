@@ -481,6 +481,10 @@
       els.calendarDetailDate.after(practice.dialog);
       practice.dialog.classList.add('calendar-native-inline');
     } else restoreCalendarPracticeHint(practice);
+    const targets=[els.nextMonthButton,els.previousMonthButton,els.todayButton,
+      els.calendarGrid.querySelector('[data-calendar-date]') || practice.dismiss,
+      els.closeCalendarDetailButton,practice.next];
+    window.NativePagePractice?.markPracticeTarget?.(practice,targets[practice.step]);
   }
 
   function restoreCalendarPracticeHint(practice) {
@@ -508,6 +512,7 @@
 
   function closeCalendarPractice(restore) {
     const practice=calendarPractice;if(!practice)return;
+    window.NativePagePractice?.markPracticeTarget?.(practice,null);
     calendarPractice=null;practice.cleanup.forEach(fn=>fn());
     restoreCalendarPracticeHint(practice);
     practice.dialog.classList.add('hidden');practice.dialog.classList.remove('member-tour-dialog-top');

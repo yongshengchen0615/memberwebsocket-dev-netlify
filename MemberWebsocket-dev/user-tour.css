@@ -232,5 +232,24 @@
   max-width: 100%;
 }
 #nativePagePracticeNotice.member-tour-dialog::before { display:none; }
-#nativePagePracticeNotice ol { margin: 0 0 12px; padding-inline-start: 1.3em; line-height: 1.55; }
-#nativePagePracticeNotice li + li { margin-block-start: 5px; }
+#nativePracticeStep {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  margin: .55rem 0;
+  padding: .6rem .8rem;
+  border-inline-start: .25rem solid var(--theme-accent, #a14a36);
+  border-radius: .45rem;
+  background: var(--theme-surface-muted, #f2f5f3);
+  color: var(--theme-text, #17352e);
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+[data-native-practice-target="true"] {
+  outline: 3px solid var(--theme-accent, #a14a36);
+  outline-offset: 2px;
+  scroll-margin-block: 1rem;
+}

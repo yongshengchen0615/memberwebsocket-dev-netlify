@@ -820,7 +820,8 @@
           if (typeof current.revision !== 'string' || current.revision.length > 120) throw Error('INVALID_SYNC_REVISION');
           const observedDeadline = sessionDataDeadlines.get(active);
           if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
-          const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending;
+          const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending
+            || (clientType === 'member' && config.grantedFeatures?.membership === false);
           if (changed) {
             if (clientType !== 'admin') await window.BusinessContext?.refresh?.(active.config);
             if (stale()) return;
@@ -846,6 +847,10 @@
             if (clientType === 'event' && active === sessions.get(clientType)) {
               revision = undefined;
               window.BusinessContext?.suspendEvent?.(active.config);
+            }
+            if (clientType === 'member' && active === sessions.get(clientType)) {
+              revision = undefined;
+              window.BusinessContext?.suspendMember?.(active.config);
             }
             try { await window.BusinessContext?.refresh?.(active.config); } catch (_) {}
           }
