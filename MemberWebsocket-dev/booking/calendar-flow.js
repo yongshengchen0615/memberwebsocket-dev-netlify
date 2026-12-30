@@ -754,6 +754,8 @@
   function revealDateStaffLabel(event) {
     const track=event.currentTarget, input=event.target;
     if(input.type!=='checkbox')return;
+    // A screen reader may center just the checkbox again after focus or Space.
+    track.classList.add('keyboard-reveal');
     const label=input.closest('label').getBoundingClientRect();
     const margin=4;
     if(label.height+2*margin<=window.innerHeight){
@@ -830,6 +832,11 @@
               if(event.key==='Tab')revealDateStaffLabel(event);
             });
           }
+          // Leave either roster free to pan as soon as manual input begins or focus leaves.
+          const releaseLabel=()=>track.classList.remove('keyboard-reveal');
+          track.addEventListener('focusout',releaseLabel);
+          track.addEventListener('pointerdown',releaseLabel,{passive:true});
+          track.addEventListener('wheel',releaseLabel,{passive:true});
           track.addEventListener('keydown',event=>{
             if(event.key===' ')revealDateStaffLabel(event);
           });
