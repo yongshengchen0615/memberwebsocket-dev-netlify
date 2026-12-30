@@ -3334,6 +3334,9 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      assert.equal(await capture.prepareSource(lease,j,r,await relayTextSha256(original)),true);
      assert.equal(await phone.submit({reference,destination:chat,ordinaryFormat:true,frontdeskFormat:true,
       eventKind:'created',booking:{eventKind:'created',replyReference:r}},original,true),id);
+     // Mixed provider encodings in the same room must be corroborated
+     // independently at sealing and again before presenting a reply.
+     if(i===1)Object.assign(originals.get(id),{output:null,message:'outcome: sent_observed\nreference: '+reference+'\nchat: '+chat});
      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id=$1,updated_at=clock_timestamp() where id=$2",[id,j]);
      assert.equal(await capture.sealSource(lease,j,id,(await phone.inspect(id)).terminalSource,snapshot),true);
      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[j]);

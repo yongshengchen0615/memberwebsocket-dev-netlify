@@ -189,8 +189,19 @@ function exactSubmissionBody(task,chat,reference){
   const base=relayTaskPrompt(chat,reference,body);
   return task===base||task===base+'\n'+previousSourceHandoff||task===base+'\n'+sourceHandoff?body:null;
 }
+// Some successful provider GETs serialize the three result fields only
+// in the final message. Never override structured data or search prose.
+// Both callers verify the full submitted prompt, identity and completion.
+function preparedReceipt(task){
+  if(task.output!=null||typeof task.task!=='string'||!task.task.endsWith('\n'+sourceHandoff)||
+    typeof task.message!=='string'||task.message.length>1024)return null;
+  const lines=task.message.replaceAll('\r\n','\n').replace(/\n$/,'').split('\n');
+  if(lines.length!==3||lines[0]!=='outcome: sent_observed'||!lines[2].startsWith('chat: '))return null;
+  const reference=lines[1].match(/^reference: (TEST-[A-F0-9]{16})$/)?.[1],chat=lines[2].slice(6);
+  return reference&&validRelayDestination(chat)?{chat,reference,outcome:'sent_observed'}:null;
+}
 async function liveTerminalSource(task,ownerId,onDiagnostic){
-  const {chat,reference,outcome}=task.output??{};
+  const {chat,reference,outcome}=task.output??preparedReceipt(task)??{};
   const reject=reason=>{try{if(task.terminal===true&&task.status==='completed'&&outcome==='sent_observed')onDiagnostic?.({stage:'terminal_source_detail',reason});}catch{/* diagnostics never affect proof */}return null;};
   if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||task.ownerId!==ownerId)return reject('task_identity');
   if(task.source!=='api')return reject('task_source');
@@ -328,7 +339,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const metrics=terminalMetrics(r.task);
       let terminalSource=null;
       try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId,onSourceDiagnostic);}catch{/* no proof; ordinary delivery unchanged */}
-      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
+      const output=r.task.output==null&&terminalSource
+        ?{outcome:'sent_observed',chat:terminalSource.chat,reference:terminalSource.reference}:r.task.output;
+      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
     },result=>result.terminal);
   }
   // One complete backend-owned native read. Check scope before every
@@ -869,7 +882,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         try{onSourceDiagnostic?.({stage:'provider_time_detail',reason:recoveryTimeDetail(task,began,finished,earliest,latest,fixed.terminalWitness===true)});}catch{/* diagnostics never affect proof */}
         return reject('task_time');
       }
-      if(task.output?.outcome!=='sent_observed'||task.output?.reference!==reference||task.output?.chat!==destination)return reject('task_output');
+      const receipt=task.output??(fixed.terminalWitness===true?preparedReceipt(task):null);
+      if(receipt?.outcome!=='sent_observed'||receipt.reference!==reference||receipt.chat!==destination)return reject('task_output');
       const message=exactSubmissionBody(task.task,destination,reference);
       if(message===null)return reject('task_prompt');
       if(!message.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n')||
