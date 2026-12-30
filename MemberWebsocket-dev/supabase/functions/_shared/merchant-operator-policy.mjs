@@ -173,6 +173,12 @@ export function operatorActionRequirements(endpoint,action,body={}){
  }
  if(action==='admin.ticket-visibility.save')return ['points.manage','events.manage'];
  if(action==='admin.service-grants.add')return ['membership.grant','points.grant'];
+ if(action==='admin.membership-rewards.get')return ['membership.manage'];
+ if(action==='admin.membership-rewards.save'){
+  const setting=body?.setting;
+  return ['membership.manage',...(setting?.points?['points.grant']:[]),
+    ...(setting?.serviceMinutes!=null?['membership.grant']:[])];
+ }
  if(action==='admin.member-grants.add'){
   const requirements=[];
   if(body.points?.length||body.cardId)requirements.push('points.grant');

@@ -2781,8 +2781,8 @@
     }
     const friend = adjustment.friendBookingBonusMinutesDelta;
     const companion = adjustment.companionBookingBonusMinutesDelta;
-    if (Number.isInteger(friend) && friend !== 0) lines.push(`好友預約服務時數加成：${signed(friend)} 分鐘`);
-    if (Number.isInteger(companion) && companion !== 0) lines.push(`好友同行服務時數加成：${signed(companion)} 分鐘`);
+    if (Number.isInteger(friend) && friend !== 0) lines.push(`回饋好友時數：${signed(friend)} 分鐘`);
+    if (Number.isInteger(companion) && companion !== 0) lines.push(`好友同行加贈時數：${signed(companion)} 分鐘`);
     return lines.join('\n');
   }
 

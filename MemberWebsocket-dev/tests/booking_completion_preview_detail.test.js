@@ -302,7 +302,7 @@ test('AC505-CORRECTION-01 frozen companion times and points stay together when t
   assert.ok(text.includes('同行會員 2 的會員服務時間：0 → 45 分鐘（差額 +45）'));
   assert.ok(text.includes('同行會員 1 · 合成卡：-2 點'));
   assert.ok(text.includes('同行會員 2 · 另一張：+1 點'));
-  assert.ok(text.includes('好友同行服務時數加成：-6 分鐘'));
+  assert.ok(text.includes('好友同行加贈時數：-6 分鐘'));
   assert.doesNotMatch(text,/hiddenB|hiddenC|person2|person3|owner/);
   assert.equal(JSON.stringify(quote),original,'do not alter the quote submitted for verification');
 });
@@ -320,5 +320,5 @@ test('AC505-CORRECTION-02 incomplete, duplicate or mismatched companion rows can
 test('AC505-CORRECTION-03 older single-recipient adjustments keep the original booking and friend attribution',()=>{
   const text=correctionText({before:{serviceMinutes:60,friendRewardMinutes:6},after:{serviceMinutes:30,friendRewardMinutes:3},
     serviceMinutesDelta:-30,friendBookingBonusMinutesDelta:-3,pointDeltas:[{memberId:'owner',cardTitle:'卡片',delta:-1}]});
-  assert.equal(text,'服務對象的會員服務時間：60 → 30 分鐘（差額 -30）\n代預約會員的獎勵時間：6 → 3 分鐘\n預約會員 · 卡片：-1 點\n好友預約服務時數加成：-3 分鐘');
+  assert.equal(text,'服務對象的會員服務時間：60 → 30 分鐘（差額 -30）\n代預約會員的獎勵時間：6 → 3 分鐘\n預約會員 · 卡片：-1 點\n回饋好友時數：-3 分鐘');
 });

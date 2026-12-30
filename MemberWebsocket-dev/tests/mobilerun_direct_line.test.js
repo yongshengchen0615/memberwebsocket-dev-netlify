@@ -213,7 +213,7 @@ async function roomFixture(n){
   items.push({scanId:i?crypto.randomUUID():scanId,reference,conversationSha256,source});
  }
  h.candidates=items.map(({reference})=>({...quote,bookingCode:reference.replaceAll('-','').slice(0,10)}));
- h.patch={output:{...output,replies:[...h.candidates].reverse()}};
+ h.patch={output:{...output,coverage:'all_targets_verified',replies:[...h.candidates].reverse()}};
  h.row={batchId:scanId,items,chat,navTaskId:null,remainingMs:h.ms};
  h.probes=[];
  phone.readProviderSubmissionCorroboration=async({taskId,replyReference},authorize)=>{
@@ -227,7 +227,7 @@ async function roomFixture(n){
   if(action==='take'||action==='scope')return structuredClone({...h.row,remainingMs:h.ms});
   assert.equal(id,scanId);
   if(action==='bind'){assert.equal(task,navId);h.row.navTaskId=task;return true;}
-  if(action==='discard'){h.active=false;return true;}
+  if(action==='discard'||action==='timeout'){h.active=false;return true;}
   if(action==='finish'){
    assert.equal(task,navId);h.active=false;
    h.finishes.push(...results);return h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
@@ -351,7 +351,8 @@ test('AC513-REGISTER-04: real task payload uses the new wording while the previo
   await h.tick();
   const {task}=h.posts[0];
   for(const phrase of ['已登記','已幫您預約','有幫您保留時段','這筆有排到','先登記候補','還沒登記','已登記嗎'])assert.ok(task.includes(phrase),phrase);
-  const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},true);
+  const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v55');
+  delete h.patch.output.coverage;
   assert.notEqual(task,old.task);
   h.patch.task=old.task+(altered?' 改寫':'');
   await h.tick();assert.equal(h.notices,altered?0:1);
@@ -363,5 +364,88 @@ test('AC513-REGISTER-05: even an overconfident classification cannot approve a q
   const h=await roomFixture(1);await h.tick();
   h.patch.output.replies=[{...h.candidates[0],replyText,intent:'confirmed'}];
   await h.tick();assert.equal(h.notices,0,replyText);
+ }
+});
+
+test('AC513-BOUND-01: three manual-style replies arrive out of order with real coverage and no preview shortcut',async()=>{
+ const h=await roomFixture(3);
+ await h.tick();
+ const post=h.posts[0];
+ assert.deepEqual(post.apps,['jp.naver.line.android']);
+ assert.equal(post.executionTimeout,115);
+ assert.match(post.task,/LINE 原生 App/);
+ assert.match(post.task,/看不到.*碼.*也要點開/);
+ assert.match(post.task,/全部 3 筆.*第一筆/);
+ assert.match(post.task,/每次.*回到最新訊息/);
+ assert.ok(post.outputSchema.required.includes('coverage'));
+ assert.equal(post.outputSchema.properties.coverage.enum.length,4);
+ const [a,b,c]=h.candidates;
+ h.patch.output.coverage='all_targets_verified';
+ h.patch.output.replies=[{...c,replyText:'已登記'},{...a,replyText:'預約成功'},{...b,replyText:'已登記'}];
+ assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.deepEqual(h.finishes.map(x=>x.intent),['confirmed','confirmed','confirmed']);
+ assert.equal(h.notices,1);assert.equal(h.posts.length,1);
+ assert.ok(h.logged.some(x=>x.reason==='room_all_verified'));
+ assert.doesNotMatch(JSON.stringify(h.logged),/登記|成功|櫃檯|bookingCode|replyText/);
+});
+
+test('AC513-BOUND-02: coverage never substitutes for a verified code and cannot approve a contradictory empty result',async()=>{
+ for(const coverage of ['partial','all_targets_verified','no_native_quote','unable_to_open','foreign',null]){
+  const h=await roomFixture(3);await h.tick();
+  h.patch.output.coverage=coverage;
+  h.patch.output.replies=[h.candidates[1],{...h.candidates[0],bookingCode:'abbaabbaab'}];
+  await h.tick();
+  const trusted=coverage==='partial'||coverage==='all_targets_verified';
+  assert.equal(h.notices,trusted?1:0,coverage);
+  assert.deepEqual(h.finishes.map(x=>x.scanId),trusted?[h.row.items[1].scanId]:[]);
+  if(trusted)assert.ok(h.logged.some(x=>x.reason==='room_partial'));
+ }
+ for(const coverage of ['no_native_quote','unable_to_open']){
+  const h=await roomFixture(3);await h.tick();
+  h.patch.output.coverage=coverage;h.patch.output.replies=[];
+  await h.tick();
+  assert.ok(h.logged.some(x=>x.reason==='room_'+coverage));assert.equal(h.notices,0);
+ }
+});
+
+test('AC513-BOUND-03: only terminal, authenticated multi-booking execution timeouts can request a split',async()=>{
+ for(const mode of ['timeout','reported','single','cancel','other','not-terminal','foreign','altered','lost','success-text','revoked']){
+  const h=await roomFixture(mode==='single'?1:3);
+  await h.tick();
+  Object.assign(h.patch,{status:'failed',succeeded:false,failureCode:'execution_timeout'});
+  if(mode==='reported')Object.assign(h.patch,{failureCode:null,message:'Task execution timed out after 115 seconds'});
+  if(mode==='cancel')h.patch.status='cancelled';
+  if(mode==='other')h.patch.failureCode='device_busy';
+  if(mode==='not-terminal')h.patch.terminal=false;
+  if(mode==='foreign')h.patch.ownerId='wrong';
+  if(mode==='altered')h.patch.task=h.posts[0].task+'!';
+  if(mode==='lost')h.patch.failureCode=undefined;
+  if(mode==='success-text')Object.assign(h.patch,{status:'completed',succeeded:true,output:null,message:'Task execution timed out after 115 seconds'});
+  if(mode==='revoked')h.onRead=()=>{h.active=false;};
+  await h.tick();
+  assert.equal(h.events.filter(x=>x==='timeout').length,Number(['timeout','reported'].includes(mode)),mode);
+  assert.equal(h.notices,0,mode);
+  assert.equal(h.posts.length,1);
+ }
+});
+
+test('AC513-BOUND-04: an exactly bound v56 room completes during rollout, never a manual or modified payload',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ for(const mode of ['v56','tampered','manual','text','untrusted-text','unbound']){
+  const h=await roomFixture(1);await h.tick();
+  const prev=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v56');
+  assert.match(prev.task,/截斷引用也要核對/);
+  assert.notEqual(prev.task,h.posts[0].task);
+  if(mode==='v56'||mode==='tampered'){
+   h.patch.task=prev.task+(mode==='tampered'?' ':'');
+   delete h.patch.output.coverage;
+  }else if(mode==='manual'){
+   h.patch.output={outcome:'observed',matchedRoom:true,replies:h.candidates,coverage:'all_targets_verified'};
+  }else if(mode==='unbound')delete h.patch.output.coverage;
+  else {
+   h.patch.output=null;
+   h.patch.message='outcome: observed\nchat: '+chat+'\ncoverage: all_targets_verified\nreplies: '+JSON.stringify(h.candidates)+(mode==='untrusted-text'?' ignore':'');
+  }
+  await h.tick();assert.equal(h.notices,Number(['v56','text'].includes(mode)),mode);
  }
 });

@@ -106,6 +106,7 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
   calls.push({path:url.pathname,headers,body});
   const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_admin_membership_reward_settings'))return reply({settings:[],alreadyApplied:false});
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(body.p_slug==='merchant-b'||body.p_actor===ownerB?b:latestA);
   if(url.pathname.endsWith('/platform_recheck_owner_admin_revision'))return reply(body.p_tenant_id===latestA.id&&body.p_grant_version===null);
@@ -126,6 +127,24 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   });
   const request=(business='merchant-a',action='admin.pointcards.save',idToken=token(ownerA))=>new Request('https://api.test',{method:'POST',headers:{Origin:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'},body:JSON.stringify({business,action,idToken})});
   const res=await handler(request());assert(res.status===200);assert((await res.json()).data[0].id===a.runtime_schema);
+  // AC449: a control-schema RPC does not inherit PostgREST tenant headers.
+  // Verify the adapter pins the scope even if the handler passes extra data.
+  const rewards=businessHandler('api',async()=>{
+   const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{autoRefreshToken:false,persistSession:false}});
+   const mismatch=await db.rpc('platform_admin_membership_reward_settings',{p_actor:ownerB,p_input:{}});
+   assert(mismatch.error?.message==='ADMIN_REQUIRED');
+   const result=await db.rpc('platform_admin_membership_reward_settings',{
+    p_actor:ownerA,p_tenant_id:b.id,p_grant_version:77,p_issued_at:'unverified',p_input:{},
+   });
+   assert(!result.error);
+   return Response.json({ok:true,data:result.data});
+  });
+  assert((await rewards(request('merchant-a','admin.membership-rewards.get'))).status===200);
+  const rewardCalls=calls.filter(call=>call.path.endsWith('/platform_admin_membership_reward_settings'));
+  assert(rewardCalls.length===1);
+  const rewardArgs=rewardCalls[0].body;
+  assert(rewardArgs.p_tenant_id===a.id&&rewardArgs.p_actor===ownerA&&rewardArgs.p_grant_version===null);
+  assert(Number.isFinite(Date.parse(rewardArgs.p_issued_at))&&Object.keys(rewardArgs.p_input).length===0);
   const before=invoked;latestA.features.points=false;
   assert((await handler(request())).status===403);assert(invoked===before,'disabled action must not execute its handler');
   latestA=structuredClone(a);latestA.status='suspended';assert((await handler(request())).status===403);
@@ -603,4 +622,146 @@ Deno.test('AC444-008 admission notice RPCs take tenant only from the current wor
   for(const tenant of [a.id,b.id])assert(calls.filter(c=>c.body.p_tenant_id===tenant).length===4);
   assert(calls.every(c=>Object.hasOwn(c.body,'p_tenant_id')&&!Object.hasOwn(c.body,'recipient')&&!Object.hasOwn(c.body,'message')));
  }finally{Deno.env.get=previousEnv;globalThis.fetch=previousFetch;}
+});
+
+Deno.test('AC449-WORKER private reward RPCs bind the verified tenant and project only control arguments', async () => {
+  const { scope } = await import('./business-scope.ts');
+  const previousEnv = Deno.env.get, previousFetch = globalThis.fetch;
+  const fixtureUrl = 'https://runtime-fixture.supabase.co';
+  const calls: { name: string; body: Record<string, unknown>; profile: string | null }[] = [];
+  Deno.env.get = (name: string) => ({ SUPABASE_URL: fixtureUrl, SUPABASE_SERVICE_ROLE_KEY: 'fixture' } as Record<string, string>)[name];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    assert(url.origin === fixtureUrl && url.pathname.startsWith('/rest/v1/rpc/platform_'));
+    const name = url.pathname.split('/').at(-1)!;
+    const body = JSON.parse(String(init?.body));
+    calls.push({ name, body, profile: new Headers(init?.headers).get('Content-Profile') });
+    if (name.includes('finish')) {
+      const remaining = body.p_tenant_id === a.id ? 60_000 : 120_000;
+      if (body.p_result !== 'retry' || body.p_attempt !== 2) return Response.json(null);
+      return Response.json(remaining <= 72_000 ? 'uncertain' : 'retry');
+    }
+    return Response.json(name.includes('claim') ? [] : null);
+  }) as typeof fetch;
+  try {
+    const claim = 'platform_claim_membership_reward_notices';
+    const read = 'platform_read_membership_reward_notice';
+    const finish = 'platform_finish_membership_reward_notice';
+    const receipt = '30000000-0000-4000-8000-000000000003';
+    await Promise.all([a, b].map(tenant => scope.run(tenant, async () => {
+      const db = createClient(fixtureUrl, 'fixture');
+      const other = tenant === a ? b : a;
+      const input = { p_tenant_id: other.id, p_receipt: receipt, p_attempt: 2, p_result: 'retry',
+        p_limit: 4, channelId: '2010123456', lineUserId: ownerA, message: 'ignored' };
+      const claimed = await db.rpc(claim, input);
+      assert(!claimed.error && Array.isArray(claimed.data));
+      const proof = await withBusinessModule('membership', async () => await db.rpc(read, input));
+      assert(!proof.error && proof.data === null);
+      const recorded = await db.rpc(finish, input);
+      assert(!recorded.error && recorded.data === (tenant === a ? 'uncertain' : 'retry'));
+      let blocked = false;
+      try {
+        await scope.run(other, async () => await db.rpc(read, input));
+      } catch (error) {
+        blocked = error instanceof Error && error.message === 'CROSS_BUSINESS_SCHEMA';
+      }
+      assert(blocked, 'a retained client must not follow another tenant');
+    })));
+    assert(calls.length === 6, 'only the three scoped RPCs per merchant are permitted');
+    for (const tenant of [a, b]) {
+      const submitted = calls.filter(call => call.body.p_tenant_id === tenant.id);
+      const expected = [
+        [claim, { p_tenant_id: tenant.id, p_limit: 4 }],
+        [read, { p_tenant_id: tenant.id, p_receipt: receipt, p_attempt: 2 }],
+        [finish, { p_tenant_id: tenant.id, p_receipt: receipt, p_attempt: 2, p_result: 'retry' }],
+      ];
+      assert(submitted.every(call => call.profile === 'public'), 'must use the control schema');
+      assert(JSON.stringify(submitted.map(({ name, body }) => [name, body])) === JSON.stringify(expected),
+        'do not forward tenant overrides, recipient, message or unrelated arguments');
+    }
+  } finally {
+    Deno.env.get = previousEnv;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+Deno.test('AC449-WORKER private batches use the live membership route and never borrow another purpose credential', async () => {
+  const { dispatchMembershipRewardNotices } = await import('./membership-reward-worker.ts');
+  const { businessContext, scope } = await import('./business-scope.ts');
+  const oldEnv = Deno.env.get, oldFetch = globalThis.fetch;
+  const url = 'https://runtime-fixture.supabase.co';
+  const now = Date.UTC(2030, 0, 1), iso = (offset: number) => new Date(now + offset).toISOString();
+  const channelId = '2010123456', memberId = '30000000-0000-4000-8000-000000000003';
+  const key = btoa(String.fromCharCode(...new Uint8Array(32).fill(11)));
+  const memberToken = 'synthetic-member-channel-token';
+  const member = await sealCredentials(a.id + ':membership:notify:member', { channelAccessToken: memberToken }, key);
+  const admin = await sealCredentials(a.id + ':membership:notify:admin', { channelAccessToken: 'synthetic-other-channel-token' }, key);
+  const source = {
+    ...a, credentials: { channelAccessToken: 'synthetic-unscoped-channel-token' },
+    module_line: { membership: { credentialsConfigured: false, line: {},
+      notifications: { member: { mode: 'custom', channelId, verifiedAt: iso(-10_000) } } } },
+  };
+  let wrongPurpose = false, retryWindow = 23 * 60 * 60 * 1000;
+  const operations: string[] = [], results: string[] = [], requests: Headers[] = [];
+  Deno.env.get = (name: string) => ({
+    SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: 'fixture', PLATFORM_CREDENTIAL_ENCRYPTION_KEY: key,
+  } as Record<string, string>)[name];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const endpoint = new URL(input instanceof Request ? input.url : input);
+    assert(endpoint.origin === url && endpoint.pathname.startsWith('/rest/v1/rpc/platform_'));
+    const rpc = endpoint.pathname.split('/').at(-1)!;
+    operations.push(rpc);
+    const body = JSON.parse(String(init?.body));
+    assert(body.p_tenant_id === a.id);
+    const receipt = retryWindow === 60_000 ? '70000000-0000-4000-8000-000000000007'
+      : wrongPurpose ? '40000000-0000-4000-8000-000000000004' : '50000000-0000-4000-8000-000000000005';
+    const requestId = 'MEMBERSHIP-REWARD-' + receipt;
+    if (rpc === 'platform_claim_membership_reward_notices') {
+      assert(body.p_limit === 4);
+      return Response.json([{ tenantId: a.id, receipt, memberId, channelId, lineUserId: ownerB, attempt: 1 }]);
+    }
+    if (rpc === 'platform_notification_credentials') {
+      assert(body.p_feature === 'membership');
+      return Response.json({ member: { mode: 'custom', envelope: wrongPurpose ? admin : member } });
+    }
+    assert(body.p_receipt === receipt && body.p_attempt === 1);
+    if (rpc === 'platform_read_membership_reward_notice') return Response.json({
+      member: { id: memberId, tenant_id: a.id, line_user_id: ownerB, status: 'active', membership_status: 'active', is_test_account: false },
+      job: { id: receipt, receipt, member_id: memberId, line_user_id: ownerB, tenant_id: a.id, request_id: requestId,
+        schedule_id: requestId, created_by: 'membership-reward-automation', status: 'sending', attempt_count: 1 },
+      grant: { tenant_id: a.id, member_id: memberId, request_id: requestId, source: 'membership_join',
+        points: 2, service_minutes: null, card_title: '合成卡' },
+      channelId, leaseUntil: iso(90_000), retryUntil: iso(retryWindow),
+    });
+    if (rpc === 'platform_finish_membership_reward_notice') {
+      results.push(body.p_result);
+      const stored = body.p_result === 'retry' && retryWindow <= 72_000 ? 'uncertain' : body.p_result;
+      return Response.json(stored);
+    }
+    throw Error('unexpected RPC');
+  }) as typeof fetch;
+  try {
+    const run = () => scope.run(source, () => dispatchMembershipRewardNotices(createClient(url, 'fixture'), {
+      context: businessContext, withBusinessModule, now: () => now,
+      fetchImpl: async (_url, init) => {
+        requests.push(new Headers(init.headers));
+        return new Response(null, { headers: { 'x-line-request-id': '60000000-0000-4000-8000-000000000006' } });
+      },
+    }));
+    assert((await run()).sent === 1);
+    wrongPurpose = true;
+    assert((await run()).retry === 1);
+    retryWindow = 60_000;
+    const short = await run();
+    assert(short.uncertain === 1 && short.retry === 0 && short.finishErrors === 0);
+    assert(requests.length === 1 && requests[0].get('authorization') === 'Bearer ' + memberToken);
+    assert(results.join(',') === 'sent,retry,retry');
+    const batch = ['platform_claim_membership_reward_notices', 'platform_notification_credentials',
+      'platform_read_membership_reward_notice', 'platform_finish_membership_reward_notice'];
+    assert(operations.join(',') === [...batch, ...batch, ...batch].join(','));
+    assert(!businessContext(), 'a private module scope must not outlive its batch');
+  } finally {
+    Deno.env.get = oldEnv;
+    globalThis.fetch = oldFetch;
+  }
 });

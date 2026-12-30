@@ -7,8 +7,7 @@ const { stripTypeScriptTypes } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
 const modulePromise = import(pathToFileURL(path.join(root, 'supabase/functions/_shared/booking-benefits.ts')));
-const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
-const member = { id: 'member-1', line_user_id: 'line-1', display_name: '會員', status: 'active', membership_status: 'active', birthday: '1990-01-01' };
+const { database, member, today } = require('./helpers/booking-benefits-db.cjs');
 
 test('AC-002: booking benefits never query or expose disabled point, event and calendar modules',async()=>{
  const {loadBookingBenefits}=await modulePromise,db=database();
@@ -26,53 +25,6 @@ test('AC-002: events-only bookings retain existing event-ticket reservation lock
  assert.equal(result.items.length,1);assert.equal(result.items[0].selectable,false);
  assert.match(result.items[0].disabledReason,/預約/);
 });
-
-function database(overrides = {}, fail = '') {
-  const data = {
-    members: [member], membership_tier_settings: [{ tier_key: 'silver', tier_label: '銀級會員', required_service_minutes: 0 }], service_time_entries: [],
-    point_cards: [{ id: 'card', card_id: 'CARD', title: '集點卡', status: 'active', expiry_mode: 'unlimited' }],
-    point_card_rewards: [{ id: 'reward', point_card_id: 'card', ticket_template_id: 'template', threshold_stamps: 5 }],
-    ticket_templates: [{ id: 'template', title: '最新優惠', status: 'active' }],
-    point_tickets: [{ ticket_id: 'PT-001', member_id: member.id, status: 'available', reward_id: 'reward', point_card_id: 'card', ticket_template_id: 'template', threshold_stamps: 5 }],
-    point_balances: [{ member_id: member.id, point_card_id: 'card', stamps: 10 }],
-    event_tickets: [{ id: 'event', event_ticket_id: 'EVENT', title: '活動票券', status: 'active', allowed_tier_keys: ['silver'], quota: 2, requires_location: false }],
-    event_ticket_claims: [{ claim_id: 'EC-AUTO', event_ticket_id: 'event', member_id: member.id, status: 'claimed' }],
-    event_ticket_settings: [{ id: 1, max_tickets_per_day: 2, max_tickets_per_redemption: 2 }],
-    point_card_settings: [{ id: 1, max_tickets_per_redemption: 2 }],
-    booking_services: [],
-    calendar_items: [{ calendar_item_id: 'CAL', title: '會員活動', item_type: 'event', status: 'active', starts_on: today, ends_on: today, allowed_tier_keys: ['silver'] }],
-    ...overrides,
-  };
-  const calls = [];
-  return { calls, from(table) {
-    let rows = data[table] || [], single = false;
-    const q = {
-      select(columns) { calls.push({ table, select: columns }); return q; }, order() { return q; }, update() { return q; }, single() { single = true; return q; },
-      eq(key, value) { calls.push({ table, key, value }); rows = rows.filter(row => row[key] === value); return q; },
-      is(key, value) { rows = rows.filter(row => (row[key] ?? null) === value); return q; },
-      in(key, values) { rows = rows.filter(row => values.includes(row[key])); return q; },
-      lte(key, value) { rows = rows.filter(row => row[key] <= value); return q; },
-      limit(value) { rows = rows.slice(0, value); return q; },
-      maybeSingle() { single = true; return q; },
-      then(resolve, reject) {
-        calls.push({ table, read: true });
-        return Promise.resolve({ data: single ? rows[0] || null : rows, error: fail === table ? new Error('fixture failure') : null }).then(resolve, reject);
-      },
-    };
-    return q;
-  }, async rpc(name, args) {
-    if (name === 'member_service_minute_totals') return { data: args.p_member_ids.map(member_id => ({ member_id, total_minutes: 0 })), error: null };
-    calls.push({ rpc: name, args });
-    if (name === 'booking_point_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data: Object.hasOwn(overrides,'pointDailyUsage') ? overrides.pointDailyUsage : 0 };
-    if (name === 'booking_event_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data:overrides.eventDailyUsage ?? 0 };
-    assert.ok(['event_ticket_claim_counts','event_ticket_used_counts'].includes(name), 'recommendation reads inventory only, never issues or consumes tickets');
-    return { error: fail === name ? new Error('fixture failure') : null, data: args.p_event_ids.map(id => (
-      name === 'event_ticket_used_counts'
-        ? { event_ticket_id: id, used_count: data.event_ticket_claims.filter(row => row.event_ticket_id === id && row.status === 'used').length }
-        : { event_ticket_id: id, claimed_count: data.event_ticket_claims.filter(row => row.event_ticket_id === id).length }
-    )) };
-  } };
-}
 
 test('AC-001: booking member activities show only independent calendar events, not ticket-backed copies', async () => {
   const { loadBookingBenefits } = await modulePromise;
@@ -525,4 +477,181 @@ test('AC447-001: dated point allowance uses the same cap and tenant/member as th
     await assert.rejects(loadBookingBenefits(database({...limits,pointDailyUsage:invalid}),member,'silver',today,'',date),
       /BOOKING_POINT_DAILY_USAGE_INVALID/);
   }
+});
+
+test('AC448-CATALOG-01: alternatives compact only complete categories within each combination', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const groups = [['press60','press90','foot40'], ['press60','foot60']];
+  const rule = {required_service_groups:groups,required_service_match_mode:'groups'};
+  const db = database({
+    booking_services: [
+      {id:'press60',title:'指壓 60 分',service_type:'指壓'},
+      {id:'press90',title:'指壓 90 分',service_type:'指壓'},
+      {id:'retired',title:'指壓 120 分',service_type:'指壓',deleted_at:today},
+      {id:'foot40',title:'腳底 40 分',service_type:'腳底'},
+      {id:'foot60',title:'腳底 60 分',service_type:'腳底'},
+    ],
+    point_card_rewards: [{id:'reward',point_card_id:'card',ticket_template_id:'template',threshold_stamps:5,...rule}],
+    event_tickets: [{id:'event',event_ticket_id:'EVENT',title:'組合活動券',status:'active',allowed_tier_keys:['silver'],...rule}],
+    calendar_items: [{calendar_item_id:'CAL',title:'合格活動',item_type:'event',status:'active',starts_on:today,ends_on:today,allowed_tier_keys:['silver'],...rule}],
+  });
+  const {items} = await loadBookingBenefits(db,member,'silver',today);
+  assert.deepEqual(items.map(item=>item.kind),['points','event','calendar']);
+  for (const item of items) {
+    assert.equal(item.requiredServiceRequirementLabel, '指壓（所有項目）＋腳底 40 分 或 指壓 60 分＋腳底 60 分，符合其中一組即可');
+    assert.deepEqual(item.requiredServiceGroups,groups);
+    assert.ok(item.conditionLabel.includes(item.requiredServiceRequirementLabel));
+    assert.equal(item.selectable,item.kind!=='calendar');
+  }
+  assert.equal(db.calls.filter(c=>c.table==='booking_services' && c.read).length,1);
+});
+
+test('AC448-CATALOG-02: a truncated catalogue is not a whole type and orphaned IDs never become labels', async () => {
+  const {loadBookingBenefits} = await modulePromise;
+  const services = [
+    {id:'private-A',title:'腳底 40 分',service_type:'腳底'},
+    {id:'private-B',title:'腳底 60 分',service_type:'腳底'},
+    {id:'private-C',title:'腳底 90 分',service_type:'腳底'},
+  ];
+  const db = database({
+    booking_services:services, servicePageSize:2,
+    point_card_rewards:[{id:'reward',point_card_id:'card',ticket_template_id:'template',threshold_stamps:5,required_service_ids:['private-A','private-B','private-removed']}],
+    event_tickets:[{id:'event',event_ticket_id:'EVENT',title:'限定券',status:'active',allowed_tier_keys:['silver'],required_service_groups:[['private-A','private-B'],['private-C','private-removed']]}],
+  });
+  const {items} = await loadBookingBenefits(db,member,'silver',today);
+  assert.match(items[0].requiredServiceRequirementLabel,/腳底 40 分、腳底 60 分、項目名稱待確認/);
+  assert.equal(items[1].requiredServiceRequirementLabel,'腳底 40 分＋腳底 60 分 或 腳底 90 分＋項目名稱待確認，符合其中一組即可');
+  for (const item of items) assert.doesNotMatch(item.conditionLabel,/private-|所有項目|項目類型/);
+  assert.equal(db.calls.filter(c=>c.table==='booking_services' && c.read).length,2,'one supplementary name lookup, not one per offer or item');
+});
+
+test('AC448-CATALOG-03: blank titles, inactive siblings and higher-tier previews do not invent a full category', async () => {
+  const {loadBookingBenefits} = await modulePromise;
+  const db = database({
+    booking_services:[
+      {id:'private-A',title:'腳底 40 分',service_type:'腳底'},
+      {id:'private-B',title:'  ',service_type:'腳底',is_active:false},
+    ],
+    point_card_rewards:[{id:'reward',point_card_id:'card',ticket_template_id:'template',threshold_stamps:5,required_service_ids:['private-A']}],
+    event_tickets:[{id:'event',event_ticket_id:'EVENT',title:'限定券',status:'active',allowed_tier_keys:['silver'],required_service_groups:[['private-B']]}],
+    calendar_items:[{calendar_item_id:'CAL',title:'金級活動',status:'active',item_type:'event',starts_on:today,ends_on:today,allowed_tier_keys:['gold'],visibility_policy:'higher_preview',required_service_groups:[['private-A']]}],
+  });
+  const {items} = await loadBookingBenefits(db,member,'silver',today);
+  assert.equal(items[0].requiredServiceRequirementLabel,'需預約「腳底 40 分」項目');
+  assert.match(items[1].requiredServiceRequirementLabel,/項目名稱待確認/);
+  assert.doesNotMatch(items[1].conditionLabel,/private-|所有項目|不限項目/);
+  assert.equal(items[2].statusLabel,'需升級');
+  assert.doesNotMatch(items[2].conditionLabel,/腳底|目前會員階級適用/);
+});
+
+test('AC448-CALENDAR-01: a higher-tier title preview omits service, amount and party details until eligible', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const db = database({
+    point_tickets:[], event_tickets:[],
+    booking_services:[{id:'private-service',title:'足部 60 分',service_type:'足部'}],
+    calendar_items:[{
+      calendar_item_id:'CAL', title:'金級活動', description:'合格會員說明',
+      status:'active', item_type:'event', starts_on:today, ends_on:today,
+      allowed_tier_keys:['gold'], visibility_policy:'higher_preview',
+      required_service_ids:['private-service'], required_service_groups:[['private-service']],
+      min_booking_amount_mode:'selected_services', min_booking_service_ids:['private-service'],
+      min_booking_amount:1500, min_booking_party_size:2, max_booking_party_size:2,
+    }],
+  });
+  const [preview] = (await loadBookingBenefits(db,member,'silver',today)).items;
+  assert.equal(preview.title, '金級活動');
+  assert.equal(preview.locked, true);
+  assert.equal(preview.statusLabel, '需升級');
+  assert.match(preview.subtitle, /金級會員/);
+  assert.equal(preview.selectable, false);
+  assert.equal(preview.selectionId, '');
+  assert.deepEqual(preview.requiredServiceIds, []);
+  assert.deepEqual(preview.requiredServiceGroups, []);
+  assert.equal(preview.minBookingAmountMode, 'none');
+  assert.equal(preview.minBookingAmount, 0);
+  assert.equal(preview.minBookingPartySize, 0);
+  assert.equal(preview.maxBookingPartySize, 0);
+  assert.doesNotMatch(JSON.stringify(preview), /private-service|足部|合格會員說明|1,?500/);
+  assert.equal(db.calls.some(call => call.table === 'booking_services'), false);
+
+  const [active] = (await loadBookingBenefits(db,member,'gold',today)).items;
+  assert.deepEqual(Object.keys(active).sort(), Object.keys(preview).sort());
+  assert.equal(active.locked, false);
+  assert.equal(active.selectable, false);
+  assert.equal(active.description, '合格會員說明');
+  assert.deepEqual(active.requiredServiceGroups, [['private-service']]);
+  assert.deepEqual(active.requiredServiceIds, ['private-service']);
+  assert.equal(active.minBookingAmountMode, 'selected_services');
+  assert.equal(active.minBookingAmount, 1500);
+  assert.equal(active.minBookingPartySize, 2);
+  assert.equal(active.maxBookingPartySize, 2);
+  assert.match(active.conditionLabel, /足部（所有項目）.*剛好 2 位.*足部 60 分.*1,500/);
+});
+
+test('AC448-CALENDAR-02: eligible activities with no tier restriction never ask for an upgrade', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const db = database({
+    calendar_items:[{calendar_item_id:'CAL', title:'公開活動', description:'公開說明',
+      status:'active', item_type:'event', starts_on:today, ends_on:today, allowed_tier_keys:[]}],
+  });
+  for (const enabled of [true,false]) {
+    db.businessEntitlements = { membershipTierEnabled:enabled };
+    const result = await loadBookingBenefits(db,member,'silver',today);
+    const activity = result.items.find(item => item.kind === 'calendar');
+    assert.equal(activity.locked, false);
+    assert.equal(activity.selectable, false);
+    assert.equal(activity.statusLabel, '活動進行中');
+    assert.equal(activity.subtitle, enabled ? '適用於目前會員階級' : '會員活動');
+    assert.equal(activity.description, '公開說明');
+    assert.match(activity.conditionLabel, /活動資訊僅供預約參考/);
+  }
+});
+
+test('AC449-BOOK-06 only the dated booking catalog narrows event claims to selected service days',async()=>{
+  const {loadLatestEventOffers}=await import('../supabase/functions/_shared/latest-available-offers.ts');
+  const day='2028-02-29', next='2028-03-01';
+  const ticket={id:'event',event_ticket_id:'EVENT',title:'指定服務日',status:'active',allowed_tier_keys:['silver'],quota:2};
+  const offers=async(dates,serviceDay)=>{
+    const db=database({event_tickets:[{...ticket,usable_dates:dates}]});
+    const rows=await loadLatestEventOffers(db,member.id,'silver',true,true,true,serviceDay);
+    return {ids:rows.map(r=>r.claimId),reads:db.calls.map(call=>call.table||call.rpc)};
+  };
+  const original=await offers(null,day),matching=await offers([day],day);
+  assert.deepEqual(original.ids,['EC-AUTO']);
+  assert.deepEqual(matching,original);
+  assert.deepEqual((await offers([next],day)).ids,[]);
+  assert.deepEqual((await offers([day],next)).ids,[]);
+  assert.deepEqual((await offers([next],next)).ids,['EC-AUTO']);
+  assert.deepEqual((await offers([next],undefined)).ids,['EC-AUTO']);
+  assert.deepEqual((await offers(day,day)).ids,[]);
+});
+
+test('AC449-BOOK-07 the same dated catalog filters independent activities and coupons without weakening tier eligibility or reintroducing mirrors',async()=>{
+  // Compare the previous read projection with the actual enabled release module.
+  const shared=path.join(root,'supabase/functions/_shared');
+  const code=stripTypeScriptTypes(fs.readFileSync(path.join(shared,'booking-benefits.ts'),'utf8'))
+    .replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=false;")
+    .replaceAll("from './","from '"+pathToFileURL(shared+'/').href)
+    .replaceAll('from "./','from "'+pathToFileURL(shared+'/').href);
+  const legacy=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const {loadBookingBenefits}=await modulePromise;
+  const dates=['2028-02-29'],summary=async (day,read=loadBookingBenefits)=>{
+    const activity={item_type:'event',title:'測試活動',status:'active',starts_on:'2028-02-28',ends_on:'2028-03-01',
+      allowed_tier_keys:['silver'],usable_dates:dates};
+    const db=database({
+      event_tickets:[{id:'event',event_ticket_id:'EVENT',title:'測試票券',status:'active',allowed_tier_keys:['silver'],usable_dates:dates}],
+      calendar_items:[
+        {...activity,calendar_item_id:'KEPT',usable_dates:null},
+        {...activity,calendar_item_id:'PICKED'},
+        {...activity,calendar_item_id:'MIRROR',source_event_ticket_id:'event'},
+        {...activity,calendar_item_id:'LOCKED',allowed_tier_keys:['platinum'],visibility_policy:'eligible_only'},
+      ],
+    });
+    const result=await read(db,member,'silver','2028-02-28','',day);
+    return result.items.filter(item=>item.kind!=='points').map(item=>item.kind==='calendar'?item.id:item.kind).sort();
+  };
+  const old=await summary('2028-03-01',legacy.loadBookingBenefits);
+  assert.deepEqual(old,['KEPT','PICKED','event']);
+  assert.deepEqual(await summary('2028-02-29'),old);
+  assert.deepEqual(await summary('2028-03-01'),['KEPT']);
 });

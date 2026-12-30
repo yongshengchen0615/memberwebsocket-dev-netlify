@@ -1,3 +1,4 @@
+import { usableDatesEnabled } from './offer-usable-dates.mjs';
 import type { SupabaseClient } from './business-runtime.ts';
 
 type JsonRow = Record<string, any>;
@@ -302,6 +303,12 @@ export async function loadLatestPointOffers(
   });
 }
 
+// The catalog may be loaded before a service day is chosen. A dated read
+// narrows only explicit date lists. Locked SQL still controls actual use.
+export function matchesBookingOfferDay(dates: unknown, bookingDate: string): boolean {
+  return !bookingDate || dates == null || (Array.isArray(dates) && dates.includes(bookingDate));
+}
+
 export async function loadLatestEventOffers(
   supabase: SupabaseClient,
   memberId: string,
@@ -309,13 +316,14 @@ export async function loadLatestEventOffers(
   strict: boolean,
   includeTierPreview = false,
   includeAdministratorClaims = false,
+  bookingDate = '',
 ): Promise<Array<CurrentEventOffer & { eventTicketId: string; startsOn: string; endsOn: string; allowedTierKeys: string[]; visibilityPolicy: string; description: string; accent: string; ticketType: string; quota: number | null; claimedCount: number; usedCount: number; fixedTicketTemplateId: string }>> {
   if ((supabase as any).businessFeatures && (supabase as any).businessFeatures.events !== true) return [];
   const tiersEnabled = (supabase as any).businessEntitlements?.membershipTierEnabled !== false;
   const today = taipeiDate();
   const eventsResult = await supabase
     .from("event_tickets")
-    .select("id,event_ticket_id,title,description,accent,ticket_type,status,starts_on,ends_on,quota,allowed_tier_keys,visibility_policy,fixed_ticket_template_id,requires_location,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size")
+    .select("id,event_ticket_id,title,description,accent,ticket_type,status,starts_on,ends_on,quota,allowed_tier_keys,visibility_policy,fixed_ticket_template_id,requires_location,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size" + (bookingDate ? ",usable_dates" : ""))
     .eq("status", "active")
     .is("deleted_at", null);
   if (eventsResult.error) {
@@ -324,6 +332,7 @@ export async function loadLatestEventOffers(
   }
 
   const eligible = (eventsResult.data || []).filter((row: any) => {
+    if (!matchesBookingOfferDay(row.usable_dates, bookingDate)) return false;
     const allowed = Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [];
     return (!row.starts_on || text(row.starts_on) <= today) &&
       (!row.ends_on || text(row.ends_on) >= today) &&
@@ -405,7 +414,9 @@ export async function buildLatestAvailableOffersSection(
   const strict = options.strict === true;
   const [points, events] = await Promise.all([
     loadLatestPointOffers(supabase, memberId, strict),
-    loadLatestEventOffers(supabase, memberId, tierKey, strict),
+    // These summaries have no linked booking. Use the current Taipei date,
+    // never a caller-provided day or a future booking's eligibility.
+    loadLatestEventOffers(supabase, memberId, tierKey, strict, false, false, usableDatesEnabled ? taipeiDate() : ''),
   ]);
   const pointLines = points.map((offer) => `・${offer.cardTitle}｜${offer.ticketTitle}｜消耗 ${offer.thresholdStamps} 點`);
   const eventLines = events.map((offer) => `・${offer.title}${offer.claimed ? "（已領取）" : "（可領取）"}`);

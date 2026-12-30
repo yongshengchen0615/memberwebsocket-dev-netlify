@@ -7,7 +7,8 @@ const root = path.resolve(__dirname, '..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
 test('point offer selection prefers a ticket that does not require GPS, even if listed second', async () => {
-  const code = stripTypeScriptTypes(read('supabase/functions/_shared/latest-available-offers.ts'));
+  const code = stripTypeScriptTypes(read('supabase/functions/_shared/latest-available-offers.ts'))
+    .replace("from './offer-usable-dates.mjs'", "from '" + require('node:url').pathToFileURL(path.join(root,'supabase/functions/_shared/offer-usable-dates.mjs')).href + "'");
   const offersModule = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
   const rewards = [{ id:'reward-1', point_card_id:'card-1',ticket_template_id:'template-1',
     threshold_stamps:5, required_service_ids:[], required_service_match_mode:'any' }];

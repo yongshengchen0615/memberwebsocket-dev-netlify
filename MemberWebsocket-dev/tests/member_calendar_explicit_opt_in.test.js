@@ -18,12 +18,13 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     .replace(/:\s*any\b/g, '')
     .replace(/:\s*CalendarItem(?:\[\])?/g, '')
     .replace(/new Set<string>\(\)/g, 'new Set()')
-    .replace(/new Map<string,string>\(/g, 'new Map(');
+    .replace(/new Map<string,(?:string|Json)>\(/g, 'new Map(');
   const run = new Function(
     'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
     'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL', 'completeBookingServiceTypes',
-    'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey',
-    projection + '\nreturn { items, ongoingTickets };'
+    'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey', 'calendarTicketCode', 'usableDatesEnabled',
+    // This fixture exercises the unchanged native calendar, including mirrors.
+    'const activityTab = false;\n' + projection + '\nreturn { items, ongoingTickets };'
   );
   const asText = (value, max = 1000) => String(value ?? '').trim().slice(0, max);
   const tierSettingsResult = { data: [
@@ -45,7 +46,8 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     ? new Date(String(value) + 'T00:00:00Z') : null;
   return run({ data: calendarRows }, { data: tickets }, { data: [] }, tierSettingsResult, profile,
     require('../supabase/functions/_shared/member-birthday.ts').birthdayMonth, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL, completeBookingServiceTypes,
-    AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey);
+    AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey,
+    require('../supabase/functions/_shared/offer-usable-dates.mjs').calendarTicketCode, false);
 }
 
 const activeTicket = {
