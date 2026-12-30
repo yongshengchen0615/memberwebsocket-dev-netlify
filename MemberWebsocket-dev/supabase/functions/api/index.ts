@@ -1,7 +1,7 @@
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
 import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, calendarOfferTickets, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
-import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
+import { completeBookingServiceTypes, completePointServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
 import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
@@ -1168,7 +1168,8 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const activeRows = settings.cardRows.filter((row:any) => row.status === "active");
   const {cards:activeCards} = adminPointSettingsClient({...settings,cardRows:activeRows});
   // Point-card booking rules belong to each reward node, not its shared ticket template.
-  // Resolve only referenced service titles so unrestricted cards add no database request.
+  // Unrestricted cards need no catalogue. Only a complete tenant read can prove
+  // a whole type is covered. On a capped/error result, retain the old ID lookup.
   const pointRequiredServiceIds = [...new Set(activeCards.flatMap((card:any) =>
     (Array.isArray(card.rewards) ? card.rewards : []).flatMap((reward:any) => [
       ...(Array.isArray(reward.requiredServiceIds) ? reward.requiredServiceIds : []),
@@ -1177,19 +1178,26 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
         : []),
     ])
   ).map((id:any) => String(id || "").trim()).filter(Boolean))];
-  const pointServiceRows = pointRequiredServiceIds.length
+  const pointCatalogue = pointRequiredServiceIds.length
+    ? await supabase.from("booking_services").select("id,title,service_type,is_active,deleted_at",{count:"exact"})
+    : null;
+  const completePointCatalogue = pointCatalogue && !pointCatalogue.error
+    && Number.isInteger(pointCatalogue.count) && pointCatalogue.data?.length === pointCatalogue.count;
+  const pointTypes = completePointCatalogue ? completePointServiceTypes(pointCatalogue.data, pointCatalogue.count) : new Map();
+  const pointServiceRows = completePointCatalogue ? pointCatalogue : pointRequiredServiceIds.length
     ? await supabase.from("booking_services").select("id,title").in("id",pointRequiredServiceIds)
     : { data: [], error: null };
   if (pointServiceRows.error) throw mapDatabaseError(pointServiceRows.error);
   const pointServiceTitles = new Map<string,string>((pointServiceRows.data || [])
-    .map((service:any): [string,string] => [String(service.id),String(service.title || "").trim()]));
+    .map((service:any): [string,string] => [String(service.id),String(service.title || "").trim()])
+    .filter(([id,title]: [string,string]) => id !== title));
   for (const card of activeCards) {
     for (const reward of card.rewards || []) {
       reward.requiredServiceRequirementLabel = ticketRequiredServiceLabel({
         required_service_ids: reward.requiredServiceIds,
         required_service_groups: reward.requiredServiceGroups,
         required_service_match_mode: reward.requiredServiceMatchMode,
-      },pointServiceTitles);
+      },pointServiceTitles,pointTypes,true);
     }
   }
   const idByCard = new Map<string,string>(activeRows.map((row:any) => [row.card_id,row.id]));
@@ -1376,7 +1384,7 @@ async function adminEventTickets(supabase: SupabaseClient, sharedTierSettings?: 
   return (rows || []).map((row:any) => eventTicketClient(row,counts.get(row.id)||0,true,usedCounts.get(row.id)||0,accentTierSettings));
 }
 
-function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>, completeTypes = new Map()): string {
+function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>, completeTypes = new Map(), pointSummary = false): string {
   const groups = Array.isArray(row.required_service_groups)
     ? row.required_service_groups.filter((group: any) => Array.isArray(group) && group.length) : [];
   if (groups.length) {
@@ -1385,6 +1393,7 @@ function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>,
   const ids = Array.isArray(row.required_service_ids) ? [...new Set(row.required_service_ids.map(String).filter(Boolean))] : [];
   if (!ids.length) return "";
   const mode = row.required_service_match_mode === "all" ? "all" : "any";
+  if (pointSummary && mode === "any") return compactBookingConditionNames(ids,serviceTitles,completeTypes,"summary").labels.join("、");
   const { labels:titles,fullType } = compactBookingConditionNames(ids,serviceTitles,completeTypes,mode);
   if (fullType) return mode === "all" ? `需預約「${fullType}」類型的所有項目` : `需預約「${fullType}」類型中的任一項目`;
   if (mode === "all") return `需預約所有指定項目：「${titles.join("、")}」`;

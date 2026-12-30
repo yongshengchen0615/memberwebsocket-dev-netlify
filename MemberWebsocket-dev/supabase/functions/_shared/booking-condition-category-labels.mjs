@@ -16,6 +16,31 @@ export function completeBookingServiceTypes(rows, count) {
   return types;
 }
 
+// Type names are unique (case-insensitive) within a merchant. A partial page,
+// ambiguous catalogue or inactive member must not broaden a point ticket.
+export function completePointServiceTypes(rows, count) {
+  const types = completeBookingServiceTypes(rows, count);
+  if (!types.size) return types;
+  const seenIds = new Set();
+  const spelling = new Map();
+  for (const row of rows) {
+    const id = String(row?.id || '');
+    if (id === storeServiceId || row?.deleted_at) continue;
+    const type = String(row?.service_type || '').trim();
+    if (!id || !type || seenIds.has(id)) return new Map();
+    seenIds.add(id);
+    const key = type.toLowerCase();
+    if (spelling.has(key) && spelling.get(key) !== type) {
+      types.delete(spelling.get(key));
+      types.delete(type);
+    }
+    spelling.set(key,type);
+    const title = String(row.title || '').trim();
+    if (row.is_active !== true || !title || title === id) types.delete(type);
+  }
+  return types;
+}
+
 // Collapse within one logical selection only, never across alternative groups.
 export function compactBookingConditionNames(ids, titles, completeTypes, mode) {
   const selected = new Set(ids.map(String).filter(Boolean));
@@ -32,7 +57,7 @@ export function compactBookingConditionNames(ids, titles, completeTypes, mode) {
     if (!type) labels.push(titles.get(id) || '已停用項目');
     else if (!shownTypes.has(type)) {
       shownTypes.add(type);
-      labels.push(type + (mode === 'all' ? '（所有項目）' : '（任一項目）'));
+      labels.push(mode === 'summary' ? type : type + (mode === 'all' ? '（所有項目）' : '（任一項目）'));
     }
   }
   return { labels, fullType: labels.length === 1 ? [...shownTypes][0] : undefined };

@@ -198,7 +198,7 @@
       }
     } catch (e) {
       if (e?.code === 'PHONE_VERIFY_COOLDOWN') window.MemberPhone?.rememberSmsCooldown?.(e?.details?.retryAfterSeconds);
-      message(e?.message || '驗證碼發送失敗。');
+      message(e?.message || '暫時無法確認驗證碼是否送出，請稍後再試。');
     } finally { finish?.(); sending = false; refreshPhone(); }
   }
   async function save(event) {

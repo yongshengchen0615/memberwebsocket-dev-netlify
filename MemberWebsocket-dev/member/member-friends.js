@@ -131,7 +131,7 @@
         button.dataset.operation = operation; button.dataset.memberCode = code;
         button.textContent = operation==='remove' && row.status==='blocked' ? '解除封鎖'
           : row.status==='pending' && operation==='remove'
-            ? row.incoming===true ? '拒絕' : '取消邀請' : labels[operation];
+            ? row.incoming===true ? '暫不接受' : '取消邀請' : labels[operation];
         buttons.append(button);
       }
       item.append(buttons);

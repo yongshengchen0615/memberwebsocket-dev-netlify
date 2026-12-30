@@ -20,7 +20,7 @@ test('AC-001: member calendar entry, heading, accessibility and browser title sa
   assert.match(calendar, /<title>會員系統｜活動日曆<\/title>/);
   assert.match(calendar, /<h1>活動日曆<\/h1>/);
   assert.match(calendar, /id="calendarGrid"[^>]*aria-label="活動日曆"/);
-  assert.match(calendar, /灰色日期不開放活動；未解鎖項目僅供預覽/);
+  assert.match(calendar, /灰色日期不開放活動。尚未開放使用的項目僅供預覽/);
   assert.match(read('business-context.js'), /calendar:'活動日曆'/);
 });
 
@@ -47,6 +47,7 @@ test('AC-004: feature identifiers, member activity workspace and ticket names ar
   assert.match(read('business-context.js'), /calendar:'calendar'/);
   assert.match(read('supabase/functions/_shared/platform-policy.mjs'), /calendar: '活動日曆'/);
   assert.match(read('admin/index.html'), /aria-controls="calendarPanel">會員活動<\/button>/);
-  assert.match(read('calendar/index.html'), /票卷與會員活動日期，統一查看/);
+  assert.doesNotMatch(read('calendar/index.html'), /票卷與會員活動日期，統一查看|不會被錯誤放入單一天/);
+  assert.match(read('calendar/index.html'), /id="calendarOngoingTicketsTitle">常態票卷/);
   assert.match(read('calendar/app.js'), /活動日曆暫時無法載入/);
 });

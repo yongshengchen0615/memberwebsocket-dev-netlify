@@ -90,7 +90,7 @@ for (const width of [390,1280]) {
     const available=page.locator('#eventList .event-offer-group--available');
     const locked=page.locator('#eventList .event-offer-group--locked');
     await expect(available.getByRole('heading',{name:/可以使用/})).toBeVisible();
-    await expect(locked.getByRole('heading',{name:'未解鎖',exact:true})).toBeVisible();
+    await expect(locked.getByRole('heading',{name:'尚未開放使用',exact:true})).toBeVisible();
     await expect(available.locator('.event-ticket')).toHaveCount(4);
     await expect(locked.locator('.event-ticket')).toHaveCount(2);
     await expect(available).toContainText('好友贈送高階券');
@@ -99,12 +99,12 @@ for (const width of [390,1280]) {
     await expect(locked).toContainText('金級限定券');
     await expect(locked).toContainText('政策尚未解鎖券');
     await expect(page.locator('#eventList')).not.toContainText('已轉贈出去的券');
-    await expect(locked.getByRole('button',{name:'查看解鎖條件'})).toHaveCount(2);
-    await locked.getByRole('button',{name:'查看解鎖條件'}).first().click();
+    await expect(locked.getByRole('button',{name:'查看適用條件'})).toHaveCount(2);
+    await locked.getByRole('button',{name:'查看適用條件'}).first().click();
     await expect(page.locator('#ticketModalStatus')).toContainText('需要金級會員');
     await expect(page.locator('#ticketModalAction')).toBeDisabled();
     await page.locator('#closeTicketModal').click();
-    await locked.getByRole('button',{name:'查看解鎖條件'}).last().click();
+    await locked.getByRole('button',{name:'查看適用條件'}).last().click();
     await expect(page.locator('#ticketModalStatus')).toContainText('需解鎖票券條件');
     await expect(page.locator('#ticketModalAction')).toBeDisabled();
     expect(errors).toEqual([]);
@@ -143,7 +143,7 @@ test('administrator source remains on the exact physical ticket at 320px',async(
   await expect(page.locator('[data-ticket-administrator-source]')).toBeVisible();
   await expect(page.locator('[data-ticket-administrator-source]')).toContainText('仍須符合原票券使用條件');
   await page.locator('#closeTicketModal').click();
-  await ordinary.getByRole('button',{name:'查看解鎖條件'}).click();
+  await ordinary.getByRole('button',{name:'查看適用條件'}).click();
   await expect(page.locator('[data-ticket-administrator-source]')).toBeHidden();
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
 });
@@ -169,10 +169,10 @@ test('AC-EVENT-PREVIEW-004: unissued higher-tier preview is visible but cannot b
   await expect(locked).toContainText('尚未領取的白金限定券');
   await expect(available).not.toContainText('尚未領取的白金限定券');
   const card=locked.locator('.event-ticket').filter({hasText:'尚未領取的白金限定券'});
-  await expect(card.getByRole('button',{name:'查看解鎖條件'})).toBeVisible();
+  await expect(card.getByRole('button',{name:'查看適用條件'})).toBeVisible();
   await expect(card.getByRole('button',{name:'使用票券'})).toHaveCount(0);
   await expect(card.getByRole('button',{name:'轉贈好友'})).toHaveCount(0);
-  await card.getByRole('button',{name:'查看解鎖條件'}).click();
+  await card.getByRole('button',{name:'查看適用條件'}).click();
   await expect(page.locator('#ticketModalStatus')).toContainText('白金會員');
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
   expect(errors).toEqual([]);
@@ -197,7 +197,7 @@ for (const width of [390, 1280]) {
       expect(colors.title).toBe('rgb(253, 247, 237)');
       expect(colors.description).not.toBe('rgb(227, 227, 227)');
     }
-    await gold.getByRole('button',{name:'查看解鎖條件'}).click();
+    await gold.getByRole('button',{name:'查看適用條件'}).click();
     let modal=page.locator('#ticketModal .ticket-modal-card');
     await expect(modal).toHaveAttribute('data-tier-card-style','gold');
     await expect(modal).toHaveCSS('background-color','rgb(69, 50, 14)');
@@ -229,7 +229,7 @@ test('AC-TICKET-STYLE-004: unsafe/missing style keys fail closed and modal never
   });
   const gold=page.locator('.event-offer-group--locked .event-ticket').filter({hasText:'金級限定券'});
   await expect(gold).not.toHaveAttribute('data-tier-card-style',/.+/);
-  await gold.getByRole('button',{name:'查看解鎖條件'}).click();
+  await gold.getByRole('button',{name:'查看適用條件'}).click();
   await expect(page.locator('#ticketModal .ticket-modal-card')).not.toHaveAttribute('data-tier-card-style',/.+/);
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
 });

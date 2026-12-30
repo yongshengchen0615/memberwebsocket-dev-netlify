@@ -81,14 +81,14 @@ test('AC-001/002: one active card shows only its tickets and summary even with i
   await setup(page);
   await expect(page.locator('.ticket-overview-group')).toHaveCount(1);
   await expect(page.locator('.ticket-overview-group-heading h3')).toHaveText('身體集點卡');
-  await expect(page.locator('#ticketSummary')).toContainText('共 1 個票券節點');
+  await expect(page.locator('#ticketSummary')).toContainText('共 1 項票券');
   await expect(page.locator('input[data-ticket-select="ticket-a"]')).toHaveCount(1);
   await expect(page.locator('input[data-ticket-select="ticket-b"]')).toHaveCount(0);
 
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('pointcard:active-changed', { detail: { cardId: 'card-b' } })));
   await expect(page.locator('.ticket-overview-group')).toHaveCount(1);
   await expect(page.locator('.ticket-overview-group-heading h3')).toHaveText('足部集點卡');
-  await expect(page.locator('#ticketSummary')).toContainText('共 1 個票券節點');
+  await expect(page.locator('#ticketSummary')).toContainText('共 1 項票券');
   await expect(page.locator('input[data-ticket-select="ticket-b"]')).toHaveCount(1);
   await expect(page.locator('input[data-ticket-select="ticket-a"]')).toHaveCount(0);
 });
@@ -107,7 +107,7 @@ test('AC-003: card switching clears old ticket selection and never carries its s
 test('AC-004: active card without rewards stays empty instead of showing another card\'s tickets', async ({ page }) => {
   await setup(page, true);
   await expect(page.locator('.ticket-overview-group')).toHaveCount(0);
-  await expect(page.locator('#ticketSummary')).toContainText('尚未設定票券節點');
+  await expect(page.locator('#ticketSummary')).toContainText('尚未設定票券');
   await expect(page.locator('#ticketList')).not.toContainText('足部集點卡');
 });
 
@@ -183,4 +183,27 @@ test('R3 original point reservation disclosures simulate individual ordinary and
  await page.keyboard.press('Escape');await expect(details).toHaveJSProperty('open',true);
  await expect(standard).toBeVisible();await expect(snap).toBeVisible();
  expect(await page.evaluate(()=>qaCancelRequests.length)).toBe(0);
+});
+
+test('AC514: booking conditions follow the active reward through the mobile review without redeeming', async ({page})=>{
+  await page.setViewportSize({width:320,height:720});
+  await setup(page);
+  const label='腳底、修腳、肩頸放鬆 60 分、長名稱限定服務'.repeat(3);
+  await page.evaluate(value=>{
+    qaSnapshot.cards[0].rewards[0].requiredServiceRequirementLabel=value;
+    PointCardTicketOverview.renderSnapshot(qaSnapshot);
+  },label);
+  const condition=page.locator('.member-ticket-booking-requirement');
+  await expect(condition).toHaveText('預約：'+label);
+  await page.locator('[data-ticket-select="ticket-a"]').check();
+  await page.locator('.ticket-overview-use').click();
+  const review=page.locator('#ticketBatchModal');
+  await expect(review).toBeVisible();
+  const detail=review.locator('.member-ticket-booking-requirement');
+  await expect(detail).toHaveText('預約：'+label);
+  await expect(review.locator('.ticket-batch-spend')).toContainText('5 點');
+  expect(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await review.locator('.ticket-batch-cancel').click();
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('pointcard:active-changed',{detail:{cardId:'card-b'}})));
+  await expect(page.locator('.ticket-overview-group .member-ticket-booking-requirement')).toHaveCount(0);
 });

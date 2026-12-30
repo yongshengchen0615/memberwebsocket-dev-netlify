@@ -333,7 +333,8 @@ for(const width of [320,390,768,1280])for(const theme of ['light','dark'])test('
  const notice=page.locator('#bookingRestrictionNotice');
  await expect(notice).toBeVisible();
  await expect(notice).toHaveAttribute('role','status');
- await expect(notice.locator('h3')).toHaveText('因爽約次數已達限制，暫時無法線上預約');
+ await expect(notice.locator('h3')).toHaveText('目前暫停線上預約');
+ await expect(notice.locator('p')).toContainText('爽約次數已達限制');
  await expect(notice.locator('p')).toContainText('到期時間');
  await expect(notice.locator('p')).toContainText('既有預約與會員權益仍可查詢');
  const colors=await notice.evaluate(el=>{

@@ -188,7 +188,7 @@
     const description = document.createElement('p');
     description.id = 'memberReferralDescription';
     description.className = 'member-referral-description';
-    description.textContent = '輸入被邀請者的會員編號，確認後領取優惠票券。';
+    description.textContent = '確認會員編號後即可領取邀請優惠。';
 
     const bind = document.createElement('form');
     bind.id = 'memberReferralForm';

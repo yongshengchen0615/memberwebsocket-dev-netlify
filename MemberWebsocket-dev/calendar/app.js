@@ -269,13 +269,13 @@
     if (groups.notices.length) sections.push(createCalendarDetailGroup('休假提醒', groups.notices, 'notice'));
     if (groups.availableActivities.length) sections.push(createCalendarDetailGroup('當日可用的會員活動', groups.availableActivities, 'available activities'));
     if (groups.availableTickets.length) sections.push(createCalendarDetailGroup('當日可用的票卷', groups.availableTickets, 'available tickets'));
-    if (groups.lockedActivities.length) sections.push(createCalendarDetailGroup('未解鎖的會員活動', groups.lockedActivities, 'locked activities'));
-    if (groups.lockedTickets.length) sections.push(createCalendarDetailGroup('未解鎖的票卷', groups.lockedTickets, 'locked tickets'));
+    if (groups.lockedActivities.length) sections.push(createCalendarDetailGroup('尚未開放使用的會員活動', groups.lockedActivities, 'locked activities'));
+    if (groups.lockedTickets.length) sections.push(createCalendarDetailGroup('尚未開放使用的票券', groups.lockedTickets, 'locked tickets'));
     state.detailTrigger = trigger instanceof HTMLElement ? trigger : null;
     els.calendarDetailTitle.textContent = calendarDateLabel(isoDate);
     els.calendarDetailDate.textContent = groups.notices.length
       ? `${items.length} 項相關日期說明`
-      : `${groups.available.length} 項可用 · ${groups.locked.length} 項未解鎖`;
+      : `${groups.available.length} 項可用 · ${groups.locked.length} 項尚未開放使用`;
     els.calendarDetailItems.replaceChildren(...sections);
     return true;
   }
@@ -328,7 +328,7 @@
       tierAccess.className = 'calendar-detail-tier-access' + (isLocked ? ' ineligible' : '');
       const labels = Array.isArray(item.allowedTierLabels) && item.allowedTierLabels.length ? item.allowedTierLabels.join('、') : '未設定';
       tierAccess.textContent = isLocked
-        ? String(item.lockReason || `可參加階級：${labels}。目前會員階級尚未解鎖。`)
+        ? String(item.lockReason || `適用會員：${labels}。目前尚未開放使用。`)
         : `可參加階級：${labels}。`;
       detail.append(tierAccess);
       const rules = Array.isArray(item.usageConditionLabels) ? item.usageConditionLabels.filter(Boolean) : [];
