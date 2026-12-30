@@ -561,7 +561,7 @@
     els.bookingPendingLimitTitle.textContent = reservationRestricted()?'我的預約紀錄':gate.limit
       ? `待確認預約已達 ${gate.limit} 筆上限` : '待確認預約已達上限';
     const explanation=els.bookingPendingLimitNotice.querySelector?.('p[role="status"]');
-    if(explanation)explanation.textContent=reservationRestricted()?'可查看既有預約紀錄。':'請等管理員或櫃檯確認、拒絕，或取消預約生效後，再新增預約。';
+    if(explanation)explanation.textContent=reservationRestricted()?'可查看既有預約紀錄。':'待店家回覆或取消預約生效，名額釋出後即可再預約。';
     els.bookingPendingLimitMore.hidden = !gate.moreRecords;
     els.bookingPendingLimitRefreshStatus.textContent = state.monthErrors.has(state.month) ? '目前無法確認名額，請稍後再試。' : '';
     // New calendar responses contain the exact active record state across months.

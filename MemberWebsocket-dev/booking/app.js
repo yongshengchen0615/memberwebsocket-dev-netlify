@@ -1224,6 +1224,7 @@
         button.type = 'button';
         button.className = 'slot-button';
         button.textContent = `${slot.startAt && slot.startAt.slice(0, 10) > bookingDate ? '隔日 ' : ''}${slot.startTime}`;
+        button.setAttribute('data-confirm-time', `${button.textContent}–${slot.endTime}${slot.endAt && slot.endAt.slice(0, 10) > bookingDate ? '（隔日結束）' : ''}`);
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => { if (current()) selectSlot(button, slot); });
         fragment.append(button);

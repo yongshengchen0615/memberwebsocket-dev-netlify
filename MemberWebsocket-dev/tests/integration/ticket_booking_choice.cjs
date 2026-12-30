@@ -23,10 +23,25 @@ test('real points modal requires booking selection and retries the identical usa
  const button=doc.querySelector('.ticket-batch-confirm'),select=doc.querySelector('[data-ticket-booking-choice] select');assert.equal(button.disabled,true);
  select.value='B';select.dispatchEvent(new w.Event('change'));assert.equal(button.disabled,false);
  const wait=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setTimeout(r,1));if(button.textContent==='重新確認')return;}throw Error('Retry state not reached');};
- button.click();await wait();assert.match(doc.querySelector('[data-batch-message]').textContent,/QA uncertain/);assert.equal(select.disabled,false);button.click();await wait();
+ button.click();await wait();assert.match(doc.querySelector('[data-batch-message]').textContent,/QA uncertain/);assert.match(doc.querySelector('[data-batch-message]').textContent,/先重新整理.*勿重複/);assert.equal(select.disabled,false);button.click();await wait();
  const writes=calls.filter(c=>c.operation==='member.redeem');assert.equal(writes.length,2);assert.equal(writes[0].bookingId,'B');assert.equal(writes[0].requestId,writes[1].requestId);assert.deepEqual(writes[0].ticketIds,['POINT']);
  }finally{dom.window.close();}});
 
+for (const issue of ['offline','invalid-json']) test('points redemption preserves unknown outcome on '+issue, async()=>{
+ const {dom,w}=await pointFixture([booking('A')]);
+ try {
+  const doc=w.document, check=doc.querySelector('[data-ticket-select]');
+  check.checked=true;check.dispatchEvent(new w.Event('change',{bubbles:true}));doc.querySelector('.ticket-overview-use').click();
+  let calls=0;
+  w.fetch=async()=>{calls++;if(issue==='offline') throw new TypeError('Failed to fetch');return {ok:true,json:async()=>{throw new SyntaxError('unexpected JSON');}};};
+  doc.querySelector('.ticket-batch-confirm').click();
+  await new Promise(resolve=>w.setTimeout(resolve,0));
+  assert.equal(calls,1);
+  const message=doc.querySelector('[data-batch-message]').textContent;
+  assert.match(message,/暫時無法確認.*先重新整理.*勿重複/);
+  assert.doesNotMatch(message,/Failed to fetch|JSON|使用失敗/);
+ } finally {dom.window.close();}
+});
 for(const scenario of ['restricted','unrestricted','unclaimed'])test('real event page loads '+(scenario==='restricted'?'restricted booking choices':scenario==='unrestricted'?'direct use with no selector':'unissued offer is not actionable without a booking'),async()=>{
  const owned=scenario!=='unclaimed', unrestricted=scenario==='unrestricted';
  const confirmedId = 'f4b9e063-28dc-4e84-8a83-4e41781344c1';

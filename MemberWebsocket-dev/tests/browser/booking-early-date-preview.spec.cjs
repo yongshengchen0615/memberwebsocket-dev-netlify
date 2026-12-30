@@ -425,6 +425,7 @@ test('first available batch can be selected before the latter batch and completi
   await expect(page.locator('#slotGrid')).toHaveAttribute('data-loading','true');
   await expect(page.locator('#submitBookingButton')).toBeEnabled();
   await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('10:00–10:40');
   await page.locator('#confirmBookingButton').click();
   await expect(page.locator('#skipBookingBenefitsButton')).toBeEnabled();
   await expect.poll(()=>h.calls.includes('user.booking.benefits')).toBe(true);
@@ -654,13 +655,22 @@ test('AC471-005: member books from the original mobile page by choosing a name d
     await expect.poll(() => page.evaluate(() => fixtureSlotStreams.some(f => f.input.participants.length === 2 && !f.aborted()))).toBe(true);
     const preview = await page.evaluate(date => {
       const stream = fixtureSlotStreams.filter(f => f.input.participants.length === 2 && !f.aborted()).at(-1);
-      stream.push({ type: 'batch', slots: [{ startTime: '10:00', endTime: '10:40', startAt: date + 'T10:00', endAt: date + 'T10:40', available: true }] });
+      const tomorrow = new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+      stream.push({ type: 'batch', slots: [
+        { startTime: '10:00', endTime: '10:40', startAt: date + 'T10:00', endAt: date + 'T10:40', available: true },
+        { startTime: '23:40', endTime: '00:20', startAt: date + 'T23:40', endAt: tomorrow + 'T00:20', available: true },
+      ] });
       stream.finish({ totalDurationMinutes: 40 });
       return stream.input.participants;
     }, h.open);
     expect(preview.every(p => !('friendMemberId' in p))).toBe(true);
+    await page.locator('#slotGrid').getByRole('button', { name: '23:40', exact:true }).click();
+    await page.locator('#submitBookingButton').click();
+    await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('23:40–00:20（隔日結束）');
+    await page.locator('#closeBookingConfirmButton').click();
     await page.locator('#slotGrid').getByRole('button', { name: '10:00', exact:true }).click();
     await page.locator('#submitBookingButton').click();
+    await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('10:00–10:40');
     await expect(page.locator('#bookingConfirmSummary')).toContainText('第二位預約 · 小美');
     await expect(page.locator('#bookingConfirmSummary')).not.toContainText(friends[1].id);
     await page.locator('#confirmBookingButton').click();

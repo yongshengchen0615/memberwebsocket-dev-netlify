@@ -222,7 +222,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["MEMBERSHIP_JOIN_TICKET_AUTO_ONLY",409,"MEMBERSHIP_JOIN_TICKET_AUTO_ONLY","加入會員票券只能在會員完成加入時由系統發放。"],
     ["event_tickets_one_active_referral_idx",409,"REFERRAL_REWARD_ALREADY_ACTIVE","同時間只能啟用一個好友邀請票券。"],
     ["event_tickets_one_active_membership_join_idx",409,"MEMBERSHIP_JOIN_REWARD_ALREADY_ACTIVE","同時間只能啟用一個加入會員票券。"],
-    ["TIER_NOT_ALLOWED",403,"TIER_NOT_ALLOWED","目前會員等級不適用這張票券。"],
+    ["TIER_NOT_ALLOWED",403,"TIER_NOT_ALLOWED","這張票券目前未開放給您的會員等級。"],
     ["INVALID_TICKET_TRANSFER_REQUEST",400,"INVALID_TICKET_TRANSFER_REQUEST","轉贈資料不正確，請重新操作。"],
     ["EVENT_TICKET_FRIEND_REQUIRED",403,"EVENT_TICKET_FRIEND_REQUIRED","只能轉贈給已互相加入且接受邀請的好友。"],
     ["EVENT_TICKET_TRANSFER_NOT_OWNED",403,"EVENT_TICKET_TRANSFER_NOT_OWNED","這張票券不屬於目前登入的會員。"],

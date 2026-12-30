@@ -255,6 +255,7 @@
       throw error;
     }
 
+    const uncertain = () => Object.assign(new Error('暫時無法確認票券使用結果。'), { code: 'API_RESPONSE_UNCERTAIN' });
     const response = await fetch(extensionUrl(), {
       method: 'POST',
       headers: {
@@ -265,9 +266,10 @@
       body: JSON.stringify(window.TestModeClient && typeof window.TestModeClient.payload === 'function'
         ? window.TestModeClient.payload({ ...payload, operation, idToken: state.idToken })
         : { ...payload, operation, idToken: state.idToken })
-    });
+    }).catch(error => { throw operation === 'member.redeem' ? uncertain() : error; });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.ok !== true) {
+      if (operation === 'member.redeem' && !data?.error?.code) throw uncertain();
       const error = new Error(data && data.error && data.error.message || '票券操作暫時無法完成。');
       error.code = data && data.error && data.error.code || 'API_ERROR';
       throw error;
@@ -1040,7 +1042,9 @@
         cancel.hidden = true;
         window.setTimeout(() => window.location.reload(), 150);
       } else {
-        message.textContent = error && error.message || '票券使用失敗，請重新整理後再試。';
+        message.textContent = error?.code === 'API_RESPONSE_UNCERTAIN'
+          ? `${error.message} 請先重新整理查看使用紀錄，勿重複送出。`
+          : error?.message || '暫時無法使用票券，請重新整理後再試。';
         confirm.dataset.mode = 'redeem';
         confirm.disabled = false;
         confirm.textContent = '重新確認';

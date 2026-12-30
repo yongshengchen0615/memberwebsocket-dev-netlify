@@ -1900,7 +1900,8 @@
     box.appendChild(heading);
 
     const bookingDate = String(document.getElementById('bookingDate')?.value || '');
-    const selectedSlot = String(document.querySelector('#slotGrid .slot-button.selected')?.textContent || '').trim();
+    const selectedButton = document.querySelector('#slotGrid .slot-button.selected');
+    const selectedSlot = selectedButton?.dataset.confirmTime || selectedButton?.textContent?.trim() || '';
     if (bookingDate || selectedSlot) {
       const time = document.createElement('p');
       time.className = 'booking-confirm-time';
