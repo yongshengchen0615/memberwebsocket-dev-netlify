@@ -24,6 +24,11 @@ const fixtureScript = String.raw`
     profile.phoneVerificationRequired = !new URL(location.href).searchParams.has('noOtp');
     profile.phoneVerificationCountryCodes = ['+886'];
   }
+  if (new URL(location.href).searchParams.has('cachedPhone')) {
+    // The pre-457 helper knows +81 but cannot inspect a six-region select.
+    const { splitForSelect, ...oldPhone } = window.MemberPhone;
+    window.MemberPhone = Object.freeze(oldPhone);
+  }
   if (new URL(location.href).searchParams.has('oldShell')) {
     // Cached pre-457 markup had the full region list and no legacy-phone controls.
     document.getElementById('allProfileLegacyContact')?.remove();
@@ -480,10 +485,17 @@ test('R3 genuine member 使用教學 entry practices profile OTP then friends wi
  expect(await page.evaluate(()=>memberQaCalls.map(x=>x.action))).toEqual(['user.member.bootstrap']);
 });
 
-for (const [width, blankBirthday] of [[320,false],[1280,false],[390,true]]) test('AC457-001: only six dialing options and unchanged verified legacy phone at '+width+(blankBirthday?' with blank birthday':''), async ({ page }) => {
+const retainedPhoneCases = [
+  { width: 320 }, { width: 1280 },
+  { width: 390, blankBirthday: true },
+  { width: 375, cachedPhone: true },
+];
+for (const { width, blankBirthday, cachedPhone } of retainedPhoneCases) test(
+  'AC457-001: only six dialing options and unchanged verified legacy phone at ' + width +
+  (cachedPhone ? ' with cached phone helper' : blankBirthday ? ' with blank birthday' : ''), async ({ page }) => {
   await page.route('https://**', route => route.abort());
   await page.setViewportSize({ width, height: 844 });
-  await page.goto(base + '/member/?legacy' + (blankBirthday ? '&blankBirthday' : ''));
+  await page.goto(base + '/member/?legacy' + (cachedPhone ? '&cachedPhone' : blankBirthday ? '&blankBirthday' : ''));
   await page.locator('#editAllProfileButton').click();
   const country = page.locator('#allProfileCountryCode');
   const expected = ['+886', '+86', '+852', '+853', '+65', '+60'];

@@ -141,14 +141,15 @@
     const country = $('allProfileCountryCode');
     const parts = window.MemberPhone?.splitForSelect?.(p.phone, country)
       || window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
-    const legacy = hasLegacyControls && !parts.countryCode && Boolean(parts.localNumber);
+    // A cached helper can return a prefix the current menu no longer offers.
+    country.value = parts.countryCode;
+    const legacy = hasLegacyControls && !country.value && Boolean(parts.localNumber);
     if (hasLegacyControls) {
       $('allProfileLegacyContact').classList.toggle('hidden', !legacy);
-      $('allProfileStoredPhone').textContent = legacy ? parts.localNumber : '';
+      $('allProfileStoredPhone').textContent = legacy ? normalize(p.phone) : '';
       retainPhone(legacy);
     }
     markSmsRegions();
-    country.value = parts.countryCode;
     $('allProfilePhone').value = legacy ? '' : parts.localNumber;
     $('allProfileReason').value = '';
     if (practice) {

@@ -353,6 +353,6 @@
     const parts = window.MemberPhone?.splitForSelect?.(phone, document.getElementById(countryId))
       || window.MemberPhone?.split(phone) || { countryCode: '+886', localNumber: String(phone || '') };
     setValue(countryId, parts.countryCode);
-    setValue(numberId, parts.localNumber);
+    setValue(numberId, valueOf(countryId) ? parts.localNumber : window.MemberPhone?.normalizeStored?.(phone) || parts.localNumber);
   }
 })();
