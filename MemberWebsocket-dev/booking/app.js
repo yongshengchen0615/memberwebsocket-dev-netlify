@@ -4,6 +4,13 @@
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
   const TYPE_PREFIX = '__TYPE__:';
   const DEFAULT_STORE_SERVICE_MINUTES = 10;
+  const REJECTED_BENEFIT_CODES = new Set([
+    'BOOKING_BENEFIT_NOT_AVAILABLE', 'BOOKING_BENEFIT_LOCATION_REQUIRED', 'BOOKING_BENEFIT_SERVICE_REQUIRED',
+    'BOOKING_BENEFIT_ALREADY_RESERVED', 'BOOKING_BENEFIT_RESERVED', 'EVENT_TICKET_ALREADY_REGISTERED',
+    'POINT_TICKET_DAILY_LIMIT_REACHED', 'EVENT_TICKET_DAILY_LIMIT_REACHED',
+    'POINT_TICKET_SELECTION_LIMIT_EXCEEDED', 'EVENT_TICKET_SELECTION_LIMIT_EXCEEDED',
+    'POINT_TICKET_INSUFFICIENT_POINTS',
+  ]);
   const state = {
     config: null,
     idToken: '',
@@ -1838,6 +1845,14 @@
       }
 
       state.pendingBookingWrite = null;
+      if (benefits.length && REJECTED_BENEFIT_CODES.has(error?.code)) {
+        // The server rejects the selection as a whole without identifying the invalid ticket.
+        // Keep the reviewed payload unchanged so the cleared draft requires a new confirmation.
+        window.BookingBenefits?.clearSelection?.();
+        window.BookingBenefits?.syncNow?.(true);
+        showConfirmMessage(`${error.message || '優惠已失效。'} 已取消本次勾選，請返回重新確認優惠。`, 'error');
+        return;
+      }
       if (!modifying && error?.code === 'BOOKING_PENDING_LIMIT_REACHED') {
         // The transaction can see a concurrent submission before the calendar
         // refresh. Hide date entry now; reconcile the authoritative state next.

@@ -821,6 +821,70 @@ test('AC-952-PREP-04 an uncertain result never retransmits automatically or repl
   expect(await page.evaluate(()=>window.__writes.map(w=>w.payload.requestId))).toEqual([first.value]);
 });
 
+for (const code of ['BOOKING_BENEFIT_NOT_AVAILABLE', 'EVENT_TICKET_ALREADY_REGISTERED', 'POINT_TICKET_DAILY_LIMIT_REACHED']) {
+  test(`AC507-04: recheck the same slot after ${code} without replaying a rejected ticket`, async ({page}) => {
+    await setup(page, 390);
+    await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+    await page.evaluate(code => {
+      window.__dates = [];
+      window.MemberUI = {pointCardStyleKey: () => 'skyline'};
+      const ticket = code === 'POINT_TICKET_DAILY_LIMIT_REACHED'
+        ? {kind:'points', cardId:'card', pointBalance:5, pointCost:1}
+        : {kind:'event'};
+      const old = {...ticket, id:'old', selectionId:'A', title:'原票券', selectable:true};
+      window.BookingSystem.bookingBenefits = async (_config, _token, _bookingId, date) => {
+        window.__dates.push(date);
+        if (window.__dates.length === 1) return {items:[old], eventTicketRemaining:1, pointTicketRemaining:1};
+        return new Promise(resolve => {
+          window.__release = () => resolve({
+            items:[...(old.kind === 'points' ? [old] : []), {kind:'event', id:'new', selectionId:'B', title:'其他活動券', selectable:true}],
+            eventTicketRemaining:1, pointTicketRemaining:0,
+          });
+        });
+      };
+      window.BookingSystem.request = async (_config, _role, _token, action, payload) => {
+        if (action === 'user.booking.bootstrap') throw Error('offline');
+        window.__writes.push(payload);
+        if (window.__writes.length === 1) throw Object.assign(Error('unknown'), {code:'API_TIMEOUT'});
+        if (window.__writes.length === 2) throw Object.assign(Error('原票券已不可用。'), {code, status:409});
+        throw Error('fixture: stop after fresh review');
+      };
+      window.BookingBenefits.start({}, 'fixture', {defer:true});
+    }, code);
+    await selectSlot(page);
+    await page.locator('[data-booking-benefit-id="A"]').check();
+    await review(page);
+    await submit(page);
+    await expect(page.locator('#bookingConfirmMessage')).toContainText('目前無法確認');
+    const first = await page.evaluate(() => window.__writes[0]);
+    expect(first.benefits.map(item => item.id)).toEqual(['A']);
+    expect(first.requestId).toBeTruthy();
+    expect(await page.evaluate(() => window.__dates)).toEqual(['2026-12-12']);
+    await submit(page);
+    await expect(page.locator('#bookingConfirmMessage')).toContainText('原票券已不可用');
+    expect(await page.evaluate(() => window.__writes)).toEqual([first, first]);
+    expect(await page.evaluate(() => window.__dates)).toEqual(['2026-12-12','2026-12-12']);
+    await expect(page.locator('#confirmBookingButton')).toBeDisabled();
+    await expect(page.locator('#bookingConfirmSummary')).not.toContainText('原票券');
+    await expect(page.locator('#selectionSummary')).not.toContainText('原票券');
+    expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([]);
+    await page.evaluate(() => window.__release());
+    await expect(page.locator('#bookingBenefitsList')).toHaveAttribute('aria-busy','false');
+    await expect(page.locator('#confirmBookingButton')).toBeDisabled();
+    await back(page);
+    await expect(page.locator('[data-booking-benefit-id="A"]')).toHaveCount(0);
+    await page.locator('[data-booking-benefit-id="B"]').check();
+    await review(page);
+    expect(await page.evaluate(() => window.__writes.length)).toBe(2);
+    await submit(page);
+    await expect(page.locator('#bookingConfirmMessage')).toContainText('fixture:');
+    const next = await page.evaluate(() => window.__writes[2]);
+    expect(next.requestId).not.toBe(first.requestId);
+    expect(next.benefits).toEqual([{kind:'event', id:'B'}]);
+    expect(next.startTime).toBe(first.startTime);
+  });
+}
+
 test('AC448-COUNT-07: offline benefit retry gates ticket use but keeps the no-benefits path on mobile',async({page})=>{
   await setup(page,320);
   await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
