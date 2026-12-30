@@ -947,9 +947,9 @@
   }
 
   async function submitReceipt() {
-    if (!state.accessible && !state.bookingReceiptReviewEnabled) return;
     if(!receiptVisible())return;
     if(window.NativeBookingPractice?.active?.()&&!validReceiptPractice())return;
+    if (!state.accessible && !state.bookingReceiptReviewEnabled) return;
     if (state.accessible && !snapshotModeAllowed()) return;
     if (state.busy || !state.photoCanSubmit || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }

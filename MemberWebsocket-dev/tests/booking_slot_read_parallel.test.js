@@ -66,7 +66,10 @@ test('slot tier lookup starts while normalization is pending and keeps authorita
     dateValue: String, taipeiDate: () => '2026-12-03', taipeiMinutes: () => 0,
     currentBusinessDate: () => '2026-12-03', addDays: (_date, days) => days === 0 ? '2026-12-03' : '2026-12-10',
   };
-  const code = source.slice(source.indexOf('async function slots('), source.indexOf("serveBusiness('booking-group-slots-api'"));
+  const start = source.indexOf('async function slots(');
+  const end = source.indexOf('async function handleRequest(', start);
+  assert.ok(start >= 0 && end > start);
+  const code = source.slice(start, end);
   const slots = runInNewContext(stripTypeScriptTypes(code) + '\nslots', context);
   const db = { rpc: async (name, args) => {
     assert.equal(name, 'member_booking_tier_privileges'); assert.equal(args.p_member_id, 'member-1');
