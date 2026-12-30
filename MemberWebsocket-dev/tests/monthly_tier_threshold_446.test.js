@@ -12,7 +12,7 @@ const tierRows=[
 const own=(extra={})=>({lineUserId:'synthetic-member-a',status:'active',tierKey:'general',tier:'銅級會員',profileComplete:true,membershipRequired:false,
  tierProgress:{serviceMinutesTotal:480,currentRequiredServiceMinutes:0,nextTierKey:'silver',nextTierLabel:'銀級會員',nextRequiredServiceMinutes:600,remainingServiceMinutes:120,isHighestTier:false},...extra});
 const tiers=tierRows.map(r=>({key:r.tier_key,label:r.tier_label,requiredServiceMinutes:r.required_service_minutes,offers:[]}));
-const allText=n=>[n.textContent,...n.children.flatMap(allText)].filter(Boolean).join(' ');
+const allText=n=>n.textContent;
 
 test('AC446-001: read-only actual catalogue exposes merchant thresholds without private totals or invented defaults',async()=>{
  const api=await loadCatalogue();
@@ -32,6 +32,8 @@ function harness(data={month:'2026-11',tiers}){
  const nodes={},requests=[],listeners={};
  class Node {
   constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.textContent='';this.hidden=false;this.className='';this.classList={add:x=>this.className+=' '+x};}
+  get textContent(){return this.text+this.children.map(allText).join('');}
+  set textContent(value){this.text=String(value);this.children=[];}
   append(...xs){for(const x of xs){x.parentElement=this;this.children.push(x);}}
   replaceChildren(...xs){this.children=[];this.append(...xs);}
   setAttribute(k,v){this.attributes[k]=String(v);}
@@ -46,7 +48,9 @@ function harness(data={month:'2026-11',tiers}){
  const badge=new Node('span'),label=new Node('span');label.className='member-monthly-heading-tier-name';badge.append(label);nodes['[data-member-monthly-current-tier]']=badge;root.append(badge);
  root.querySelector=selector=>nodes[selector]||Node.prototype.querySelector.call(root,selector);
  const window={BusinessContext:{slug:'shop-a'},MemberSystem:{request:(...args)=>{requests.push(args);return Promise.resolve(data);}},BookingSystem:{monthlyTierBenefits:(...args)=>{requests.push(args);return Promise.resolve(data);}}};
- vm.runInNewContext(source,{document:{createElement:tag=>new Node(tag)},window,Date,Intl,Promise,JSON,Set,WeakMap,String,Number,Error,Object});
+ window.addEventListener=(name,fn)=>listeners[name]=fn;
+ window.dispatchEvent=event=>listeners[event.type]?.(event);
+ vm.runInNewContext(source,{document:{createElement:tag=>new Node(tag),querySelectorAll:q=>q==='[data-member-monthly-tier-widget]'?[root]:[]},window,Date,Intl,Promise,JSON,Set,WeakMap,String,Number,Error,Object});
  const config={supabaseUrl:'https://fixture.supabase.co',business:'shop-a'};
  const bind=(profile,surface='member')=>window.MemberMonthlyTierBenefits.bind(root,config,'synthetic-token',profile,surface);
  const tabList=()=>nodes['[data-member-monthly-tier-tabs]'].children;
@@ -382,4 +386,59 @@ test('AC446-018: a ticket-only shop promises no booking allocation, and a tier p
   h.tabList()[2].onclick();
   assert.match(allText(h.root),/升階後.*條件/);
   assert.doesNotMatch(allText(h.root),/已取得本階|可立即使用/);
+});
+
+test('AC446-019: narrow layouts keep each rule in short separate lines and one named disclosure per benefit',async()=>{
+  const privileges={pointTicketsPerUse:2,eventTicketsPerDay:1,maxOnlineBookingDays:30,minOnlineBookingDays:0,
+    activityBonusPercent:20,friendBookingBonusPercent:17,companionBookingBonusPercent:17,activityBonusPoints:1};
+  const h=harness({tiers:tiers.map(t=>({...t,privileges})),exclusiveTechnicianConfigured:true});
+  await h.bind(own());
+  const labels=new Set();
+  for(const item of h.query('.member-monthly-privilege-item')){
+    const disclosure=item.querySelector('.member-monthly-privilege-explanation');
+    const [summary,body]=disclosure.children;
+    assert.equal(summary.tagName,'SUMMARY');
+    assert.equal(summary.attributes['aria-label'],item.children[0].textContent+'：查看說明');
+    labels.add(summary.attributes['aria-label']);
+    assert.equal(body.tagName,'P');
+    const lines=body.querySelectorAll('.member-monthly-privilege-rule');
+    assert.ok(lines.length>0,item.children[0].textContent);
+    for(const line of lines)assert.match(line.textContent,/^[^。]{1,32}。$/);
+    assert.equal(body.children.at(-1).className,'member-monthly-privilege-examples');
+  }
+  assert.equal(labels.size,8);
+  const friend=h.query('.member-monthly-privilege-description')[5].querySelectorAll('.member-monthly-privilege-rule');
+  assert.match(friend.map(allText).join(''),/不論誰邀請誰.*會員本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+});
+
+test('AC446-020: a grant notification invalidates the open catalogue immediately, without relying on a separate page rebind',async()=>{
+  const h=harness({tiers:tiers.map(t=>({...t,privileges:{friendBookingBonusPercent:10}})),exclusiveTechnicianConfigured:true});
+  h.config.grantedFeatures={membership:true,booking:true};
+  await h.bind(own());
+  assert.equal(h.query('.member-monthly-privilege-examples').length,1);
+  const dispatch=()=>h.window.dispatchEvent({type:'business:features-changed',detail:{features:{membership:true,booking:true}}});
+  dispatch();
+  assert.equal(h.requests.length,1);
+  const pending=[];
+  h.window.MemberSystem.request=()=>new Promise(resolve=>pending.push(resolve));
+  h.config.grantedFeatures={membership:true,booking:false};
+  dispatch();
+  assert.equal(h.query('.member-monthly-privilege-examples').length,0);
+  assert.equal(pending.length,1);
+  const refresh=h.bind(own());
+  assert.equal(pending.length,1);
+  h.config.grantedFeatures={membership:false,booking:false};
+  dispatch();
+  assert.equal(h.root.hidden,true);
+  pending[0]({tiers});await refresh;
+  assert.equal(h.tabList().length,0);
+  h.config.grantedFeatures={membership:true,booking:true};
+  dispatch();
+  assert.equal(h.root.hidden,true,'regrant alone cannot restore the previous identity');
+  assert.equal(pending.length,1);
+  await h.bind(own());
+  assert.equal(h.root.hidden,false);
+  h.config.grantedFeatures={membership:true,booking:false};
+  dispatch();
+  assert.equal(pending.length,1,'closed panels do not initiate requests');
 });

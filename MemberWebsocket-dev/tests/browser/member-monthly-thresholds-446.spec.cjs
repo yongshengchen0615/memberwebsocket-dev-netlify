@@ -56,7 +56,26 @@ for(const [width,theme]of [[320,'light'],[320,'dark'],[390,'dark'],[1024,'light'
  for(let index=0;index<8;index++){
   const item=privilegeItems.nth(index);
   const disclosure=item.locator('summary');
+  await expect(disclosure).toHaveAccessibleName(await item.locator('dt').textContent()+'：查看說明');
   await disclosure.focus();await page.keyboard.press('Enter');
+  await expect(disclosure).toBeFocused();
+  const layout=await item.evaluate(node=>{
+   const trigger=node.querySelector('summary');
+   const button=trigger.getBoundingClientRect(),style=getComputedStyle(trigger);
+   const gap=parseFloat(style.outlineOffset)+parseFloat(style.outlineWidth);
+   const lines=Array.from(node.querySelectorAll('.member-monthly-privilege-rule'));
+   return {
+    focus:trigger.matches(':focus-visible')&&style.outlineStyle==='solid'&&parseFloat(style.outlineWidth)>=2,
+    before:button.top-gap-node.querySelector('.member-monthly-privilege-condition').getBoundingClientRect().bottom,
+    after:lines[0].getBoundingClientRect().top-button.bottom-gap,
+    lines:lines.every((line,i)=>line.clientWidth+1>=line.scrollWidth&&
+      (!i||line.getBoundingClientRect().top>lines[i-1].getBoundingClientRect().bottom))
+   };
+  });
+  expect(layout.focus).toBe(true);
+  expect(layout.before).toBeGreaterThanOrEqual(4);
+  expect(layout.after).toBeGreaterThanOrEqual(4);
+  expect(layout.lines).toBe(true);
   await expect(item.locator('.member-monthly-privilege-examples')).toBeVisible();
   await expect(item.locator('.member-monthly-privilege-condition')).toBeVisible();
   await expect(item.locator('.member-monthly-privilege-example-arrow').first()).toHaveAttribute('aria-hidden','true');
@@ -179,4 +198,39 @@ test('AC446-UI-004: single-person booking only removes the companion incentive, 
   await reload.click();
   await expect(labels).toHaveText(retained);
   await expect(companion).toHaveCount(0);
+});
+
+test('AC446-UI-005: a live grant change clears current rewards and an in-flight response cannot restore them', async({page})=>{
+  await page.goto(base+'/fixture?theme=dark');
+  await page.evaluate(()=>{
+    config.grantedFeatures={membership:true,booking:true};
+    return window.fixtureUpdate(120);
+  });
+  const rootNode=page.locator('[data-member-monthly-tier-widget]');
+  const items=rootNode.locator('.member-monthly-privilege-item');
+  await rootNode.locator(':scope > summary').click();
+  await expect(items).toHaveCount(8);
+  await page.evaluate(()=>{
+    window.applyGrants=features=>{
+      config.grantedFeatures=features;
+      window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features}}));
+    };
+    window.MemberSystem.request=()=>new Promise(resolve=>{
+      window.qaCalls++;
+      window.completeRefresh=()=>resolve({month:'2026-11',tiers});
+    });
+    window.applyGrants({membership:true,booking:false});
+  });
+  await expect(items).toHaveCount(0);
+  const overview=rootNode.locator('[data-member-monthly-tier-overview]');
+  await expect(overview).toHaveAttribute('aria-busy','true');
+  await page.evaluate(()=>{
+    window.applyGrants({membership:false,booking:false});
+    window.completeRefresh();
+    window.applyGrants({membership:true,booking:true});
+  });
+  await expect(overview).toHaveAttribute('aria-busy','false');
+  await expect(rootNode).toBeHidden();
+  await expect(items).toHaveCount(0);
+  expect(await page.evaluate(()=>window.qaCalls)).toBe(2);
 });

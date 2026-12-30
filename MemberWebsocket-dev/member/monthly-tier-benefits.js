@@ -155,12 +155,12 @@
     const friend = Number(perks.friendBookingBonusPercent);
     const friendMinutes = Math.floor(60 * friend / 100);
     reward('回饋好友時數', friend, '%', '本人完成活動專屬技師服務，回饋同店有效好友',
-      '不論誰邀請誰，會員本人預約活動專屬技師並完成合格服務後，同店所有有效好友都按各自的階級比例獲得時數，不足 1 分鐘不計。'
+      '不論誰邀請誰，會員本人預約活動專屬技師並完成合格服務後才結算。同店所有有效好友按各自的階級比例獲得時數。不足 1 分鐘不計。'
       + '好友關係須在預約前成立，結算時仍有效。一般技師、取消、爽約或未完成都不計。',
       [['本人完成 60 分鐘服務，好友回饋 ' + friend + '%', '此階好友額外累積 ' + friendMinutes + ' 分鐘']]);
     const companion = Number(perks.companionBookingBonusPercent);
     reward('好友同行加贈時數', companion, '%', '第一位本人完成活動專屬技師服務，同行好友也須完成',
-      '你須是第一位預約人，本人預約活動專屬技師並完成合格服務。第二位起只計有效好友實際完成服務的分鐘數，依你的階級比例加贈給你。'
+      '你須是第一位預約人，本人預約活動專屬技師並完成合格服務。第二位起只計有效好友實際完成服務的分鐘數。時數依你的階級比例加贈給你。'
       + '非好友、爽約和取消不計。本人選一般技師時，好友選專屬技師也無法替代。',
       [['本人及好友皆符合，好友完成 60 分鐘', '本人額外累積 ' + Math.floor(60 * companion / 100) + ' 分鐘']]);
     const extra = Number(perks.activityBonusPoints);
@@ -189,7 +189,10 @@
     const details = element('details', 'member-monthly-privilege-explanation');
     const disclosure = element('summary', '', '查看說明');
     disclosure.setAttribute('aria-label', label + '：查看說明');
-    const explanation = element('p', '', rule);
+    const explanation = element('p');
+    for (const sentence of rule.match(/[^。]+。?/g)) {
+      explanation.append(element('span', 'member-monthly-privilege-rule', sentence));
+    }
     details.append(disclosure, explanation);
     if (examples.length) explanation.append(privilegeExample(examples));
     description.append(element('span', 'member-monthly-privilege-condition', condition), details);
@@ -333,6 +336,10 @@
     if (status) status.textContent = tiers.length ? '本月優惠不受加入活動日曆設定影響。各階僅供預覽，領取或使用仍須核對持券狀態與資格。' : '本月尚無階級優惠資料';
   }
 
+  function grantScope(features) {
+    return features && JSON.stringify([features.membership, features.points, features.events, features.calendar, features.booking]);
+  }
+
   function context(root, config, idToken, profile, surface) {
     if (!root || typeof root.querySelector !== 'function') return null;
     let state = states.get(root);
@@ -361,7 +368,7 @@
     const business = String(window.BusinessContext?.slug || config?.business || '');
     const currentMonth = new Intl.DateTimeFormat('en-US', {timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
     // Invalidate in-flight and cached offers when their feature grants change.
-    const scope = features && [features.points, features.events, features.calendar, features.booking];
+    const scope = grantScope(features);
     const key = permitted ? JSON.stringify([config.supabaseUrl, business, idToken, profile.lineUserId, profile.tierKey, clientType, currentMonth, scope]) : '';
     if (state.key !== key || !permitted) {
       state.generation += 1;
@@ -389,9 +396,10 @@
       if (button) button.disabled = false;
     }
     state.ready = permitted;
-    state.config = config;
-    state.idToken = idToken;
-    state.profile = profile;
+    state.scope = scope;
+    state.config = permitted ? config : null;
+    state.idToken = permitted ? idToken : null;
+    state.profile = permitted ? profile : null;
     if (permitted && state.data) updateOwnProgress(root, state);
     updateHeadingTier(root, permitted ? profile : null, permitted ? state.data?.tiers : null);
     state.clientType = clientType;
@@ -487,6 +495,20 @@
       else rememberRetry();
     });
   }
+
+  // BusinessContext updates bound configs before announcing grant changes.
+  // Never authorize from event data or restore a previously revoked binding.
+  window.addEventListener?.('business:features-changed', () => {
+    for (const root of document.querySelectorAll('[data-member-monthly-tier-widget]')) {
+      const state = states.get(root);
+      if (!state?.ready) continue;
+      if (window.BusinessContext?.slug && window.BusinessContext.slug !== state.business) {
+        context(root, null, null, null, state.clientType);
+      } else if (state.scope !== grantScope(state.config.grantedFeatures)) {
+        void bind(root, state.config, state.idToken, state.profile, state.clientType);
+      }
+    }
+  });
 
   window.MemberMonthlyTierBenefits = Object.freeze({bind, refresh, afterPendingRender});
 })();
