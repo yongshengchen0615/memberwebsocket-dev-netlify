@@ -1,13 +1,17 @@
 import { membershipRewardsEnabled } from './membership-reward-settings.mjs';
 import { tenantExpired } from './tenant-access.mjs';
 import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
-import { memberRecordsAllowed, membershipOperatorCapabilities, directEventAwardActions, canDirectlyAwardMemberEventTicket } from './merchant-operator-policy.mjs';
+import { platinumActions, platinumGrants, memberRecordsAllowed, membershipOperatorCapabilities, directEventAwardActions, canDirectlyAwardMemberEventTicket } from './merchant-operator-policy.mjs';
 // One server-side action map for every existing management/member endpoint.
 // Unknown scoped actions fail closed. Bootstrap/session are workspace operations.
 export const businessFeatures=['membership','points','events','calendar','integrations','booking','testing','usage'];
 const benefitFeature=kind=>({points:'points',event:'events',calendar:'calendar'})[String(kind||'').trim().toLowerCase()];
 const disabled=()=>Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
+const usesPlatinum=action=>platinumActions.has(action)||action==='user.pointcard.platinum.exchange';
+const hasPlatinum=context=>context.entitlements?.membershipTierEnabled!==false
+ && Array.isArray(context.entitlements?.membershipTiers)&&context.entitlements.membershipTiers.includes('platinum');
 function primaryFeatures(action,body={}) {
+ if(usesPlatinum(action))return ['points','membership','booking'];
  // The ticket surface keeps its own login channel. Both grants are required
  // even for the profile-only verification forwarded by the calendar reader.
  if(action==='user.event.member-activities')return ['events','calendar'];
@@ -68,6 +72,7 @@ export function assertBusinessAction(context,action,body={},now=Date.now()) {
  if(context.status!=='active'||!/^business_[a-f0-9]{32}$/.test(context.runtime_schema||''))throw Object.assign(Error('此商家已停用或尚未完成開通。'),{code:'TENANT_SUSPENDED',status:403});
  if(tenantExpired(context,now))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
  const features=actionFeatures(action,body);
+ if(usesPlatinum(action)&&!hasPlatinum(context))throw disabled();
  if(action==='admin.booking.technician-leave.calendar'&&context.features?.technician===false)throw disabled();
  if(features===null)throw Object.assign(Error('此功能尚未取得商家授權。'),{code:'FEATURE_ACTION_UNMAPPED',status:403});
  if(/^admin\.booking\.benefits\./.test(action)&&!['points','events'].some(key=>context.features?.[key]===true))throw disabled();
@@ -126,6 +131,8 @@ export function businessBootstrap(data,context){
  const memberPointsGrant=f.membership===true&&f.points===true&&has('points.grant');
  const memberTimeGrant=f.membership===true&&has('membership.grant');
  out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
+   ...(hasPlatinum(context)&&memberPointsGrant&&memberTimeGrant&&f.booking===true&&memberRecordsAllowed(grants)
+      &&platinumGrants.every(has)?{platinumExchange:true}:{}),
    memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
    memberActions:membershipOperatorCapabilities(grants,f.membership),
    memberGrantOptions:{points:memberPointsGrant,serviceTime:memberTimeGrant,byService:memberPointsGrant&&memberTimeGrant&&f.booking===true},

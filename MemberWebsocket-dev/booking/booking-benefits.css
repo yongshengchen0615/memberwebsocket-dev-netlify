@@ -110,6 +110,7 @@ html[data-theme="dark"] #bookingBenefits .booking-benefit.event-ticket[data-tier
   display: flex; align-items: center; min-height: 48px; padding: 0; gap: 0;
   border-radius: 12px; background: var(--theme-surface-muted); color: var(--theme-text);
 }
+/* Keep the shared ticket decoration out of the checkbox's hit area. */
 #bookingBenefits .booking-benefit-compact.event-ticket::before { pointer-events: none; }
 #bookingBenefits .booking-benefit-compact .booking-benefit-select {
   display: flex; align-items: center; justify-content: space-between;

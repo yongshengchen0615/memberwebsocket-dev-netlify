@@ -81,6 +81,7 @@ const WRITE_ACTIONS = new Set([
   "admin.service_minutes.add",
   "admin.member-grants.add",
   "admin.service-grants.add",
+  "admin.platinum.save", "admin.platinum.confirm", "user.pointcard.platinum.exchange",
   "admin.membership-rewards.save",
   "admin.grant-message-presets.save",
   "user.pointcard.ticket.redeem",
@@ -288,6 +289,7 @@ function clientTypeForAction(action: string): ClientType {
   const sync = /^user\.(member|points|event|calendar|booking)\.sync\.status$/.exec(action);
   if (sync) return sync[1] as ClientType;
   if (action.startsWith("user.pointcard.booking-selections.")) return "points";
+  if (action === "user.pointcard.platinum.exchange") return "points";
   if (action === "user.pointcard.snapshot-ticket.cancel") return "points";
   if (action.startsWith("user.event.booking-selections.")) return "event";
   if (action === "user.event.snapshot-ticket.cancel") return "event";
@@ -1141,6 +1143,32 @@ function pointTicketClient(row: any, cardId = "", reservedForBooking = false): J
   };
 }
 
+function platinumFailure(error: {message?:string}): ApiError {
+  const code=String(error.message||'');
+  const errors:Record<string,[number,string]>={
+    INVALID_PLATINUM_EXCHANGE:[400,'請確認兌換規則、卡片、分鐘與點數。'],
+    BUSINESS_FORBIDDEN:[403,'商家權限已變更，請重新登入。'],
+    OPERATOR_ACTION_FORBIDDEN:[403,'目前沒有管理白金時數兌換的權限。'],
+    ADMIN_REQUIRED:[403,'此操作需要管理員權限。'],
+    MEMBER_NOT_AVAILABLE:[403,'請使用本人的有效會員身分。'],
+    PLATINUM_ONLY:[403,'此功能開放給白金會員。'],
+    PLATINUM_DISABLED:[409,'店家已暫停時數兌換。'],
+    PLATINUM_CARD_UNAVAILABLE:[409,'這張集點卡已無法兌換，請重新選擇。'],
+    PLATINUM_WEEKLY_LIMIT:[409,'本週剩餘額度不足，請下週再來。'],
+    PLATINUM_MINUTES_SHORT:[409,'可兌換時間不足，請重新查看餘額。'],
+    PLATFORM_CONFLICT:[409,'資料已變更，請重新讀取後確認。'],
+    PLATFORM_REQUEST_CONFLICT:[409,'這筆操作的內容已變更，請重新核對。'],
+  };
+  if(Object.hasOwn(errors,code))return new ApiError(errors[code][0],code,errors[code][1]);
+  return new ApiError(503,'API_RESPONSE_UNCERTAIN','無法確認結果，請重新讀取後核對。');
+}
+
+function validExchangeTerms(data:any):boolean {
+  return data?.enabled===true && [data.version,data.minutes,data.points,data.weeklyLimit].every(
+    n=>Number.isSafeInteger(n)&&n>0) && data.weeklyLimit>=data.points && Array.isArray(data.cards)
+    && data.cards.every((card:any)=>typeof card?.cardId==='string'&&typeof card?.title==='string');
+}
+
 async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Json> {
   const [profile,settings,bookingSelections,snapshotReceipts] = await Promise.all([
     profileFor(supabase,member),
@@ -1284,7 +1312,23 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     result: row.result || null,
     occurredAt: row.used_at || row.updated_at,
   }));
-  return { profile, cards, cardDetails, history, historyTotal: history.length, bookingSelections };
+  const snapshot:Json={ profile, cards, cardDetails, history, historyTotal: history.length, bookingSelections };
+  const scope=typeof businessContext==='function'?businessContext():null;
+  if(profile.tierKey==='platinum'&&scope?.features?.membership===true&&scope.features.booking===true
+     &&scope.features.points===true&&scope.entitlements?.membershipTierEnabled!==false
+     &&Array.isArray(scope.entitlements?.membershipTiers)&&scope.entitlements.membershipTiers.includes('platinum')){
+    // This optional wallet must never hide a member's existing point cards.
+    try {
+      const {data,error}=await supabase.rpc('platform_member_platinum_exchange',{
+        p_actor:member.line_user_id,p_member_id:member.id,p_input:{},
+      });
+      if(!error&&validExchangeTerms(data)&&[data.count,data.remainingPoints,data.availableMinutes,data.missingMinutes,
+        data.adjustmentMinutes].every(n=>Number.isSafeInteger(n)&&n>=0))snapshot.platinumExchange=data;
+    } catch {
+      return snapshot;
+    }
+  }
+  return snapshot;
 }
 
 function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount = 0, accentTierSettings: any[] = []): Json {
@@ -1727,7 +1771,8 @@ async function summaryStats(supabase: SupabaseClient): Promise<Json> {
 }
 
 async function emitRealtime(supabase: SupabaseClient, action: string): Promise<void> {
-  // Both workbenches publish this change in the settings transaction, once.
+  // These RPCs already publish their own scope changes in the transaction.
+  if (action === 'user.pointcard.platinum.exchange' || action === 'admin.platinum.save' || action === 'admin.platinum.confirm') return;
   if (!WRITE_ACTIONS.has(action) || action === "admin.membership-rewards.save") return;
   const presence = presenceActionInfo(action);
   if (presence) {
@@ -2760,6 +2805,17 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   if (action.startsWith("user.pointcard.")) {
     const member = await requireJoinedMember(supabase,identity);
     if (action === "user.pointcard.bootstrap") return await pointBootstrap(supabase,member);
+    if (action === 'user.pointcard.platinum.exchange') {
+      const {requestId,cardId,expectedCount,expectedVersion}=body;
+      const {data,error}=await supabase.rpc('platform_member_platinum_exchange',{
+        p_actor:identity.lineUserId,p_member_id:member.id,p_input:{requestId,cardId,expectedCount,expectedVersion},
+      });
+      if(error)throw platinumFailure(error);
+      if(!data||typeof requestId!=='string'||data.requestId!==requestId.toLowerCase()||data.cardId!==cardId||
+         typeof data.alreadyApplied!=='boolean'||![data.points,data.minutes].every(n=>Number.isSafeInteger(n)&&n>0))
+        throw platinumFailure({});
+      return data;
+    }
     if (action === "user.pointcard.detail") {
       const snapshot = await pointBootstrap(supabase,member);
       const cardId = asText(body.cardId,100);
@@ -2889,6 +2945,24 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
   const admin = await authorizeAdmin(supabase,identity);
+  if(action==='admin.platinum.get'||action==='admin.platinum.save'||action==='admin.platinum.confirm'){
+    const {requestId,expectedVersion,offset}=body;
+    const writing=action!=='admin.platinum.get';
+    if(writing&&(typeof requestId!=='string'||!requestId||!Number.isSafeInteger(expectedVersion)))
+      throw platinumFailure({message:'INVALID_PLATINUM_EXCHANGE'});
+    const p_input=action==='admin.platinum.get'?(offset===undefined?{}:{offset}):
+      {requestId,expectedVersion,...(action==='admin.platinum.save'?{setting:body.setting}:{payment:body.payment})};
+    const {data,error}=await supabase.rpc('platform_admin_platinum_exchange',{p_actor:identity.lineUserId,p_input});
+    if(error)throw platinumFailure(error);
+    if(typeof data?.enabled!=='boolean'||!Number.isSafeInteger(data.version)||!Array.isArray(data.cards)
+       ||!Array.isArray(data.cardIds)||!Array.isArray(data.pending)||typeof data.alreadyApplied!=='boolean'
+       ||(writing&&data.requestId!==String(requestId).toLowerCase())
+       ||(data.enabled&&!validExchangeTerms(data))||(action==='admin.platinum.save'&&
+         (!Number.isSafeInteger(expectedVersion)||data.version<=Number(expectedVersion)
+          ||(!data.alreadyApplied&&data.enabled!==(body.setting as Json)?.enabled))))
+      throw platinumFailure({});
+    return data;
+  }
   if(action==='admin.membership-rewards.get'||action==='admin.membership-rewards.save'){
     try{
       const p_input=membershipRewardInput({...body,action},businessContext()?.features);
