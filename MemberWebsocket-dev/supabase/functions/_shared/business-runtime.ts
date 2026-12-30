@@ -240,7 +240,10 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_notify_line:params?.p_notify_line===true,
      }:{})});
    }
-   if(name==='platform_admin_membership_reward_settings'){
+   if(name==='platform_member_platinum_exchange')return control().rpc(name,{
+    p_tenant_id:current.id,p_actor:params?.p_actor,p_member_id:params?.p_member_id,p_input:params?.p_input,
+   });
+   if(name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
     return control().rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,
@@ -581,12 +584,13 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     // merchant Messaging/notification credentials. Identity, Owner qualification,
     // tenant state and action authorization were already verified above.
     const adminIdentityOnly=name==='api'&&[
+     'admin.platinum.get','admin.platinum.save','admin.platinum.confirm',
      'admin.bootstrap','admin.summary','admin.sync.status','admin.membership-rewards.get','admin.membership-rewards.save',
      'admin.session.claim','admin.session.logout','admin.session.status','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);
     const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
    const memberTechnicianIdentityOnly=name==='booking-admin-api'&&['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action);
-   const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly||memberTechnicianIdentityOnly
+   const identityOnly=action==='user.pointcard.platinum.exchange'||sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly||memberTechnicianIdentityOnly
      ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
    await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));

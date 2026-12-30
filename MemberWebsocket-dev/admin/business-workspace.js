@@ -326,6 +326,7 @@
   const changed=signature!==grantSignature;grantSignature=signature;
   const fresh=data!==latest;
   latest=data;
+  if(fresh)window.AdminPlatinumExchange?.apply(data);
   if(fresh)window.MemberWorkspaceTabs?.applyRewards?.(data);
   syncReviewBadgeSession(data);
   if(fresh&&native){
