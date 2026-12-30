@@ -596,6 +596,11 @@
 }
 @media (max-width: 360px) {
   #appointmentPanel .slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Size date and time labels by content. Keep the wider totals column. */
+  #bookingDayModal .booking-item-top .member-booking-format-row {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
 }
 
 /* Allow zoom and text enlargement without making the whole page scroll sideways. */
