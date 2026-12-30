@@ -895,6 +895,13 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(typeof result?.id!=='string'||!TASK_ID.test(result.id))throw Error('DESK_TASK_UNKNOWN');
       return result.id;
     },
+    async verifyDeskReceipt(taskId,ownerId,expected){
+      if(deviceId!==DESK_DEVICE||!TASK_ID.test(taskId)||!ownerId||!/^[a-f0-9]{64}$/.test(expected))return false;
+      const {task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{};
+      return task?.id===taskId&&task.deviceId===deviceId&&task.ownerId===ownerId&&task.source==='api'&&
+        (task.status==='running'||task.status==='completed')&&typeof task.task==='string'&&
+        await relayTextSha256(task.task)===expected;
+    },
     async inspectDesk(taskId,ownerId){
       if(deviceId!==DESK_DEVICE||!TASK_ID.test(taskId)||!ownerId)return 'unverified';
       const {task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{};

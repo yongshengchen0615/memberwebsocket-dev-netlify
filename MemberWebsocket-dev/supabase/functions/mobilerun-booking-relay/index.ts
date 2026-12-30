@@ -48,20 +48,22 @@ Deno.serve(async request => {
       ?await rpc('mobilerun_llm_hourly_next_work',{p_device:deviceId,p_external:deviceHint}):null);
     const id = work?.tenantId;
     const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
-    if (!id) {
-      // Only idle, authenticated scheduled worker can inspect the server-owned
-      // completed task. This path never requests a phone or recovery lease.
-      if(workerHeader!==null&&scanEnabled&&!deviceHint){
-        const ownerId=Deno.env.get('MOBILERUN_RELAY_OWNER_ID');
+    // Only a signed scheduler may warm Phone 2. The database seals the
+    // accumulated codes at Phone 1's normal idle boundary, before its stop.
+    if(workerHeader!==null&&scanEnabled&&!deviceHint&&(!id||work?.deskPending===true)){
+      const ownerId=Deno.env.get('MOBILERUN_RELAY_OWNER_ID');
+      const handled=await deskTick({ownerId,parallel:!!id,
+        phone:mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:DESK_DEVICE}),
+        call:(p_action:string,p_lease:string|null=null,p_scan:string|null=null,p_task:string|null=null,p_reason:string|null=null)=>
+          rpc('mobilerun_desk_worker',{p_device:DESK_DEVICE,p_action,p_lease,p_scan,p_task,p_reason})
+      }).catch(()=>{console.warn('Mobilerun desk reconciliation deferred.');return true;});
+      if(!id&&!handled){
         const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,onSourceDiagnostic:sourceDiagnostic});
-        if(await deskTick({ownerId,phone:mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId:DESK_DEVICE}),
-          call:(p_action:string,p_lease:string|null=null,p_scan:string|null=null,p_task:string|null=null,p_reason:string|null=null)=>
-           rpc('mobilerun_desk_worker',{p_device:DESK_DEVICE,p_action,p_lease,p_scan,p_task,p_reason})}))return;
         await createLlmExhaustedDiagnostic({phone,ownerId,call:(p_action:string,p_job:string|null=null,p_claim:string|null=null)=>
           rpc('mobilerun_llm_diagnostic_worker',{p_device:deviceId,p_action,p_job,p_claim})})();
       }
-      return;
     }
+    if(!id)return;
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
     const authorize = (lease: string, job: string, destination: string) =>

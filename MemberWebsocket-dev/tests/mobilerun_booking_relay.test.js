@@ -1161,6 +1161,46 @@ test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing n
  assert.ok(calls.indexOf(finish[0])<calls.findIndex(([name])=>name==='platform_dispatch_booking'));
 });
 
+test('AC519 signed ticks warm Phone 2 alongside Phone 1 only on the server handoff hint',async()=>{
+ const base='../supabase/functions/mobilerun-booking-relay/';
+ const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+ const {deskTick,DESK_DEVICE}=await import(base+'desk-worker.mjs');
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,base,'index.ts'),'utf8');
+ const code=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
+ for(const mode of ['both','ordinary','disabled','desk-error','unauthorized']){
+  const seen=[];
+  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture',
+   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'test-scheduler',MOBILERUN_RELAY_OWNER_ID:'fixture',
+   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:mode==='disabled'?'false':'true'};
+  const db={rpc:async(name,args)=>{
+   if(name==='mobilerun_relay_next_work')return {data:{tenantId:crypto.randomUUID(),deskPending:mode!=='ordinary'}};
+   assert.equal(name,'mobilerun_desk_worker');assert.equal(args.p_device,DESK_DEVICE);
+   seen.push(args.p_action);
+   if(args.p_action==='acquire'){
+    assert.equal(args.p_reason,'parallel');
+    return {data:{phase:'off',lease:'desk'}};
+   }
+   return {data:true};
+  }};
+  let handle;
+  require('node:vm').runInNewContext(code,{
+   Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
+   MOBILERUN_TEST_DEVICE_ID,DESK_DEVICE,deskTick,createClient:()=>db,
+   createDirectLineReader:()=>({}),createLlmSourceCapture:()=>({}),createLlmScanRunner:()=>({}),createLlmPreparedRecovery:()=>({}),
+   relayTick:async({phone})=>seen.push(phone.deviceId),
+   mobilerunPhone:({deviceId})=>({deviceId,status:async()=>{
+    if(mode==='desk-error')throw Error('offline');
+    return {state:'stopped',busy:false};
+   },resume:async()=>seen.push(deviceId)})
+  });
+  const result=await handle(new Request('https://test.invalid/relay',{method:'POST',
+   headers:{'x-relay-worker':mode==='unauthorized'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}}));
+  assert.equal(result.status,mode==='unauthorized'?401:204);
+  assert.deepEqual(seen,mode==='unauthorized'?[]:mode==='both'?['acquire','start',DESK_DEVICE,'release',MOBILERUN_TEST_DEVICE_ID]:
+   mode==='desk-error'?['acquire','release',MOBILERUN_TEST_DEVICE_ID]:[MOBILERUN_TEST_DEVICE_ID]);
+ }
+});
+
 test('AC513-HOURLY-QUEUE-01 only a leased due hourly cycle can cold-boot without pending ordinary forwarding',async()=>{
  const {relayTick}=await load();
  for(const allowed of [true,false]){

@@ -97,3 +97,23 @@ test('AC510: only a revision reload blocks the picker, and stopping while it run
   assert.equal(h.probes.length, 1);
   assert.equal(h.timers.size, 0);
 });
+
+test('AC519 restores only a current authorized code draft after a successful revision read', async () => {
+  for (const change of ['same', 'staff', 'session', 'stop', 'disabled']) {
+    const h = harness(), field = h.document.getElementById('frontdeskCodes');
+    h.holdLoad(); h.start(); await h.tick();
+    field.value = '0000000001 0000000002 0000000003';
+    h.probes[0].resolve({ revision: '2' }); await h.tick();
+    assert.equal(field.disabled, true);
+    assert.equal(field.value, '');
+    if (change === 'staff') h.context.verifiedStaffId = 'other';
+    if (change === 'session') h.context.idToken = 'replacement';
+    if (change === 'stop') h.stop();
+    if (change === 'disabled') h.document.getElementById('frontdeskCodeSearch').hidden = true;
+    await h.finishLoad();
+    assert.equal(field.value, change === 'same' ? '0000000001 0000000002 0000000003' : '', change);
+    assert.equal(h.probes.length, 1);
+    assert.equal(h.loads.length, 1);
+    h.stop();
+  }
+});
