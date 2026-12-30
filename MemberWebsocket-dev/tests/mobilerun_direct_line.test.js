@@ -239,13 +239,16 @@ async function roomFixture(n){
    assert.equal(task,navId);h.active=false;
    h.skipped=results.filter(d=>d.skipped);
    for(const d of h.skipped)assert.deepEqual(d,{scanId:d.scanId,skipped:true});
-   h.finishes.push(...results.filter(d=>!d.skipped));return h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
+   h.finishes.push(...results.filter(d=>!d.skipped));
+   const accepted=h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
+   return h.desk?{queued:accepted}:accepted;
   }
   assert.fail(action);
  };
  const runner=createLlmScanRunner({phone,ownerId,reader,roomCall,call:async()=>assert.fail('legacy worker'),
   dispatchNotice:async()=>{h.notices++;if(h.hintLost)throw Error('outbox retained');}});
  h.tick=()=>runner.tick({lease:crypto.randomUUID(),snapshot:h.snapshot,device:h.device});
+ h.runner=runner;
  return h;
 }
 
@@ -736,5 +739,59 @@ test('AC513-PREVIEW: v59 already submitted reads retain exact prompt and opened-
   if(mode!=='forged')h.candidates[0].source='opened_incoming_quote';
   await h.tick();
   assert.equal(h.notices,Number(mode==='exact'));assert.equal(h.posts.length,1);
+ }
+});
+
+test('AC513-UNIFIED: creation, cancellation, scheduled and immediate wakes use the same visible-code reader and desk handoff',async()=>{
+ const {relayTick}=await import(root+'queue.mjs');
+ for(const trigger of ['created','cancelled','scheduled','immediate']){
+  const h=await roomFixture(3);
+  h.desk=true;
+  const warm=['created','cancelled'].includes(trigger);
+  let phase=warm?'owned':'off',sent=false,starts=0,leases=0,releases=0;
+  const receipt={id:'job',state:'running',taskId:'task',reference:'TEST-0123456789ABCDEF',destination:chat,eventKind:trigger};
+  const queue={
+   acquire:async()=>String(++leases),release:async()=>{releases++;},
+   snapshot:async()=>({...h.snapshot,phase,active:warm&&!sent?receipt:null}),
+   finish:async(l,id,status)=>{assert.equal(status,'sent');sent=true;return true;},
+   reserveStopAfterReceipt:async()=>assert.fail('pending room must be checked before stop')
+  };
+  const phone={
+   status:async()=>({state:phase==='off'?'stopped':'ready',busy:false}),
+   resume:async()=>{starts++;phase='starting';},
+   inspect:async()=>({verifiedTaskId:'task',terminal:true,status:'completed',
+    output:{outcome:'sent_observed',reference:receipt.reference,chat}})
+  };
+  const hourlyRunner={requested:!warm,scheduled:!warm,
+   reserve:async()=>!warm,ready:async()=>{phase='owned';return true;}};
+  const scanRunner={managedOnly:true,pending:async()=>h.active,tick:h.runner.tick};
+  const run=()=>relayTick({queue,phone,scanRunner,hourlyRunner,now:()=>0});
+  assert.equal(await run(),warm?'llm_scan_ready':'resume',trigger);
+  assert.equal(await run(),'llm_navigation_submitted',trigger+' starts as soon as the managed lease is ready');
+  const [a,b]=h.candidates;
+  h.patch.output.coverage='partial';
+  h.patch.output.replies=[{...b,replyText:'預約成功'},{...a,replyText:'已登記'}];
+  assert.equal(await run(),'desk_queued',trigger);
+  assert.equal(h.posts.length,1);
+  assert.match(h.posts[0].task,/禁止點擊引用框/);
+  assert.deepEqual(h.finishes.map(d=>d.scanId),h.row.items.slice(0,2).map(x=>x.scanId));
+  assert.deepEqual(h.skipped,[]);
+  assert.equal(h.notices,0,'only the authorized desk may issue confirmation');
+  assert.equal(starts,warm?0:1);
+  assert.equal(leases,releases);
+ }
+});
+
+test('AC513-UNIFIED: a scheduled start may only read the newly owned, authorized and empty lane',async()=>{
+ const {relayTick}=await import(root+'queue.mjs');
+ for(const change of [{enabled:false},{phase:'stopping'},{active:{id:'new'}},{externalReadyOwner:true}]){
+  let owned=false,released=false;
+  const queue={acquire:async()=> 'test-lease',release:async()=>{released=true;},
+   snapshot:async()=>({enabled:true,externalReadyOwner:false,queued:0,active:null,...(owned?{phase:'owned',...change}:{phase:'starting'})})};
+  const phone={status:async()=>({state:'ready',busy:false})};
+  const hourlyRunner={ready:async()=>{owned=true;return true;}};
+  const scanRunner={managedOnly:true,tick:async()=>assert.fail('no read after a changed snapshot')};
+  assert.equal(await relayTick({queue,phone,hourlyRunner,scanRunner}),'reconciled');
+  assert.equal(released,true);
  }
 });
