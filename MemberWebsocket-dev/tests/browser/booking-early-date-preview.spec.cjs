@@ -945,7 +945,7 @@ test('AC448-CATALOG-05: saved admin alternatives reach the real member review th
   } finally {h.hold.release();}
 });
 
-for (const width of [390,1280]) test('AC448-CATALOG-06: delayed inventory and a service repaint preserve only an eligible keyboard choice '+width,async({page})=>{
+for (const width of [320,390,1280]) test('AC448-CATALOG-06: delayed inventory and a service repaint preserve only an eligible keyboard choice '+width,async({page})=>{
   await page.setViewportSize({width,height:844});
   const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,offerDetails:true,holdBenefits:true});
   try {
@@ -962,6 +962,19 @@ for (const width of [390,1280]) test('AC448-CATALOG-06: delayed inventory and a 
     await expect(details).toHaveJSProperty('open',true);
     const choice=page.locator('#bookingBenefitsList input');
     await expect(choice).toBeVisible();
+    // The ticket decoration must not intercept the checkbox even when a normal
+    // keyboard selection works. Exercise the actual pointer target after repaint.
+    await choice.scrollIntoViewIfNeeded();
+    expect(await choice.evaluate(input=>{
+      const r=input.getBoundingClientRect();
+      return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===input;
+    })).toBe(true);
+    await choice.check();
+    await expect(choice).toBeChecked();
+    await expect(page.locator('#bookingBenefitLimits')).toContainText('當日還可選 0 張');
+    await choice.uncheck();
+    await expect(choice).not.toBeChecked();
+    await expect(page.locator('#bookingBenefitLimits')).toContainText('當日還可選 1 張');
     await choice.focus();
     const repaint=id=>page.evaluate(serviceId=>BookingBenefits.setServiceContext([{serviceId,amount:600}],1),id);
     await repaint('80000000-0000-4000-8000-000000000001');
