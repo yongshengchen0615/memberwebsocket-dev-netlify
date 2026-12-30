@@ -75,7 +75,7 @@ test('production preflights protection before scheduling an environment and fenc
   assert.match(publish, /environment: production\n/);
   assert.match(publish, /needs.production_gate.outputs.environment_id/);
   let at = -1;
-  for (const item of ['node scripts/check-preview-ci.mjs', 'production-release-guard.mjs before',
+  for (const item of ['node scripts/check-preview-ci.mjs', 'production-release-guard.mjs bind',
     'verify-retired-endpoints.mjs --production', 'supabase-release.mjs --deploy',
     'production-release-guard.mjs before', 'netlify-cli@23.11.0 deploy --prod', '--json',
     'production-release-guard.mjs after', 'production-release-guard.mjs after', 'Published production site matches']) {
