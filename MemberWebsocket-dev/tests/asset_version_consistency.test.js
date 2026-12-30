@@ -32,6 +32,12 @@ test('application entry pages do not render escaped newline text', () => {
   }
 });
 
+test('AC457: member identity changes and retained phone handling use refreshed scripts', () => {
+  const html = read('member/index.html');
+  assert.match(html, /\.\/app\.js\?[^"]+member-identity=20261230-1/);
+  assert.match(html, /\.\/profile-unified-edit\.js\?[^"]+member-regions=20261230-4/);
+});
+
 test('shared membership assets use one cache version across every client entry', () => {
   const memberSystemPages = ['admin/index.html', 'member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html'];
   for (const relativePath of memberSystemPages) {
@@ -43,6 +49,7 @@ test('shared membership assets use one cache version across every client entry',
     const html = read(relativePath);
     assert.match(html,/user-tour\.js[^"]+tier-exit-refresh=20261227-2/,relativePath+' delayed tour exit cache');
     assert.match(html,/monthly-tier-benefits\.js[^"]+tier-exit-refresh=20261227-2/,relativePath+' pending tier render cache');
+    assert.match(html,/monthly-tier-benefits\.js[^"]+member-perks-title=20261230-1/,relativePath+' shared benefits heading cache');
     assert.match(html,/user-tour\.js[^"]+tier-disclosure=20261227-1/,relativePath+' nested tier practice cache');
     assert.match(html,/user-tour\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive tour cache');
     assert.match(html,/user-practice\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive practice cache');
