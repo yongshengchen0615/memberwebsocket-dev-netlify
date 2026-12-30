@@ -3900,7 +3900,7 @@
   // The version flag coordinates presentation only. Every request is authorized by the server.
   let qualificationPending=null,qualificationBusy=false,merchantApplicationPending=null,merchantApplicationTarget=null,merchantApplicationBusy=false;
   let reviewPending=null,reviewSelection=null,reviewBusy=false;
-  let applicationRemovalBusy=false,ownerApplicationRevision=0;
+  let applicationRemovalBusy=false,ownerApplicationRevision=0,ownerAccountRead=null;
   const uncertainRemovals=new Map();
   function clearPrivateMerchant(){
     window.MerchantNameEditor?.unmount(el('merchantNameWorkspaceButton'));
@@ -4092,9 +4092,23 @@
       if(qualification?.status==='pending')qualificationPending=null;
     }
   }
-  async function refreshAccount(){
-    if(refreshBusy||qualificationBusy||merchantApplicationBusy)return;
-    refreshBusy=true;
+  async function refreshAccount({afterConflict=false}={}){
+    if(afterConflict){
+      // A read started before a conflicting write cannot resolve its outcome.
+      // Invalidate it, then share a single fresh read with any reconnect.
+      const credential=state.idToken,revision=++ownerApplicationRevision;
+      if(ownerAccountRead)await ownerAccountRead;
+      if(!workspaceAlive()||!credential||credential!==state.idToken||revision!==ownerApplicationRevision
+        ||document.hidden||navigator.onLine===false)return false;
+    }
+    if(ownerAccountRead)return ownerAccountRead;
+    // A definitive conflict clears the pending write but keeps the form
+    // locked until reconciliation. Reentry can still refresh during that wait.
+    if(refreshBusy||qualificationBusy||(merchantApplicationBusy&&merchantApplicationPending))return;
+    ownerAccountRead=readOwnerAccount();
+    return ownerAccountRead;
+  }
+  async function readOwnerAccount(){
     const readGeneration=platformReentryGeneration,credential=state.idToken,revision=ownerApplicationRevision;
     const current=()=>workspaceAlive()&&readGeneration===platformReentryGeneration&&credential===state.idToken&&revision===ownerApplicationRevision;
     try{
@@ -4117,7 +4131,7 @@
       return true;
     }catch(error){if(current())el('platformStatus').textContent=error.message;return false;}
     finally{
-      refreshBusy=false;
+      ownerAccountRead=null;
       if(readGeneration!==platformReentryGeneration&&credential===state.idToken&&!document.hidden&&navigator.onLine!==false)void refreshMine();
     }
   }
@@ -4232,23 +4246,32 @@
         ...(merchantApplicationTarget?{applicationId:merchantApplicationTarget.id,expectedVersion:merchantApplicationTarget.version}:{})};
     }
     merchantApplicationBusy=true;lockMerchantApplication(true);el('merchantApplicationMessage').textContent='正在提交商家申請…';
+    const credential=state.idToken;
+    const current=()=>workspaceAlive()&&credential===state.idToken&&el('myMerchantsWorkspace')?.hidden===false;
     try{
-      const data=await request('platform.merchant.submit',merchantApplicationPending);
+      const data=await request('platform.merchant.submit',merchantApplicationPending,current);
+      if(!current())return;
+      ownerApplicationRevision++;
       state.ownerApplications=[...state.ownerApplications.filter(item=>item.id!==data.application.id),data.application];
       merchantApplicationPending=null;merchantApplicationTarget=null;merchantApplicationBusy=false;
       merchantApplicationDialog.close();resetMerchantApplication();renderMyMerchants();
       el('merchantApplicationStatus').textContent='商家申請已送出，既有商家維持原狀。';
     }catch(error){
+      if(!current())return;
       if(!error.uncertain)merchantApplicationPending=null;
       if(error.status===409||error.code==='PLATFORM_APPLICATION_NOT_FOUND'){
-        merchantApplicationTarget=null;merchantApplicationBusy=false;await refreshAccount();
+        merchantApplicationTarget=null;await refreshAccount({afterConflict:true});
+        if(!current())return;
         merchantApplicationDialog.close();
         el('merchantApplicationStatus').textContent='商家資料已更新，請重新開啟申請視窗確認。'+error.message;
       }else el('merchantApplicationMessage').textContent=error.message;
     }finally{
-      merchantApplicationBusy=false;lockMerchantApplication(Boolean(merchantApplicationPending));
-      el('submitMerchantApplication').disabled=false;
-      el('submitMerchantApplication').textContent=merchantApplicationPending?'重試相同商家申請':merchantApplicationTarget?'重新提交此商家':'提交商家申請';
+      merchantApplicationBusy=false;
+      if(current()){
+        lockMerchantApplication(Boolean(merchantApplicationPending));
+        el('submitMerchantApplication').disabled=false;
+        el('submitMerchantApplication').textContent=merchantApplicationPending?'重試相同商家申請':merchantApplicationTarget?'重新提交此商家':'提交商家申請';
+      }
     }
   });
   function applicationRemovalButton(application,asReviewer){
@@ -4288,7 +4311,7 @@
         else uncertainRemovals.delete(application.id);
         if(error.uncertain||error.status===404||error.status===409){
           if(asReviewer)await refreshRoot({manual:true});
-          else await refreshAccount();
+          else await refreshAccount({afterConflict:true});
           if(!current())return;
           const present=(asReviewer?state.applications:state.ownerApplications).some(row=>row.id===application.id);
           if(!present)uncertainRemovals.delete(application.id);
