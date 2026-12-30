@@ -1447,6 +1447,35 @@ for (const width of [320,1280]) test('AC505-031: multi-activity technician date 
  }finally{h.hold.release();}
 });
 
+test('AC505-C07: keyboard focus keeps enlarged tablet technician labels inside the viewport',async({page})=>{
+ await page.setViewportSize({width:820,height:828});
+ const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true,manyDateStaff:true});
+ h.hold.release();
+ const tracks=page.locator('#bookingDateTechnicianChoices .booking-date-technician-track');
+ const boxes=tracks.nth(1).locator('input');
+ await expect(boxes).toHaveCount(7);
+ await tracks.locator('label span').evaluateAll(names=>{
+  for(const name of names)name.style.fontSize=parseFloat(getComputedStyle(name).fontSize)*2+'px';
+ });
+ const next=boxes.nth(3);
+ await boxes.nth(2).focus();
+ // Leave the checkbox inside the viewport but the bottom of its label below it.
+ const height=await next.evaluate(el=>Math.ceil(el.getBoundingClientRect().bottom)+2);
+ await page.setViewportSize({width:820,height});
+ const bounds=()=>next.evaluate(el=>{
+  const label=el.closest('label').getBoundingClientRect();
+  return {top:label.top,bottom:innerHeight-label.bottom,control:innerHeight-el.getBoundingClientRect().bottom};
+ });
+ expect((await bounds()).control).toBeGreaterThan(0);
+ expect((await bounds()).bottom).toBeLessThan(0);
+ await page.keyboard.press('Tab');
+ await expect(next).toBeFocused();
+ expect((await bounds()).bottom).toBeGreaterThanOrEqual(4);
+ expect((await bounds()).top).toBeGreaterThanOrEqual(4);
+ await expect(next).not.toBeChecked();
+ await expect(tracks.nth(0).locator('input:checked')).toHaveCount(0);
+});
+
 for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigation reveals complete grouped technician labels '+width+'x'+scale,async({page})=>{
  await page.setViewportSize({width,height:844});
  const h=await fixture(page,{technicianFilter:true,multiPrimaryDateStaff:true,manyDateStaff:true});
