@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const fixture=require('../fixtures/booking-event-setup.cjs');
-const target='20261230050000_platinum_exchange';
+const target='20261230064800_platinum_exchange';
 const sql=n=>fs.readFileSync(path.join(__dirname,'../../../supabase/migrations',n+'.sql'),'utf8');
 const uuid=()=>crypto.randomUUID();
 const features={membership:true,points:true,booking:true};

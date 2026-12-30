@@ -129,7 +129,7 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
   // rolled back to leave the original correction assertions and balances intact.
   const verifyPayments=expected=>db.transaction(async tx=>{
    await tx.exec('savepoint payment_check');
-   await tx.exec(migration('20261230050000_platinum_exchange.sql'));
+   await tx.exec(migration('20261230064800_platinum_exchange.sql'));
    await tx.query(`insert into platform_private.platinum_exchange_settings(tenant_id,version,enabled,enabled_since,minutes,points,weekly_limit,cards)
      values($1,1,true,now()-interval '1 day',60,2,4,array[$2::uuid])`,[t.id,card]);
    await tx.query(`insert into platform_private.platinum_thresholds(tenant_id,effective_at,required_minutes)
