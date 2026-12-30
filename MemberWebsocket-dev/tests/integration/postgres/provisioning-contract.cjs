@@ -767,6 +767,28 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   assert.equal(JSON.stringify(list).includes('phone'),false);
   assert.deepEqual((await admin({...search,query:'%'})).members,[]);
   assert.deepEqual((await admin(search,secondOwner,elsewhere.id)).members,[]);
+  const operator='U'+'6'.repeat(32);
+  const op=(input,grant=1)=>admin(input,operator,shop.id,grant);
+  const actions=['booking.edit','membership.records-scoped','membership.records'];
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[shop.id,operator,{booking:true,membership:true},actions]);
+  await assert.rejects(op(search),/ADMIN_REQUIRED/);
+  await db.query(`insert into ${s}.admins(line_user_id,display_name,role,status) values($1,'Test','admin','active')`,[operator]);
+  await assert.rejects(op(search,2),/BUSINESS_FORBIDDEN/);
+  assert.deepEqual((await op(search)).members,list.members);
+  const changeGrant=(grants,features={booking:true,membership:true})=>db.query(
+    `update platform_private.merchant_admin_grants set action_grants=$3,feature_grants=$4 where tenant_id=$1 and login_line_user_id=$2`,
+    [shop.id,operator,grants,features]);
+  await changeGrant(actions.slice(0,2));
+  await assert.rejects(op(search),/OPERATOR_ACTION_FORBIDDEN/);
+  await changeGrant(actions.slice(1));
+  await assert.rejects(op(search),/BUSINESS_FORBIDDEN|OPERATOR_ACTION_FORBIDDEN/);
+  await changeGrant(actions,{booking:true});
+  await assert.rejects(op(search),/BUSINESS_FORBIDDEN/);
+  await changeGrant(actions);
+  await db.query(`update ${s}.admins set status='disabled' where line_user_id=$1`,[operator]);
+  await assert.rejects(op(search),/ADMIN_REQUIRED/);
   const profile={operation:'profile',memberId};
   await assert.rejects(admin(profile,secondOwner,elsewhere.id),/PROXY_MEMBER_UNAVAILABLE/);
   await db.query(`update ${s}.members set status='disabled' where id=$1`,[memberId]);
