@@ -242,7 +242,7 @@
         ...holes.map(box=>svgNode('rect',{...box,fill:'black'})));
     }
     if(!controls.includes(document.activeElement)&&document.activeElement!==document.body&&
-       !s.redirecting&&controls.length) {
+       document.activeElement!==s.returnedFocus&&!s.redirecting&&controls.length) {
       // Avoid invoking a phone keyboard just by opening a guide.
       const item=controls.find(n=>n.matches('button,summary'))||controls[0];
       item.focus({preventScroll:true});
@@ -302,6 +302,7 @@
     const owner=target.closest('button,input,textarea,select,summary,a[href],[role="button"],[contenteditable="true"]');
     const label=target.closest('label');
     if(event.type==='blur'){
+      if(s.returnedFocus===target)s.returnedFocus=null;
       if(s.typing===target){s.typing=null;queueMicrotask(()=>paintSpotlight(s));}
       return;
     }
@@ -312,6 +313,9 @@
     }
     if(event.type==='focus'||event.type==='focusin'){
       stop();
+      // The date dialog may return focus to its exact trigger once. It is
+      // still covered and absent from the activation list and Tab cycle.
+      if(s.owner.returnFocus===target){s.returnedFocus=target;return;}
       if(!s.redirecting){
         s.redirecting=true;
         try{

@@ -558,3 +558,32 @@ test('R4 spotlight follows original calendar controls, nested scrolling, touch a
  await expect(page.locator('#openMemberTour')).toBeFocused();await previous.click();
  expect(await page.evaluate(()=>outsidePracticeEvents)).toContain('click');
 });
+
+test('R4 spotlight returns focus once to the refreshed date without enabling it on completion',async({page})=>{
+ const original=await startDatePractice(page,'mixed');
+ const day=page.locator('[data-calendar-date="2026-12-12"]');
+ const finish=page.locator('#memberTourNext');
+ await day.click();
+ await refreshPracticeItems(page,[{...locked,title:'教學更新後的活動'}]);
+ await page.locator('#closeCalendarDetailButton').click();
+ await expect(day).toBeFocused();
+ await expect(finish).toHaveAttribute('data-native-practice-target','true');
+ await day.evaluate(button=>{
+  window.dayOperations=[];
+  for(const type of ['click','keydown','touchstart','pointerdown','focus'])button.addEventListener(type,()=>dayOperations.push(type));
+ });
+ await page.keyboard.press('Enter');
+ await page.keyboard.press('Space');
+ await day.click();
+ if(await page.evaluate(()=>navigator.maxTouchPoints>0))await day.tap();
+ await expect(page.locator('#calendarDetailModal')).toBeHidden();
+ await expect(day).toBeFocused();
+ await page.keyboard.press('Tab');
+ await expect(finish).toBeFocused();
+ await spotlight(page,finish,day);
+ expect(await page.evaluate(()=>dayOperations)).toEqual([]);
+ await finish.click();
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
+ await expect(page.locator('#openMemberTour')).toBeFocused();
+ await expect(page.locator('#monthTitle')).toHaveText(original);
+});
