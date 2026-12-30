@@ -1511,6 +1511,8 @@
   }
 
   function updateConfirmationAction() {
+    // Returning to the draft revokes an earlier click, even if the new review looks identical.
+    state.confirmationRevision = (state.confirmationRevision || 0) + 1;
     state.confirmationDirect = skipsBenefitReview();
     state.confirmationBenefits = JSON.stringify(currentBenefits());
     window.BookingBenefits?.renderSummary?.(els.bookingConfirmSummary);
@@ -1674,9 +1676,10 @@
     if(practiceAtEntry&&(!practiceValid()||practiceAtEntry.completed))return;
     const editReview=practiceAtEntry?.editReview;
     const modal = els.bookingConfirmModal;
+    const revision = state.confirmationRevision;
     if (state.submitting || modal.classList.contains('hidden')) return;
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
-    if (state.submitting || modal.classList.contains('hidden')) return;
+    if (revision !== state.confirmationRevision || state.submitting || modal.classList.contains('hidden')) return;
     if(practiceAtEntry!==state.nativePractice||(practiceAtEntry&&!practiceValid()))return;
     if(editReview!==practiceAtEntry?.editReview || (editReview && editReview.editing!==state.editing))return;
     if(editReview && !currentPracticeEditSlot(editReview))

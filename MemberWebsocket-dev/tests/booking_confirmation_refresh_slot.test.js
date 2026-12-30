@@ -48,6 +48,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     slotHint: element(),
     submitBookingButton: element(),
     bookingConfirmModal: element(),
+    bookingBenefits: element(),
     confirmBookingButton: element(),
   };
   const messages = [];
@@ -116,10 +117,10 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     section('  function selectSlot(', '\n  function reminderPreference('),
     section('  function reminderStart(', '\n  function resetReminderPreference('),
     section('  function reminderReviewChanged(', '\n  function openConfirmation('),
-    section('  function skipsBenefitReview(', '\n  function updateConfirmationAction('),
+    section('  function skipsBenefitReview(', '\n  function benefitsReviewChanged('),
     section('  function benefitsReviewChanged(', '\n  function updateBenefitControls('),
     section('  async function confirmBooking(', '\n  async function submitReviewedBooking('),
-    '({refresh, loadSlots, selectSlot, confirmBooking})',
+    '({refresh, loadSlots, selectSlot, updateConfirmationAction, confirmBooking})',
   ].join('\n'), context);
   return { state, els, messages, requests, functions, setSkipReview(value) { window.BookingGroupUI.skipsBenefitReview=()=>value; } };
 }
@@ -160,6 +161,28 @@ test('AC-003: tapping submit while automatic slot revalidation is pending waits 
   assert.equal(h.state.selectedSlot?.startTime, '15:30');
   assert.equal(h.requests.filter(r=>r.action==='submit-reviewed').length,1);
   assert.deepEqual(h.messages, []);
+});
+
+test('AC507-03: completing a pending slot check cannot submit a reopened review', async () => {
+  const deferredSlot = Promise.withResolvers();
+  const h = createHarness({deferredSlot});
+  h.functions.updateConfirmationAction();
+  const refresh = h.functions.refresh(false);
+  for (let i = 0; i < 10 && !h.state.loadingSlots; i++) await Promise.resolve();
+  assert.equal(h.state.loadingSlots, true);
+  const original = h.functions.confirmBooking();
+  h.els.bookingConfirmModal.classList.add('hidden');
+  // Re-open with the same time and offers while the old review still awaits its refresh.
+  h.els.bookingConfirmModal.classList.remove('hidden');
+  h.functions.updateConfirmationAction();
+  deferredSlot.resolve();
+  assert.equal(await refresh,true);
+  await original;
+  const writes = () => h.requests.filter(r=>r.action==='submit-reviewed').length;
+  assert.equal(writes(),0);
+  assert.equal(h.els.bookingConfirmModal.classList.contains('hidden'),false);
+  await h.functions.confirmBooking();
+  assert.equal(writes(),1);
 });
 
 test('AC-004: an outdated slot candidate never restores for a different date or selection', async () => {
