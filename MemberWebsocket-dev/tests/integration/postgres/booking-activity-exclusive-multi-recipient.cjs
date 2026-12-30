@@ -125,6 +125,44 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
    await assert.rejects(complete(booking,version),/BOOKING_CONFLICT/);
    assert.deepEqual(await ledger(booking),awards);
   });
+  // Exercise #450 against the actual frozen #505 allocation. The transaction is
+  // rolled back to leave the original correction assertions and balances intact.
+  const verifyPayments=expected=>db.transaction(async tx=>{
+   await tx.exec('savepoint payment_check');
+   await tx.exec(migration('20261230094500_platinum_exchange.sql'));
+   await tx.query(`insert into platform_private.platinum_exchange_settings(tenant_id,version,enabled,enabled_since,minutes,points,weekly_limit,cards)
+     values($1,1,true,now()-interval '1 day',60,2,4,array[$2::uuid])`,[t.id,card]);
+   await tx.query(`insert into platform_private.platinum_thresholds(tenant_id,effective_at,required_minutes)
+     select $1,now()-interval '1 day',required_service_minutes from ${s}.membership_tier_settings where tier_key='platinum'`,[t.id]);
+   for(const member of [m,b]){
+    await tx.query(`insert into ${s}.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id,created_at)
+     select ${s}.new_public_id('SE'),$1,required_service_minutes,'Test','fixture',$2,now()-interval '1 day'
+     from ${s}.membership_tier_settings where tier_key='platinum'`,[member,crypto.randomUUID()]);
+   }
+   const list=async()=>(await tx.query(`select platform_private.platinum_pending(t,now()-interval '1 day',$2,0) rows
+    from platform_private.tenants t where t.id=$1`,[t.id,booking])).rows[0].rows;
+   const pending=await list();
+   assert.deepEqual(pending.map(r=>[r.memberId,r.minutes]).sort(),expected.sort());
+   if(expected.length===2){
+    const claim='QA-'+crypto.randomUUID().slice(0,12);
+    await tx.query(`with coupon as (
+      insert into ${s}.event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by)
+       values($1,'Fixture','coupon','active','system','system') returning id)
+      insert into ${s}.event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title)
+       select $1,id,$2,'coupon','Fixture' from coupon`,[claim,m]);
+    await tx.query(`insert into ${s}.booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,title_snapshot,status)
+     values($1,$2,'event',$3,'Fixture','pending')`,[booking,m,claim]);
+    assert.deepEqual(await list(),[],'any pending coupon excludes the entire group');
+    await tx.query(`update ${s}.booking_benefit_selections set status='cancelled' where booking_id=$1`,[booking]);
+    assert.deepEqual(await list(),pending,'released selection restores only each recipient’s own minutes');
+    await tx.query(`update ${s}.booking_participant_items set unit_price_amount=0 where participant_id=$1`,
+      [pending.find(row=>row.memberId===m).participantId]);
+    assert.deepEqual((await list()).map(r=>r.memberId),[b],'free service provides no paid minutes');
+   }
+   await tx.exec('rollback to savepoint payment_check');
+  });
+  await tests.test('AC450-011 regular minutes by participant, excluding bonuses, coupons and free service',
+    ()=>verifyPayments([[m,30],[b,60]]));
   await tests.test('B correction uses original recipient and conversion, does not touch A normal, applies once',async()=>{
    const version=(await one('select updated_at::text from S.bookings where id=$1',[booking])).updated_at;
    const revision=(await one('select version from platform_private.tenants where id=$1',[t.id])).version;
@@ -193,5 +231,6 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
    assert.equal((await call(true,preview)).adjustment.alreadyApplied,true);
    assert.deepEqual([await read(m),await read(b),await points(m),await points(b)],[30,0,1,0]);
   });
+  await tests.test('AC450-011 corrected-away companion cannot be confirmed',()=>verifyPayments([[m,30]]));
  }finally{await db.close();}
 });

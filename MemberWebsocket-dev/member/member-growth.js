@@ -424,7 +424,13 @@
           const item = document.createElement('li');
           // This projection provides labels only. "未成立" covers multiple outcomes.
           if (row.statusLabel === '待確認') item.dataset.bookingTone = 'pending';
-          item.textContent = [row.bookingDate, row.startTime, row.statusLabel].filter(Boolean).join('　');
+          item.textContent = [row.bookingDate, row.startTime].filter(Boolean).join('　');
+          if (row.statusLabel) {
+            const label = document.createElement('strong');
+            label.className = 'member-booking-status';
+            label.textContent = row.statusLabel;
+            item.append(item.textContent ? '　' : '', label);
+          }
           return item;
         }));
         loaded = true;
