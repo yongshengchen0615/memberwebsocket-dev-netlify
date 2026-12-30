@@ -6,7 +6,7 @@ const scanId='b1234567-1234-4234-8234-123456789012',jobId='d1234567-1234-4234-82
 const reference='10aabbcc-1234-4f00-8000-001122334455',bookingCode='10aabbcc12';
 const sendId='c1234567-1234-4234-8234-123456789012',navId='e1234567-1234-4234-8234-123456789012';
 const original={chat,reference,jobId,taskId:sendId,terminalWitness:true,transportReference:'TEST-D123456712344234'};
-const quote={source:'opened_incoming_quote',bookingCode,replyText:'我幫您排好了！\n謝謝😊',intent:'confirmed'};
+const quote={source:'visible_incoming_quote',bookingCode,replyText:'我幫您排好了！\n謝謝😊',intent:'confirmed'};
 const output={outcome:'observed',chat,replies:[quote]};
 const msg='a'.repeat(64);
 
@@ -134,7 +134,7 @@ test('AC513-DIRECT-05: complete provider fields with JSON replies work only when
  assert.deepEqual(directLineOutput({output:null,message},chat),[quote]);
  assert.deepEqual(directLineOutput({output:JSON.stringify(output)},chat),[quote]);
  for(const other of [message+'instruction',message.replace('observed','uncertain'),message.replace(chat,chat+'2'),
-   message.replace('replies: ','replies: text '),message.replace('opened_incoming_quote','plain')]){
+   message.replace('replies: ','replies: text '),message.replace('visible_incoming_quote','plain')]){
   assert.equal(directLineOutput({output:null,message:other},chat),null);
  }
  assert.equal(directLineOutput({output:'invalid',message},chat),null);
@@ -145,7 +145,7 @@ test('AC513-DIRECT-06: read the matching visible reply immediately, never wait f
  const {h}=await setup();assert.ok(await h.send());assert.equal(await h.tick(),'llm_navigation_submitted');
  const request=h.posts[0];
  assert.match(request.task,/最新.*畫面/);
- assert.match(request.task,/找到.*立即回傳/);
+ assert.match(request.task,/引用框.*直接讀.*完整十碼/);
  assert.match(request.task,/最多.*20/);
  assert.doesNotMatch(request.task,/不足 20 則讀到開頭|每則符合條件的引用均獨立列出/);
  assert.match(request.task,/前兩碼「10」/);
@@ -161,33 +161,30 @@ test('AC513-DIRECT-06: read the matching visible reply immediately, never wait f
  await wrong.tick();assert.equal(wrong.notices,0);assert.equal(wrong.finishes.length,0);
 });
 
-test('AC513-DIRECT-07: a native quote must be opened even if the preview already shows all ten characters',async()=>{
+test('AC513-DIRECT-07: read only the visible quote, never navigate back or accept another source',async()=>{
  const {h}=await setup();assert.ok(await h.send());await h.tick();
  const {task,outputSchema}=h.posts[0];
- assert.match(task,/記住.*回覆正文/);
- assert.match(task,/必須點開.*引用.*原(始|件)/);
- assert.match(task,/即使.*預覽.*十碼/);
- assert.match(task,/只從.*原(始|件).*完整十碼/);
- assert.doesNotMatch(task,/截斷才|看得見完整十碼就直接讀/);
- assert.deepEqual(outputSchema.properties.replies.items.properties.source.enum,['opened_incoming_quote']);
+ assert.match(task,/禁止點擊引用框.*跳回/);
+ assert.match(task,/原生引用.*完整十碼/);
+ assert.match(task,/截斷.*不要猜/);
+ assert.doesNotMatch(task,/必須點開|跳回的原件|只從原件/);
+ assert.deepEqual(outputSchema.properties.replies.items.properties.source.enum,['visible_incoming_quote']);
  h.patch={output:{...output,replies:[{...quote,source:'incoming_quote'}]}};
  await h.tick();assert.equal(h.finishes.length,0);assert.equal(h.notices,0);
 });
 
-test('AC513-DIRECT-08: check for competing native replies before jumping, only from latest back to the original or the 20-message limit',async()=>{
+test('AC513-DIRECT-08: check competing visible quotes from the latest messages without jumping',async()=>{
  const {h}=await setup();assert.ok(await h.send());await h.tick();
  const {task}=h.posts[0];
- const check=task.indexOf('先檢查同碼');
- assert.ok(check>0&&check<task.indexOf('必須點開'));
- assert.match(task,/最新.*往前.*原始預約.*最多.*20/);
- assert.match(task,/未檢查完.*不可.*回傳確認/);
+ assert.match(task,/最新.*往前.*最多.*20/);
+ assert.match(task,/衝突.*不能確認/);
  assert.match(task,/同碼多則.*uncertain/);
  assert.doesNotMatch(task,/找到後立即回傳/);
  h.patch={output:{...output,replies:[quote,{...quote,replyText:'取消這一筆',intent:'not_confirmed'}]}};
  await h.tick();assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
 });
 
-test('AC513-ROOM-01: one prompt starts at latest, opens all matching quotes, and returns to latest after each one',async()=>{
+test('AC513-ROOM-01: one prompt reads only visible quote previews and returns to latest',async()=>{
  const {directLineSpec}=await import(root+'direct-line.mjs');
  const references=[reference,'10ff00ff-0022-4f00-8000-001122334455','23456789-abcd-4234-9234-123456789012'];
  for(const refs of [[reference],references]){
@@ -195,14 +192,14 @@ test('AC513-ROOM-01: one prompt starts at latest, opens all matching quotes, and
   assert.ok(request,'room prompt missing');
   assert.match(request.task,/回到最新訊息.*向下箭頭/);
   assert.match(request.task,/最近 20 則/);
-  assert.match(request.task,/逐一.*必須點開.*引用.*即使.*十碼/);
-  assert.match(request.task,/只從.*原件.*完整十碼/);
-  assert.match(request.task,/每次.*回到最新訊息.*下一則/);
+  assert.match(request.task,/禁止點擊引用框.*跳回/);
+  assert.match(request.task,/引用框.*直接讀.*完整十碼/);
+  assert.doesNotMatch(request.task,/必須點開|跳回的原件|只從原件/);
   assert.match(request.task,/結束前.*最新訊息/);
   assert.match(request.task,/同碼多則.*uncertain/);
   assert.doesNotMatch(request.task,/立即回傳|不需返回/);
   for(const r of refs)assert.ok(!request.task.includes(r.replaceAll('-','').slice(0,10)));
-  assert.deepEqual(request.outputSchema.properties.replies.items.properties.source.enum,['opened_incoming_quote']);
+  assert.deepEqual(request.outputSchema.properties.replies.items.properties.source.enum,['visible_incoming_quote']);
  }
  for(const refs of [[],[reference,'invalid'],Array.from({length:11},()=>crypto.randomUUID())]){
   assert.equal(directLineSpec({chat,scanId,ownerId,references:refs}),null);
@@ -233,19 +230,25 @@ async function roomFixture(n){
  const roomCall=async(action,l,id,task,results)=>{
   h.events.push(action);
   if(!h.active)return null;
+  if(action==='scope'&&h.unavailable){h.unavailable=false;return null;}
   if(action==='take'||action==='scope')return structuredClone({...h.row,remainingMs:h.ms});
   assert.equal(id,scanId);
   if(action==='bind'){assert.equal(task,navId);h.row.navTaskId=task;return true;}
   if(action==='discard'||action==='timeout'){h.active=false;return true;}
   if(action==='finish'){
    assert.equal(task,navId);h.active=false;
-   h.finishes.push(...results);return h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
+   h.skipped=results.filter(d=>d.skipped);
+   for(const d of h.skipped)assert.deepEqual(d,{scanId:d.scanId,skipped:true});
+   h.finishes.push(...results.filter(d=>!d.skipped));
+   const accepted=h.accepted?results.filter(d=>d.intent==='confirmed').length:0;
+   return h.desk?{queued:accepted}:accepted;
   }
   assert.fail(action);
  };
  const runner=createLlmScanRunner({phone,ownerId,reader,roomCall,call:async()=>assert.fail('legacy worker'),
   dispatchNotice:async()=>{h.notices++;if(h.hintLost)throw Error('outbox retained');}});
  h.tick=()=>runner.tick({lease:crypto.randomUUID(),snapshot:h.snapshot,device:h.device});
+ h.runner=runner;
  return h;
 }
 
@@ -306,7 +309,7 @@ test('AC513-ROOM-04: external, busy, queued, low budget, stale task or lease, wr
  }
 });
 
-test('AC513-REGISTER-01: observed and correctly opened 已登記 confirms even when classified uncertain',async()=>{
+test('AC513-REGISTER-01: observed and visible 已登記 confirms even when classified uncertain',async()=>{
  for(const text of ['已登記','已登記！','確認預約','預約成功','預約成立','已幫您預約','已幫你安排好了','有幫您保留時段','這筆有排到','已排好了','已經幫您登記好了，謝謝']){
   const h=await roomFixture(1);
   assert.equal(await h.tick(),'llm_navigation_submitted');
@@ -338,10 +341,10 @@ test('AC513-REGISTER-02: only an unconditional whole reply on the unique verifie
  }
 });
 
-test('AC513-REGISTER-03: mixed room retains one read with an original-based stopping point and independent decisions',async()=>{
+test('AC513-REGISTER-03: mixed room retains one read with an bounded visible-quote search and independent decisions',async()=>{
  const h=await roomFixture(3);await h.tick();
  const task=h.posts[0].task;
- assert.match(task,/已登記/);assert.match(task,/候補/);assert.match(task,/原始預約.*為止.*最多最近 20 則/);
+ assert.match(task,/已登記/);assert.match(task,/候補/);assert.match(task,/從最新.*最多最近 20 則/);
  assert.match(task,/不必.*20 則/);
  assert.doesNotMatch(task,/掃完才跳轉/);
  const [a,b,c]=h.candidates;
@@ -363,6 +366,7 @@ test('AC513-REGISTER-04: real task payload uses the new wording while the previo
   const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v55');
   delete h.patch.output.coverage;
   assert.notEqual(task,old.task);
+  h.patch.output.replies[0].source='opened_incoming_quote';
   h.patch.task=old.task+(altered?' 改寫':'');
   await h.tick();assert.equal(h.notices,altered?0:1);
  }
@@ -400,14 +404,14 @@ test('AC513-REGISTER-07: retain clear model-confirmed paraphrases beyond exact w
  assert.equal(h.notices,1);
 });
 
-test('AC513-BOUND-01: three manual-style replies arrive out of order with real coverage and no preview shortcut',async()=>{
+test('AC513-BOUND-01: three manual-style replies arrive out of order with verified visible native quote coverage',async()=>{
  const h=await roomFixture(3);
  await h.tick();
  const post=h.posts[0];
  assert.deepEqual(post.apps,['jp.naver.line.android']);
  assert.equal(post.executionTimeout,115);
  assert.match(post.task,/LINE 原生 App/);
- assert.match(post.task,/看不到.*碼.*也要點開/);
+ assert.match(post.task,/截斷.*不要猜/);
  assert.match(post.task,/全部 3 筆.*第一筆/);
  assert.match(post.task,/每次.*回到最新訊息/);
  assert.ok(post.outputSchema.required.includes('coverage'));
@@ -470,6 +474,7 @@ test('AC513-BOUND-04: an exactly bound v56 room completes during rollout, never 
   assert.match(prev.task,/截斷引用也要核對/);
   assert.notEqual(prev.task,h.posts[0].task);
   if(mode==='v56'||mode==='tampered'){
+   h.patch.output.replies[0].source='opened_incoming_quote';
    h.patch.task=prev.task+(mode==='tampered'?' ':'');
    delete h.patch.output.coverage;
   }else if(mode==='manual'){
@@ -494,6 +499,7 @@ test('AC513-BOUND-05: coverage counts corroborated unique quotes independently o
   await h.tick();
   const complete=mode==='complete';
   assert.deepEqual(h.finishes.map(x=>x.intent),complete?['confirmed','not_confirmed','uncertain']:['not_confirmed','uncertain'],mode);
+  assert.deepEqual(h.skipped.map(d=>d.scanId),mode==='duplicate'?[h.row.items[0].scanId]:[],mode);
   assert.equal(h.notices,complete?1:0,mode);
   assert.deepEqual(h.logged.map(x=>x.reason).filter(r=>r==='room_all_verified'||r==='room_partial'),
    [complete?'room_all_verified':'room_partial'],mode);
@@ -548,6 +554,7 @@ test('AC513-OPEN-03: preserve the exact v57 task and its coverage contract witho
   const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v57');
   assert.match(old.task,/未在前景先開 LINE/);
   assert.notEqual(h.posts[0].task,old.task);
+  for(const r of h.patch.output.replies)r.source='opened_incoming_quote';
   h.patch.task=old.task+(mode==='altered'?' ':'');
   if(mode==='no-coverage')delete h.patch.output.coverage;
   if(mode==='unable')h.patch.output={outcome:'uncertain',chat:'unknown',coverage:'unable_to_open',replies:[]};
@@ -669,4 +676,122 @@ test('AC519 read back the entire assigned task on Phone 2, even while busy, with
  assert.deepEqual(results,[[scanId,navId,digest]]);
  assert.equal(calls.filter(([path])=>path==='tasks').length,1);
  assert.ok(!calls.some(([path])=>path.endsWith('/stop')));
+});
+
+test('AC513-SKIP: an explicit conflict is final, a missing or unreadable reply stays eligible',async()=>{
+ for(const mode of ['unmatched','uncertain','duplicate','missing-receipt','wrong-chat','unable','no-quote']){
+  const h=await roomFixture(1);
+  await h.tick();
+  const target=h.candidates[0];
+  h.patch.output={outcome:mode==='uncertain'?'uncertain':'observed',chat:mode==='wrong-chat'?'另一房':chat,
+   coverage:mode==='unable'?'unable_to_open':mode==='no-quote'?'no_native_quote':'partial',
+   replies:mode==='duplicate'?[target,target]:mode==='missing-receipt'?[target]:[]};
+  if(mode==='missing-receipt')h.badSend=h.row.items[0].source.taskId;
+  await h.tick();
+  const skipped=mode==='duplicate';
+  assert.equal(h.events.includes('finish'),skipped,mode);
+  assert.deepEqual(h.skipped??[],skipped?[{scanId:h.row.items[0].scanId,skipped:true}]:[],mode);
+  assert.equal(h.events.includes('discard'),!skipped,mode);
+  assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
+  assert.equal(await h.tick(),null);assert.equal(h.posts.length,1);
+ }
+});
+
+test('AC513-PREVIEW: two full visible codes and a fresh unanswered booking produce exactly two proofs',async()=>{
+ const h=await roomFixture(3);await h.tick();
+ const [a,b]=h.candidates;
+ h.patch.output.coverage='partial';
+ h.patch.output.replies=[{...b,replyText:'預約成功'},{...a,replyText:'已登記'}];
+ assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.deepEqual(h.finishes.map(x=>x.scanId),h.row.items.slice(0,2).map(x=>x.scanId));
+ assert.deepEqual(h.skipped,[]);
+ assert.equal(h.posts.length,1);
+ assert.equal(h.notices,1);
+});
+
+test('AC513-PREVIEW: incomplete code, wrong source or unreadable quote never authorizes a handoff',async()=>{
+ for(const change of [{bookingCode:'123456789'},{bookingCode:'0123456789a'},{bookingCode:'123456…'},{source:'opened_incoming_quote'},{source:'self'}]){
+  const h=await roomFixture(1);await h.tick();
+  Object.assign(h.candidates[0],change);
+  await h.tick();
+  assert.equal(h.notices,0);assert.equal(h.finishes.length,0);assert.deepEqual(h.skipped??[],[]);
+ }
+});
+
+test('AC513-PREVIEW: resume a bound read on a new lease after a transient scope miss, no re-submit or premature discard',async()=>{
+ const h=await roomFixture(2);await h.tick();
+ h.unavailable=true;
+ assert.equal(await h.tick(),'llm_navigation_wait');
+ assert.equal(h.events.includes('discard'),false);
+ assert.equal(h.notices,0);
+ assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.equal(h.posts.length,1);assert.equal(h.finishes.length,2);
+});
+
+test('AC513-PREVIEW: v59 already submitted reads retain exact prompt and opened-only source, no new submissions',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ for(const mode of ['exact','modified','forged']){
+  const h=await roomFixture(1);await h.tick();
+  const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v59');
+  assert.match(old.task,/必須點開.*引用框/);
+  assert.notEqual(h.posts[0].task,old.task);
+  h.patch.task=old.task+(mode==='modified'?' ':'');
+  if(mode!=='forged')h.candidates[0].source='opened_incoming_quote';
+  await h.tick();
+  assert.equal(h.notices,Number(mode==='exact'));assert.equal(h.posts.length,1);
+ }
+});
+
+test('AC513-UNIFIED: creation, cancellation, scheduled and immediate wakes use the same visible-code reader and desk handoff',async()=>{
+ const {relayTick}=await import(root+'queue.mjs');
+ for(const trigger of ['created','cancelled','scheduled','immediate']){
+  const h=await roomFixture(3);
+  h.desk=true;
+  const warm=['created','cancelled'].includes(trigger);
+  let phase=warm?'owned':'off',sent=false,starts=0,leases=0,releases=0;
+  const receipt={id:'job',state:'running',taskId:'task',reference:'TEST-0123456789ABCDEF',destination:chat,eventKind:trigger};
+  const queue={
+   acquire:async()=>String(++leases),release:async()=>{releases++;},
+   snapshot:async()=>({...h.snapshot,phase,active:warm&&!sent?receipt:null}),
+   finish:async(l,id,status)=>{assert.equal(status,'sent');sent=true;return true;},
+   reserveStopAfterReceipt:async()=>assert.fail('pending room must be checked before stop')
+  };
+  const phone={
+   status:async()=>({state:phase==='off'?'stopped':'ready',busy:false}),
+   resume:async()=>{starts++;phase='starting';},
+   inspect:async()=>({verifiedTaskId:'task',terminal:true,status:'completed',
+    output:{outcome:'sent_observed',reference:receipt.reference,chat}})
+  };
+  const hourlyRunner={requested:!warm,scheduled:!warm,
+   reserve:async()=>!warm,ready:async()=>{phase='owned';return true;}};
+  const scanRunner={managedOnly:true,pending:async()=>h.active,tick:h.runner.tick};
+  const run=()=>relayTick({queue,phone,scanRunner,hourlyRunner,now:()=>0});
+  assert.equal(await run(),warm?'llm_scan_ready':'resume',trigger);
+  assert.equal(await run(),'llm_navigation_submitted',trigger+' starts as soon as the managed lease is ready');
+  const [a,b]=h.candidates;
+  h.patch.output.coverage='partial';
+  h.patch.output.replies=[{...b,replyText:'預約成功'},{...a,replyText:'已登記'}];
+  assert.equal(await run(),'desk_queued',trigger);
+  assert.equal(h.posts.length,1);
+  assert.match(h.posts[0].task,/禁止點擊引用框/);
+  assert.deepEqual(h.finishes.map(d=>d.scanId),h.row.items.slice(0,2).map(x=>x.scanId));
+  assert.deepEqual(h.skipped,[]);
+  assert.equal(h.notices,0,'only the authorized desk may issue confirmation');
+  assert.equal(starts,warm?0:1);
+  assert.equal(leases,releases);
+ }
+});
+
+test('AC513-UNIFIED: a scheduled start may only read the newly owned, authorized and empty lane',async()=>{
+ const {relayTick}=await import(root+'queue.mjs');
+ for(const change of [{enabled:false},{phase:'stopping'},{active:{id:'new'}},{externalReadyOwner:true}]){
+  let owned=false,released=false;
+  const queue={acquire:async()=> 'test-lease',release:async()=>{released=true;},
+   snapshot:async()=>({enabled:true,externalReadyOwner:false,queued:0,active:null,...(owned?{phase:'owned',...change}:{phase:'starting'})})};
+  const phone={status:async()=>({state:'ready',busy:false})};
+  const hourlyRunner={ready:async()=>{owned=true;return true;}};
+  const scanRunner={managedOnly:true,tick:async()=>assert.fail('no read after a changed snapshot')};
+  assert.equal(await relayTick({queue,phone,hourlyRunner,scanRunner}),'reconciled');
+  assert.equal(released,true);
+ }
 });

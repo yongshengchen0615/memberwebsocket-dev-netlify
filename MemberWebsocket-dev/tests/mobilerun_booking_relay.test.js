@@ -576,7 +576,7 @@ test('AC-888 stale queued snapshot can stop only when fresh snapshot is drained,
  }
 });
 
-test('AC895-10: display ten characters of the same UUID with one empty line and retain the ordinary body',async()=>{
+test('AC895-10: display ten characters only on creation and retain the ordinary body',async()=>{
  const {formatRelayBooking}=await load();
  const replyReference='c7b8801d-5970-4fbe-a53d-77a82d019e61';
  const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
@@ -585,7 +585,9 @@ test('AC895-10: display ten characters of the same UUID with one empty line and 
  const cancelled=formatRelayBooking({...seed,replyReference,eventKind:'cancelled'},options);
  const prefix='預約識別碼：c7b8801d59\n\n';
  assert.equal(newMessage,prefix+ordinary);
- assert.equal(cancelled,'-----取消預約-----\n'+prefix+ordinary);
+ assert.equal(cancelled,'-----取消預約-----\n'+ordinary);
+ assert.doesNotMatch(cancelled,/預約識別碼|c7b8801d59|TEST-/);
+ assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference}),'-----取消預約-----\n'+formatRelayBooking(seed));
  assert.match(newMessage,/^預約識別碼：c7b8801d59\n\n預約日期：2026-12-24\n預約時間：08:30/);
  assert.ok(!newMessage.includes(replyReference)&&!cancelled.includes(replyReference));
  assert.match(newMessage,/預約人數：2 位\n\n第一位預約[\s\S]*預約技師：10\n\n第二位預約[\s\S]*預約技師：06$/);
@@ -599,7 +601,17 @@ test('AC895-10: display ten characters of the same UUID with one empty line and 
  assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference:null},options),'-----取消預約-----\n'+ordinary,'historic cancellation preserves header');
 });
 
-test('AC895-11: submitted references require the frozen full UUID, exact short display, event header and spacing',async()=>{
+test('AC513-CANCEL: one guest receives the exact cancellation layout without an internal or display identifier',async()=>{
+ const {formatRelayBooking}=await load();
+ const booking={...seed,eventKind:'cancelled',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61',
+  name:'測試先生',bookingDate:'2027-01-03',startTime:'12:20',partySize:1,
+  participants:[{position:1,gender:'male',technicianName:'10',items:[{serviceTitle:'指壓2節',quantity:1}]}]};
+ const message=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.equal(message,['-----取消預約-----','預約日期：2027-01-03','預約時間：12:20','預約人：測試先生',
+  '電話：0900000000','預約人數：1 位','','第一位預約','性別：男','預約項目：指壓2節','預約技師：10'].join('\n'));
+});
+
+test('AC895-11: submitted references require the frozen full UUID, event-specific display, header and spacing',async()=>{
  const {formatRelayBooking}=await load();
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const calls=[],ref='c7b8801d-5970-4fbe-a53d-77a82d019e61',other='d7b8801d59';
@@ -616,11 +628,20 @@ test('AC895-11: submitted references require the frozen full UUID, exact short d
   assert.equal(booking.replyReference,ref);
   assert.ok(!calls.at(-1).task.includes(ref));
   await assert.rejects(phone.submit({...entry,booking:{...booking,replyReference:code}},message),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+  if(eventKind==='cancelled'){
+   const header='-----取消預約-----\n',body=message.slice(header.length);
+   assert.equal(message,header+formatRelayBooking(seed,options));
+   assert.ok(!calls.at(-1).task.includes(code));
+   for(const invalid of [body,header+header+body,header+'\n'+body,header+prefix+body,
+     prefix+message,message+'\n預約識別碼：'+code,message+'\n預約識別碼:'+ref])
+    await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+   continue;
+  }
   for(const invalid of [message.replace(code,other),message.replace(code,code.slice(0,8)),message.replace(code,ref),
     message.replace(prefix,prefix.trimEnd()+'\n'),message.replace(prefix,prefix+'\n'),
     message+'\n預約識別碼：'+code,message.replace(prefix,'')+'\n預約識別碼：'+code,message.replace(prefix,''),
     message.replace(prefix,prefix+'-----取消預約-----\n'),
-    eventKind==='created'?'-----取消預約-----\n'+message:message.replace('-----取消預約-----\n','')])
+    '-----取消預約-----\n'+message])
     await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
  }
  assert.equal(calls.length,2);
@@ -944,6 +965,52 @@ test('AC513-TERMINAL-WITNESS-01 only the already authenticated terminal GET prod
  for(const changed of [{ownerId:'other-org'},{source:'dashboard'},{status:'running'},{succeeded:false},{task:'different'},{createdAt:'malformed'}, {finishedAt:'malformed'},{createdAt:'2030-02-30T00:01:00Z'},{finishedAt:'2030-01-01T24:00:00Z'},{output:{...good.output,outcome:'uncertain'}}]){
   read={...good,...changed};assert.equal((await phone.inspect(taskId)).terminalSource,undefined,JSON.stringify(Object.keys(changed)));
  }
+});
+
+test('AC513-RECEIPT: exact final fields can witness a prepared forward and its later GET, never a booking reply',async()=>{
+ const {formatRelayBooking,classifyRelayTask}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId=crypto.randomUUID(),taskId=crypto.randomUUID(),ownerId='synthetic-org';
+ const booking={...seed,reference:'TEST-ABCD1234EF567890',eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯(測試)',reference:booking.reference,eventKind:'created'};
+ const body=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ let submitted,read,posts=0;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,fetchImpl:async(url,opts)=>{
+  if(opts.method==='POST'){posts++;submitted=JSON.parse(opts.body);return Response.json({id:taskId});}
+  assert.equal(opts.method,'GET');assert.ok(url.endsWith('/tasks/'+taskId));return Response.json({task:read});
+ }});
+ await phone.submit(entry,body,true);
+ const chat=entry.destination,reference=entry.reference;
+ const message='outcome: sent_observed\nreference: '+reference+'\nchat: '+chat;
+ const good={id:taskId,deviceId,ownerId,source:'api',status:'completed',terminal:true,succeeded:true,
+   task:submitted.task,createdAt:'2030-01-20T00:01:00Z',finishedAt:'2030-01-20T00:01:30Z',output:null,message};
+ const scope={taskId,ownerId,destination:chat,reference,replyReference:booking.replyReference,
+   bookingDate:booking.bookingDate,startTime:booking.startTime,jobCreatedAt:'2030-01-20T00:00:00Z',
+   terminalWitness:true,terminalObservedAt:'2030-01-20T00:02:00Z',jobSentAt:'2030-01-20T00:03:00Z'};
+ const verify=(s=scope)=>phone.readProviderSubmissionCorroboration(s,async()=>true);
+ for(const version of [message,message.replaceAll('\n','\r\n')+'\r\n']){
+  read={...good,message:version};
+  const result=await phone.inspect(taskId);
+  assert.equal(classifyRelayTask(entry,result),'sent');
+  assert.deepEqual(result.output,{outcome:'sent_observed',reference,chat});
+  assert.equal(result.terminalSource.displayCode,'c7b8801d59');
+  assert.equal((await verify()).messageSha256,result.terminalSource.messageSha256);
+  assert.equal(await verify({...scope,terminalWitness:false}),null);
+  assert.equal(classifyRelayTask({...entry,destination:chat+'二'},result),'review');
+  assert.equal(classifyRelayTask({...entry,reference:'TEST-1234567890ABCDEF'},result),'review');
+ }
+ for(const bad of [
+  {message:'log\n'+message},{message:message+'\nextra'},{message:message+'\nchat: '+chat},
+  {message:message.replace(reference,'TEST-1234567890ABCDEF')},{message:message+'二'},
+  {message:message.replace('sent_observed','uncertain')},{message:'已登記'},
+  {output:{}},{output:{outcome:'uncertain',reference,chat}},{ownerId:'other'},{source:'dashboard'},
+  {succeeded:false},{createdAt:'invalid'},{task:good.task+' extra'},{task:good.task.split('\n').slice(0,-1).join('\n')}
+ ]){
+  read={...good,...bad};const result=await phone.inspect(taskId);
+  assert.equal(classifyRelayTask(entry,result),'review');
+  assert.equal(result.terminalSource,undefined);assert.equal(await verify(),null);
+ }
+ assert.equal(posts,1);
 });
 
 test('AC513-LIVE-TIME-DIAGNOSTIC: terminal read exposes only closed source-proof failure categories',async()=>{

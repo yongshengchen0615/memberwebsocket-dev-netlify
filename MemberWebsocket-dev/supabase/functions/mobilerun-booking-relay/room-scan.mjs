@@ -53,6 +53,10 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
     reader.diagnostic(split===true?'room_timeout_closed':'room_timeout_stale');
     return null;
    }
+   if(result?.state==='scope_unavailable'){
+    reader.diagnostic('room_scope_unavailable');
+    return 'llm_navigation_wait';
+   }
    if(result?.state!=='observed'||!Array.isArray(result.replies))return await discard('room_unverified');
    replies=result.replies;
    if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
@@ -85,8 +89,8 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   // Coverage counts unique quotes corroborated against live originals,
   // including negative or uncertain replies. Only finish counts bookings.
   if(replies)reader.diagnostic(proofs.length===items.length?'room_all_verified':'room_partial');
-  if(!proofs.length)return await discard(replies?'room_no_match':'room_source_missing');
   if(!navTaskId){
+   if(!proofs.length)return await discard('room_source_missing');
    if(await phone.foregroundDirectRoom(scope,active,reserve)!==true)return await discard('room_launch_unverified');
    submitted=true;
    const task=await phone.submitDirectRead(scope,active,reserve);
@@ -94,8 +98,16 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    reader.diagnostic('room_submitted');
    return 'llm_navigation_submitted';
   }
-  if(!await active())return null;
-  const count=await rpc('finish',navTaskId,proofs);
+  const fresh=await current();
+  if(!fresh?.items.some(live))return null;
+  // Only an actual conflict for this exact code is a skip. Missing and
+  // incomplete quotes (including new sends) or failed GETs stay eligible.
+  const skipped=fresh.items.filter((item,i)=>live(item,i)&&
+   replies.filter(r=>r.bookingCode===code(item.reference)).length>1
+  ).map(({scanId})=>({scanId,skipped:true}));
+  if(!proofs.length&&!skipped.length)return await discard('room_no_match');
+  const count=await rpc('finish',navTaskId,[...proofs,...skipped]);
+  if(!proofs.length){reader.diagnostic('room_no_match');return null;}
   if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
    reader.diagnostic('room_handoff');
    return 'desk_queued';

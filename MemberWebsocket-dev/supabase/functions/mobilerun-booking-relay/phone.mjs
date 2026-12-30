@@ -189,8 +189,19 @@ function exactSubmissionBody(task,chat,reference){
   const base=relayTaskPrompt(chat,reference,body);
   return task===base||task===base+'\n'+previousSourceHandoff||task===base+'\n'+sourceHandoff?body:null;
 }
+// Some successful provider GETs serialize the three result fields only
+// in the final message. Never override structured data or search prose.
+// Both callers verify the full submitted prompt, identity and completion.
+function preparedReceipt(task){
+  if(task.output!=null||typeof task.task!=='string'||!task.task.endsWith('\n'+sourceHandoff)||
+    typeof task.message!=='string'||task.message.length>1024)return null;
+  const lines=task.message.replaceAll('\r\n','\n').replace(/\n$/,'').split('\n');
+  if(lines.length!==3||lines[0]!=='outcome: sent_observed'||!lines[2].startsWith('chat: '))return null;
+  const reference=lines[1].match(/^reference: (TEST-[A-F0-9]{16})$/)?.[1],chat=lines[2].slice(6);
+  return reference&&validRelayDestination(chat)?{chat,reference,outcome:'sent_observed'}:null;
+}
 async function liveTerminalSource(task,ownerId,onDiagnostic){
-  const {chat,reference,outcome}=task.output??{};
+  const {chat,reference,outcome}=task.output??preparedReceipt(task)??{};
   const reject=reason=>{try{if(task.terminal===true&&task.status==='completed'&&outcome==='sent_observed')onDiagnostic?.({stage:'terminal_source_detail',reason});}catch{/* diagnostics never affect proof */}return null;};
   if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>200||task.ownerId!==ownerId)return reject('task_identity');
   if(task.source!=='api')return reject('task_source');
@@ -328,7 +339,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const metrics=terminalMetrics(r.task);
       let terminalSource=null;
       try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId,onSourceDiagnostic);}catch{/* no proof; ordinary delivery unchanged */}
-      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output:r.task.output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
+      const output=r.task.output==null&&terminalSource
+        ?{outcome:'sent_observed',chat:terminalSource.chat,reference:terminalSource.reference}:r.task.output;
+      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
     },result=>result.terminal);
   }
   // One complete backend-owned native read. Check scope before every
@@ -774,15 +787,14 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         : ordinary
         ? /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
-      // Keep legacy messages without identifiers unchanged. For numbered
-      // messages require the exact event heading followed directly by the date.
-      const numbered=entry?.booking?.replyReference!=null;
-      const expectedPrefix=numbered?relayHeading(entry.booking):'';
+      // A cancellation can carry the internal reference of its original.
+      // Only a new booking displays the code. Check the exact heading at send.
+      const cancelled=entry?.booking?.eventKind==='cancelled';
+      const numbered=!cancelled&&entry?.booking?.replyReference!=null;
+      const expectedPrefix=relayHeading(entry?.booking);
       const referenceLines=typeof message==='string'?(message.match(/^預約識別碼[：:].*$/gm)??[]):[];
-      const referenceValid=numbered
-        ? expectedPrefix!==null && typeof message==='string' && referenceLines.length===1 &&
-          message.startsWith(expectedPrefix+(frontdesk?'預約日期：':'日期：'))
-        : referenceLines.length===0;
+      const referenceValid=expectedPrefix!==null&&typeof message==='string'&&referenceLines.length===(numbered?1:0)&&
+        (!(numbered||cancelled)||message.startsWith(expectedPrefix+(frontdesk?'預約日期：':'日期：')));
       if(!validRelayDestination(destination)||(frontdesk&&(!ordinary||authorizeDestination===null))||(ordinary&&!frontdesk&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
         typeof message!=='string'||!referenceValid||!messageHeader.test(message.slice(expectedPrefix.length))||message.includes(entry.reference)||
         (!ordinary&&/^電話：(?!（電話未轉傳）$)/m.test(message))||
@@ -869,7 +881,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         try{onSourceDiagnostic?.({stage:'provider_time_detail',reason:recoveryTimeDetail(task,began,finished,earliest,latest,fixed.terminalWitness===true)});}catch{/* diagnostics never affect proof */}
         return reject('task_time');
       }
-      if(task.output?.outcome!=='sent_observed'||task.output?.reference!==reference||task.output?.chat!==destination)return reject('task_output');
+      const receipt=task.output??(fixed.terminalWitness===true?preparedReceipt(task):null);
+      if(receipt?.outcome!=='sent_observed'||receipt.reference!==reference||receipt.chat!==destination)return reject('task_output');
       const message=exactSubmissionBody(task.task,destination,reference);
       if(message===null)return reject('task_prompt');
       if(!message.startsWith(heading+'預約日期：'+bookingDate+'\n預約時間：'+startTime+'\n')||
@@ -952,14 +965,19 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const fixed=Object.freeze({...scope}),spec=directLineSpec(fixed);
       const reject=reason=>{try{onSourceDiagnostic?.({stage:'direct_result',reason});}catch{/* diagnostics only */}return null;};
       if(!spec||typeof fixed.taskId!=='string'||!TASK_ID.test(fixed.taskId)||
-        typeof authorize!=='function'||await authorize(fixed)!==true)return null;
+        typeof authorize!=='function')return reject('invalid_scope');
+      // A transient lock can withhold the lease projection. Do not discard
+      // the already bound result or use it until a fresh grant is available.
+      const unavailable=()=>fixed.references?{state:'scope_unavailable'}:null;
+      if(await authorize(fixed)!==true)return unavailable();
       const {task}=await observe('direct_inspect_api',()=>call('/tasks/'+fixed.taskId,'GET',undefined,priorityReadTimeoutMs))??{};
-      if(await authorize(fixed)!==true)return null;
+      if(await authorize(fixed)!==true)return unavailable();
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
          task.ownerId!==fixed.ownerId)return reject('task_identity');
       const current=task.task===spec.task;
-      const v57=!current&&fixed.references&&['foreground','v57'].some(v=>task.task===directLineSpec(fixed,v)?.task);
-      if(!current&&!v57&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
+      const previous=!current&&(task.task===directLineSpec(fixed,'v59')?.task||
+        fixed.references&&['foreground','v57'].some(v=>task.task===directLineSpec(fixed,v)?.task));
+      if(!current&&!previous&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
         return reject('task_identity');
       if(task.terminal!==true)return {state:'running'};
       // A failed provider execution is different from a lost POST, a busy
@@ -968,9 +986,9 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
          (task.failureCode==='execution_timeout'||(task.failureCode==null&&task.message==='Task execution timed out after 115 seconds')))
         return {state:'timeout'};
       if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
-      const observed=directLineObservation(task,fixed.chat,Boolean((current||v57)&&fixed.references));
+      const observed=directLineObservation(task,fixed.chat,Boolean((current||previous)&&fixed.references),!current);
       if(!observed)return reject(task.output==null?'message_unverified':'output_unverified');
-      return await authorize(fixed)===true?{state:'observed',...observed}:null;
+      return await authorize(fixed)===true?{state:'observed',...observed}:unavailable();
     },
     async submitConfiguredNavigation(scope,authorize,reserve){
       const fixed=Object.freeze({...scope}),spec=configuredNavigationSpec(fixed.chat,fixed.recoverOriginal===true);
