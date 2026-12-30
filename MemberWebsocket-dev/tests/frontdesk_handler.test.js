@@ -167,3 +167,38 @@ test('AC-FD-IDLE-EDGE: an expired browser session is rejected before booking sco
  assert.notEqual(gate.args.p_key_hash,'f'.repeat(64));
  assert.equal(calls.some(x=>x.name==='platform_frontdesk_request'),false);
 });
+
+test('AC519 authenticated code lookup is TEST-only, exact and scoped. Only actual updates wake dispatch',async()=>{
+ const {createFrontdeskHandler}=await import('../supabase/functions/_shared/frontdesk-handler.mjs');
+ const calls=[],actor='U'+'4'.repeat(32),tenant='10000000-0000-4000-8000-000000000001';
+ const context={id:tenant,slug:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010999999'}};
+ const db={rpc:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='consume_api_rate_limit')return {data:true};
+  if(name==='platform_frontdesk_context')return {data:context};
+  if(name==='platform_frontdesk_code_request')return {data:args.p_action==='bookings'?{bookings:[]}:{booking:{status:'confirmed'},dispatchTenantId:tenant}};
+  if(name==='platform_dispatch_booking')return {data:true};
+  throw Error(name);
+ }};
+ const api=deskEnabled=>createFrontdeskHandler({db,deskEnabled,allowedOrigins:new Set(['https://allowed.test']),
+  verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()})});
+ const search={action:'frontdesk.bookings',bookingCodes:['0123abcdef','1234567890']};
+ const call=(body,enabled=true)=>api(enabled)(new Request('https://api.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+  body:JSON.stringify({business:'shop-a',idToken:'valid',actor:'forged',...body})}));
+ for(const bad of [{bookingCodes:['0123']},{bookingCodes:['0123abcdef','0123abcdef']},{deskScan:tenant},{bookingId:tenant}])
+  assert.equal((await call({...search,...bad})).status,400);
+ assert.equal((await call(search,false)).status,400);
+ assert.equal(calls.length,0);
+ assert.equal((await call(search)).status,200);
+ assert.equal(calls.at(-1).name,'platform_frontdesk_code_request');
+ assert.equal(calls.at(-1).args.p_actor,actor);
+ assert.deepEqual(calls.at(-1).args.p_codes,search.bookingCodes);
+ assert.equal(calls.at(-1).args.p_source,tenant);
+ const update={action:'frontdesk.booking.update',bookingCodes:['0123abcdef'],bookingId:tenant,requestId:crypto.randomUUID(),
+  status:'confirmed',expectedUpdatedAt:new Date().toISOString(),deskScan:tenant};
+ const response=await call(update);
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).data.dispatchTenantId,undefined);
+ assert.equal(calls.at(-2).args.p_scan,tenant);
+ assert.deepEqual(calls.at(-1),{name:'platform_dispatch_booking',args:{p_tenant_id:tenant}});
+});

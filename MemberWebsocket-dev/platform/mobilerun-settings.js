@@ -215,6 +215,49 @@
     const hourlyHint=node('p','沿用各商家已設定的聊天室與預約識別碼，不必逐筆授權；啟用後僅有仍待確認的有效轉傳預約時開機，轉傳時也會順便辨識。');
     hourlyHint.className='hint';hourlyContent.append(hourlyHint);
     const hourlyInfo=live(hourlyContent);
+    const deskSection=node('section');deskSection.className='mobilerun-section';deskSection.hidden=true;
+    const deskContent=document.createDocumentFragment();
+    deskContent.append(node('h3','櫃檯批次確認預約'),node('p','僅套用到本商家。第一支手機查找 LINE 引用回覆，第二支手機從指定的圖文選單進入櫃檯，略過找不到的預約。'));
+    const deskChat=input(deskContent,'櫃檯官方帳號聊天室完整名稱','input',{type:'text',maxLength:120,autocomplete:'off'});
+    const deskMenu=input(deskContent,'圖文選單按鈕名稱','input',{type:'text',maxLength:120,autocomplete:'off'});
+    const deskLimit=input(deskContent,'每次最多確認幾筆預約','input',{type:'number',min:1,step:1,inputMode:'numeric',value:'3'});
+    const deskSave=button(deskContent,'儲存櫃檯設定'),deskRemove=button(deskContent,'停用櫃檯自動確認');
+    const deskInfo=live(deskContent);
+    function applyDesk(value){
+      state.desk=null;
+      if(!value){deskSection.hidden=true;return;}
+      if(deskContent.hasChildNodes())deskSection.append(deskContent);
+      deskSection.hidden=false;
+      if(!Number.isInteger(value.limit)||value.limit<1||!(value.revision===null||typeof value.revision==='string')||
+         !(value.chat===null&&value.menu===null||typeof value.chat==='string'&&typeof value.menu==='string'&&value.chat&&value.menu)){
+        deskInfo.textContent='無法核對櫃檯設定，請重新讀取。';return;
+      }
+      state.desk=value;state.deskDirty=false;
+      deskChat.value=value.chat??'';deskMenu.value=value.menu??'';deskLimit.value=String(value.limit);
+      deskInfo.textContent=value.chat?'已設定每次最多確認 '+value.limit+' 筆。':'尚未啟用，第二支手機不會開機。';
+    }
+    for(const field of [deskChat,deskMenu,deskLimit])field.addEventListener('input',()=>{state.deskDirty=true;});
+    deskSave.addEventListener('click',()=>saveDesk(false));
+    deskRemove.addEventListener('click',()=>saveDesk(true));
+    async function saveDesk(clearEntry){
+      if(view!==state||state.busy||!state.desk)return;
+      const limit=clearEntry?state.desk.limit:Number(deskLimit.value);
+      const chat=clearEntry?null:deskChat.value.trim(),menu=clearEntry?null:deskMenu.value.trim();
+      if(!Number.isInteger(limit)||limit<1||limit>2147483647||(!clearEntry&&(!chat||!menu))){
+        deskInfo.textContent='請填入聊天室完整名稱、圖文選單按鈕名稱和正整數筆數。';return;
+      }
+      const revision=state.desk.revision,seq=++state.fetchSequence;
+      lock(true);deskInfo.textContent='正在儲存櫃檯設定…';
+      try{
+        const saved=await request(prefix+'settings.desk',{tenantId,chat,menu,limit,revision});
+        if(!current(seq))return;
+        if(!saved?.revision||saved.revision===revision||saved.chat!==chat||saved.menu!==menu||saved.limit!==limit)
+          throw Error('無法核對儲存結果。');
+        applyDesk(saved);
+      }catch(error){
+        if(current(seq)){state.desk=null;deskInfo.textContent=errorText(error,'儲存失敗。')+' 請重新讀取。';}
+      }finally{if(current(seq))lock(false);}
+    }
     // One-time scoped TEST approval and explicit supervised backend batch.
     // The client never confirms individual bookings or sends notices. The backend validates the exact
     // merchant, room and already-forwarded pending references.
@@ -227,7 +270,7 @@
     const executeButton=button(supervised,'授權並由後端確認與通知');
     const grantInfo=live(supervised);
     const grantOutput=node('code');grantOutput.hidden=true;supervised.append(grantOutput);
-    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,hourlySection,supervised,footer);
+    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,hourlySection,deskSection,supervised,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
     state.force=null;state.forceUnconfirmed=false;state.hourly=null;state.hourlyAvailable=false;
@@ -341,6 +384,8 @@
     enabled.addEventListener('change',()=>{state.switchTouched=true;changed();});
     function lock(busy) {
       state.busy=busy;
+      for(const control of [deskChat,deskMenu,deskLimit,deskSave,deskRemove])control.disabled=busy||!state.desk||!state.current;
+      if(!state.desk?.chat)deskRemove.disabled=true;
       save.disabled=enabled.disabled=busy||!state.current;
       updateRoomControls();
       reload.disabled=close.disabled=busy;
@@ -512,6 +557,8 @@
     }
     function apply(data,keepDraft=false) {
       state.current=data;state.switchTouched=false;applyQuota(data.quota);applyForce(data.forceAllRooms);state.forceUnconfirmed=false;
+      if(!keepDraft||!state.deskDirty)applyDesk(data.desk);
+      else if(state.desk?.revision!==data.desk?.revision){state.desk=null;deskInfo.textContent='櫃檯設定已變更，請重新讀取。';}
       if(!keepDraft||!state.schedule?.dirty)applyHourly(data.llmHourly);
       else if(state.hourly&&data.llmHourly?.revision!==state.hourly.revision){
         applyHourly(null);hourlyInfo.textContent='全站辨識設定可能已變更，請重新讀取。';

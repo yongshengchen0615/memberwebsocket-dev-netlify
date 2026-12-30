@@ -181,6 +181,7 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
     if(name==='consume_api_rate_limit')return {data:true};
     if(name==='platform_is_super_admin')return {data:root};
     if(name==='platform_mobilerun_save_enabled_route')return {data:{activation:{state:'active'}}};
+    if(name==='platform_mobilerun_desk_settings')return {data:{chat:args.p_chat,menu:args.p_menu,limit:args.p_limit,revision:tenant}};
     if(name==='platform_mobilerun_llm_hourly_settings')return {data:{enabled:args.p_enabled,revision:'00000000-0000-4000-8000-000000000222',intervalMinutes:60}};
     if(name==='platform_mobilerun_save_route_switch')return {data:{mode:args.p_enabled?'dedicated':'off',names:args.p_names,activation:{enabled:args.p_enabled}}};
     if(name==='platform_mobilerun_delivery_controls')return {data:{quota:{unlimited:false,remaining:2,reserved:1,available:1,revision:tenant},
@@ -228,6 +229,14 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  const bind='platform.root.mobilerun.settings.confirmSource';
  const source={tenantId:tenant,epoch:tenant,revision:tenant,chat:'驗收櫃檯',officialAccountId:'@synthetic123',confirmIdentity:true};
  assert.equal((await run(testUrl,true,bind,source)).status,404,'no separate source-identity approval action');
+ const desk='platform.root.mobilerun.settings.desk';
+ const settings={tenantId:tenant,chat:'測試入口',menu:'測試按鈕',limit:8,revision:null};
+ assert.equal((await run(testUrl,false,desk,settings)).status,403);
+ assert.equal((await run('https://production.fixture.test',true,desk,settings)).status,404);
+ for(const bad of [{chat:'a\nb'},{menu:null},{menu:'https://example.test'},{limit:0},{limit:3.1},{limit:2147483648},{revision:'bad'}])
+  assert.equal((await run(testUrl,true,desk,{...settings,...bad})).status,400);
+ assert.equal((await run(testUrl,true,desk,settings)).status,200);
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_desk_settings',args:{p_actor:actor,p_tenant:tenant,p_revision:null,p_chat:'測試入口',p_menu:'測試按鈕',p_limit:8}});
  const hourly='platform.root.mobilerun.settings.hourly';
  const hourlyInput={tenantId:tenant,enabled:true,revision:tenant};
  assert.equal((await run(testUrl,false,hourly,hourlyInput)).status,403);
