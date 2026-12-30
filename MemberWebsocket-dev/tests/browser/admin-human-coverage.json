@@ -1,4 +1,5 @@
 {
+  "memberRegrant961Review": "2026-12-30 #961、#898 已核對 business-context.js。停用及清除會員讀取只適用同店的會員頁，管理端操作流程不變。member-feature-grants.spec.cjs 的 AC457-014 分別測試同版本與變更版本復權，重新取得授權資料才恢復編輯和教學。",
   "membershipRewards449Review": "#449 一般管理員與總管理員共用入會與好友獎勵分頁。監看有效授權，核對存檔版本，保留另一項草稿與重試識別。admin-membership-rewards.spec.cjs 覆蓋權限、分頁與按需讀取、點數和時數、雙方同步與衝突、無回覆重送、切店撤權、卡片失效及亮暗窄屏。既有會員頁與預約遮罩操作保留。",
   "memberActivityRead449Review": "#449 AC449-direct 無預約活動券依台北營業日檢查，保留綁定選項及轉贈。定位等待期間若撤銷原票或權限，不送出舊確認。AC449-read 商家兩類功能都已授權時，優惠券頁可使用同一商家原始入口驗證後唯讀取得會員活動。確認會員、條款、逾時與階級規則保留，公休切段、壽星資格及鏡像排除，舊日曆和管理權限不變。 AC449-read-07～11 覆核原動作閒置標記、可使用日顯示與日曆原有休假分段、舊票券關聯和階級規則。綁定預約依服務日，無預約依台北日，保留原資格與日上限。",
   "offerDateReview449": "管理端會員活動與活動票券的指定日編輯沿用既有表單和寫入權限，須後端啟用才顯示。AC-D449 以隔離瀏覽器檢查手機滑選、排休、分開儲存與重開。既有 CALENDAR_event、EVENT_coupon／lottery、入會、好友與固定票券旅程保留。AC449 並覆核管理端 API 的單筆與批次儲存、版本、未開放拒絕及舊端相容，保留會員查詢和領取權限。AC449-LIVE 開放已授權商家的原活動與一般活動券指定日。撤權、停用編輯與 UUID 鏡像不顯示日期編輯器。保留既有獎勵，新入會與好友獎勵、設定和通知仍關閉。",
@@ -257,7 +258,7 @@
     "admin/workspace.html": "ab1262c18edd8de1dae89ae73bc4e321127ba8ab1986d6010ad466bfca063c7c",
     "platform/app.js": "84fdf57397b87e7913bc788c0d8e255d904ce544a9d124d2f495415137c3c2f8",
     "admin/business-workspace.js": "805f696f845ba53a4850705a88355e496353ea0f7c37afdbfe2e6ce61a7bb620",
-    "business-context.js": "c4713532bbfb2b7b3e04348f6a7d7c18b2e89650babb7c2a1e4400e40d7d63ce",
+    "business-context.js": "0cbdd3170ffad82586aab04cba5f152145228a15a39466f03aeb51806bf91ba5",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
     "platform/index.html": "fa156c0168a790cfe4ad9af2a17b82bdb171c0dc67608406dab67883f9a504f7",
