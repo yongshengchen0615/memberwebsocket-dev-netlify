@@ -463,8 +463,11 @@ test('AC-456 received bookings use the pending tone only for an explicit pending
  await expect(pending).toHaveAttribute('data-booking-tone','pending');
  await expect(pending).toHaveText('2026-12-01　10:30　待確認');
  await expect(records.last()).toContainText('未成立');
- for(const width of [320,390,768,1280]){
+ const labels=records.locator('.member-booking-status');
+ await expect(labels).toHaveText(['待確認','已確認','已完成','已取消','未成立']);
+ for(const [width,rootSize] of [[320,16],[360,16],[390,16],[768,16],[1280,16],[320,32]]){
   await page.setViewportSize({width,height:844});
+  await page.evaluate(px=>document.documentElement.style.fontSize=px+'px',rootSize);
   for(const theme of ['light','dark']){
    await page.evaluate(mode=>{document.documentElement.dataset.theme=mode;},theme);
    const [background,ink,border]=theme==='dark'
@@ -474,6 +477,7 @@ test('AC-456 received bookings use the pending tone only for an explicit pending
    await expect(pending).toHaveCSS('color',ink);
    await expect(pending).toHaveCSS('border-top-color',border);
    await expect(pending).toHaveCSS('border-top-style','solid');
+   await require('./booking-tone.cjs').checkMemberStatus(labels,rootSize*17/16);
    expect(await pending.evaluate(el=>el.clientWidth>=el.scrollWidth&&el.getBoundingClientRect().right<=innerWidth)).toBe(true);
   }
  }

@@ -4162,3 +4162,31 @@ html[data-theme] :is(#bookingAdminQueue,#bookingDayModal) [data-booking-tone] su
   outline: 2px solid var(--booking-tone-ink);
   outline-offset: 2px;
 }
+
+/* Member booking statuses share type, but keep their own time-strip and
+   record colors. The legacy booking badge sets its size with !important. */
+#bookingView :is(#bookingDateList, #bookingPendingLimitRecords, #bookingNoShowHistory) .calendar-booking-times small[data-booking-time-status],
+#bookingDayModal #bookingList .booking-item-top .status-badge,
+#memberReceivedBookingList .member-booking-status {
+  font-size: var(--member-booking-status-size, 1rem) !important;
+  font-weight: 900;
+  line-height: 1.45;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#bookingDayModal .booking-item-top .status-badge {
+  border-radius: 14px;
+  text-align: center;
+  text-wrap: balance;
+}
+#memberReceivedBookingList .member-booking-status {
+  display: inline-block;
+  --member-booking-status-size: 1.0625rem;
+  line-height: 1.7;
+}
+/* Keep the label column from growing into the date and start time at 200%. */
+#bookingDayModal .booking-item .member-booking-format-row {
+  grid-template-columns: min(6.2em, 100px) minmax(0, 1fr);
+}

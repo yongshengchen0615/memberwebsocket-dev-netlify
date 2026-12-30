@@ -299,6 +299,7 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"] .calendar-booking-times small')).toHaveText('15:00–16:00 確認預約');
   await expect(pending.first()).toBeVisible();
   await expect(pending.first().locator('.calendar-booking-times small')).toHaveText('10:00–11:00 待確認預約');
+  await require('./booking-tone.cjs').checkMemberStatus(notice.locator('.calendar-booking-times small[data-booking-time-status]'),16);
   await expect(pending.first()).toContainText('10:00–11:00');
   await expect(pending.last()).toContainText('12:00–13:00');
   expect(await pending.first().evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(colors.expectedBackground);

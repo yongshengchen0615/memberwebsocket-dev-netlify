@@ -399,6 +399,7 @@ for(const width of [320,1280])test('past confirmed no-shows have separate date c
  const history=page.locator('#bookingNoShowHistory'),today=page.locator('#calendarGrid [data-date="2026-10-30"]');
  await expect(history.locator('[data-no-show-date="2026-10-28"]')).toBeVisible();
  await expect(history.locator('[data-no-show-date="2026-10-28"] small')).toHaveText(['隔日 01:00–02:00（隔日結束） 爽約','08:00–08:30 爽約']);
+ await require('./booking-tone.cjs').checkMemberStatus(history.locator('[data-no-show-date="2026-10-28"] small'),16);
  await expect(history.locator('[data-no-show-date="2026-10-30"]')).toHaveCount(0);
  await expect(today.locator('[data-booking-time-status=no_show]')).toBeVisible();
  expect(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
@@ -545,4 +546,50 @@ test('AC456-KEYBOARD Tab reaches each same-day summary in both directions and re
     await expect(day).toBeFocused();
     expect(await page.evaluate(()=>window.cancelCalls)).toBe(0);
   }
+});
+
+for(const theme of ['light','dark'])test('AC515 date and day statuses wrap without losing the time or the controls '+theme,async({page})=>{
+ const {checkMemberStatus}=require('./booking-tone.cjs');
+ await page.addInitScript(mode=>{
+  document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=mode);
+  window.fixtureMixedTones=true;
+  window.fixtureNoShowRecords=true;
+  window.fixtureNoShowPolicy={restricted:false,policy:{enabled:true,thresholdCount:3,lookbackDays:90,durationCount:1,durationUnit:'months',graceMinutes:15}};
+ },theme);
+ await page.goto(base+'/booking/');
+ const day=page.locator('[data-date="2026-10-30"]');
+ const times=day.locator('.calendar-booking-times [data-booking-time-status]');
+ const badges=page.locator('#bookingList .booking-item-top .status-badge');
+ const widths=[[320,16],[360,16],[390,16],[1280,16],[320,32]];
+ const viewport=async(width,rootSize)=>{
+  await page.setViewportSize({width,height:844});
+  await page.evaluate(px=>document.documentElement.style.fontSize=px+'px',rootSize);
+ };
+ await expect(times).toHaveText(['06:00–06:30 爽約','07:00–07:30 無法取消預約','15:00–16:00 確認預約','17:00–17:30 待確認預約']);
+ for(const [width,rootSize] of widths){
+  await viewport(width,rootSize);
+  await checkMemberStatus(times,rootSize);
+ }
+ await day.click();
+ await expect(badges).toHaveText(['已確認','等待管理端確認','無法取消預約','爽約']);
+ const waiting=page.locator('#bookingList [data-booking-id="waiting"]');
+ const details=waiting.locator('details.booking-history-native');
+ await expect(details).not.toHaveAttribute('open','');
+ for(const [width,rootSize] of widths){
+  await viewport(width,rootSize);
+  await checkMemberStatus(badges,rootSize);
+  // A readable status must not squeeze the corresponding date or start time.
+  const lines=await waiting.locator('.booking-item-top .member-booking-format-value').evaluateAll(cells=>cells.map(cell=>{
+   const range=document.createRange();range.selectNodeContents(cell);
+   return new Set([...range.getClientRects()].map(rect=>Math.round(rect.top))).size;
+  }));
+  expect(lines).toEqual([1,1]);
+ }
+ await details.locator('summary').focus();
+ await page.keyboard.press('Enter');
+ await expect(details).toHaveAttribute('open','');
+ await checkMemberStatus(badges,32);
+ await expect(waiting.locator('.booking-actions button').first()).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(day).toBeFocused();
 });
