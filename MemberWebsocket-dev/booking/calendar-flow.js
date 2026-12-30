@@ -749,27 +749,33 @@
     if (note.textContent!==text) note.textContent=text;
   }
 
+  const dateStaffScrollEvent=track=>'onscrollend' in track?'scrollend':'scroll';
+
   // Native focus scrolls the checkbox, which can leave its name off-screen.
   // Keep the 2px outline and its 2px offset visible even with enlarged text.
   function revealDateStaffLabel(event) {
-    const track=event.currentTarget, input=event.target;
-    if(input.type!=='checkbox')return;
-    // A screen reader may center just the checkbox again after focus or Space.
-    track.classList.add('keyboard-reveal');
+    const track=event.currentTarget,scrollEvent=dateStaffScrollEvent(track);
+    const afterScroll=event.type===scrollEvent;
+    const input=afterScroll?track.querySelector('input:focus'):event.target;
+    if(input?.type!=='checkbox')return;
     const label=input.closest('label').getBoundingClientRect();
     const margin=4;
-    if(label.height+2*margin<=window.innerHeight){
+    if(!afterScroll && label.height+2*margin<=window.innerHeight){
       const top=label.top-margin, bottom=label.bottom+margin-window.innerHeight;
       if(top<0 || bottom>0){
         window.scrollBy({top:top<0?Math.floor(top):Math.ceil(bottom),behavior:'instant'});
       }
     }
     if(track.scrollWidth<=track.clientWidth)return;
+    // A screen reader may center just the checkbox again after focus or Space.
+    if(!afterScroll)track.addEventListener(scrollEvent,revealDateStaffLabel,{passive:true});
     const row=track.getBoundingClientRect();
     const padding=parseFloat(getComputedStyle(track).paddingInlineStart)||0;
     const left=label.left-row.left-padding, right=label.right-row.right+padding;
-    if(left < -1)track.scrollLeft+=left;
-    else if(right > 1)track.scrollLeft+=right;
+    if(left>=-1 && right<=1)return;
+    // Correct once. Never chase our own scroll event, even on older browsers.
+    if(afterScroll)track.removeEventListener(scrollEvent,revealDateStaffLabel);
+    track.scrollLeft+=left < -1?left:right;
   }
 
   function renderDateFilter() {
@@ -832,8 +838,8 @@
               if(event.key==='Tab')revealDateStaffLabel(event);
             });
           }
-          // Leave either roster free to pan as soon as manual input begins or focus leaves.
-          const releaseLabel=()=>track.classList.remove('keyboard-reveal');
+          // Manual input always takes priority, including the first wheel delta.
+          const releaseLabel=()=>track.removeEventListener(dateStaffScrollEvent(track),revealDateStaffLabel);
           track.addEventListener('focusout',releaseLabel);
           track.addEventListener('pointerdown',releaseLabel,{passive:true});
           track.addEventListener('wheel',releaseLabel,{passive:true});
