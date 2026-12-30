@@ -13,8 +13,11 @@ export async function syncRevision(db, surface, actor, createError) {
 // Only for handlers that already verified the session and resolved the tenant.
 export async function readScopedSyncRevision(db, surface, createError) {
   const admin = surface === 'admin';
-  let latestQuery = db.from('realtime_events').select('id,created_at')
-    .in('scope', surface === 'booking' ? ['booking','member','points','event','calendar','all'] : [surface, 'all']);
+  const grants = db.businessFeatures;
+  const scopes = surface === 'booking' ? ['booking','member','points','event','calendar','all'] : [surface,'all'];
+  // Only merchants with both grants can show calendar activities in the event tab.
+  if (surface === 'event' && grants?.events === true && grants.calendar === true) scopes.push('calendar');
+  let latestQuery = db.from('realtime_events').select('id,created_at').in('scope', scopes);
   // Admin presence is reconciled independently; presence-only events must not
   // trigger expensive full-panel refreshes during the 3-second revision poll.
   if (admin) latestQuery = latestQuery.not('event_type', 'like', '%.presence.%');
@@ -24,7 +27,6 @@ export async function readScopedSyncRevision(db, surface, createError) {
   // Grants live in the control plane and need not write a private business event.
   // This trusted request context is refreshed by the tenant resolver; no extra
   // query, user-supplied flags, or shared event subscription is needed here.
-  const grants = db.businessFeatures;
   const signature = grants ? ':g' + ['membership','points','events','calendar','integrations','booking','testing','usage']
     .map(feature => grants[feature] === true ? '1' : '0').join('') : '';
   const entitlements = db.businessEntitlements;

@@ -273,6 +273,8 @@ async function handleCalendarList(supabase: SupabaseClient): Promise<Json> {
 }
 async function handleCalendarSave(supabase: SupabaseClient, identity: { lineUserId:string }, body: Json): Promise<Json> {
   const item = body.calendarItem && typeof body.calendarItem === "object" ? body.calendarItem as Json : {};
+  // Only the calendar admin editor supports restricted dates, never the legacy bonus route.
+  if (Object.hasOwn(item,"usableDates")) throw new ApiError(403,"OFFER_DATES_DISABLED","請從會員活動設定可使用日期。");
   const result = await supabase.rpc("save_calendar_item_with_bonus",{
     p_actor_line_user_id:identity.lineUserId,p_calendar_item:item,p_expected_updated_at:asText(body.expectedUpdatedAt,100),
   });

@@ -3,8 +3,13 @@ import { relayTick } from './queue.mjs';
 import { mobilerunPhone } from './phone.mjs';
 import { runOaTrial } from './oa-trial.mjs';
 import { handleRelayWebhook } from './webhook.mjs';
+import { createLlmSourceCapture, createLlmPreparedRecovery, createLlmExhaustedDiagnostic } from './source-worker.mjs';
+import { createDirectLineReader } from './direct-line.mjs';
+import { createLlmScanRunner } from './scan-worker.mjs';
 
-const deviceId='aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2';
+import { MOBILERUN_TEST_DEVICE_ID } from '../_shared/mobilerun-route-input.mjs';
+
+const deviceId=MOBILERUN_TEST_DEVICE_ID;
 const refOf = (id: string) => 'TEST-' + id.replaceAll('-', '').slice(0,16).toUpperCase();
 const respond = (status: number) => new Response(null,{status});
 async function equal(expected: string, actual: string) {
@@ -28,6 +33,8 @@ Deno.serve(async request => {
   if (diagnosticHeader!==null&&workerHeader===null) return respond(401);
   if (workerHeader !== null && !await equal(Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')??'',workerHeader)) return respond(401);
   const trialEnabled = Deno.env.get('MOBILERUN_OA_TRIAL_ENABLED') === 'true';
+  const sourceEnabled=Deno.env.get('MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED')==='true';
+  const scanEnabled=sourceEnabled&&Deno.env.get('MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED')==='true';
   const db = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
   const rpc = async (name: string,args: Record<string,unknown> = {}) => {
     const {data,error} = await db.rpc(name,args);
@@ -35,9 +42,22 @@ Deno.serve(async request => {
     return data;
   };
   async function run(deviceHint=false,readyHint=false) {
-    const work = deviceHint?await rpc('mobilerun_relay_ready_hint_work',{p_ready:readyHint}):await rpc('mobilerun_relay_next_work');
+    const ordinaryWork = deviceHint?await rpc('mobilerun_relay_ready_hint_work',{p_ready:readyHint}):await rpc('mobilerun_relay_next_work');
+    const work=ordinaryWork??(scanEnabled&&(!deviceHint||readyHint)
+      ?await rpc('mobilerun_llm_hourly_next_work',{p_device:deviceId,p_external:deviceHint}):null);
     const id = work?.tenantId;
-    if (!id) return;
+    const sourceDiagnostic=({stage,reason}:{stage:string,reason:string})=>console.info(JSON.stringify({event:'mobilerun_source_continuity',stage,reason}));
+    if (!id) {
+      // Only idle, authenticated scheduled worker can inspect the server-owned
+      // completed task. This path never requests a phone or recovery lease.
+      if(workerHeader!==null&&scanEnabled&&!deviceHint){
+        const ownerId=Deno.env.get('MOBILERUN_RELAY_OWNER_ID');
+        const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,onSourceDiagnostic:sourceDiagnostic});
+        await createLlmExhaustedDiagnostic({phone,ownerId,call:(p_action:string,p_job:string|null=null,p_claim:string|null=null)=>
+          rpc('mobilerun_llm_diagnostic_worker',{p_device:deviceId,p_action,p_job,p_claim})})();
+      }
+      return;
+    }
     const call = (p_action: string,p_lease: string|null=null,p_job: string|null=null,p_value: string|null=null) =>
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
     const authorize = (lease: string, job: string, destination: string) =>
@@ -95,10 +115,42 @@ Deno.serve(async request => {
       reconcileReady: (l: string) => call('reconcile_start',l,null,'ready_observed'),
       reconcileDevice: (l: string,state: string) => call('reconcile',l,null,state==='stopped'?'stopped_observed':state),
     };
-    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,
+    const phone=mobilerunPhone({key:Deno.env.get('MOBILERUN_API_KEY'),deviceId,sourceOwnerId:sourceEnabled?Deno.env.get('MOBILERUN_RELAY_OWNER_ID'):undefined,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
-      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
-    await relayTick({queue,phone,
+      onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome})),
+      onSourceDiagnostic:sourceDiagnostic});
+    // This service-only RPC returns the original witnessed delivery, not
+    // an image. The assigned Mobilerun AI performs the only live LINE read.
+    const reader=sourceEnabled?createDirectLineReader({phone,deviceId,onDiagnostic:sourceDiagnostic,
+      origin:(p_lease:string,p_scan:string)=>rpc('mobilerun_llm_vision_source',{p_tenant:id,p_lease,p_device:deviceId,p_scan})}):null;
+    // Source capture cannot turn on booking confirmation or notifications.
+    const sourceCapture=sourceEnabled
+      ?createLlmSourceCapture({phone,reader,onDiagnostic:sourceDiagnostic,recordWitness:(p_lease:string,p_job:string,p_task:string,p_reference:string,p_digest:string,p_created:string|null,p_finished:string|null)=>
+        rpc('mobilerun_llm_terminal_witness',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_task,p_reference,p_digest,p_created,p_finished}),call:(p_action:string,p_lease:string,p_job:string,p_task:string|null,p_reference:string|null,p_digest:string|null,p_conversation_digest:string|null=null)=>
+        rpc('mobilerun_llm_source_worker',{p_tenant:id,p_lease,p_job,p_device:deviceId,p_action,p_task,p_reference,p_digest,p_conversation_digest})}):{};
+    const semanticRunner=scanEnabled?createLlmScanRunner({phone,reader,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),
+      roomCall:(p_action:string,p_lease:string,p_batch:string|null,p_task:string|null,p_results:unknown)=>
+        rpc('mobilerun_llm_room_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_batch,p_task,p_results}),
+      call:(p_action:string,p_lease:string,p_scan:string|null,p_task:string|null,p_intent:string|null,p_reply_digest:string|null,p_message_digest:string|null,p_conversation_digest:string|null=null)=>
+        rpc('mobilerun_llm_scan_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_scan,p_task,p_intent,p_reply_digest,p_message_digest,p_conversation_digest}),
+      dispatchNotice:()=>rpc('platform_dispatch_booking',{p_tenant_id:id})}):null;
+    const recovery=scanEnabled?createLlmPreparedRecovery({phone,reader,ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),onDiagnostic:sourceDiagnostic,call:(p_action:string,p_lease:string,p_job:string|null=null,p_task:string|null=null,p_reference:string|null=null,p_digest:string|null=null,p_conversation_digest:string|null=null)=>
+      rpc('mobilerun_llm_recovery_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action,p_job,p_task,p_reference,p_digest,p_conversation_digest})}):null;
+    const scanRunner=semanticRunner&&recovery?{
+      managedOnly:true,
+      pending:async(l:string)=>await recovery.pending(l)||await semanticRunner.pending(l),
+      // Callbacks can keep an eligible cycle alive, but they must not
+      // consume an original recovery attempt or start its navigation.
+      tick:async(scope:{lease:string,snapshot:{phase:string,enabled:boolean,queued:number,active:unknown,externalReadyOwner?:boolean},device:{state:string,busy:boolean}})=>
+        scope.snapshot.externalReadyOwner!==false?semanticRunner.tick(scope):
+        (workerHeader!==null?await recovery.tick(scope):
+          await recovery.pending(scope.lease)?'llm_recovery_wait':null)??await semanticRunner.tick(scope)
+    }:semanticRunner;
+    const hourlyCall=(p_action:string,p_lease:string)=>rpc('mobilerun_llm_hourly_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action});
+    const hourlyRunner=scanEnabled?{requested:work.llmHourly===true||work.llmExternal===true,
+      scheduled:work.llmHourly===true&&!deviceHint,reserve:(l:string)=>hourlyCall('reserve',l),
+      adopt:(l:string)=>hourlyCall('adopt',l),ready:(l:string)=>hourlyCall('ready',l),handoff:(l:string)=>hourlyCall('handoff',l)}:null;
+    await relayTick({queue:{...queue,...sourceCapture},phone,scanRunner,hourlyRunner,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),
       onQueueWait:(elapsedMs: number)=>console.info(JSON.stringify({event:'mobilerun_relay_queue_wait',stage:'enqueue_to_claim',elapsedMs})),
       onTaskMetrics: ({outcome,providerQueueMs,providerRunMs,steps,taskCredits}: {outcome:string,providerQueueMs?:number,providerRunMs?:number,steps?:number,taskCredits?:number})=>console.info(JSON.stringify({event:'mobilerun_relay_provider_task_metrics',outcome,providerQueueMs,providerRunMs,steps,taskCredits})),
@@ -125,7 +177,8 @@ Deno.serve(async request => {
       secret:Deno.env.get('MOBILERUN_RELAY_WEBHOOK_SECRET'),ownerId:Deno.env.get('MOBILERUN_RELAY_OWNER_ID'),deviceId,
       accept:async ({taskId}: {taskId:string}) => {
         // Authenticate the provider first; an incoming request cannot select a merchant.
-        const wake=await rpc('mobilerun_relay_webhook_wake_task',{p_task:taskId});
+        const wake=await rpc('mobilerun_relay_webhook_wake_task',{p_task:taskId})
+          ||(scanEnabled&&await rpc('mobilerun_llm_scan_wake_task',{p_task:taskId}));
         if(wake)wakeWorker();
       },
       acceptDevice:async ({eventId,readyHint}: {eventId:string,readyHint:boolean}) => {

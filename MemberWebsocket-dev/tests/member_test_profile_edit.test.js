@@ -6,6 +6,19 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
+test('AC467-006: birthday parser distinguishes omitted dates, recurring leap days and valid legacy dates', () => {
+  const window = { addEventListener() {} };
+  require('node:vm').runInNewContext(read('member/profile-birthday-edit.js'), {window});
+  const {normalize, format} = window.MemberBirthday;
+  for (const empty of [null, undefined, '']) assert.equal(normalize(empty), '');
+  for (const input of ['02-29', '2000-02-29']) {
+    assert.equal(normalize(input), '02-29');
+    assert.equal(format(input), '2月29日');
+  }
+  for (const invalid of ['2-29', '02-', '-29', '00-20', '13-05', '04-31', '02-30', '12-00',
+    '0004-02-29', '1899-02-28', '1900-02-29', '9999-01-01']) assert.equal(normalize(invalid), null, invalid);
+});
+
 test('member profile editors use the shared session broker instead of delayed polling', () => {
   const system = read('member-system.js');
   const profile = read('member/profile-extension.js');
@@ -85,7 +98,7 @@ test('member modal automation waits for real UI transitions and keeps safe diagn
     birthday.indexOf('function closeBirthdayModal')
   );
   assert.ok(openFunction.indexOf("modal.classList.remove('hidden')") < openFunction.indexOf('const profile = await ensureCurrentProfile()'));
-  assert.match(openFunction, /if \(!modal\.classList\.contains\('hidden'\)\) document\.getElementById\('birthdayEditYear'\)\?\.focus\(\)/);
+  assert.match(openFunction, /if \(!modal\.classList\.contains\('hidden'\)\) document\.getElementById\('birthdayEditMonth'\)\?\.focus\(\)/);
 });
 
 

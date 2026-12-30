@@ -214,7 +214,7 @@ test('API authorization resolves membership/tier from identity and rejects disab
   const { loadBookingBenefits } = await modulePromise;
   const source = fs.readFileSync(path.join(root, 'supabase/functions/api/index.ts'), 'utf8').replace(/^import .*\n/gm, '').replace(/^export default .*;\s*$/gm, '');
   for (const [patch, consent, code] of [[{}, true, ''], [{ status: 'disabled' }, true, 'MEMBER_DISABLED'], [{ membership_status: 'pending' }, true, 'MEMBERSHIP_REQUIRED'], [{}, false, 'TERMS_RECONSENT_REQUIRED']]) {
-    const context = vm.createContext({ Deno: { env: { get: () => '' } }, Date, Intl, Set, Map, console, loadBookingBenefits, hasCurrentTermsConsent: async () => consent });
+    const context = vm.createContext({ ...require('../supabase/functions/_shared/member-birthday.ts'), Deno: { env: { get: () => '' } }, Date, Intl, Set, Map, console, loadBookingBenefits, hasCurrentTermsConsent: async () => consent });
     vm.runInContext(stripTypeScriptTypes(source), context);
     const pending = context.handleAction(database({ members: [{ ...member, ...patch }] }), { lineUserId: member.line_user_id }, 'user.booking.benefits', { memberId: 'other', tierKey: 'platinum' });
     if (code) await assert.rejects(pending, error => error.code === code);
@@ -605,4 +605,53 @@ test('AC448-CALENDAR-02: eligible activities with no tier restriction never ask 
     assert.equal(activity.description, '公開說明');
     assert.match(activity.conditionLabel, /活動資訊僅供預約參考/);
   }
+});
+
+test('AC449-BOOK-06 only the dated booking catalog narrows event claims to selected service days',async()=>{
+  const {loadLatestEventOffers}=await import('../supabase/functions/_shared/latest-available-offers.ts');
+  const day='2028-02-29', next='2028-03-01';
+  const ticket={id:'event',event_ticket_id:'EVENT',title:'指定服務日',status:'active',allowed_tier_keys:['silver'],quota:2};
+  const offers=async(dates,serviceDay)=>{
+    const db=database({event_tickets:[{...ticket,usable_dates:dates}]});
+    const rows=await loadLatestEventOffers(db,member.id,'silver',true,true,true,serviceDay);
+    return {ids:rows.map(r=>r.claimId),reads:db.calls.map(call=>call.table||call.rpc)};
+  };
+  const original=await offers(null,day),matching=await offers([day],day);
+  assert.deepEqual(original.ids,['EC-AUTO']);
+  assert.deepEqual(matching,original);
+  assert.deepEqual((await offers([next],day)).ids,[]);
+  assert.deepEqual((await offers([day],next)).ids,[]);
+  assert.deepEqual((await offers([next],next)).ids,['EC-AUTO']);
+  assert.deepEqual((await offers([next],undefined)).ids,['EC-AUTO']);
+  assert.deepEqual((await offers(day,day)).ids,[]);
+});
+
+test('AC449-BOOK-07 the same dated catalog filters independent activities and coupons without weakening tier eligibility or reintroducing mirrors',async()=>{
+  // Compare the previous read projection with the actual enabled release module.
+  const shared=path.join(root,'supabase/functions/_shared');
+  const code=stripTypeScriptTypes(fs.readFileSync(path.join(shared,'booking-benefits.ts'),'utf8'))
+    .replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=false;")
+    .replaceAll("from './","from '"+pathToFileURL(shared+'/').href)
+    .replaceAll('from "./','from "'+pathToFileURL(shared+'/').href);
+  const legacy=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const {loadBookingBenefits}=await modulePromise;
+  const dates=['2028-02-29'],summary=async (day,read=loadBookingBenefits)=>{
+    const activity={item_type:'event',title:'測試活動',status:'active',starts_on:'2028-02-28',ends_on:'2028-03-01',
+      allowed_tier_keys:['silver'],usable_dates:dates};
+    const db=database({
+      event_tickets:[{id:'event',event_ticket_id:'EVENT',title:'測試票券',status:'active',allowed_tier_keys:['silver'],usable_dates:dates}],
+      calendar_items:[
+        {...activity,calendar_item_id:'KEPT',usable_dates:null},
+        {...activity,calendar_item_id:'PICKED'},
+        {...activity,calendar_item_id:'MIRROR',source_event_ticket_id:'event'},
+        {...activity,calendar_item_id:'LOCKED',allowed_tier_keys:['platinum'],visibility_policy:'eligible_only'},
+      ],
+    });
+    const result=await read(db,member,'silver','2028-02-28','',day);
+    return result.items.filter(item=>item.kind!=='points').map(item=>item.kind==='calendar'?item.id:item.kind).sort();
+  };
+  const old=await summary('2028-03-01',legacy.loadBookingBenefits);
+  assert.deepEqual(old,['KEPT','PICKED','event']);
+  assert.deepEqual(await summary('2028-02-29'),old);
+  assert.deepEqual(await summary('2028-03-01'),['KEPT']);
 });

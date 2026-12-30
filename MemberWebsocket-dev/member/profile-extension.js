@@ -37,46 +37,6 @@
     });
   });
 
-  async function saveExtendedProfile(event) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-
-    const surname = valueOf('profileSurname');
-    const salutation = valueOf('profileSalutation');
-    const birthday = valueOf('profileBirthday');
-    const phone = window.MemberPhone?.compose(valueOf('profileCountryCode'), valueOf('profilePhone')) || '';
-
-    if (!surname) return showMessage('請填寫姓氏。');
-    if (!['mr', 'ms'].includes(salutation)) return showMessage('請選擇先生或小姐。');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showMessage('請填寫正確的生日。');
-    if (!phone) return showMessage('請選擇國碼並填寫正確的電話號碼。');
-
-    const button = document.getElementById('saveProfileButton');
-    if (button?.disabled) return;
-    setSaving(true);
-    const finishFeedback=window.AsyncActionFeedback?.begin('正在儲存會員資料…');
-    hideMessage();
-
-    try {
-      const result = await requestProfile('user.member.profile.save', {
-        surname,
-        salutation,
-        birthday,
-        phone,
-      });
-      publishProfile(result.profile || { ...(currentProfile || {}), surname, salutation, birthday, phone });
-      window.location.reload();
-    } catch (error) {
-      if (error?.code === 'API_RESPONSE_UNCERTAIN') {
-        showMessage('無法確認會員資料是否已儲存。請重新整理確認；系統不會自動重送這次寫入。');
-        setProfileWriteUncertain();
-      } else {
-        showMessage(error?.message || '會員資料暫時無法儲存，請稍後再試。');
-        setSaving(false);
-      }
-    } finally { finishFeedback?.(); }
-  }
-
   async function openHonorificModal(event) {
     modalOpener = event?.currentTarget || document.activeElement;
     closeProfileModal('phone', false);
@@ -331,7 +291,7 @@
     setValue('profileSurname', surname);
     setValue('profileSalutation', salutation);
     applyPhoneInputs('profileCountryCode', 'profilePhone', phone);
-    setValue('profileBirthday', String(profile.birthday || ''));
+    setValue('profileBirthday', window.MemberBirthday.normalize(profile.birthday) || '');
     setValue('honorificSurnameInput', surname);
     setValue('honorificSalutationSelect', salutation);
     applyPhoneInputs('phoneEditCountryCode', 'phoneEditInput', phone);
@@ -391,33 +351,4 @@
     setValue(countryId, parts.countryCode);
     setValue(numberId, parts.localNumber);
   }
-
-  function setSaving(saving) {
-    const button = document.getElementById('saveProfileButton');
-    if (!button) return;
-    button.disabled = saving;
-    button.textContent = saving ? '加入中…' : '加入會員並開啟會員卡';
-  }
-
-  function setProfileWriteUncertain() {
-    const button = document.getElementById('saveProfileButton');
-    if (!button) return;
-    button.disabled = true;
-    button.textContent = '請重新整理確認';
-  }
-
-  function showMessage(message) {
-    const element = document.getElementById('profileFormMessage');
-    if (!element) return;
-    element.textContent = String(message || '');
-    element.classList.remove('hidden');
-  }
-
-  function hideMessage() {
-    const element = document.getElementById('profileFormMessage');
-    if (!element) return;
-    element.textContent = '';
-    element.classList.add('hidden');
-  }
-
 })();

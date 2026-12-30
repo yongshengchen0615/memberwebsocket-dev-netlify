@@ -19,12 +19,16 @@ test('OTP requires sending local practice code first and correct mock code',()=>
  const verify=buildPracticeJourney('memberSetup',()=>true).find(s=>s.id==='setup-verify');
  assert.equal(validatePracticeStep(verify,{otp:'123456'}),false);assert.equal(validatePracticeStep(verify,{otp:'123456',sent:true}),true);assert.equal(validatePracticeStep(verify,{otp:'123455',sent:true}),false);
 });
-test('registration requires actual date picker confirmation and invalid birthday cannot proceed',()=>{
- const step=buildPracticeJourney('memberSetup',k=>k==='birthdayRequired').find(s=>s.id==='setup-profile');
+test('registration accepts blank or valid month/day only',()=>{
+ const step=buildPracticeJourney('memberSetup').find(s=>s.id==='setup-profile');
  assert.equal(step.fields.find(f=>f.key==='birthday').type,'birthday-picker');
  const data={surname:'王',salutation:'mr',country:'tw',phone:'0912000000'};
  assert.equal(validatePracticeStep(step,{...data,birthday:'1990-02-30'}),false);
- assert.equal(validatePracticeStep(step,{...data,birthday:'1990-06-15'}),true);
+ assert.equal(validatePracticeStep(step,data),true);
+ assert.equal(validatePracticeStep(step,{...data,birthday:'1990-06-15'}),false);
+ assert.equal(validatePracticeStep(step,{...data,birthday:'02-30'}),false);
+ assert.equal(validatePracticeStep(step,{...data,birthday:'02-29'}),true);
+ assert.equal(validatePracticeStep(step,{...data,birthday:'06-15'}),true);
 });
 test('point transfer accepts one recipient code via typed or friend picker; positive in-balance amount only',()=>{
  const steps=buildPracticeJourney('points',k=>k==='pointTransfer'),recipient=steps.find(s=>s.id==='points-lookup'),amount=steps.find(s=>s.id==='points-transfer');

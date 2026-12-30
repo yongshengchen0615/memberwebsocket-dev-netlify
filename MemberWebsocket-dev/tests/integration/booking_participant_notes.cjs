@@ -14,7 +14,7 @@ test('two member notes remain isolated when collapsing, resizing, editing and ca
       <fieldset class="service-picker-fieldset"><legend>項目</legend></fieldset>
       <fieldset class="selected-service-fieldset"><legend>已選項目</legend></fieldset>
     </main>
-  `, { url: 'https://booking.example.test/', runScripts: 'outside-only' });
+  `, { url: 'https://booking.example.test/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   let bookingGroups = {};
   w.BookingSystem = {
@@ -101,7 +101,7 @@ test('accepted companion names are shown only for guest rows; duplicate selectio
     assert.deepEqual([...pick(1).options].map(o=>o.textContent),['一般同行者','測試朋友甲','測試朋友乙']);
     pick(1).value=f1;pick(1).dispatchEvent(new w.Event('change',{bubbles:true}));
     w.document.querySelector('.participant-add-button').click();
-    assert.equal([...pick(2).options].find(o=>o.value===f1).disabled,true);
+    assert.deepEqual([...pick(2).options].map(o=>o.value),['',f2], 'an already assigned friend is absent, even as a disabled option');
     assert.equal(w.document.querySelector('[data-participant-index="1"] .participant-gender-field:not(.participant-friend-field) select').value,'female');
     assert.equal(w.document.querySelector('[data-participant-index="1"] .participant-gender-field:not(.participant-friend-field) select').disabled,true);
     assert.deepEqual([...w.BookingGroupUI.friendsSnapshot()],['',f1,'']);

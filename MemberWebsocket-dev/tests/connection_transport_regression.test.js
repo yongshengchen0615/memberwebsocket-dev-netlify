@@ -560,3 +560,18 @@ test('member cancellation records never turn legacy applications into completed 
   assert.equal(data.bookings[1].bookingId,'restored');
   assert.equal(data.bookings[1].status,'confirmed');
 });
+
+test('#449 reward settings share in-flight reads and never resend an ambiguous save', async () => {
+  const h = harness('member');
+  const request = (action, payload) => h.system.request(config, 'admin', 'qa-admin', action, payload);
+  const a = request('admin.membership-rewards.get');
+  const b = request('admin.membership-rewards.get');
+  h.calls.forEach(succeed);
+  await Promise.all([a, b]);
+  assert.equal(h.calls.length, 1);
+  const save = request('admin.membership-rewards.save', { requestId: 'synthetic-request' });
+  h.calls[1].reject(new Error('Synthetic response lost'));
+  await assert.rejects(save, { code: 'API_RESPONSE_UNCERTAIN' });
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.timers.size, 0);
+});

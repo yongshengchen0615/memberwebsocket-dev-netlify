@@ -69,6 +69,32 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
   await db.exec(migration('20261226040400_booking_activity_exclusive_normal_recipient.sql'));
   await db.exec(migration('20261226040500_booking_activity_exclusive_companion_bonus.sql'));
   try{await db.exec(migration('20261226040700_booking_activity_exclusive_multi_recipient.sql'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  await tests.test('AC505-C13 only the merchant transaction can reach private corrections, with original role and scope checks',async()=>{
+   const signature='correct_completed_booking_request(uuid,timestamptz,text,text,text,jsonb,boolean,jsonb)';
+   const contract=async name=>(await db.query(`select p.proowner,p.prosrc,p.proacl::text acl,p.proconfig,p.prosecdef,
+    has_function_privilege('anon',p.oid,'EXECUTE') guest,
+    has_function_privilege('authenticated',p.oid,'EXECUTE') member,
+    has_function_privilege('service_role',p.oid,'EXECUTE') service
+    from pg_proc p where p.oid=$1::regprocedure`,[name])).rows[0];
+   const scopes=[s,other.runtime_schema];
+   const before=await Promise.all(scopes.map(x=>contract(x+'.'+signature)));
+   const rootBefore=await Promise.all(scopes.map(x=>contract(x+'.root_'+signature)));
+   const upgrade=migration('20261229163000_booking_activity_exclusive_merchant_correction.sql');
+   await db.exec(upgrade);
+   for(const [i,scope] of scopes.entries()){
+    const merchant=scope+'.'+signature;
+    assert.deepEqual([before[i].guest,before[i].member,before[i].service],[false,false,true]);
+    assert.deepEqual(before[i].proconfig,['search_path=""']);
+    assert.deepEqual(await contract(merchant),{...before[i],prosecdef:true});
+    assert.deepEqual(await contract(scope+'.root_'+signature),rootBefore[i]);
+    await db.query('select platform_private.install_booking_activity_exclusive_multi_recipient($1)',[scope]);
+    assert.deepEqual(await contract(merchant),{...before[i],prosecdef:true});
+   }
+   for(const name of ['require_companion_credit_membership(text)','booking_activity_exclusive_correct_additional_awards(text,uuid,text,text,text,jsonb,jsonb)','install_booking_activity_exclusive_multi_recipient(text)']){
+    const permissions=await contract('platform_private.'+name);
+    assert.deepEqual([permissions.guest,permissions.member,permissions.service],[false,false,false]);
+   }
+  });
   await db.query('select platform_private.persist_booking_companions($1,$2,$3,$4::jsonb,false)',[s,booking,m,JSON.stringify([firstItem,{...bSecond,friendMemberId:b}])]);
   const token='a'.repeat(64);
   await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
@@ -116,6 +142,38 @@ test('AC505-070 actual root settlement separately grants A and B own qualified s
    const preview=(await call()).adjustment;
    const general=(await one("select S.correct_completed_booking_request($1,$2,$3,'QA-EXCLUSIVE-GENERAL-PREVIEW','QA correction',$4,false,null) r",[booking,version,owner,JSON.stringify(parts)])).r;
    assert.deepEqual(general,preview,'ordinary and root authorized preview share the same frozen recipient scope');
+   // The merchant API uses the service role, unlike the fixture owner above.
+   const merchant=(actor,apply=false,expected=null,items=parts)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(`select ${s}.correct_completed_booking_request($1,$2,$3,$4,$5,$6,$7,$8) result`,
+      [booking,version,actor,'QA-EXCLUSIVE-MERCHANT-CORRECT','QA correction',JSON.stringify(items),apply,expected&&JSON.stringify(expected)])).rows[0].result;
+   });
+   const keepB=[{position:1,items:[{serviceId:svc,quantity:1,minutes:15}]},{position:2,items:[{serviceId:svc,quantity:2,minutes:30}]}];
+   const unchangedCompanion=(await one("select S.correct_completed_booking_request($1,$2,$3,'QA-EXCLUSIVE-KEEP-B','QA correction',$4,false,null) r",[booking,version,owner,JSON.stringify(keepB)])).r;
+   assert.deepEqual(await merchant(owner,false,null,keepB),unchangedCompanion,'AC505-C13 normal service correction keeps B awards');
+   assert.deepEqual(await merchant(owner),preview,'AC505-C13 service role reads the merchant preview');
+   await assert.rejects(merchant(memberLine),/ADMIN_REQUIRED/);
+   await assert.rejects(db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    await tx.query(`select ${other.runtime_schema}.correct_completed_booking_request($1,$2,$3,$4,$5,$6,false,null)`,
+      [booking,version,owner,'QA-OTHER-MERCHANT-CORRECT','QA correction',JSON.stringify(parts)]);
+   }),/BOOKING_NOT_EDITABLE/);
+   // Exercise the real merchant write and idempotent replay inside an outer
+   // rollback, keeping the original root write and all its assertions intact.
+   const rollback=new Error('end merchant transaction');
+   await assert.rejects(db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    const apply=async()=>(await tx.query(`select ${s}.correct_completed_booking_request($1,$2,$3,$4,$5,$6,true,$7) result`,
+      [booking,version,owner,'QA-EXCLUSIVE-MERCHANT-CORRECT','QA correction',JSON.stringify(parts),JSON.stringify(preview)])).rows[0].result;
+    const adjusted=await apply();
+    assert.deepEqual(adjusted.pointDeltas,preview.pointDeltas);
+    assert.equal((await apply()).alreadyApplied,true);
+    const counts=(await tx.query(`select (select count(*)::int from ${s}.booking_completion_adjustments where booking_id=$1) adjustments,
+      (select sum(amount)::int from ${s}.point_entries where member_id=$2 and point_card_id=$3) points`,[booking,b,card])).rows[0];
+    assert.deepEqual(counts,{adjustments:1,points:0});
+    throw rollback;
+   }),error=>error===rollback);
+   assert.equal((await one('select count(*)::int n from S.booking_completion_adjustments where booking_id=$1',[booking])).n,0);
    assert.equal(preview.serviceMinutesDelta,0,'A base normal unchanged');
    assert.equal(preview.companionBookingBonusMinutesDelta,-6);
    assert.deepEqual(preview.pointDeltas.map(x=>[x.memberId,x.delta]),[[b,-2]]);

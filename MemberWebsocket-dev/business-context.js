@@ -32,7 +32,7 @@
  if(slug&&scopeKey){try{window.sessionStorage?.setItem(scopeKey,JSON.stringify({business:slug,surface:entry,savedAt:Date.now(),...(entry==='admin'?{legacyAdminLogin}:{})}));}catch{}}
  const original=window.fetch.bind(window);
  const memberSurface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[location.pathname.split('/')[1]];
- let grants=null,businessGeneration=0,pageBrand=null;
+ let grants=null,businessGeneration=0,pageBrand=null,eventHold=null;
  const configs=new Set();
  const originalAdminLiff=new WeakMap();
  const pendingPublic=new Map();
@@ -92,6 +92,19 @@
   }
   if(changed)gate();
   if(changed&&memberSurface&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features:{...next}}}));
+ }
+ function suspendEvent(config){
+  if(memberSurface!=='events'||!slug||config?.business!==slug||!configs.has(config))return;
+  // Reject reads started before the signed denial, including public lookups.
+  businessGeneration++;
+  publicStates.clear();
+  eventHold={config,authorized:false};
+  applyFeatures({...grants,events:false});
+ }
+ function confirmEventBootstrap(config){
+  if(!eventHold?.authorized||eventHold.config!==config||config.business!==slug)return;
+  eventHold=null;
+  applyFeatures({...grants,events:true});
  }
  const pageLabel=()=>({member:'會員卡',points:'集點卡',event:'票卷',calendar:'活動日曆',booking:'預約'})[location.pathname.split('/')[1]];
  function applyPageBrand(brand,root=document){
@@ -236,7 +249,11 @@
   }
   updatePageTitle(config);
   applySiteVersionVisibility(data.clientVersionVisibility?.[surface]===false?'hidden':'visible');
-  applyFeatures(data.features);
+  if(eventHold){
+   // Public discovery alone cannot restore a previously displayed wallet.
+   eventHold.authorized=eventHold.config===config&&data.features?.events===true;
+   applyFeatures({...data.features,events:false});
+  }else applyFeatures(data.features);
   return config;
  }
  // A cross-LIFF return resolves exactly one public entry for this merchant,
@@ -276,7 +293,7 @@
   return typeof id==='string'&&/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(id)&&
     typeof channel==='string'&&/^\d{5,30}$/.test(channel)&&id.startsWith(channel+'-')?id:null;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

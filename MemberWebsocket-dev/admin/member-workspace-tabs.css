@@ -158,3 +158,93 @@ html[data-theme="dark"] .member-workspace-tab[aria-selected="true"] {
 .member-usage-panel .member-record-item-heading { flex-wrap: wrap; }
 @media (max-width: 760px) { .member-usage-toolbar { grid-template-columns: repeat(2,minmax(0,1fr)); } .member-usage-member-field { grid-column: 1 / -1; } }
 @media (max-width: 480px) { .member-usage-toolbar { grid-template-columns: minmax(0,1fr); } .member-usage-member-field { grid-column: auto; } .member-usage-panel .member-records-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } .member-usage-page-controls { align-items: flex-start; flex-direction: column; } }
+
+/* Membership rewards use the existing tab strip and its horizontal scroll on mobile. */
+@media (min-width: 761px) {
+  .member-workspace-nav:has(#memberRewardsTab:not([hidden])) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+#memberRewardsTab[hidden],
+#memberRewardsPanel [hidden] { display: none; }
+
+#memberRewardsPanel :is(h3, h4) { margin: 0; color: var(--theme-text, var(--ink)); }
+#memberRewardsPanel p { margin: 5px 0; color: var(--theme-text-muted, var(--muted)); line-height: 1.7; }
+.member-reward-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+.member-reward {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--theme-border, var(--line));
+  border-radius: 16px;
+  color: var(--theme-text, var(--ink));
+  background: var(--theme-surface, var(--paper));
+}
+.member-reward h4 { font-size: 18px; }
+#memberRewardsPanel [data-current-reward] {
+  color: var(--theme-text, var(--ink));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.member-reward fieldset {
+  min-width: 0;
+  margin: 14px 0;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--theme-border, var(--line));
+}
+.member-reward legend { padding-right: 10px; font-size: 13px; font-weight: 700; }
+.member-reward label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 650; }
+.member-reward label.member-reward-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.member-reward-kinds, .member-reward-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.member-reward-kinds label {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding: 0 12px;
+  border: 1px solid var(--theme-border, var(--line));
+  border-radius: 12px;
+}
+.member-reward-kinds label:has(:checked) {
+  border-color: var(--theme-accent, var(--green));
+  background: var(--theme-surface-raised, var(--paper));
+}
+.member-reward [data-points] label, .member-reward [data-options] > label { margin-top: 12px; }
+.member-reward :is(input[type="radio"], input[type="checkbox"]) {
+  min-height: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--theme-accent, var(--green));
+}
+.member-reward :is(select, input[type="number"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border-strong, var(--line));
+  border-radius: 10px;
+  color: inherit;
+  background: var(--theme-surface-raised, var(--paper));
+  font: inherit;
+  font-size: 16px;
+}
+.member-reward :is(button, input, select):focus-visible {
+  outline: 2px solid var(--theme-focus, var(--theme-accent, var(--green)));
+  outline-offset: 3px;
+}
+#memberRewardsPanel [role="status"] { margin-top: auto; font-size: 14px; }
+.member-reward-actions { justify-content: flex-end; }
+#memberRewardsPanel .member-reward-actions button { min-height: 44px; }

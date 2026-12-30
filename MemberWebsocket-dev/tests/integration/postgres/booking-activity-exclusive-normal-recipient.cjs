@@ -292,7 +292,7 @@ test('AC505-068 actual root settlement attributes normal reward to the owner sel
    assert.deepEqual(await awarded(historical),paid,'only the original inviters under the previous policy');
    const old=await credits();
    assert.equal(old.filter(x=>x.booking_id===historical).length,2);
-   const upgrade=migration('20261228062300_bidirectional_friend_rewards.sql');
+   const upgrade=migration('20261230024500_bidirectional_friend_rewards.sql');
    // An approval holds ROW EXCLUSIVE from its tenant INSERT until the
    // business provisioning transaction commits. Do not miss a new shop.
    await db.transaction(async tx=>{
