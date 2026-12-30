@@ -968,6 +968,13 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
          (task.failureCode==='execution_timeout'||(task.failureCode==null&&task.message==='Task execution timed out after 115 seconds')))
         return {state:'timeout'};
       if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
+      // A completed, bound read may report an uncertain partial with
+      // no usable pairs. It can only close this batch, never approve it.
+      const out=task.output;
+      if(current&&fixed.references&&out?.outcome==='uncertain'&&out.chat===fixed.chat&&
+         out.coverage==='partial'&&Array.isArray(out.replies)&&out.replies.length===0&&
+         Object.keys(out).length===4)
+        return await authorize(fixed)===true?{state:'unmatched'}:null;
       const observed=directLineObservation(task,fixed.chat,Boolean((current||v57)&&fixed.references));
       if(!observed)return reject(task.output==null?'message_unverified':'output_unverified');
       return await authorize(fixed)===true?{state:'observed',...observed}:null;

@@ -41,6 +41,13 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   await rpc('discard');
   return null;
  };
+ const skip=async(deferred=[])=>{
+  if(await active()){
+   await rpc('finish',navTaskId,deferred);
+   reader.diagnostic('room_no_match');
+  }
+  return null;
+ };
  let submitted=false;
  try{
   if(!items.some(live))return await discard('room_inactive');
@@ -53,6 +60,7 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
     reader.diagnostic(split===true?'room_timeout_closed':'room_timeout_stale');
     return null;
    }
+   if(result?.state==='unmatched')return await skip();
    if(result?.state!=='observed'||!Array.isArray(result.replies))return await discard('room_unverified');
    replies=result.replies;
    if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
@@ -85,6 +93,14 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   // Coverage counts unique quotes corroborated against live originals,
   // including negative or uncertain replies. Only finish counts bookings.
   if(replies)reader.diagnostic(proofs.length===items.length?'room_all_verified':'room_partial');
+  // A receipt GET can fail for just one of the quotes. Keep that item
+  // retryable even in a mixed batch. A scan id alone can never pass the
+  // server's proof checks. Absent or conflicting codes are final skips.
+  const deferred=replies?items.filter(item=>
+   !proofs.some(p=>p.scanId===item.scanId)&&
+   replies.filter(r=>r.bookingCode===code(item.reference)).length===1
+  ).map(({scanId})=>({scanId,deferred:true})):[];
+  if(replies&&!proofs.length&&deferred.length<items.length)return await skip(deferred);
   if(!proofs.length)return await discard(replies?'room_no_match':'room_source_missing');
   if(!navTaskId){
    if(await phone.foregroundDirectRoom(scope,active,reserve)!==true)return await discard('room_launch_unverified');
@@ -95,7 +111,7 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    return 'llm_navigation_submitted';
   }
   if(!await active())return null;
-  const count=await rpc('finish',navTaskId,proofs);
+  const count=await rpc('finish',navTaskId,[...proofs,...deferred]);
   if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
    reader.diagnostic('room_handoff');
    return 'desk_queued';

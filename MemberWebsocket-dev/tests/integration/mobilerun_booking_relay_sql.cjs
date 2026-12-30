@@ -3281,7 +3281,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     return {lease:next,snapshot,device:{state:'ready',busy:false}};
    };
    const terminal={ownerId,deviceId:device,source:'api',status:'completed',terminal:true,succeeded:true};
-   let sending,read,replies,posts;
+   let sending,read,replies,posts,coverage='partial';
    const fetchImpl=async(url,options)=>{
     const host='https://api.mobilerun.ai/v1';
     if(url===host+'/devices/'+device+'/apps/jp.naver.line.android'&&options.method==='PUT'){
@@ -3301,7 +3301,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      if(url===host+'/devices/'+device)return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null});
      if(url===host+'/tasks/'+read)return Response.json({task:{...terminal,id:read,task:posts[0],
        ...(replies===null?{status:'failed',succeeded:false,message:'Task execution timed out after 115 seconds'}:
-        {output:{outcome:'observed',chat:room,coverage:'partial',replies}})}});
+        {output:{outcome:'observed',chat:room,coverage,replies}})}});
      const original=originals.get(url.split('/').at(-1));
      if(original)return Response.json({task:original});
     }
@@ -3337,7 +3337,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='running',provider_task_id=$1,updated_at=clock_timestamp() where id=$2",[id,j]);
      assert.equal(await capture.sealSource(lease,j,id,(await phone.inspect(id)).terminalSource,snapshot),true);
      await db.query("update platform_private.mobilerun_booking_relay_jobs set status='sent',updated_at=clock_timestamp() where id=$1",[j]);
-     jobs.push({j,b,r,recipient});
+     jobs.push({j,b,r,recipient,id});
     }
     sending=null;
     assert.equal(await invoke('take',lease),null,'external device');
@@ -3401,6 +3401,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     await expectDenied(()=>setDesk(root),/CONFLICT/);
     assert.equal(await desk('acquire'),null);
     const runner519=createLlmScanRunner({phone,reader,ownerId,call:()=>assert.fail('legacy scan'),roomCall:invoke,dispatchNotice:()=>assert.fail('no direct notices')});
+    await db.exec('savepoint before_first_room');
     read=crypto.randomUUID();posts=[];
     assert.equal(await runner519.tick(await rotate()),'llm_navigation_submitted');
     const codes=jobs.slice(0,3).map(x=>code(x.r));
@@ -3519,6 +3520,60 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     assert.equal(await desk('acquire'),null);
     assert.equal(await q("select count(*)::int v from platform_private.mobilerun_desk_items where status='confirmed'"),2);
     assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),2);
+    // AC513-SKIP. A skipped desk row must not become another automatic
+    // scan even if the pending booking becomes eligible again.
+    const skippedMigration=()=>db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20261230105000_line513_skip_reviewed_replies.sql'),'utf8'));
+    const eligible=j=>q(`select platform_private.mobilerun_llm_configured_source_matches(
+     r.reference,j.tenant_id,j.booking_id,j.destination_id,j.route_epoch,j.chat_name,j.booking_version) v
+     from platform_private.mobilerun_booking_relay_jobs j join platform_private.mobilerun_llm_backend_original_receipts r on r.job_id=j.id where j.id=$1`,[j]);
+    const sameBookingOtherRoom=async target=>{
+     await db.query('update platform_private.mobilerun_booking_relay_jobs set booking_id=$1 where id=$2',[target.b,jobs[3].j]);
+     await db.query('update platform_private.mobilerun_llm_backend_original_receipts set reference=$1 where job_id=$2',[target.r,jobs[3].j]);
+    };
+    const missed=jobs.find(x=>x.b===items[1].id);
+    await db.query('update '+shop+'.bookings set cancellation_requested_at=null where id=$1',[items[1].id]);
+    await sameBookingOtherRoom(missed);
+    assert.equal(await eligible(jobs[3].j),true,'matching second room before skip guard');
+    await skippedMigration();
+    assert.equal(await eligible(missed.j),false,'desk skip survives next boot');
+    assert.equal(await eligible(jobs[3].j),false,'desk skip follows same booking across rooms');
+    await db.exec('rollback to before_first_room');
+    for(const mode of ['upgrade','mixed','negative','unmatched','no-quote','transport','receipt-unavailable']){
+     await db.exec('savepoint skip_case');
+     if(mode!=='upgrade')await skippedMigration();
+     read=crypto.randomUUID();posts=[];
+     assert.equal(await runner519.tick(await rotate()),'llm_navigation_submitted');
+     const roomId=await q('select room_scan_id v from platform_private.mobilerun_llm_backend_scans where navigation_task_id=$1',[read]);
+     replies=codes.slice(0,2).map(bookingCode=>({source:'opened_incoming_quote',bookingCode,replyText:'已登記',intent:'confirmed'}));
+     if(mode==='negative')replies.push({source:'opened_incoming_quote',bookingCode:codes[2],replyText:'先登記候補',intent:'not_confirmed'});
+     const receipt=originals.get(jobs[2].id);
+     if(mode==='receipt-unavailable'){
+      replies.push({...replies[0],bookingCode:codes[2]});
+      originals.delete(jobs[2].id);
+     }
+     if(mode==='unmatched'||mode==='no-quote')replies=[];
+     coverage=mode==='no-quote'?'no_native_quote':'partial';
+     if(mode==='transport')assert.equal(await invoke('discard',(await rotate()).lease,roomId,read),true);
+     else await runner519.tick(await rotate());
+     if(mode==='upgrade')await skippedMigration();
+     if(mode==='receipt-unavailable')originals.set(jobs[2].id,receipt);
+     const skipped=!['no-quote','transport','receipt-unavailable'].includes(mode);
+     assert.equal(await eligible(jobs[2].j),!skipped,mode+' matched room skip');
+     assert.equal(await eligible(jobs[3].j),true,'independent booking still eligible');
+     await sameBookingOtherRoom(jobs[2]);
+     assert.equal(await eligible(jobs[3].j),!skipped,mode+' second room for same booking');
+     assert.equal(await q('select count(*)::int v from platform_private.mobilerun_desk_items'),replies.length&&mode!=='transport'?2:0);
+     // Keep just the third booking active, start a later cycle beyond cooldown.
+     await db.query('update '+shop+'.bookings set cancellation_requested_at=now() where id<>$1',[jobs[2].b]);
+     await db.exec("update platform_private.mobilerun_llm_backend_scans set created_at=clock_timestamp()-interval '30 minutes';update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid(),cycle_started_at=clock_timestamp()");
+     assert.equal(await q('select platform_private.mobilerun_llm_boot_candidate($1,$2) v',[device,A]),skipped?null:A,mode+' scheduled start');
+     const warmLease=(await rotate()).lease;
+     assert.equal(await q('select platform_private.mobilerun_llm_scan_pending($1,$2,$3) v',[A,warmLease,device]),!skipped,mode+' warm boot');
+     assert.equal(Boolean(await invoke('take',warmLease)),!skipped,mode+' actual claim');
+     assert.equal((await lookup([codes[2]])).bookings.length,1,'manual review remains available');
+     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+     await db.exec('rollback to skip_case');
+    }
     await db.exec('rollback to originals');
     // The signed worker receives no replies from a failed provider task.
     // Only an explicit terminal timeout can release a bounded smaller group.
