@@ -672,8 +672,8 @@
     ['minOnlineBookingDays','至少提前預約天數（留空則沿用）',365],
     ['maxOnlineBookingDays','最多提前預約天數',365],
     ['activityBonusPercent','會員活動加成百分比',100],['activityBonusPoints','會員活動額外點數',50],
-    ['friendBookingBonusPercent','好友預約服務時數加成（%）',100],
-    ['companionBookingBonusPercent','好友同行服務時數加成（%）',100],
+    ['friendBookingBonusPercent','回饋好友時數（%）',100],
+    ['companionBookingBonusPercent','好友同行加贈時數（%）',100],
   ];
   function paintRootTiers(data,snapshot){
     if(data?.business!==rootMerchantSlug||!Array.isArray(data.tiers)||data.tiers.length!==4)

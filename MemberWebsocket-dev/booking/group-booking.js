@@ -919,8 +919,8 @@
     if (!state.companionFriends.size || select.options.length === 1) return label;
     const hint = document.createElement('small');
     hint.textContent = state.primaryTechnicianId
-      ? '本人完成活動專屬技師服務後，才依本人的會員階級計算同行好友實際完成的合格服務時數加成。'
-      : '本店未設定活動專屬技師，本次不提供好友同行時數加成。';
+      ? '本人完成活動專屬技師服務後，才依本人的會員階級與同行好友實際完成的合格服務，計算好友同行加贈時數。'
+      : '本店未設定活動專屬技師，本次不提供好友同行加贈時數。';
     label.append(hint);
     return label;
   }

@@ -1,3 +1,4 @@
+import { completeBookingServiceTypes, compactBookingConditionNames } from './booking-condition-category-labels.mjs';
 import { usableDatesEnabled } from './offer-usable-dates.mjs';
 import { tierVisibility, loadVisibilityPolicy } from "./tier-visibility.ts";
 import type { SupabaseClient } from './business-runtime.ts';
@@ -161,86 +162,6 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     }
   }
 
-  const requiredServiceIds = [...new Set([
-    ...points.flatMap((offer) => Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : []),
-    ...points.flatMap((offer) => (Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : []).flat()),
-    ...events.flatMap((offer) => Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : []),
-    ...events.flatMap((offer) => (Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : []).flat()),
-    ...events.flatMap((offer) => Array.isArray(offer.minBookingServiceIds) ? offer.minBookingServiceIds : []),
-  ].map((serviceId) => String(serviceId || '')).filter(Boolean))];
-  const bookingServiceRows = requiredServiceIds.length
-    ? await db.from('booking_services').select('id,title,service_type').is('deleted_at', null)
-    : { data: [], error: null };
-  if (bookingServiceRows.error) throw bookingServiceRows.error;
-  const bookingServices = (bookingServiceRows.data || []).map((row: any) => ({
-    serviceId: String(row.id || ''),
-    title: String(row.title || '').trim(),
-    serviceType: String(row.service_type || '').trim(),
-  })).filter((service: any) => service.serviceId && service.title);
-  const requiredServiceTitleById = new Map(
-    bookingServices.map((service: any) => [service.serviceId, service.title])
-  );
-  const requiredServiceTitlesFor = (serviceIds: string[]) =>
-    serviceIds.map((serviceId) => requiredServiceTitleById.get(String(serviceId || '')) || '').filter(Boolean);
-  const groupRequirementLabelFor = (groups: string[][]) =>
-    groups.map(group => group.map(id => requiredServiceTitleById.get(String(id)) || String(id)).join('＋')).join(' 或 ') + '，符合其中一組即可';
-
-  const requiredServiceRequirementLabelFor = (serviceIds: string[], matchMode: string) => {
-    const selected = new Set(serviceIds.map((serviceId) => String(serviceId || '')).filter(Boolean));
-    if (!selected.size) return '';
-
-    const servicesByType = new Map<string, any[]>();
-    for (const service of bookingServices) {
-      if (!service.serviceType) continue;
-      const group = servicesByType.get(service.serviceType) || [];
-      group.push(service);
-      servicesByType.set(service.serviceType, group);
-    }
-
-    const coveredIds = new Set<string>();
-    const fullTypes: string[] = [];
-    for (const [serviceType, group] of servicesByType) {
-      if (group.length && group.every((service) => selected.has(service.serviceId))) {
-        fullTypes.push(serviceType);
-        group.forEach((service) => coveredIds.add(service.serviceId));
-      }
-    }
-
-    const individualTitles = bookingServices
-      .filter((service) => selected.has(service.serviceId) && !coveredIds.has(service.serviceId))
-      .map((service) => service.title);
-    individualTitles.push(...[...selected].filter((serviceId) =>
-      !bookingServices.some((service) => service.serviceId === serviceId)
-    ));
-
-    const allRequired = matchMode === 'all';
-    if (fullTypes.length && !individualTitles.length) {
-      if (allRequired) {
-        return fullTypes.length === 1
-          ? `需預約「${fullTypes[0]}」項目類型的所有項目`
-          : `需預約「${fullTypes.join('、')}」項目類型的所有項目`;
-      }
-      return fullTypes.length === 1
-        ? `需預約「${fullTypes[0]}」項目類型`
-        : `需預約「${fullTypes.join('、')}」其中一種項目類型`;
-    }
-    if (!fullTypes.length) {
-      if (allRequired) return `需預約所有指定項目：「${individualTitles.join('、')}」`;
-      return individualTitles.length === 1
-        ? `需預約「${individualTitles[0]}」項目`
-        : `需預約「${individualTitles.join('、')}」其中一個項目`;
-    }
-    const typePart = fullTypes.length === 1
-      ? `「${fullTypes[0]}」項目類型`
-      : `「${fullTypes.join('、')}」項目類型`;
-    const itemPart = individualTitles.length === 1
-      ? `「${individualTitles[0]}」項目`
-      : `「${individualTitles.join('、')}」項目`;
-    return allRequired
-      ? `需預約 ${typePart}的所有項目，且需包含 ${itemPart}`
-      : `需預約 ${typePart} 或 ${itemPart}`;
-  };
-
   const visibilityPolicy=await loadVisibilityPolicy(db);
   const isReceivedGift=(offer:any)=>Boolean(offer.claimId && receivedGiftClaimIds.has(String(offer.claimId)));
   const visibleEvents=events.filter(offer=>(tierEnabled || Boolean(offer.claimId)) && (tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled).visible || isReceivedGift(offer) || (offer.claimId && offer.administratorIssued === true)));
@@ -248,6 +169,91 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     !isTicketBackedCalendarActivity(item) && matchesBookingOfferDay(item.usable_dates, offerDay) &&
     (isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled) || (tierEnabled && tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).visible && isEligibleTierActivity(item,(item.allowed_tier_keys||[])[0],today,member.birthday,undefined,undefined,true,true)))
   ).slice(0, 8);
+  const eligibleActivities = new Set(activities.filter((item: any) =>
+    isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled)
+  ));
+  const requiredServiceIds = [...new Set([
+    ...points.flatMap((offer) => Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : []),
+    ...points.flatMap((offer) => (Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : []).flat()),
+    ...events.flatMap((offer) => Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : []),
+    ...events.flatMap((offer) => (Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : []).flat()),
+    ...events.flatMap((offer) => Array.isArray(offer.minBookingServiceIds) ? offer.minBookingServiceIds : []),
+    ...[...eligibleActivities].flatMap((item: any) => [
+      ...(Array.isArray(item.required_service_ids) ? item.required_service_ids : []),
+      ...(Array.isArray(item.required_service_groups) ? item.required_service_groups.flat() : []),
+      ...(Array.isArray(item.min_booking_service_ids) ? item.min_booking_service_ids : []),
+    ]),
+  ].map((serviceId) => String(serviceId || '')).filter(Boolean))];
+
+  // A capped PostgREST page is not evidence that every service in a type was selected.
+  const catalogue = requiredServiceIds.length
+    ? await db.from('booking_services').select('id,title,service_type', {count:'exact'}).is('deleted_at', null)
+    : { data: [], count: 0, error: null };
+  if (catalogue.error) throw catalogue.error;
+  const rows = catalogue.data || [];
+  const completeTypes = completeBookingServiceTypes(rows, catalogue.count);
+  const requiredServiceTitleById = new Map<string,string>();
+  const rememberTitles = (services: any[]) => {
+    for (const service of services) {
+      const id = String(service.id || '');
+      const title = String(service.title || '').trim();
+      if (id && title && title !== id) requiredServiceTitleById.set(id, title);
+      else completeTypes.delete(String(service.service_type || '').trim());
+    }
+  };
+  rememberTitles(rows);
+  if (catalogue.count != null && catalogue.count > rows.length) {
+    // Keep the supplementary lookup to one bounded request even for a very large catalogue.
+    const missing = requiredServiceIds.filter(id => !requiredServiceTitleById.has(id)).slice(0, 100);
+    if (missing.length) {
+      const fallback = await db.from('booking_services').select('id,title').is('deleted_at', null).in('id', missing);
+      if (fallback.error) throw fallback.error;
+      rememberTitles(fallback.data || []);
+    }
+  }
+  for (const id of requiredServiceIds) {
+    if (!requiredServiceTitleById.has(id)) requiredServiceTitleById.set(id, '項目名稱待確認');
+  }
+  const requiredServiceTitlesFor = (ids: string[]) =>
+    ids.map(id => requiredServiceTitleById.get(String(id)) || '項目名稱待確認');
+  const groupRequirementLabelFor = (groups: string[][]) =>
+    groups.map(group => Array.isArray(group) && group.length
+      ? compactBookingConditionNames(group, requiredServiceTitleById, completeTypes, 'all').labels.join('＋')
+      : '組合資料待確認').join(' 或 ') + '，符合其中一組即可';
+
+  const requiredServiceRequirementLabelFor = (ids: string[], matchMode: string) => {
+    const {labels, fullType} = compactBookingConditionNames(ids, requiredServiceTitleById, completeTypes, matchMode);
+    if (!labels.length) return '';
+    if (fullType) return matchMode === 'all'
+      ? `需預約「${fullType}」項目類型的所有項目`
+      : `需預約「${fullType}」項目類型`;
+    if (matchMode === 'all') return `需預約所有指定項目：「${labels.join('、')}」`;
+    return labels.length === 1
+      ? `需預約「${labels[0]}」項目`
+      : `需預約「${labels.join('、')}」其中一個項目`;
+  };
+
+  const amountAndPartyFor = (offer: any) => {
+    const minBookingAmountMode = offer.minBookingAmountMode || 'none';
+    const minBookingAmount = Number(offer.minBookingAmount || 0);
+    const minBookingServiceIds: string[] = Array.isArray(offer.minBookingServiceIds) ? offer.minBookingServiceIds : [];
+    const minBookingPartySize = Number(offer.minBookingPartySize || 0);
+    const maxBookingPartySize = Number(offer.maxBookingPartySize || 0);
+    const minBookingPartySizeLabel = minBookingPartySize && minBookingPartySize === maxBookingPartySize ? `每筆預約須剛好 ${minBookingPartySize} 位` : minBookingPartySize && maxBookingPartySize ? `每筆預約需 ${minBookingPartySize}–${maxBookingPartySize} 位（舊版區間條件）` : minBookingPartySize ? `每筆預約至少 ${minBookingPartySize} 位` : maxBookingPartySize ? `每筆預約最多 ${maxBookingPartySize} 位` : '';
+    const minBookingServiceTitles = minBookingServiceIds.map((id) =>
+      requiredServiceTitleById.get(String(id)) || '已停用項目');
+    const amountText = 'NT' + String.fromCharCode(36) + minBookingAmount.toLocaleString('en-US');
+    const minBookingAmountLabel = minBookingAmountMode === 'none' ? '不限金額'
+      : !Number.isSafeInteger(minBookingAmount) || minBookingAmount < 1
+        ? '一般預約金額條件資料異常，請洽店家確認'
+      : minBookingAmountMode === 'total'
+        ? '一般預約總金額滿 ' + amountText
+      : minBookingAmountMode === 'selected_services' && minBookingServiceIds.length
+        ? '一般預約指定項目「' + minBookingServiceTitles.join('、') + '」合計滿 ' + amountText
+      : '一般預約指定項目金額條件資料異常，請洽店家確認';
+    return { minBookingAmountMode, minBookingAmount, minBookingServiceIds, minBookingServiceTitles, minBookingAmountLabel,
+      minBookingPartySize, maxBookingPartySize, minBookingPartySizeLabel };
+  };
   return {
     asOf: new Date().toISOString(),
     eventTicketMaxPerDay,
@@ -266,7 +272,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         const requiredServiceIds = Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : [];
         const requiredServiceMatchMode = offer.requiredServiceMatchMode === 'all' ? 'all' : 'any';
         const requiredServiceGroups = Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : [];
-         const requiredServiceTitles = requiredServiceTitlesFor(requiredServiceGroups.length ? [...new Set(requiredServiceGroups.flat())] : requiredServiceIds);
+        const requiredServiceTitles = requiredServiceTitlesFor(requiredServiceGroups.length ? [...new Set(requiredServiceGroups.flat())] : requiredServiceIds);
         const requiredServiceRequirementLabel = requiredServiceGroups.length ? groupRequirementLabelFor(requiredServiceGroups) : requiredServiceRequirementLabelFor(requiredServiceIds, requiredServiceMatchMode);
         const ticketId = String(offer.ticketId || '');
         const reservationBookingId = ticketId ? String(reservationBookingByTicket.get(ticketId) || '') : '';
@@ -311,25 +317,10 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         const requiredServiceIds = Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : [];
         const requiredServiceMatchMode = offer.requiredServiceMatchMode === 'all' ? 'all' : 'any';
         const requiredServiceGroups = Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : [];
-         const requiredServiceTitles = requiredServiceTitlesFor(requiredServiceGroups.length ? [...new Set(requiredServiceGroups.flat())] : requiredServiceIds);
+        const requiredServiceTitles = requiredServiceTitlesFor(requiredServiceGroups.length ? [...new Set(requiredServiceGroups.flat())] : requiredServiceIds);
         const requiredServiceRequirementLabel = requiredServiceGroups.length ? groupRequirementLabelFor(requiredServiceGroups) : requiredServiceRequirementLabelFor(requiredServiceIds, requiredServiceMatchMode);
-        const minBookingAmountMode = offer.minBookingAmountMode || 'none';
-        const minBookingAmount = Number(offer.minBookingAmount || 0);
-        const minBookingServiceIds = Array.isArray(offer.minBookingServiceIds) ? offer.minBookingServiceIds : [];
-        const minBookingPartySize = Number(offer.minBookingPartySize || 0);
-        const maxBookingPartySize = Number(offer.maxBookingPartySize || 0);
-        const minBookingPartySizeLabel = minBookingPartySize && minBookingPartySize === maxBookingPartySize ? `每筆預約須剛好 ${minBookingPartySize} 位` : minBookingPartySize && maxBookingPartySize ? `每筆預約需 ${minBookingPartySize}–${maxBookingPartySize} 位（舊版區間條件）` : minBookingPartySize ? `每筆預約至少 ${minBookingPartySize} 位` : maxBookingPartySize ? `每筆預約最多 ${maxBookingPartySize} 位` : '';
-        const minBookingServiceTitles = minBookingServiceIds.map((id) =>
-          requiredServiceTitleById.get(String(id)) || '已停用項目');
-        const amountText = 'NT' + String.fromCharCode(36) + minBookingAmount.toLocaleString('en-US');
-        const minBookingAmountLabel = minBookingAmountMode === 'none' ? '不限金額'
-          : !Number.isSafeInteger(minBookingAmount) || minBookingAmount < 1
-            ? '一般預約金額條件資料異常，請洽店家確認'
-          : minBookingAmountMode === 'total'
-            ? '一般預約總金額滿 ' + amountText
-          : minBookingAmountMode === 'selected_services' && minBookingServiceIds.length
-            ? '一般預約指定項目「' + minBookingServiceTitles.join('、') + '」合計滿 ' + amountText
-          : '一般預約指定項目金額條件資料異常，請洽店家確認';
+        const {minBookingAmountMode, minBookingAmount, minBookingServiceIds, minBookingServiceTitles, minBookingAmountLabel,
+          minBookingPartySize, maxBookingPartySize, minBookingPartySizeLabel} = amountAndPartyFor(offer);
         return {
           kind: 'event', id: offer.eventTicketId, title: offer.title,
           description: offer.description, accent: offer.accent, ticketType: offer.ticketType, quota: offer.quota, claimedCount: offer.claimedCount, usedCount: offer.usedCount,
@@ -351,21 +342,39 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
           disabledReason: locked ? visibility.lockReason : usageExhausted ? '本活動使用名額已額滿，已發放票券仍保留在帳戶。' : reservedForOtherBooking ? '此票券已在一般預約登記，不能重複登記。' : reservedInSnapshot ? '此票券已在快照模式登記，待審核期間不能重複登記。' : !offer.claimId ? '尚未發放，不能登記或使用。' : '',
         };
       }),
-      ...activities.map((item: any) => ({
-        kind: 'calendar', id: item.calendar_item_id, title: item.title,
-        // A higher-tier title preview does not need the full public copy in booking.
-        description: isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled)
-          ? String(item.description ?? '').trim() : '',
-        tierStyleKey: styleForLowestEligibleTier(item.allowed_tier_keys),
-        subtitle: tierEnabled ? (tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).lockReason || '適用於目前會員階級') : '會員活動', statusLabel: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).locked ? '需升級' : '活動進行中',
-        startsOn: item.starts_on || '', endsOn: item.ends_on || item.starts_on || '',
-        selectable: false, selectionId: '',
-        requiredServiceIds: item.required_service_ids || [], requiredServiceGroups: item.required_service_groups || [],
-        minBookingAmountMode: item.min_booking_amount_mode || 'none', minBookingAmount: Number(item.min_booking_amount || 0),
-        minBookingPartySize: Number(item.min_booking_party_size || 0), maxBookingPartySize: Number(item.max_booking_party_size || 0),
-        conditionLabel: (tierEnabled ? '會員條件：目前會員階級適用 · ' : '') + '活動資訊僅供預約參考' + (Number(item.min_booking_party_size || 0)>0 && Number(item.min_booking_party_size || 0)===Number(item.max_booking_party_size || 0) ? ` · 剛好 ${item.min_booking_party_size} 位` : (Number(item.min_booking_party_size || 0) ? ` · 至少 ${item.min_booking_party_size} 位` : '') + (Number(item.max_booking_party_size || 0) ? ` · 最多 ${item.max_booking_party_size} 位` : '')) + (item.min_booking_amount_mode !== 'none' ? ` · 最低消費 NT${Number(item.min_booking_amount || 0).toLocaleString('en-US')}` : ''),
-        disabledReason: '',
-      })),
+      ...activities.map((item: any) => {
+        const eligible = eligibleActivities.has(item);
+        // Higher-tier title previews keep the response shape without disclosing the conditions.
+        const requiredServiceIds = eligible && Array.isArray(item.required_service_ids) ? item.required_service_ids : [];
+        const requiredServiceGroups = eligible && Array.isArray(item.required_service_groups) ? item.required_service_groups : [];
+        const requiredServiceRequirementLabel = !eligible ? '' : requiredServiceGroups.length
+          ? groupRequirementLabelFor(requiredServiceGroups)
+          : requiredServiceRequirementLabelFor(requiredServiceIds, item.required_service_match_mode);
+        const {minBookingAmountMode, minBookingAmount, minBookingAmountLabel, minBookingPartySize, maxBookingPartySize, minBookingPartySizeLabel} = amountAndPartyFor(eligible ? {
+          minBookingAmountMode:item.min_booking_amount_mode, minBookingAmount:item.min_booking_amount,
+          minBookingServiceIds:item.min_booking_service_ids, minBookingPartySize:item.min_booking_party_size,
+          maxBookingPartySize:item.max_booking_party_size,
+        } : {});
+        const subtitle = eligible
+          ? (tierEnabled ? '適用於目前會員階級' : '會員活動')
+          : tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).lockReason;
+        return {
+          kind: 'calendar', id: item.calendar_item_id, title: item.title,
+          description: eligible ? String(item.description ?? '').trim() : '',
+          tierStyleKey: styleForLowestEligibleTier(item.allowed_tier_keys),
+          subtitle,
+          statusLabel: eligible ? '活動進行中' : '需升級',
+          startsOn: item.starts_on || '', endsOn: item.ends_on || item.starts_on || '',
+          selectable: false, selectionId: '', locked: !eligible,
+          requiredServiceIds, requiredServiceGroups, requiredServiceRequirementLabel,
+          minBookingAmountMode, minBookingAmount, minBookingPartySize, maxBookingPartySize,
+          conditionLabel: eligible ? [
+            tierEnabled && '會員條件：目前會員階級適用', '活動資訊僅供預約參考',
+            requiredServiceRequirementLabel, minBookingPartySizeLabel, minBookingAmountMode !== 'none' && minBookingAmountLabel,
+          ].filter(Boolean).join(' · ') : '',
+          disabledReason: '',
+        };
+      }),
     ],
   };
 }

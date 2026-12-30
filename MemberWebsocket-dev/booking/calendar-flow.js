@@ -750,12 +750,20 @@
   }
 
   // Native focus scrolls the checkbox, which can leave its name off-screen.
-  // Move only this row, using its padding to keep the label outline visible.
+  // Keep the 2px outline and its 2px offset visible even with enlarged text.
   function revealDateStaffLabel(event) {
     const track=event.currentTarget, input=event.target;
-    if(input.type!=='checkbox'||track.scrollWidth<=track.clientWidth)return;
-    const row=track.getBoundingClientRect();
+    if(input.type!=='checkbox')return;
     const label=input.closest('label').getBoundingClientRect();
+    const margin=4;
+    if(label.height+2*margin<=window.innerHeight){
+      const top=label.top-margin, bottom=label.bottom+margin-window.innerHeight;
+      if(top<0 || bottom>0){
+        window.scrollBy({top:top<0?Math.floor(top):Math.ceil(bottom),behavior:'instant'});
+      }
+    }
+    if(track.scrollWidth<=track.clientWidth)return;
+    const row=track.getBoundingClientRect();
     const padding=parseFloat(getComputedStyle(track).paddingInlineStart)||0;
     const left=label.left-row.left-padding, right=label.right-row.right+padding;
     if(left < -1)track.scrollLeft+=left;
