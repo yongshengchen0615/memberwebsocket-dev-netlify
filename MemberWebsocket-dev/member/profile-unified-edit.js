@@ -26,6 +26,29 @@
     return JSON.stringify([session?.idToken || '',session?.config?.business || '',window.BusinessContext?.slug || '',window.BusinessContext?.generation || 0,member?.lineUserId || '']);
   };
   const practiceValid = () => Boolean(practice && practice.scope === scopeKey() && practice.scopeValid() && profile?.profileComplete && !locked(profile) && !document.body.hasAttribute('data-member-idle-locked'));
+  // Read the same example and verification state as save(). No validation,
+  // SMS, or submission is triggered by the guide.
+  function practiceStep() {
+    if (!practiceValid() || $('allProfileEditModal').classList.contains('hidden')) return;
+    const {sample,completed,otpSentTo}=practice;
+    if (completed) return ['closeAllProfileEditButton','模擬修改完成。關閉後繼續練習，會員資料不會變更。'];
+    if (!val('allProfileSurname') || val('allProfileSurname').length>40) return ['allProfileSurname','請填寫示例姓氏，不要輸入真實個資。'];
+    if (!val('allProfileSalutation')) return ['allProfileSalutation','選擇示例稱謂。'];
+    const birthday=birthdayPicker.read();
+    if (birthday===null) return ['allProfileBirthdayDay',birthdayError];
+    const phone=phoneValue(), changed=phone!==normalize(sample.phone);
+    if (!phone) return ['allProfilePhone','請選擇區碼並輸入格式正確的示例電話。'];
+    if (!changed && val('allProfileSurname')===sample.surname && birthday===sample.birthday && val('allProfileSalutation')===sample.salutation)
+      return ['allProfileSurname','第 1 步・把示例姓氏改成「林」，或修改其他示例欄位。'];
+    if (changed && profile.phoneVerificationRequired===true) {
+      if (window.MemberPhone?.smsValidationMessage?.(phone,profile.phoneVerificationCountryCodes))
+        return ['allProfilePhone','改用此店支援的區碼及有效示例電話。'];
+      if (otpSentTo!==phone) return ['allProfileSendCodeButton','新電話需驗證。按下按鈕取得練習碼，不會發送簡訊。'];
+      if (val('allProfileOtpCode')!=='123456') return ['allProfileOtpCode','輸入練習碼 123456。更改號碼後要重新取得。'];
+    }
+    if (val('allProfileReason').length<5 || val('allProfileReason').length>500) return ['allProfileReason','第 2 步・填寫 5 至 500 字的示例原因，例如「練習修改資料」。'];
+    return ['saveAllProfileEditButton','第 3 步・核對後按「確認全部修改」。這次只會模擬儲存。'];
+  }
   function startPractice(scopeValid, onComplete) {
     if(practice || !window.MemberSystem?.getSession?.('member')?.idToken || document.body.hasAttribute('data-member-idle-locked') || typeof scopeValid !== 'function' || !scopeValid() || !profile?.profileComplete || locked(profile) || saving || uncertain || sending || !$('allProfileEditModal').classList.contains('hidden')) return false;
     const fields = [...$('allProfileEditForm').querySelectorAll('input,select,textarea,button')].map(el=>({el,value:el.value,disabled:el.disabled,text:el.tagName==='BUTTON'?el.textContent:null}));
@@ -373,7 +396,7 @@
     window.addEventListener('member-profile-ready', updateProfile);
     window.addEventListener('member-profile-updated', updateProfile);
     {
-       window.MemberNativeProfilePractice=Object.freeze({start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!saving&&!uncertain&&!sending&&$('allProfileEditModal').classList.contains('hidden')});
+       window.MemberNativeProfilePractice=Object.freeze({practiceStep,start:startPractice,stop:stopPractice,active:()=>Boolean(practice),canEnter:()=>!saving&&!uncertain&&!sending&&$('allProfileEditModal').classList.contains('hidden')});
       window.addEventListener('member:access-ended',discardEditor);
       window.addEventListener('business:features-changed',event=>{
         if (event.detail?.features?.membership === false || profileScope !== scopeKey()) discardEditor();

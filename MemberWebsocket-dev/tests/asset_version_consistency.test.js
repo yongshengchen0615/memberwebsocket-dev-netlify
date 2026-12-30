@@ -34,6 +34,10 @@ test('application entry pages do not render escaped newline text', () => {
 
 test('AC457: member identity changes and retained phone handling use refreshed scripts', () => {
   const html = read('member/index.html');
+  for (const file of ['../member-system.js','../business-context.js','./app.js']) {
+    const script = html.split('src="' + file + '?')[1]?.split('"')[0];
+    assert.ok(script?.includes('membership-restore=20261230-1'), file);
+  }
   assert.match(html, /\.\/app\.js\?[^"]+member-identity=20261230-1/);
   assert.match(html, /\.\/profile-unified-edit\.js\?[^"]+member-regions=20261230-4/);
 });
@@ -68,6 +72,14 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.js[^"]+tour-points-refresh=20261225-1/,relativePath+' point capability refresh cache');
     assert.match(html,/user-tour\.js[^"]+tour-native-calendar=20261226-1/,relativePath+' native tutorial cache');
     assert.match(html,/user-tour\.js[^"]+native-entry=20261226-3/,relativePath+' actual native tutorial entry cache');
+    assert.match(html,/user-tour\.css[^"]+native-steps=20261229-1/,relativePath);
+    assert.match(html,/user-tour\.js[^"]+native-steps=20261229-1/,relativePath);
+    assert.match(html,/user-tour\.js[^"]+offer-guide=20261230-1/,relativePath);
+    if (relativePath==='member/index.html') assert.match(html,/src="\.\/app\.js[^"]+join-error-cleanup=20261229-1/);
+    if (relativePath==='member/index.html') assert.match(html,/profile-unified-edit\.js[^"]+native-steps=20261229-1/);
+    if (relativePath==='points/index.html') assert.match(html,/point-transfer\.js[^"]+native-steps=20261229-1/);
+    if (['calendar/index.html','member/index.html'].includes(relativePath))
+      assert.match(html,/src="\.\/app\.js[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.css[^"]+native-entry-layout=20261226-1/,relativePath+' native inline notice layout cache');
     assert.match(html,/data-user-tour="[^"]+" data-native-tutorial/,relativePath+' production page cannot use imitation fallback');
     assert.match(html,/user-practice\.js[^"]+p2=20261225-1/,relativePath+' practice review cache');

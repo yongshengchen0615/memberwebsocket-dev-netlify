@@ -84,6 +84,11 @@
  function applyFeatures(features){
   if(!memberSurface)return;
   const next=Object.fromEntries(['membership','points','events','calendar','booking'].map(key=>[key,features?.[key]===true]));
+  if(memberSurface==='membership'&&grants?.membership&&!next.membership){
+   // A later regrant must not share an in-flight read with the old editor.
+   businessGeneration++;
+   publicStates.clear();
+  }
   const changed=JSON.stringify(next)!==JSON.stringify(grants);grants=next;
   for(const config of configs)config.grantedFeatures={...next};
   if(memberSurface&&slug&&document.createElement&&!document.getElementById('memberFeatureGateStyle')){
@@ -92,6 +97,10 @@
   }
   if(changed)gate();
   if(changed&&memberSurface&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features:{...next}}}));
+ }
+ function suspendMember(config){
+  if(memberSurface!=='membership'||!slug||config?.business!==slug||!configs.has(config))return;
+  applyFeatures({...grants,membership:false});
  }
  function suspendEvent(config){
   if(memberSurface!=='events'||!slug||config?.business!==slug||!configs.has(config))return;
@@ -293,7 +302,7 @@
   return typeof id==='string'&&/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(id)&&
     typeof channel==='string'&&/^\d{5,30}$/.test(channel)&&id.startsWith(channel+'-')?id:null;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendMember,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

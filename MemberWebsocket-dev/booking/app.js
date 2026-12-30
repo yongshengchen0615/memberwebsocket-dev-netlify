@@ -52,28 +52,47 @@
   let nativePracticeSerial=0;
   const practiceScope=()=>JSON.stringify([state.idToken,window.BookingSystem?.getSession?.()?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.profile?.lineUserId||'']);
   const practiceValid=()=>Boolean(state.nativePractice&&!state.nativePractice.ending&&state.nativePractice.scope===practiceScope()&&state.nativePractice.scopeValid()&&state.idToken&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked')&&!els.bookingView?.classList.contains('hidden'));
+  function clearPracticeGuideTarget(p){
+    const target=p.guideTarget;
+    if(!target)return;
+    target.removeAttribute('data-booking-practice-target');
+    const descriptions=(target.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id&&id!==p.guide.id);
+    if(descriptions.length)target.setAttribute('aria-describedby',descriptions.join(' '));
+    else target.removeAttribute('aria-describedby');
+    p.guideTarget=null;
+  }
   function refreshPracticeGuide(){
     const p=state.nativePractice;
     if(!p||!practiceValid())return;
     const find=selector=>document.querySelector(selector);
-    const visible=selector=>{const node=find(selector);return node&&!node.hidden&&!node.classList.contains('hidden')?node:null;};
-    let target,text;
+    const active=selector=>{const node=find(selector);return node&&!node.hidden&&!node.classList.contains('hidden')?node:null;};
+    const visible=selector=>{const node=active(selector);return node?.getClientRects().length?node:null;};
+    let target,anchor,text;
     if(p.completed){
-      target=visible('#bookingBenefitModal')?els.bookingBenefitSubmitMessage:els.bookingConfirmMessage;
+      target=active('#bookingBenefitModal')?els.bookingBenefitSubmitMessage:els.bookingConfirmMessage;
       text='教學完成：已模擬送出，沒有變更任何真實資料。可結束教學。';
-    }else if(visible('#bookingBenefitModal')){
+    }else if(active('#bookingBenefitModal')){
       target=find('#bookingBenefits');
       text='第8步：選擇適用優惠，核對後按原本的送出按鈕，或選擇「不使用優惠」。僅模擬送出。';
-    }else if(visible('#bookingConfirmModal')){
-      target=els.bookingConfirmSummary;
+    }else if(active('#bookingConfirmModal')){
+      target=els.confirmBookingButton;anchor=target.closest('.booking-modal-actions');
       text='第7步：核對日期、服務、技師、時間及提醒，再按原本的確認按鈕，繼續優惠或模擬送出。';
-    }else if(visible('#bookingReceiptModal')){
-      target=find('#bookingReceiptModal .booking-receipt-heading')||find('#bookingReceiptModal')?.firstElementChild;
-      text='快照教學：依原畫面指示完成模擬定位、拍攝與送出。教學不使用實際相機或上傳資料。';
-    }else if(visible('#bookingAccessiblePanel')){
-      target=find('#bookingAccessibleUpload');
+    }else if(active('#bookingReceiptModal')){
+      const receiptStep=window.BookingReceipts?.practiceGuideState?.();
+      const capture=visible('#bookingReceiptCapture'),submit=visible('#bookingReceiptSubmit');
+      if(receiptStep==='complete'){
+        target=visible('#bookingReceiptMessage');text='教學完成：已模擬送出收據，沒有上傳資料、使用票券或發送通知。可結束教學。';
+      }else if(submit&&!submit.disabled){
+        target=submit;anchor=target.closest('.booking-receipt-actions');text='快照教學：核對收據及適用票券，按原本的送出審核按鈕。僅模擬送出。';
+      }else if(capture&&!capture.disabled){
+        target=capture;anchor=target.closest('.booking-receipt-camera-actions');text='快照教學：按拍攝收據或選擇圖片，使用教學範例收據，不會開啟相機。';
+      }else{
+        target=visible('#bookingReceiptMessage')||find('#bookingReceiptModal .booking-receipt-heading');text='快照教學：請等待目前的模擬操作，依原畫面提示完成或重試。';
+      }
+    }else if(active('#bookingAccessiblePanel')){
+      target=visible('#bookingSnapshotLocationRetry')||find('#bookingAccessibleUpload');
       text='快照教學：依原畫面完成需要的模擬定位，再使用原按鈕拍攝收據；不讀取實際位置。';
-    }else if(visible('#appointmentPanel')){
+    }else if(active('#appointmentPanel')){
       const missing=window.BookingGroupUI?.practiceGuide?.();
       if(missing){
         const card=find(`#participantCardList .participant-card[data-participant-index="${missing.index}"]`);
@@ -94,33 +113,52 @@
           else if(missing.onsiteAvailable)text=`第3步：依店家規則為${label}選擇現場安排。`;
           else text=`第3步：選擇${label}可預約的技師。`;
         }else{
-          target=card.querySelector('.service-picker-fieldset');text=`第4步：選擇服務，確認${label}的技師後，從原本項目按「增加」。`;
+          const field=card.querySelector('.service-picker-fieldset');
+          const mobileCategories=field?.querySelector('.service-category-trigger')?.getClientRects().length;
+          const openOptions=mobileCategories?field.querySelector('[data-service-category-open="true"] > .service-picker'):null;
+          target=openOptions?.getClientRects().length?openOptions:field;
+          text=mobileCategories&&target===field?`第4步：選擇服務，先點選${label}的項目類型展開，再按「增加」。`:`第4步：選擇服務，確認${label}的技師後，從原本項目按「增加」。`;
         }
       }else if(!state.selectedSlot||els.submitBookingButton.disabled){
         target=els.slotGrid;
         text='第5步：選擇時段。等待可預約時段載入，點選符合資格的時間；若沒有時段，請調整服務或日期。';
       }else{
-        target=find('.booking-reminder-fieldset');
+        target=els.submitBookingButton;
         text='第6步：選擇需要的提醒（選填），確認服務與時間後按「確認預約內容」。';
       }
-    }else if(visible('#bookingDayModal')){
-      target=els.bookingList;
-      text=p.cancelled.size?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇新增、修改或取消預約；只操作畫面上可用的按鈕。';
+    }else if(active('#bookingDayModal')){
+      const currentCancellation=p.cancelResultDate===state.historyDate&&visible('#bookingManagementStatus');
+      const recordActions=els.bookingList.querySelector('button:not([disabled])');
+      target=currentCancellation?els.bookingManagementStatus:recordActions?els.bookingList:(visible('#startDayBookingButton')||els.bookingList);
+      text=currentCancellation?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇新增、修改或取消預約；只操作畫面上可用的按鈕。';
     }else{
-      target=find('#bookingDateList');text='第1步：選擇日期。點選可預約日期，開啟當天紀錄；再選擇要練習的功能。';
+      target=visible('#calendarGrid')||visible('#bookingDateList')||visible('#bookingPendingLimitNotice')||visible('#bookingRestrictionNotice');text='第1步：選擇日期。點選可預約日期，開啟當天紀錄；再選擇要練習的功能。';
     }
-    if(!target?.parentElement||p.guideTarget===target&&p.guide.textContent===text&&p.guide.nextElementSibling===target)return;
+    anchor=anchor||target;
+    if(!target?.parentElement||!anchor?.parentElement){
+      clearPracticeGuideTarget(p);p.guide.remove();return;
+    }
+    const newStep=p.guide.textContent!==text||!p.guide.isConnected||p.guideTarget!==target;
+    if(p.guideTarget===target&&!newStep&&p.guide.nextElementSibling===anchor)return;
+    clearPracticeGuideTarget(p);
+    target.setAttribute('data-booking-practice-target','true');
+    const descriptions=new Set((target.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean));
+    descriptions.add(p.guide.id);
+    target.setAttribute('aria-describedby',[...descriptions].join(' '));
     p.guide.textContent=text;
-    target.before(p.guide);
+    anchor.before(p.guide);
     p.guideTarget=target;
+    // Navigate once when the actual step changes, not on every input or refresh.
+    // The notice stays in normal flow, so it never covers the real control.
+    if(newStep)p.guide.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
   }
   function startPracticeGuide(p){
-    p.guide=document.createElement('p');p.guide.className='service-info';p.guide.setAttribute('data-booking-practice-step','');p.guide.setAttribute('role','status');
+    p.guide=document.createElement('p');p.guide.id='bookingPracticeGuide';p.guide.className='booking-practice-guide';p.guide.setAttribute('data-booking-practice-step','');p.guide.setAttribute('role','status');p.guide.setAttribute('aria-atomic','true');
     p.guideEvents=new AbortController();
     const follow=()=>queueMicrotask(()=>{if(state.nativePractice===p)refreshPracticeGuide();});
     for(const name of ['click','change','submit','toggle'])
       document.addEventListener(name,follow,{signal:p.guideEvents.signal});
-    for(const name of ['booking:date-selected','booking:history-date-selected','booking:history-closed','booking:selection-changed','booking:date-technicians-updated','booking:settings-updated','booking:edit','booking:benefits-changed'])
+    for(const name of ['booking:date-selected','booking:history-date-selected','booking:history-closed','booking:selection-changed','booking:date-technicians-updated','booking:settings-updated','booking:edit','booking:benefits-changed','booking:bookings-rendered','booking:receipt-practice-changed'])
       window.addEventListener(name,follow,{signal:p.guideEvents.signal});
     if(state.nativePractice)refreshPracticeGuide();
   }
@@ -148,7 +186,7 @@
   function stopNativePractice(restore=true){
     if(!state.nativePractice||state.nativePractice.ending)return;
     const p=state.nativePractice;p.ending=true;
-    p.guideEvents?.abort();p.guide?.remove();
+    p.guideEvents?.abort();clearPracticeGuideTarget(p);p.guide?.remove();
     const sameScope=restore&&p.scope===practiceScope()&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked');
     window.BookingReceipts?.stopNativePractice?.();window.BookingAccessibility?.exitNativePractice?.();
     invalidateSlotRead();els.bookingConfirmModal.classList.add('hidden');els.bookingBenefitModal.classList.add('hidden');clearConfirmMessage();
@@ -197,7 +235,7 @@
     if(!window.confirm(text))return;
     current=currentPracticeBooking(practice,booking);
     if(!current||state.data.cancellationMode!=='direct')return;
-    practice.cancelled.add(String(current.bookingId));renderBookings({recordsOnly:true});
+    practice.cancelled.add(String(current.bookingId));practice.cancelResultDate=state.historyDate;renderBookings({recordsOnly:true});
     const status=els.bookingManagementStatus;
     if(status){status.className='form-message success';status.textContent='模擬取消預約完成，真實預約時段及票券均保留。';status.hidden=false;}
     if(state.nativePractice)refreshPracticeGuide();
@@ -451,6 +489,7 @@
   }
 
   function resetDayHistory() {
+    if(state.nativePractice)state.nativePractice.cancelResultDate='';
     state.historyRequest = null;
     state.historyLoadedDate = '';
     state.historyFailure = '';

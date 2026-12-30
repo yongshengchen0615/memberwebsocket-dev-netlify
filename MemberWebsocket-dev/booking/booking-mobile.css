@@ -610,3 +610,27 @@
 #appointmentPanel :is(.booking-selection-modal-heading,.booking-selection-modal-footer) {
  min-inline-size: 0; overflow-wrap: anywhere;
 }
+
+
+/* Original-page teaching: place one clear guide beside the actual control.
+   No overlay, pointer interception or forced focus. Normal mode is untouched. */
+body[data-native-booking-practice] .booking-practice-guide {
+  display: block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  margin: 8px 0;
+  padding: 12px;
+  color: var(--theme-text, #17352e);
+  background: var(--theme-surface-raised, #fffdf8);
+  border: 2px solid var(--theme-accent, #b14f39);
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 12px;
+}
+body[data-native-booking-practice] [data-booking-practice-target] {
+  outline: 3px solid var(--theme-accent, #b14f39);
+  outline-offset: 2px;
+}
