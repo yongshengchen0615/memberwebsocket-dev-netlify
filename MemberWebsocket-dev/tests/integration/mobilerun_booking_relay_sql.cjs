@@ -3454,7 +3454,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     assert.equal(await life('handoff'),false);
     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
     await db.exec('rollback to originals');
-    for(const mode of ['mixed','conflict','leader-cancelled','revoked','outbox-conflict','wrong-binding','duplicate','registered','all']){
+    for(const mode of ['mixed','conflict','leader-cancelled','revoked','outbox-conflict','wrong-binding','duplicate','registered','overconfident','all']){
      read=crypto.randomUUID();posts=[];
      let completed=null;
      const dispatches=[];
@@ -3489,6 +3489,10 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
        {...quote(1),replyText:'已登記候補',intent:'confirmed'},
        {...quote(0),replyText:'有幫您保留時段',intent:'uncertain'}];
      }
+     if(mode==='overconfident'){
+      replies=[{...quote(0),replyText:'這筆沒排到'},{...quote(1),replyText:'已登記，改到明天'},{...quote(2),replyText:'預約成功'}];
+      accepted=[2];
+     }
      if(mode==='all'){
       replies=[{...quote(2),replyText:'已登記'},quote(3),{...quote(0),replyText:'預約成功'},{...quote(1),replyText:'已登記'}];
       accepted=[0,1,2];
@@ -3506,12 +3510,14 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      }
      assert.equal(await runner.tick(finish),accepted.length?'llm_scan_confirmed':null,mode);
      if(completed)assert.equal(await invoke(...completed),null,'replay');
-     assert.deepEqual(dispatches,accepted.length?[accepted.length]:[]);
+     assert.deepEqual(dispatches,accepted.length?[accepted.length]:[],mode);
      assert.equal(posts.length,1);
      assert.deepEqual((await db.query('select booking_id,recipient from '+shop+'.notice_outbox order by recipient')).rows,
       accepted.map(i=>({booking_id:jobs[i].b,recipient:jobs[i].recipient})),mode);
      assert.deepEqual((await db.query("select id from "+shop+".bookings where status='confirmed' order by id")).rows.map(x=>x.id),
       accepted.map(i=>jobs[i].b).sort(),mode);
+     if(mode==='overconfident')assert.equal(await q("select count(*)::int v from "+shop+".bookings where id in ($1,$2) and status='pending' and confirmed_at is null",
+      [jobs[0].b,jobs[1].b]),2);
      assert.equal(await q("select count(*)::int v from platform_private.mobilerun_llm_backend_scans where status not in ('discarded','completed')"),0);
      if(mode==='mixed'){
       const remaining=await invoke('take',finish.lease);

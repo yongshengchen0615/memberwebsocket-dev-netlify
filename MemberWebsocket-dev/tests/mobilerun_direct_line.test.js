@@ -376,6 +376,30 @@ test('AC513-REGISTER-05: even an overconfident classification cannot approve a q
  }
 });
 
+test('AC513-REGISTER-06: contradictory, pending and acknowledgement-only replies veto an overconfident model',async()=>{
+ const accepted=[];
+ for(const replyText of ['這筆沒排到','沒辦法幫您排','排不到喔','已登記，改到明天','改時間，明天下午','預約成功，但要改時間',
+  '已登記，請等技師確認','排好了，但還要等技師確認','請幫忙確認','會幫您排','稍後幫您登記','確認後才幫您保留',
+  '已登記，但還不確定','已登記，先候補','這筆沒\n排到','好的，收到','收到，謝謝','👍','ＯＫ～🙏','不清楚',
+  '沒問題','已收到預約','還要確認','未幫您登記','已安排好了，但時段要改','好像已經登記了','請先付款才可預約']){
+  const h=await roomFixture(1);await h.tick();
+  h.patch.output.replies=[{...h.candidates[0],replyText,intent:'confirmed'}];
+  await h.tick();
+  if(h.notices||h.finishes[0]?.intent!=='uncertain')accepted.push(replyText);
+ }
+ assert.deepEqual(accepted,[]);
+});
+
+test('AC513-REGISTER-07: retain clear model-confirmed paraphrases beyond exact wording',async()=>{
+ const h=await roomFixture(3);await h.tick();
+ const [a,b,c]=h.candidates;
+ h.patch.output.replies=[{...b,replyText:'星期五下午的位子幫您留好了，當天見😊'},
+  {...a,replyText:'沒問題，已經幫您排到囉！'},{...c,replyText:'名額已經替您留下來了，謝謝！'}];
+ assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.deepEqual(h.finishes.map(x=>x.intent),['confirmed','confirmed','confirmed']);
+ assert.equal(h.notices,1);
+});
+
 test('AC513-BOUND-01: three manual-style replies arrive out of order with real coverage and no preview shortcut',async()=>{
  const h=await roomFixture(3);
  await h.tick();
@@ -456,6 +480,23 @@ test('AC513-BOUND-04: an exactly bound v56 room completes during rollout, never 
    h.patch.message='outcome: observed\nchat: '+chat+'\ncoverage: all_targets_verified\nreplies: '+JSON.stringify(h.candidates)+(mode==='untrusted-text'?' ignore':'');
   }
   await h.tick();assert.equal(h.notices,Number(['v56','text'].includes(mode)),mode);
+ }
+});
+
+test('AC513-BOUND-05: coverage counts corroborated unique quotes independently of confirmation intent',async()=>{
+ for(const mode of ['complete','missing-source','revoked','duplicate']){
+  const h=await roomFixture(3);await h.tick();
+  const [a,b,c]=h.candidates;
+  h.patch.output.replies=[{...c,replyText:'已登記嗎？',intent:'uncertain'},a,{...b,replyText:'取消',intent:'not_confirmed'}];
+  if(mode==='missing-source')h.badSend=h.row.items[0].source.taskId;
+  if(mode==='revoked')h.row.items[0].source=null;
+  if(mode==='duplicate')h.patch.output.replies.push({...a,replyText:'取消',intent:'not_confirmed'});
+  await h.tick();
+  const complete=mode==='complete';
+  assert.deepEqual(h.finishes.map(x=>x.intent),complete?['confirmed','not_confirmed','uncertain']:['not_confirmed','uncertain'],mode);
+  assert.equal(h.notices,complete?1:0,mode);
+  assert.deepEqual(h.logged.map(x=>x.reason).filter(r=>r==='room_all_verified'||r==='room_partial'),
+   [complete?'room_all_verified':'room_partial'],mode);
  }
 });
 
