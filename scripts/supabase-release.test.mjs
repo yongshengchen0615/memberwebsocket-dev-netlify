@@ -35,7 +35,7 @@ test('511 production request byte cap covers JSON escaping and all 449 migration
     /DATABASE_QUERY_TOO_LARGE/);
 });
 
-test('511 partial transport or revoked approval stops before application, without retries or Edge writes', async t => {
+test('511 partial transport or changed release policy stops before application, without retries or Edge writes', async t => {
   const f = fixture(t);
   for (const n of ['1','2']) f.add('20261116000' + n + '00_stage.sql', '--' + '中'.repeat(99000) + '\nSELECT 1;');
   for (const mode of ['413','revoked','unknown']) {
@@ -51,9 +51,9 @@ test('511 partial transport or revoked approval stops before application, withou
     await assert.rejects(deployBackend({root:f.root, branch:'master',sha,token:'synthetic',fetchImpl,
       beforeProductionWrite:async () => {
         calls.push('guard');
-        if (mode === 'revoked' && calls.includes('upload')) throw new Error('RELEASE_STOP_REVIEW');
+        if (mode === 'revoked' && calls.includes('upload')) throw new Error('RELEASE_STOP_PROTECTION');
       }, deployFunction:async () => calls.push('edge')}),
-    {message: {413:'DATABASE_HTTP_413', revoked:'RELEASE_STOP_REVIEW', unknown:'DATABASE_OUTCOME_UNKNOWN_INSPECT_LEDGER'}[mode]});
+    {message: {413:'DATABASE_HTTP_413', revoked:'RELEASE_STOP_PROTECTION', unknown:'DATABASE_OUTCOME_UNKNOWN_INSPECT_LEDGER'}[mode]});
     assert.deepEqual(calls, ['guard','guard','upload','guard',...(mode === 'revoked' ? [] : ['upload'])]);
   }
 });
@@ -493,7 +493,7 @@ test('511 production supplies the booking column and companion function prerequi
   }
 });
 
-test('511 rehearsal matches the candidate, fails on missing prerequisites and checks approval before accessing production', async () => {
+test('511 rehearsal matches the candidate, fails on missing prerequisites and checks release identity before accessing production', async () => {
   const { loadIsolatedRehearsal, assertReleaseDependencies } = await import('./supabase-release.mjs');
   const root = path.resolve(import.meta.dirname, '..');
   const rehearsal = loadIsolatedRehearsal(root);
@@ -517,9 +517,9 @@ test('511 rehearsal matches the candidate, fails on missing prerequisites and ch
   }
   let requests = 0;
   await assert.rejects(deployBackend({root, branch:'master', sha, token:'synthetic',
-    beforeProductionWrite: async () => { throw new Error('RELEASE_STOP_UNAPPROVED'); },
+    beforeProductionWrite: async () => { throw new Error('RELEASE_STOP_BINDING'); },
     fetchImpl: async () => { requests++; }}),
-    /RELEASE_STOP_UNAPPROVED/);
+    /RELEASE_STOP_BINDING/);
   assert.equal(requests, 0);
 });
 

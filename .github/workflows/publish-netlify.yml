@@ -137,13 +137,13 @@ jobs:
           done
           echo '::error::Required CI did not finish; master was not published'
           exit 1
-      - name: Verify owner approval, exact release and previous deploy
+      - name: Bind the live deploy to the last successful master release
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           node scripts/verify-production-entry.mjs check
-          node scripts/production-release-guard.mjs before
+          node scripts/production-release-guard.mjs bind
       - name: Verify the five retired endpoints before mutating production
         run: node scripts/verify-retired-endpoints.mjs --production
       - name: Deploy exact-SHA production database and explicit Edge Functions

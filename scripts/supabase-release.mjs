@@ -286,7 +286,7 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
   const plan = loadReleasePlan(root, target.environment);
   if (!token) fail('SUPABASE_RELEASE_CREDENTIAL_REQUIRED');
   assertReleaseDependencies(plan);
-  // Validate owner approval and the live deployment before even contacting
+  // Validate the bound release and live deployment before even contacting
   // the production backend. The per-write checks remain necessary.
   if (target.environment === 'production') await beforeProductionWrite(sha);
   async function request(method, resource, body, expectedSqlState) {
