@@ -917,3 +917,108 @@ test('AC457-007: an open edit tracks the live SMS list without losing the draft 
       'user.member.bootstrap', 'user.member.bootstrap', 'user.member.bootstrap']);
   } finally { dom.window.close(); }
 });
+
+const signupRegions = ['+886','+86','+852','+853','+65','+60'];
+async function signupPolicy(t, options={}) {
+  let regions=options.regions||['+886'],required=options.required!==false;
+  const pending={lineUserId:'policy-member',profileComplete:false,membershipRequired:true};
+  const {dom,w,calls}=await start(true,{profile:pending,loadProfileExtension:true,
+    bootstrapResult:()=>({profile:{...pending,phoneVerificationCountryCodes:regions,phoneVerificationRequired:required},
+      phoneVerificationRequired:required,terms,consentRequired:true}),
+    phoneSendResult:options.send||(()=>({sent:true})),profileSaveResult:options.save});
+  t.after(()=>dom.window.close());
+  const get=id=>w.document.getElementById(id);
+  const blocked=()=>Array.from(get('profileCountryCode').options).filter(o=>o.textContent.includes('未開放簡訊')).map(o=>o.value);
+  const accept=async()=>{get('joinTermsAccepted').click();await new Promise(setImmediate);};
+  const submit=async()=>{
+    get('profileForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+    await new Promise(setImmediate);
+  };
+  const fill=async(country,number)=>{
+    get('profileSurname').value='陳';get('profileSalutation').value='mr';get('profileBirthday').value='02-29';
+    get('profileCountryCode').value=country;get('profilePhone').value=number;
+    if(required){
+      get('profilePhoneSendCodeButton').click();await new Promise(setImmediate);
+      get('profilePhoneCode').value='123456';
+    }
+  };
+  return {get,calls,accept,submit,blocked,fill,setPolicy:(next,on=true)=>{regions=next;required=on;}};
+}
+
+test('AC457-017: checking consent before filling the form refreshes both opening and closing regions',async t=>{
+  const {get,calls,blocked,accept,setPolicy}=await signupPolicy(t);
+  assert.deepEqual(blocked(),signupRegions.slice(1));
+  setPolicy(signupRegions);await accept();
+  assert.deepEqual(blocked(),[]);
+  assert.ok(get('joinTermsAccepted').checked);
+  get('profileCountryCode').value='+852';get('profilePhone').value='61234567';
+  await accept();setPolicy(['+886']);await accept();
+  assert.deepEqual(blocked(),signupRegions.slice(1));
+  assert.equal(get('profileCountryCode').value,'+852');assert.equal(get('profilePhone').value,'61234567');
+  assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
+});
+
+for(const mode of ['expand','restrict','require SMS','recover stale terms'])test('AC457-018: signup preflight applies current SMS rules and preserves the draft, '+mode,async t=>{
+  const restrict=mode==='restrict',requireSms=mode==='require SMS',stale=mode==='recover stale terms';
+  let firstSave=true;
+  const {get,calls,blocked,accept,submit,fill,setPolicy}=await signupPolicy(t,{
+    regions:restrict?signupRegions:['+886'],required:!requireSms,
+    save:()=>{
+      if(stale&&firstSave){firstSave=false;setPolicy(signupRegions);throw Object.assign(Error('fixture stale terms'),{code:'TERMS_VERSION_STALE'});}
+      return {profile:{...profile,lineUserId:'policy-member'}};
+    }
+  });
+  await accept();
+  await fill(restrict?'+852':'+886',restrict?'61234567':'0912345678');
+  if(!stale)setPolicy(restrict?['+886']:signupRegions);
+  await submit();
+  const saves=calls.filter(c=>c.action==='user.member.profile.save');
+  assert.deepEqual(blocked(),restrict?signupRegions.slice(1):[]);
+  assert.equal(saves.length,restrict||requireSms?0:1);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,requireSms?0:1);
+  assert.equal(calls.filter(c=>c.action==='user.member.bootstrap').length,stale?4:3);
+  if(saves.length){
+    assert.equal(saves[0].payload.otpCode,'123456');
+    assert.equal(saves[0].payload.birthday,'02-29');
+  }
+  if(mode!=='expand'){
+    assert.equal(get('profileSurname').value,'陳');
+    assert.equal(get('profileBirthday').value,'02-29');
+    assert.equal(get('profilePhone').value,restrict?'61234567':'0912345678');
+    assert.equal(get('profilePhoneCode').value,stale?'123456':'');
+    assert.equal(get('profilePhoneVerification').classList.contains('hidden'),false);
+    assert.match(get('profileFormMessage').textContent,stale?/條款已更新/:restrict?/尚未開放/:/先發送/);
+  }
+  if(stale){
+    assert.equal(get('joinTermsAccepted').checked,false);
+    await accept();await submit();
+    assert.equal(calls.filter(c=>c.action==='user.member.profile.save').length,2);
+    assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+    const retry=calls.findLast(c=>c.action==='user.member.profile.save');
+    assert.equal(retry.payload.otpCode,'123456');
+    assert.equal(retry.payload.birthday,'02-29');
+  }
+});
+
+test('AC457-019: incomplete terms refresh cannot silently drop a known SMS restriction',async t=>{
+  const {get,calls,blocked,accept,setPolicy}=await signupPolicy(t);
+  setPolicy(undefined);await accept();
+  assert.deepEqual(blocked(),signupRegions.slice(1));
+  assert.equal(get('joinTermsAccepted').checked,false);
+  setPolicy(signupRegions);await accept();
+  assert.deepEqual(blocked(),[]);
+  assert.equal(get('joinTermsAccepted').checked,true);
+  assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
+});
+
+test('AC457-020: delayed SMS confirmation cannot arm an ineligible number after the terms refresh',async t=>{
+  const pending=Promise.withResolvers();
+  const {get,calls,fill,accept,setPolicy}=await signupPolicy(t,{regions:signupRegions,send:()=>pending.promise});
+  await fill('+852','61234567');
+  setPolicy(['+886']);await accept();
+  pending.resolve({sent:true});await new Promise(setImmediate);
+  assert.equal(get('profilePhoneCode').value,'');
+  assert.doesNotMatch(get('profilePhoneVerificationMessage').textContent,/驗證碼已發送/);
+  assert.match(get('profilePhoneVerificationMessage').textContent,/設定已更新/);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+});

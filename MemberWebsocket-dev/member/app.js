@@ -556,6 +556,12 @@
   }
 
   function renderPhoneVerificationControls() {
+    if (!nativeSignupPractice && state.phoneOtpSentTo && (!state.phoneVerificationRequired ||
+        window.MemberPhone?.smsValidationMessage?.(state.phoneOtpSentTo, state.profile?.phoneVerificationCountryCodes))) {
+      state.phoneOtpSentTo = '';
+      els.profilePhoneCode.value = '';
+      showPhoneVerificationMessage('簡訊驗證設定已更新，請重新確認手機號碼。');
+    }
     window.MemberPhone?.markSmsRegions?.(els.profileCountryCode, state.phoneVerificationRequired, state.profile?.phoneVerificationCountryCodes);
     els.profilePhoneVerification.classList.toggle('hidden', !state.phoneVerificationRequired);
     if (nativeSignupPractice?.kind === 'memberSetup') {
@@ -630,9 +636,18 @@
     } finally {
       finishFeedback?.();
       state.phoneOtpSending = false;
-      window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
-        state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
+      renderPhoneVerificationControls();
     }
+  }
+
+  function validJoinVerification(phone, practice) {
+    if (!state.phoneVerificationRequired) return true;
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+    if (smsError) showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
+    else if ((practice ? practice.otpSentTo : state.phoneOtpSentTo) !== phone) showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
+    else if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
+    else return true;
+    return false;
   }
 
   async function saveProfile(event) {
@@ -655,14 +670,7 @@
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (birthday === null) return showJoinFieldError(els.profileBirthdayPickerButton,'請選擇正確的生日月日，或清空月份。');
     if (!phone) return showJoinFieldError(els.profileCountryCode.value ? els.profilePhone : els.profileCountryCode,'請選擇國碼並填寫正確的電話號碼。');
-    if (state.phoneVerificationRequired) {
-      const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
-      if (smsError) return showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
-      if ((practice?practice.otpSentTo:state.phoneOtpSentTo) !== phone) return showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
-      if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
-        return showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
-      }
-    }
+    if (!validJoinVerification(phone, practice)) return;
     if (!state.terms) return showMessage('目前尚無有效會員條款，請稍後再試或聯繫管理員。');
     if (!els.joinTermsAccepted.checked) return showJoinFieldError(els.joinTermsAccepted,'請閱讀並勾選同意會員條款。');
     if(practice){
@@ -683,6 +691,8 @@
           : '目前尚無有效會員條款，請稍後再試或聯繫管理員。');
         return;
       }
+      // The terms preflight can also change the SMS requirements for this number.
+      if (signupScopeExpired || !validJoinVerification(phone)) return;
       const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
       if (await returnAfterJoin(state.profile)) return;
@@ -748,7 +758,20 @@
 
   async function fetchLatestTermsSnapshot() {
     const fresh = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
-    if (fresh?.profile && typeof fresh.profile === 'object') state.profile = fresh.profile;
+    if (!els.profileSetupView.classList.contains('hidden') && Array.isArray(state.profile?.phoneVerificationCountryCodes)
+        && !Array.isArray(fresh?.profile?.phoneVerificationCountryCodes)) {
+      throw new Error('目前無法確認簡訊驗證設定，請稍後再試。');
+    }
+    if (fresh?.profile && typeof fresh.profile === 'object' && !signupScopeExpired) {
+      const previous = smsPolicy();
+      state.profile = fresh.profile;
+      if (typeof fresh.phoneVerificationRequired === 'boolean') state.phoneVerificationRequired = fresh.phoneVerificationRequired;
+      // Redraw just the policy. Reapplying the full profile overwrites the applicant's draft.
+      if (previous !== smsPolicy()) {
+        nativeSignupPractice?.checkScope();
+        if (!signupScopeExpired) renderPhoneVerificationControls();
+      }
+    }
     return fresh || {};
   }
 
