@@ -269,6 +269,94 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
     await triggerLocal(db,shops[1]);
     assert.deepEqual(await markers(shops[1]),['AC455-retention-recent','AC455-retention-trigger']);
   });
+
+  await t.test('AC449-DAY-04 release replay installs a single date restriction for prior and new shops with writes off', async () => {
+    const throughDates=migrations.filter(m=>m.version<='20261229173149');
+    const migrate=migrationSQL({migrations:throughDates},'5'.repeat(40),{verifiedThrough:'20261227123300'});
+    await db.exec(migrate);
+    await db.exec(migrate);
+    assert.equal((await one('select count(*)::int n from deployment_private.schema_releases')).n,throughDates.length);
+    assert.deepEqual(await one(`select platform_private.offer_usable_dates_enabled() dates,
+      platform_private.membership_reward_fulfillment_enabled() awards`),{dates:false,awards:false});
+    const next=await service('select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result',
+      [actor,'Synthetic dates shop','dates-shop',randomUUID()]);
+    const args=[h.root,next.id,next.version,{...flags,events:true},randomUUID()];
+    const review=()=>service("select public.platform_review_merchant_application($1,$2,$3,'approved','',$4,$5) result",args);
+    const result=await review();
+    assert.equal(result.status,'approved');
+    assert.deepEqual(await review(),result);
+    const {runtime_schema:created}=await one("select runtime_schema from platform_private.tenants where slug='dates-shop' and status='active' and isolation_verified_at is not null");
+    assert.match(created,/^business_[0-9a-f]{32}$/);
+    for(const shop of ['public',existing.runtime_schema,schema,created]){
+      const bonus=shop+'.award_booking_tier_activity_bonus()';
+      const before=await definition(bonus);
+      assert.equal(before.split('platform_private.offer_usable_on(c.usable_dates,v_date)').length,2);
+      assert.match(before,/booking_meets_activity_usage/);
+      await db.query('select platform_private.install_activity_usable_day($1)',[shop]);
+      assert.equal(await definition(bonus),before);
+      const matcher=shop+'.booking_ticket_matches_services(uuid,uuid,text,text)';
+      const original=await definition(matcher);
+      assert.match(original,/et.usable_dates.*to_char\(b.booking_date/s);
+      assert.match(await definition(shop+'.redeem_member_tickets_for_booking_request(text,uuid,text,text[],text,jsonb)'),/else v_booking.booking_date end/);
+      assert.match(await definition(shop+'.redeem_event_tickets_for_booking_request(text,text[],text,jsonb,uuid)'),/offer_usable_on\(v_event.usable_dates,v_booking.booking_date\)/);
+      await db.query('select platform_private.install_booking_coupon_service_day($1)',[shop]);
+      assert.equal(await definition(matcher),original);
+      if(shop==='public')continue;
+      const preview=shop+'.booking_owner_activity_reward_preview(uuid,uuid,date,integer,jsonb)';
+      assert.equal((await definition(preview)).split('platform_private.offer_usable_on(c.usable_dates,p_date)').length,2);
+      assert.deepEqual(await one(`select has_function_privilege('anon',$1,'execute') outsider,
+        has_function_privilege('authenticated',$1,'execute') member,has_function_privilege('service_role',$1,'execute') service`,[preview]),
+        {outsider:false,member:false,service:true});
+    }
+    for(const role of ['anon','authenticated','service_role']){
+      assert.equal((await one("select has_function_privilege($1,'platform_private.install_booking_coupon_service_day(text)','execute') ok",[role])).ok,false);
+      assert.equal((await one("select has_function_privilege($1,'platform_private.install_activity_usable_day(text)','execute') ok",[role])).ok,false);
+    }
+  });
+
+  await t.test('AC449-LIVE-04 release replay permits original offer dates in registered shops only, leaving all new rewards off',async()=>{
+    const throughActivation=migrations.filter(m=>m.version<='20261229173150');
+    const applyLive=migrationSQL({migrations:throughActivation},'6'.repeat(40),{verifiedThrough:'20261229173149'});
+    await db.exec(applyLive);
+    await db.exec(applyLive);
+    assert.deepEqual(await one(`select platform_private.offer_usable_dates_enabled() dates,
+      platform_private.membership_reward_fulfillment_enabled() awards`),{dates:true,awards:false});
+    for(const role of ['anon','authenticated','service_role']){
+      assert.equal((await one("select has_function_privilege($1,'platform_private.offer_usable_dates_enabled()','execute') ok",[role])).ok,false);
+    }
+    const {runtime_schema:created}=await one("select runtime_schema from platform_private.tenants where slug='dates-shop'");
+    const days=['2096-02-29','2096-03-03'];
+    const ticketId='EVT-'+randomUUID();
+    const saveTicket=shop=>service(`insert into ${shop}.event_tickets(event_ticket_id,title,ticket_type,status,starts_on,ends_on,usable_dates,created_by,updated_by)
+      values($1,'Coupon day','coupon','draft','2096-02-28','2096-03-07',$2,'system','system') returning usable_dates result`,[ticketId,[days[1]]]);
+    await assert.rejects(saveTicket(schema),/PLATFORM_FEATURE_DISABLED/);
+    assert.deepEqual(await saveTicket(created),[days[1]]);
+    assert.deepEqual(await service('select usable_dates result from '+created+'.event_tickets where event_ticket_id=$1',[ticketId]),[days[1]]);
+    for(const shop of [existing.runtime_schema,schema,created]){
+      const activity=await service(`insert into ${shop}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,created_by,updated_by)
+        values($1,'Calendar day','event','draft','2096-02-28','2096-03-07',$2,'system','system') returning usable_dates result`,['CAL-'+randomUUID(),days]);
+      assert.deepEqual(activity,days);
+    }
+  });
+
+  await t.test('AC449-LIVE-08 final release denies all new reward settings and notice RPCs, preserving the legacy activity path',async()=>{
+    const throughLock=migrations.filter(m=>m.version<='20261229173151');
+    const applyLock=migrationSQL({migrations:throughLock},'7'.repeat(40),{verifiedThrough:'20261229173150'});
+    await db.exec(applyLock);
+    await db.exec(applyLock);
+    for(const name of ['platform_admin_membership_reward_settings(uuid,text,timestamptz,integer,jsonb)',
+        'platform_root_native_membership_reward_settings(text,text,jsonb)',
+        'platform_claim_membership_reward_notices(uuid,integer)',
+        'platform_read_membership_reward_notice(uuid,uuid,integer)',
+        'platform_finish_membership_reward_notice(uuid,uuid,integer,text)']){
+      for(const role of ['anon','authenticated','service_role']){
+        assert.equal((await one("select has_function_privilege($1,$2,'execute') ok",[role,'public.'+name])).ok,false,name+' '+role);
+      }
+    }
+    assert.deepEqual(await one(`select platform_private.offer_usable_dates_enabled() dates,
+      platform_private.membership_reward_fulfillment_enabled() awards`),{dates:true,awards:false});
+    assert.equal((await one('select count(*)::int n from platform_private.membership_reward_notices')).n,0);
+  });
 });
 
 test('PG17 AC451: accepted friends, isolated ticket settings and one transfer under concurrent retry', async t => {

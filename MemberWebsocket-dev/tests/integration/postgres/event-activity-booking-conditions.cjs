@@ -530,6 +530,186 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       assert.deepEqual((await get('select '+created.runtime_schema+'.booking_owner_rewards_preview($1,$2,$3,1,$4,30,null) result',[member,tech,next,JSON.stringify([draft(ids[0],1,150)])])).result,{});
 
     });
+    await scopeTest.test('AC449-DAY: the legacy tier bonus uses the selected booking day in both quote and completion',async dayTest=>{
+      // This small fixture includes neither root admin nor leave management.
+      // Seed the column contract only. Full rollout and future provisioning
+      // run in provisioning-contract.cjs before and after the writer opens.
+      await h.db.exec(sql('20261229173141_offer_use_guard.sql').split('CREATE FUNCTION platform_private.install_offer_use_guard')[0]);
+      const shops=(await h.db.query("select 'public' as name union all select runtime_schema from platform_private.tenants where runtime_schema is not null")).rows;
+      for(const {name} of shops)await h.db.exec('alter table '+name+'.calendar_items add column usable_dates jsonb');
+      const {excluded,selected}=await get('select ($1::date+3)::text excluded,($1::date+4)::text selected',[date]);
+      const original=async()=>get('select * from '+s+'.booking_completion_settlements where booking_id=$1',[booking]);
+      const history=await original();
+      await h.db.exec(sql('20261229173148_activity_usable_service_day.sql'));
+      await h.db.query('update '+s+".point_cards set expiry_mode='unlimited',expires_on=null where title='Tier activity QA'");
+      await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=25,activity_bonus_points=2 where tier_key='general'");
+      await h.db.query('insert into '+s+".calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,allowed_tier_keys,created_by,updated_by) values($1,'QA selected day','event','active',$2,$3,$4,'{general}','system','system')",
+        ['CAL-'+uuid(),excluded,selected,[selected]]);
+      const draft=JSON.stringify([{service_id:ids[0],quantity:1,unit_price:150,duration_minutes:30,service_type:'Activity rule QA',counts_toward_membership:true}]);
+      const quote=async(day,staff=tech)=>(await get('select '+s+'.booking_owner_activity_reward_preview($1,$2,$3,2,$4) result',[member,staff,day,draft])).result;
+      const complete=async(day)=>{
+        const id=await create('11:00',tech,ordinary,day);
+        const {version}=await get('update '+s+".bookings set status='confirmed' where id=$1 returning updated_at::text version",[id]);
+        await get('select '+s+'.complete_booking_with_benefits_request($1,$2,$3,$4)',[id,version,'U'+'8'.repeat(32),'QA selected day']);
+        return get(`select service_minutes,
+          (select coalesce(sum(minutes),0)::int from ${s}.service_time_entries where request_id=$2 and member_id=$3) bonus,
+          (select coalesce(sum(amount),0)::int from ${s}.point_entries where request_id=$2 and member_id=$3) points
+          from ${s}.booking_completion_settlements where booking_id=$1`,[id,'booking-tier-activity:'+id,member]);
+      };
+      await dayTest.test('AC449-DAY-01 unselected service day cannot advertise minutes or points',async()=>{
+        assert.deepEqual(await quote(excluded),{});
+      });
+      await dayTest.test('AC449-DAY-02 unselected service day keeps ordinary time but credits no bonus',async()=>{
+        assert.deepEqual(await complete(excluded),{service_minutes:30,bonus:0,points:0});
+      });
+      await dayTest.test('AC449-DAY-03 selected day preserves rounding, card, designation, and historical entries',async()=>{
+        assert.deepEqual(await quote(selected,ordinary),{});
+        const result=await quote(selected);
+        assert.equal(result.activityMinutes,8);
+        assert.deepEqual(result.activityPoints,[{pointCardTitle:'Tier activity QA',points:2}]);
+        assert.deepEqual(await complete(selected),{service_minutes:30,bonus:8,points:2});
+        assert.deepEqual(await original(),history);
+      });
+      await dayTest.test('AC449-LIVE-10 overlapping dated and legacy activities keep one tier bonus on the same booking',async()=>{
+        const {service_day:day}=await get('select ($1::date+6)::text as service_day',[date]);
+        for(const days of [null,[day],[day]]){
+          await h.db.query(`insert into ${s}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,allowed_tier_keys,created_by,updated_by)
+            values($1,'Overlapping activity','event','active',$2,$2,$3,'{general}','system','system')`,['CAL-'+uuid(),day,days]);
+        }
+        const preview=await quote(day);
+        assert.equal(preview.activityMinutes,8);
+        assert.deepEqual(preview.activityPoints,[{pointCardTitle:'Tier activity QA',points:2}]);
+        assert.deepEqual(await complete(day),{service_minutes:30,bonus:8,points:2});
+        assert.deepEqual(await original(),history);
+      });
+    });
+    await scopeTest.test('AC449-BOOK: a linked ticket uses the stored service day, independent of Taipei redemption day',async couponTest=>{
+      const day=await get(`select ((clock_timestamp() at time zone 'Asia/Taipei')::date-1)::text service,
+        (clock_timestamp() at time zone 'Asia/Taipei')::date::text today`);
+      // Seed only synthetic lists, with the independent, unlinked date guard
+      // already installed. No changes to the writer or its release switch.
+      await h.db.exec(sql('20261229173142_offer_batch_use_guard.sql').split('DO $apply$')[0]);
+      const scopes=(await h.db.query("select 'public' as name union all select runtime_schema from platform_private.tenants where runtime_schema is not null")).rows;
+      for(const {name} of scopes){
+        // The reduced October template installs the group matcher but omits
+        // its two JSON columns on later tenants. Supply the original defaults.
+        await h.db.exec(`alter table ${name}.event_tickets add column usable_dates jsonb,
+          add column if not exists required_service_groups jsonb not null default '[]';
+          alter table ${name}.point_card_rewards add column if not exists required_service_groups jsonb not null default '[]'`);
+        await h.db.query('select platform_private.install_offer_batch_use_guard($1)',[name]);
+      }
+      // The reduced history does not install the December root variants.
+      await h.db.exec(sql('20261221020000_root_native_booking_benefits.sql').split('alter function public.platform_provision_business')[0]);
+      await h.db.exec(sql('20261229173149_booking_coupon_service_day.sql'));
+      await h.db.exec('update '+s+'.event_ticket_settings set max_tickets_per_day=10');
+      const line='U'+'7'.repeat(32);
+      const booked=async(time,first=tech,guest=ordinary)=>{
+        // Use the normal writer for a valid slot, then age this synthetic
+        // booking without changing the server clock or production rules.
+        const id=await create(time,first,guest,(await get('select ($1::date+5)::text d',[date])).d);
+        await h.db.query("update "+s+".bookings set status='confirmed' where id=$1",[id]);
+        // Backdate only the synthetic confirmed row. Restore both clock
+        // checks in the same transaction before any ticket can be used.
+        const guards=(await h.db.query(`select quote_ident(tgname) guard from pg_trigger
+          where tgrelid=$1::regclass and tgfoid in ($2::regprocedure,$3::regprocedure)`,
+          [s+'.bookings',s+'.enforce_booking_advance_window()',s+'.enforce_booking_live_clock()'])).rows;
+        assert.equal(guards.length,2);
+        await h.db.transaction(async tx=>{
+          await tx.exec('set constraints all immediate');
+          for(const {guard} of guards)await tx.exec('alter table '+s+'.bookings disable trigger '+guard);
+          await tx.query("update "+s+".bookings set booking_date=$2 where id=$1",[id,day.service]);
+          for(const {guard} of guards)await tx.exec('alter table '+s+'.bookings enable trigger '+guard);
+        });
+        return id;
+      };
+      const claim=async dates=>{
+        const ref='QA-'+uuid().slice(0,12);
+        const ticket=await get('insert into '+s+".event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by,usable_dates) values($1,'QA service day','coupon','active','system','system',$2) returning id",['ACT-'+uuid(),dates]);
+        await h.db.query('insert into '+s+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values($1,$2,$3,'coupon','QA service day')",[ref,ticket.id,member]);
+        return ref;
+      };
+      const setDates=(ref,dates)=>h.db.query(`update ${s}.event_tickets e set usable_dates=$2 from ${s}.event_ticket_claims c
+        where c.claim_id=$1 and c.event_ticket_id=e.id`,[ref,dates]);
+      const status=async ref=>(await get('select status from '+s+'.event_ticket_claims where claim_id=$1',[ref])).status;
+      const redeem=async(id,ref,key='QA-USE-'+uuid())=>(await get('select '+s+".redeem_member_tickets_for_booking_request($1,$2,'event',array[$3::text],$4) r",[line,id,ref,key])).r;
+      const reserve=(id,ref)=>h.db.query('insert into '+s+".booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,title_snapshot,status) values($1,$2,'event',$3,'QA service day','pending')",[id,member,ref]);
+      const finish=async id=>{
+        const version=(await get('select updated_at::text v from '+s+'.bookings where id=$1',[id])).v;
+        await get('select '+s+'.complete_booking_with_benefits_request($1,$2,$3,$4)',[id,version,'U'+'8'.repeat(32),'QA cross-midnight completion']);
+      };
+      const linked=await booked('09:00'),other=await booked('10:00',ordinary,tech);
+      const selected=await claim([day.service]),wrong=await claim([day.today]),legacy=await claim(null);
+      await couponTest.test('AC449-BOOK-01 options check the stored date and owner designation, preserving the legacy period',async()=>{
+        const options=(await get('select '+s+'.member_ticket_booking_options($1) result',[member])).result.event;
+        const ids=ref=>options[ref].map(row=>row.bookingId);
+        assert.ok(ids(selected).includes(linked));
+        assert.ok(!ids(selected).includes(other));
+        assert.ok(!ids(wrong).includes(linked));
+        assert.ok(ids(legacy).includes(linked));
+      });
+      await couponTest.test('AC449-BOOK-02 the redemption day alone cannot authorize an attachment or a debit',async()=>{
+        await assert.rejects(redeem(linked,wrong),/BOOKING_BENEFIT_SERVICE_REQUIRED|EVENT_TICKET_NOT_AVAILABLE/);
+        await assert.rejects(reserve(linked,wrong),/BOOKING_BENEFIT_SERVICE_REQUIRED|EVENT_TICKET_NOT_AVAILABLE/);
+        await assert.rejects(redeem(other,selected),/BOOKING_BENEFIT_SERVICE_REQUIRED/);
+        assert.equal(await status(wrong),'claimed');
+      });
+      await couponTest.test('AC449-LIVE-05 direct calendar selections enforce service dates separately from ticket eligibility',async()=>{
+        const ref='CAL-'+uuid();
+        await h.db.query(`insert into ${s}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,usable_dates,created_by,updated_by)
+          values($1,'Selected activity','event','active',$2,$3,$4,'system','system')`,[ref,day.service,day.today,[day.today]]);
+        const reserveActivity=id=>h.db.query(`insert into ${s}.booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,title_snapshot,status)
+          values($1,$2,'calendar',$3,'Selected activity','pending')`,[id,member,ref]);
+        await assert.rejects(reserveActivity(linked),/BOOKING_ACTIVITY_REQUIREMENT_NOT_MET/);
+        await h.db.query('update '+s+'.calendar_items set usable_dates=$1 where calendar_item_id=$2',[[day.service],ref]);
+        await assert.rejects(reserveActivity(other),/BOOKING_ACTIVITY_REQUIREMENT_NOT_MET/);
+        await reserveActivity(linked);
+        await h.db.query('update '+s+'.calendar_items set usable_dates=$1 where calendar_item_id=$2',[[day.today],ref]);
+        await h.db.query('select '+s+'.reconcile_booking_ticket_services($1)',[linked]);
+        assert.equal((await get('select status from '+s+'.booking_benefit_selections where booking_id=$1 and benefit_ref=$2',[linked,ref])).status,'cancelled');
+      });
+      await couponTest.test('AC449-LIVE-06 the first unlinked receipt uses Taipei time and replay preserves the previously held claim',async()=>{
+        const key='QA-DAY-'+uuid(),ref=await claim([day.service]);
+        const prepare=async()=>(await get(`select ${s}.prepare_snapshot_receipt_v2($1,$2,$3,'image/jpeg',100,null,$4,null) result`,
+          [member,key,member+'/accessible/'+key+'.jpg',[{kind:'event',id:ref}]])).result;
+        await assert.rejects(prepare(),/BOOKING_BENEFIT_NOT_AVAILABLE/);
+        const receipts=()=>get('select count(*)::int n from '+s+'.booking_receipts where request_id=$1',[key]);
+        assert.equal((await receipts()).n,0);
+        await setDates(ref,[day.today]);
+        const prepared=await prepare();
+        assert.ok(prepared.receiptId);
+        await setDates(ref,[day.service]);
+        assert.equal((await prepare()).receiptId,prepared.receiptId);
+        assert.equal((await receipts()).n,1);
+        assert.equal(await status(ref),'claimed');
+      });
+      await couponTest.test('AC449-BOOK-03 service day allows a linked use, preserves actual daily counters and replay',async()=>{
+        await assert.rejects(redeem(null,selected),/EVENT_TICKET_NOT_AVAILABLE/);
+        const key='QA-USE-'+uuid();
+        const result=await redeem(linked,selected,key);
+        assert.equal(result.businessDate,day.today);
+        assert.equal(result.alreadyApplied,false);
+        await setDates(selected,[day.today]);
+        assert.deepEqual(await redeem(linked,selected,key),{...result,alreadyApplied:true});
+        assert.equal(await status(selected),'used');
+        assert.equal((await redeem(null,await claim([day.today]))).businessDate,day.today);
+      });
+      await couponTest.test('AC449-BOOK-04 completion rechecks held claims, releases a removed date and does not spend it',async()=>{
+        const id=await booked('11:00'),ref=await claim([day.service]);
+        await reserve(id,ref);
+        await setDates(ref,[day.today]);
+        await assert.rejects(get('select '+s+'.redeem_event_tickets_for_booking_request($1,array[$2::text],$3,null,$4)',[line,ref,'QA-HELD-'+uuid(),id]),/EVENT_TICKET_NOT_AVAILABLE/);
+        await finish(id);
+        assert.equal(await status(ref),'claimed');
+        assert.equal((await get('select status from '+s+'.booking_benefit_selections where booking_id=$1 and benefit_ref=$2',[id,ref])).status,'cancelled');
+      });
+      await couponTest.test('AC449-BOOK-05 a valid held coupon settles once even when completed the next Taipei day',async()=>{
+        const id=await booked('12:00'),ref=await claim([day.service]);
+        await reserve(id,ref);
+        await finish(id);
+        assert.equal(await status(ref),'used');
+        assert.equal((await get('select status from '+s+'.booking_benefit_selections where booking_id=$1 and benefit_ref=$2',[id,ref])).status,'redeemed');
+      });
+    });
   });
  }finally {await h.db.close();}
 });

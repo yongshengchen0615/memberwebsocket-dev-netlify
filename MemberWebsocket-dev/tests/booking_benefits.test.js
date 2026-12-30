@@ -526,3 +526,52 @@ test('AC447-001: dated point allowance uses the same cap and tenant/member as th
       /BOOKING_POINT_DAILY_USAGE_INVALID/);
   }
 });
+
+test('AC449-BOOK-06 only the dated booking catalog narrows event claims to selected service days',async()=>{
+  const {loadLatestEventOffers}=await import('../supabase/functions/_shared/latest-available-offers.ts');
+  const day='2028-02-29', next='2028-03-01';
+  const ticket={id:'event',event_ticket_id:'EVENT',title:'指定服務日',status:'active',allowed_tier_keys:['silver'],quota:2};
+  const offers=async(dates,serviceDay)=>{
+    const db=database({event_tickets:[{...ticket,usable_dates:dates}]});
+    const rows=await loadLatestEventOffers(db,member.id,'silver',true,true,true,serviceDay);
+    return {ids:rows.map(r=>r.claimId),reads:db.calls.map(call=>call.table||call.rpc)};
+  };
+  const original=await offers(null,day),matching=await offers([day],day);
+  assert.deepEqual(original.ids,['EC-AUTO']);
+  assert.deepEqual(matching,original);
+  assert.deepEqual((await offers([next],day)).ids,[]);
+  assert.deepEqual((await offers([day],next)).ids,[]);
+  assert.deepEqual((await offers([next],next)).ids,['EC-AUTO']);
+  assert.deepEqual((await offers([next],undefined)).ids,['EC-AUTO']);
+  assert.deepEqual((await offers(day,day)).ids,[]);
+});
+
+test('AC449-BOOK-07 the same dated catalog filters independent activities and coupons without weakening tier eligibility or reintroducing mirrors',async()=>{
+  // Compare the previous read projection with the actual enabled release module.
+  const shared=path.join(root,'supabase/functions/_shared');
+  const code=stripTypeScriptTypes(fs.readFileSync(path.join(shared,'booking-benefits.ts'),'utf8'))
+    .replace("import { usableDatesEnabled } from './offer-usable-dates.mjs';","const usableDatesEnabled=false;")
+    .replaceAll("from './","from '"+pathToFileURL(shared+'/').href)
+    .replaceAll('from "./','from "'+pathToFileURL(shared+'/').href);
+  const legacy=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const {loadBookingBenefits}=await modulePromise;
+  const dates=['2028-02-29'],summary=async (day,read=loadBookingBenefits)=>{
+    const activity={item_type:'event',title:'測試活動',status:'active',starts_on:'2028-02-28',ends_on:'2028-03-01',
+      allowed_tier_keys:['silver'],usable_dates:dates};
+    const db=database({
+      event_tickets:[{id:'event',event_ticket_id:'EVENT',title:'測試票券',status:'active',allowed_tier_keys:['silver'],usable_dates:dates}],
+      calendar_items:[
+        {...activity,calendar_item_id:'KEPT',usable_dates:null},
+        {...activity,calendar_item_id:'PICKED'},
+        {...activity,calendar_item_id:'MIRROR',source_event_ticket_id:'event'},
+        {...activity,calendar_item_id:'LOCKED',allowed_tier_keys:['platinum'],visibility_policy:'eligible_only'},
+      ],
+    });
+    const result=await read(db,member,'silver','2028-02-28','',day);
+    return result.items.filter(item=>item.kind!=='points').map(item=>item.kind==='calendar'?item.id:item.kind).sort();
+  };
+  const old=await summary('2028-03-01',legacy.loadBookingBenefits);
+  assert.deepEqual(old,['KEPT','PICKED','event']);
+  assert.deepEqual(await summary('2028-02-29'),old);
+  assert.deepEqual(await summary('2028-03-01'),['KEPT']);
+});

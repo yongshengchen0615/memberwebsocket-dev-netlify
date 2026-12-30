@@ -63,7 +63,8 @@ test('calendar backend returns final display contract', () => {
   assert.match(source, /allowedTierLabels/);
   assert.match(source, /tierEligible/);
   assert.match(source, /applyCalendarDisplayRules/);
-  assert.match(source, /calendarDisplaySourceId/);
+  assert.match(source, /import .*applyCalendarDisplayRules.*offer-usable-dates\.mjs/);
+  assert.match(read('supabase/functions/_shared/offer-usable-dates.mjs'), /calendarDisplaySourceId/);
 });
 
 
