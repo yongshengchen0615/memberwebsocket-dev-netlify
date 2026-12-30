@@ -202,9 +202,9 @@
      item.append(node('strong','預約識別碼 '+b.bookingCode),node('small','待確認 · '+String(b.bookingDate||b.startAt||'').slice(0,10)+' '+(b.startTime||'')));
      codeRows.append(item);
     }
-    codeSelection={generation,rows,marker,total:codes.length};
+    codeSelection={generation,rows,total:codes.length};
     codeConfirm.hidden=!rows.length;
-    codeConfirm.textContent='一次確認 '+rows.length+' 筆預約';
+    codeConfirm.textContent='一次確認 '+rows.length+' 筆預約並通知';
     codeDialog.showModal();
    }catch(error){
     if(generation===epoch){hint.textContent=error.message;if(error.denied)failure(error);}
@@ -213,8 +213,7 @@
   codeConfirm.onclick=async()=>{
    const picked=codeSelection;
    if(!picked||!picked.rows.length||picked.generation!==epoch||!codeDialog.open||bookingPickerBlocked())return;
-   const {rows,marker,generation,total}=picked;
-   if(!window.confirm([marker,'確認以下 '+rows.length+' 筆預約並傳送通知？',...rows.map(b=>b.bookingCode)].filter(Boolean).join('\n')))return;
+   const {rows,generation,total}=picked;
    codeSelection=null;codeConfirm.hidden=true;lock(true);codeStatus.textContent='正在確認預約…';
    const accepted=[];let uncertain=0;
    try{
