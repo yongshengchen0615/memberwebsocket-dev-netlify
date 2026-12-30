@@ -292,8 +292,6 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-technician-benefit-note { margin:0 0 .35rem;min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere;font-size:.88rem;line-height:1.55;color:var(--theme-text); }
 .booking-date-technician-track { display:flex;flex-wrap:wrap;gap:.45rem;min-inline-size:0;max-inline-size:100%; }
 @media (max-width:520px){
-  .booking-date-technician-track.keyboard-reveal { scroll-snap-type:x mandatory; }
-  .booking-date-technician-track.keyboard-reveal label:focus-within { scroll-snap-align:center; }
   .booking-date-technician-track {
     box-sizing:border-box;inline-size:100%;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
     padding:4px 4px 6px;scroll-padding-inline:4px;overscroll-behavior-inline:contain;

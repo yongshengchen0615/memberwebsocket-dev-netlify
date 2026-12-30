@@ -1499,7 +1499,13 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
  }
  const left=i=>tracks.nth(i).evaluate(el=>el.scrollLeft);
  // Assistive technology can center the checkbox again after focus or a state change.
- const centerCheckbox=box=>box.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'}));
+ const centerCheckbox=box=>box.evaluate(el=>{
+  const track=el.closest('.booking-date-technician-track'),before=track.scrollLeft;
+  el.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'});
+  if(track.scrollLeft!==before)return new Promise(resolve=>{
+   track.addEventListener('onscrollend' in track?'scrollend':'scroll',()=>resolve(),{once:true});
+  });
+ });
  await boxes(0).first().focus();
  for(const i of [0,1]){
   const other=await left(1-i);
@@ -1517,9 +1523,22 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
   await centerCheckbox(last);
   await visible(last);
   // User pans the list while the checkbox retains keyboard focus.
-  await tracks.nth(i).dispatchEvent(i===0?'wheel':'pointerdown');
-  await tracks.nth(i).evaluate(el=>{el.scrollLeft=0;});
-  expect(await left(i)).toBe(0);
+  const row=tracks.nth(i),bounds=await row.boundingBox();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  // Restore keyboard focus with the pointer stationary before the very first wheel event.
+  await page.keyboard.press('Shift+Tab');
+  await visible(boxes(i).nth(5));
+  await page.keyboard.press('Tab');
+  await visible(last);
+  const end=await left(i);
+  expect(end).toBeGreaterThan(0);
+  // Firefox limits each wheel delta to one page. Assert the first step separately.
+  const step=Math.floor(bounds.width/2);
+  expect(step).toBeGreaterThan(0);
+  await page.mouse.wheel(-step,0);
+  await expect.poll(()=>left(i)).toBe(Math.max(0,end-step));
+  for(let x=end-step;x>0;x-=step)await page.mouse.wheel(-step,0);
+  await expect.poll(()=>left(i)).toBe(0);
   await page.keyboard.press('Space');
   await expect(last).toBeChecked();
   await visible(last);
