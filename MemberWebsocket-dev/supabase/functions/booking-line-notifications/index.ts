@@ -330,7 +330,10 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           // Private queue stores the management identity, not the OA recipient.
           // Never send to that identity unless its current merchant-specific
           // LINE notification binding is independently authenticated.
-          const bound = await db.rpc('platform_notification_delivery_recipient', {p_actor:job.recipient});
+          const bound = await db.rpc('platform_notification_delivery_recipient', {
+            p_actor:job.recipient,
+            ...(job.attempt_count > 1 ? {p_first_attempt_at:job.first_attempt_at} : {}),
+          });
           if (bound.error) { failed++; return; }
           if (!/^U[0-9a-f]{32}$/.test(bound.data?.recipientId || '')) {
             const dropped = await db.from('notice_outbox')
