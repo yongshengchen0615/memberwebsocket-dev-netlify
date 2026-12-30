@@ -1,5 +1,5 @@
-// New claims cap the room at three witnessed deliveries. Accept up to ten
-// to finish pre-upgrade tasks with their original server-bound membership.
+// Each room page shares the same signed read. The configured handoff can
+// span several pages of at most ten independently witnessed originals.
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
 import {relayHeading} from './display-reference.mjs';
 
@@ -16,10 +16,10 @@ const valid=row=>uuid.test(row?.batchId??'')&&validRelayDestination(row.chat)&&
  new Set(row.items.map(s=>s.scanId)).size===row.items.length&&
  new Set(row.items.map(s=>code(s.reference))).size===row.items.length;
 
-export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNotice}){
+export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNotice,warmDesk=null}){
  if(!valid(row))return null;
- const {batchId,chat,navTaskId,items}=row;
- const scope={chat,scanId:batchId,taskId:navTaskId,ownerId,references:items.map(s=>s.reference)};
+ const {batchId,chat,navTaskId,items,timeline}=row;
+ const scope={chat,scanId:batchId,taskId:navTaskId,ownerId,timeline,references:items.map(s=>s.reference)};
  const rpc=(action,task=navTaskId,results=null)=>call(action,lease,batchId,task,results);
  // Share only concurrent lease checks. Never cache approval across a GET,
  // a navigation or a lease change. A cancelled item loses its own proof.
@@ -44,7 +44,9 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
  let submitted=false;
  try{
   if(!items.some(live))return await discard('room_inactive');
-  let replies=null;
+  // A lost POST acknowledgement must never start a second trace task.
+  if(row.reserved)return await discard('room_trace_unbound');
+  let replies=null,groups=null;
   if(navTaskId){
    const result=await phone.inspectDirectRead(scope,active);
    if(result?.state==='running')return 'llm_navigation_wait';
@@ -58,7 +60,28 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
     return 'llm_navigation_wait';
    }
    if(result?.state!=='observed'||!Array.isArray(result.replies))return await discard('room_unverified');
+   if(timeline&&!timeline.targets.length){
+    if(!result.signals?.length)return await discard('room_no_confirmation');
+    const plan=await rpc('detect',navTaskId,result.signals);
+    if(!plan)return 'llm_navigation_wait';
+    if(!plan.targets?.length)return await discard('room_already_seen');
+    const trace={...scope,timeline:plan,taskId:null};
+    // Both are read-only. No code or transaction is sent to Phone 2 yet.
+    const warm=async()=>{if(plan.warm&&warmDesk)await warmDesk(lease);};
+    const start=async()=>{
+     submitted=true;
+     const task=await phone.submitDirectRead(trace,active,reserve);
+     if(!validTask(task)||await rpc('bind_trace',navTaskId,{task})!==true)return 'llm_navigation_uncertain';
+     reader.diagnostic('room_trace_submitted');
+     return 'llm_navigation_submitted';
+    };
+    const [desk,read]=await Promise.allSettled([warm(),start()]);
+    if(desk.status==='rejected')reader.diagnostic('room_standby_deferred');
+    if(read.status==='rejected')throw read.reason;
+    return read.value;
+   }
    replies=result.replies;
+   groups=result.groups;
    if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
    if(!replies.length&&result.coverage==='unable_to_open')return await discard('room_unable_to_open');
   }
@@ -81,7 +104,9 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
      const decision=await reader.decide(fixed,receipt,replies);
      if(!decision)return null;
      const {task,intent,replySha256,messageSha256,conversationSha256}=decision;
-     return {scanId:item.scanId,task,intent,replySha256,messageSha256,conversationSha256};
+     const signal=timeline&&replies.find(r=>r.bookingCode===code(item.reference))?.signal;
+     if(timeline&&(!signal||intent!=='confirmed'))return null;
+     return {scanId:item.scanId,task,intent,replySha256,messageSha256,conversationSha256,...(signal?{signal}:{})};
     }catch{return null;}
    }));
    proofs.push(...group.filter(Boolean));
@@ -106,7 +131,21 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    replies.filter(r=>r.bookingCode===code(item.reference)).length>1
   ).map(({scanId})=>({scanId,skipped:true}));
   if(!proofs.length&&!skipped.length)return await discard('room_no_match');
-  const count=await rpc('finish',navTaskId,[...proofs,...skipped]);
+  if(timeline){
+   // Keep the newest reply's original order. The desk's remaining slots
+   // can be smaller than its configured lookback across room groups.
+   const order=new Map(items.map(item=>[item.scanId,
+    replies.findIndex(reply=>reply.bookingCode===code(item.reference))]));
+   proofs.sort((a,b)=>order.get(a.scanId)-order.get(b.scanId));
+   proofs.splice(timeline.available??timeline.limit);
+  }
+  const count=timeline?await rpc('finish_trace',navTaskId,{proofs,groups}):
+   await rpc('finish',navTaskId,[...proofs,...skipped]);
+  if(timeline){
+   if(!Number.isSafeInteger(count?.queued))return 'llm_navigation_wait';
+   reader.diagnostic(count.queued?'room_handoff':'room_no_match');
+   return count.queued?'desk_queued':null;
+  }
   if(!proofs.length){reader.diagnostic('room_no_match');return null;}
   if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
    reader.diagnostic('room_handoff');

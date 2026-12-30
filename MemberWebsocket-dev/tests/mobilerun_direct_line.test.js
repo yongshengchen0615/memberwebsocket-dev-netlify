@@ -28,17 +28,18 @@ async function setup(){
   if(url.endsWith('/tasks')&&opts.method==='POST'){
    h.posts.push(JSON.parse(opts.body));
    if(h.lost)throw Error('untrusted-content');
-   return Response.json({id:navId});
+   return Response.json({id:h.traceId&&h.posts.length===2?h.traceId:navId});
   }
   h.gets.push(url);
   if(url.endsWith('/devices/'+deviceId)){
    h.onIdle?.();
    return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null,...h.currentDevice});
   }
-  assert.ok(url.endsWith('/tasks/'+navId));assert.equal(opts.method,'GET');
+  const current=h.traceId&&h.posts.length===2?h.traceId:navId;
+  assert.ok(url.endsWith('/tasks/'+current));assert.equal(opts.method,'GET');
   h.onRead?.();
-  return Response.json({task:{id:navId,ownerId,deviceId,source:'api',terminal:true,status:'completed',
-   succeeded:true,task:h.posts[0].task,output,...h.patch}});
+  return Response.json({task:{id:current,ownerId,deviceId,source:'api',terminal:true,status:'completed',
+   succeeded:true,task:h.posts[current===navId?0:1].task,output,...h.patch}});
  }});
  phone.readProviderSubmissionCorroboration=async(s,authorize)=>{
   assert.equal(s.taskId,sendId);assert.equal(s.replyReference,reference);assert.equal(s.destination,chat);
@@ -234,6 +235,18 @@ async function roomFixture(n){
   if(action==='take'||action==='scope')return structuredClone({...h.row,remainingMs:h.ms});
   assert.equal(id,scanId);
   if(action==='bind'){assert.equal(task,navId);h.row.navTaskId=task;return true;}
+  if(action==='detect'){
+   assert.equal(task,navId);h.row.timeline.targets=results;
+   return {...h.row.timeline,warm:true};
+  }
+  if(action==='bind_trace'){
+   assert.equal(task,navId);assert.equal(results.task,h.traceId);h.row.navTaskId=results.task;return true;
+  }
+  if(action==='finish_trace'){
+   assert.equal(task,h.traceId);h.active=false;
+   h.finishes.push(...results.proofs);
+   return {queued:h.finishes.length};
+  }
   if(action==='discard'||action==='timeout'){h.active=false;return true;}
   if(action==='finish'){
    assert.equal(task,navId);h.active=false;
@@ -245,7 +258,9 @@ async function roomFixture(n){
   }
   assert.fail(action);
  };
- const runner=createLlmScanRunner({phone,ownerId,reader,roomCall,call:async()=>assert.fail('legacy worker'),
+ const runner=createLlmScanRunner({phone,ownerId,reader,roomCall,warmDesk:async()=>{
+  h.wakeAt=h.posts.length;if(h.earlyError)throw Error('standby unavailable');
+ },call:async()=>assert.fail('legacy worker'),
   dispatchNotice:async()=>{h.notices++;if(h.hintLost)throw Error('outbox retained');}});
  h.tick=()=>runner.tick({lease:crypto.randomUUID(),snapshot:h.snapshot,device:h.device});
  h.runner=runner;
@@ -742,7 +757,7 @@ test('AC513-PREVIEW: v59 already submitted reads retain exact prompt and opened-
  }
 });
 
-test('AC513-DUAL: start both phones concurrently only on a reserved timer, no forwarding or failed grant can warm the desk',async()=>{
+test('AC513-DUAL: no timer, forwarding or failed grant may start the desk before a confirmed message',async()=>{
  const {relayTick}=await import(root+'queue.mjs');
  for(const mode of ['timer','created','cancelled','stale','desk-offline','first-offline']){
   const events=[],warm=['created','cancelled'].includes(mode);
@@ -760,7 +775,7 @@ test('AC513-DUAL: start both phones concurrently only on a reserved timer, no fo
   }};
   const result=relayTick({phone,queue,hourlyRunner});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(events,mode==='stale'?['release']:warm?['reader']:['reader',scanId],mode);
+  assert.deepEqual(events,mode==='stale'?['release']:['reader'],mode);
   done();
   if(mode==='first-offline')await assert.rejects(result,/offline/);
   else assert.equal(await result,mode==='stale'?'changed':'resume');
@@ -769,33 +784,38 @@ test('AC513-DUAL: start both phones concurrently only on a reserved timer, no fo
 });
 
 test('AC513-DUAL: desk preheating needs the exact second grant and a stopped idle device, never touches LINE',async()=>{
- const {warmScheduledDesk}=await import(root+'desk-worker.mjs');
+ const {warmSignalDesk}=await import(root+'desk-worker.mjs');
  for(const mode of ['due','one-shot','external','busy','revoked','uncertain','missing-owner']){
   let starts=0;const calls=[];
   const call=async(action,lease,bound)=>{
    calls.push(action);
-   if(action==='scheduled_acquire'){
+   if(action==='signal_acquire'){
     assert.equal(bound,scanId);return mode==='one-shot'?null:{lease:jobId};
    }
    assert.equal(lease,jobId);
    if(action==='release')return true;
-   assert.equal(action,'scheduled_start');assert.equal(bound,scanId);return mode!=='revoked';
+   assert.equal(action,'signal_start');assert.equal(bound,scanId);return mode!=='revoked';
   };
   const phone={status:async()=>({state:mode==='external'?'ready':'stopped',busy:mode==='busy'}),
    resume:async()=>{starts++;if(mode==='uncertain')throw Error('unknown');}};
-  const run=()=>warmScheduledDesk({call,phone,ownerId:mode==='missing-owner'?'':ownerId},scanId);
+  const run=()=>warmSignalDesk({call,phone,ownerId:mode==='missing-owner'?'':ownerId},scanId);
   if(mode==='uncertain')await assert.rejects(run,/unknown/);else await run();
   assert.equal(starts,['due','uncertain'].includes(mode)?1:0,mode);
-  assert.deepEqual(calls,mode==='missing-owner'?[]:mode==='one-shot'?['scheduled_acquire']:
-   ['external','busy'].includes(mode)?['scheduled_acquire','release']:['scheduled_acquire','scheduled_start','release']);
+  assert.deepEqual(calls,mode==='missing-owner'?[]:mode==='one-shot'?['signal_acquire']:
+   ['external','busy'].includes(mode)?['signal_acquire','release']:['signal_acquire','signal_start','release']);
  }
 });
 
-test('AC513-UNIFIED: creation, cancellation, scheduled and immediate wakes use the same visible-code reader and desk handoff',async()=>{
+for(const current of [false,true])test('AC513-UNIFIED: all triggers share '+(current?'signal then trace':'legacy bound visible-code')+' and desk handoff',async()=>{
  const {relayTick}=await import(root+'queue.mjs');
  for(const trigger of ['created','cancelled','scheduled','immediate']){
   const h=await roomFixture(3);
   h.desk=true;
+  if(current){
+   h.traceId=crypto.randomUUID();
+   h.row.timeline={asOf:'2026-12-31 00:01',since:null,limit:3,available:2,targets:[]};
+   h.earlyError=trigger==='immediate';
+  }
   const warm=['created','cancelled'].includes(trigger);
   let phase=warm?'owned':'off',sent=false,starts=0,leases=0,releases=0;
   const receipt={id:'job',state:'running',taskId:'task',reference:'TEST-0123456789ABCDEF',destination:chat,eventKind:trigger};
@@ -817,14 +837,28 @@ test('AC513-UNIFIED: creation, cancellation, scheduled and immediate wakes use t
   const run=()=>relayTick({queue,phone,scanRunner,hourlyRunner,now:()=>0});
   assert.equal(await run(),warm?'llm_scan_ready':'resume',trigger);
   assert.equal(await run(),'llm_navigation_submitted',trigger+' starts as soon as the managed lease is ready');
-  const [a,b]=h.candidates;
-  h.patch.output.coverage='partial';
-  h.patch.output.replies=[{...b,replyText:'預約成功'},{...a,replyText:'已登記'}];
-  assert.equal(await run(),'desk_queued',trigger);
-  assert.equal(h.posts.length,1);
-  assert.match(h.posts[0].task,/禁止點擊引用框/);
-  assert.deepEqual(h.finishes.map(d=>d.scanId),h.row.items.slice(0,2).map(x=>x.scanId));
-  assert.deepEqual(h.skipped,[]);
+  const [a,b,c]=h.candidates;
+  if(current){
+   assert.equal(h.wakeAt,undefined);
+   const incoming={at:'2026-12-30 23:59',kind:'plain',ordinal:1,replyText:'已登記',intent:'confirmed'};
+   h.patch.output={outcome:'observed',chat,messages:[incoming]};
+   assert.equal(await run(),'llm_navigation_submitted',trigger);
+   assert.equal(h.wakeAt,1,'start desk before waiting for the second read');
+   assert.deepEqual(h.finishes,[]);
+   h.patch.output.messages=[{...incoming,codes:[c.bookingCode,b.bookingCode,a.bookingCode]}];
+   assert.equal(await run(),'desk_queued',trigger);
+   assert.equal(h.posts.length,2);
+   assert.match(h.posts[1].task,/回溯/);
+   assert.deepEqual(h.finishes.map(d=>d.scanId),[h.row.items[2].scanId,h.row.items[1].scanId]);
+  }else{
+   h.patch.output.coverage='partial';
+   h.patch.output.replies=[{...b,replyText:'預約成功'},{...a,replyText:'已登記'}];
+   assert.equal(await run(),'desk_queued',trigger);
+   assert.equal(h.posts.length,1);
+   assert.match(h.posts[0].task,/禁止點擊引用框/);
+   assert.deepEqual(h.finishes.map(d=>d.scanId),h.row.items.slice(0,2).map(x=>x.scanId));
+   assert.deepEqual(h.skipped,[]);
+  }
   assert.equal(h.notices,0,'only the authorized desk may issue confirmation');
   assert.equal(starts,warm?0:1);
   assert.equal(leases,releases);
@@ -843,4 +877,73 @@ test('AC513-UNIFIED: a scheduled start may only read the newly owned, authorized
   assert.equal(await relayTick({queue,phone,hourlyRunner,scanRunner}),'reconciled');
   assert.equal(released,true);
  }
+});
+
+test('AC513-SIGNAL: one plain message returns the configured number of preceding codes, quotes always trace the original',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ const timeline={asOf:'2026-12-31 00:04',since:'2026-12-30 23:59',limit:3,targets:[]};
+ const scope={chat,scanId,ownerId,references:[reference],timeline};
+ const discover=directLineSpec(scope);
+ assert.match(discover.task,/一般訊息/);
+ assert.match(discover.task,/2026-12-30 23:59/);
+ assert.ok(!discover.task.includes(bookingCode));
+ const {parseSignals}=await import(root+'line-signals.mjs');
+ const plain={at:'2026-12-31 00:02',kind:'plain',ordinal:1,replyText:'已登記',intent:'confirmed'};
+ const native={...plain,kind:'quote',ordinal:2};
+ const report=(messages,c=chat)=>({output:{chat:c,outcome:'observed',messages}});
+ const read=async(messages,t=timeline)=>parseSignals(report(messages),chat,t);
+ const seen=await read([plain,native,{...plain,ordinal:3},{...plain,ordinal:4,replyText:'還沒登記'},{...plain,ordinal:5,replyText:'已登記嗎？'}]);
+ assert.equal(new Set(seen.signals.map(x=>x.key)).size,3);
+ assert.ok(!JSON.stringify(seen.signals).includes('已登記'));
+ const trace={...timeline,targets:seen.signals};
+ const next=directLineSpec({...scope,timeline:trace});
+ assert.match(next.task,/回溯/);assert.match(next.task,/最多 3/);assert.doesNotMatch(next.task,/禁止點擊引用框/);
+ const codes=['aaaa000001','aaaa000002','aaaa000003','aaaa000004'];
+ const result=await read([{...plain,codes:[codes[0],...codes]}],trace);
+ assert.deepEqual(result.replies.map(x=>x.bookingCode),codes.slice(0,3));
+ assert.deepEqual((await read([{...plain,codes:codes.slice(0,2)}],trace)).replies.map(x=>x.bookingCode),codes.slice(0,2));
+ assert.equal((await read([{...native,codes}],trace)).replies.length,0,'no fanout from a single quote');
+ assert.deepEqual((await read([{...native,codes:[codes[1]]}],trace)).replies.map(x=>x.bookingCode),[codes[1]]);
+ assert.equal((await read([{...plain,codes:[]}],trace)).replies.length,0);
+ assert.equal((await read([{...plain,ordinal:9,codes}],trace)).replies.length,0);
+ assert.equal((await read([{...plain,replyText:'預約成功',codes}],trace)).replies.length,0);
+ assert.equal((await read([{...plain,at:'2026-12-30 00:02',codes}],trace)).replies.length,0);
+ assert.equal((await read([{...plain,at:'2026-12-31 00:12'}])).signals.length,0);
+ assert.equal((await read([{...plain,at:''}])).signals.length,1);
+ assert.equal(await parseSignals(report([plain],'他房'),chat,timeline),null);
+ assert.equal((await read([{...plain,at:'2026-02-30 10:11'}])).signals.length,0);
+ assert.equal((await read([{...plain,ordinal:0}])).signals.length,0);
+ assert.equal((await read([{...plain,codes:['not-valid','12345']}],trace)).replies.length,0);
+ const many={...timeline,limit:6,targets:seen.signals};
+ assert.equal((await read([{...plain,codes},{...native,codes:[codes[1]]}],many)).replies.length,4);
+});
+
+test('AC513-SIGNAL standby cannot search, confirm or apply. A zero-match result stops on the same tick',async()=>{
+ const {deskTick,standbySpec,deskSpec}=await import(root+'desk-worker.mjs');
+ const route={merchant:'測試商家',chat,menu:'資格申請'};
+ const entry=standbySpec(route);
+ assert.match(entry.task,/禁止搜尋預約/);assert.match(entry.task,/不得提交資格申請/);
+ assert.equal(standbySpec({...route,menu:'https://bad.invalid'}),null);
+ const spec=deskSpec({...route,codes:[bookingCode,'aaaa000002','aaaa000003'],limit:3,scanId});
+ assert.match(spec.task,/只找到 2 筆/);assert.match(spec.task,/立即結束/);
+ const seen=[];
+ let work={lease:scanId,phase:'owned',prewarm:true};
+ const call=async(a,l,s,t,reason)=>{
+  seen.push(a);
+  if(a==='acquire')return work;
+  if(a==='next')return null;
+  if(a==='stop')return !!work.active;
+  if(a==='standby')return route;
+  if(a==='finish')assert.equal(reason,'not_found');
+  return true;
+ };
+ const phone={status:async()=>({state:'ready',busy:false}),openDesk:async()=>seen.push('open'),
+  submitStandby:async r=>{assert.equal(r,route);seen.push('wait');return navId;},
+  inspectDesk:async()=>'not_found',submitDesk:()=>assert.fail(),stop:async()=>seen.push('poweroff')};
+ await deskTick({phone,ownerId,call});
+ assert.deepEqual(seen.slice(-4),['standby','wait','bind_standby','release']);
+ seen.length=0;
+ work={lease:scanId,phase:'owned',active:{taskId:navId,scanId}};
+ await deskTick({phone,ownerId,call});
+ assert.deepEqual(seen,['acquire','finish','next','stop','poweroff','release']);
 });

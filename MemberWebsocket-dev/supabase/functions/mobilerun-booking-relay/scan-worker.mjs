@@ -17,7 +17,7 @@ const valid=s=>uuid.test(s?.scanId??'')&&validRelayDestination(s?.chat)&&Boolean
  typeof s.expiresAt==='string'&&Number.isFinite(Date.parse(s.expiresAt))&&
  Number.isSafeInteger(s.remainingMs)&&s.remainingMs>0&&s.remainingMs<=45000;
 const same=(a,b)=>valid(b)&&['scanId','chat','reference','status','taskId','navTaskId','expiresAt','conversationSha256'].every(key=>a[key]===b[key]);
-export function createLlmScanRunner({call,roomCall=/** @type {Function|null} */(null),phone,ownerId,dispatchNotice,reader=/** @type {ReturnType<typeof import('./direct-line.mjs').createDirectLineReader>|ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
+export function createLlmScanRunner({call,warmDesk=/** @type {((lease:string)=>Promise<void>)|null} */(null),roomCall=/** @type {Function|null} */(null),phone,ownerId,dispatchNotice,reader=/** @type {ReturnType<typeof import('./direct-line.mjs').createDirectLineReader>|ReturnType<typeof import('./vision-worker.mjs').createLineVision>|null} */(null)}){
   const configured=typeof ownerId==='string'&&Boolean(ownerId.trim())&&ownerId.length<=200;
   const rpc=(action,lease,scan=null,task=null,intent=null,rh=null,mh=null,ch=null)=>call(action,lease,scan,task,intent,rh,mh,ch);
   return {
@@ -30,7 +30,7 @@ export function createLlmScanRunner({call,roomCall=/** @type {Function|null} */(
         if(roomCall&&reader?.kind==='mobilerun'){
           if(snapshot.externalReadyOwner!==false)return null;
           const batch=await roomCall('take',lease,null,null,null);
-          if(batch?.legacy!==true)return await readRoom({row:batch,call:roomCall,lease,reader,ownerId,phone,dispatchNotice});
+          if(batch?.legacy!==true)return await readRoom({row:batch,call:roomCall,lease,reader,ownerId,phone,dispatchNotice,warmDesk});
         }
         row=await rpc('scope',lease);
         // A rolling upgrade may resume an existing single task only.

@@ -3301,9 +3301,9 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     }
     if(options.method==='GET'){
      if(url===host+'/devices/'+device)return Response.json({id:device,platform:'android',state:'ready',activeTaskId:null});
-     if(url===host+'/tasks/'+read)return Response.json({task:{...terminal,id:read,task:posts[0],
+     if(url===host+'/tasks/'+read)return Response.json({task:{...terminal,id:read,task:posts.at(-1),
        ...(replies===null?{status:'failed',succeeded:false,message:'Task execution timed out after 115 seconds'}:
-        {output:{outcome:'observed',chat:room,coverage,replies}})}});
+        {output:{outcome:'observed',chat:room,...(Array.isArray(replies)?{coverage,replies}:replies)}})}});
      const original=originals.get(url.split('/').at(-1));
      if(original)return Response.json({task:original});
     }
@@ -3482,6 +3482,129 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      assert.equal(await desk('stopped',waiting.lease),true);
     }
     await db.exec('rollback to dual');
+    // AC513-SIGNAL: signed message discovery, read-only standby, trace, and scoped desk queue.
+    await db.exec('savepoint signals');
+    {
+     for(const name of ['20261230105000_line513_skip_reviewed_replies.sql','20261230125200_line513_scheduled_desk_start.sql','20261230141800_line513_message_backtracking.sql'])
+      await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/'+name),'utf8')
+       .replaceAll('aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',device));
+     for(const role of ['anon','authenticated','service_role']){
+      assert.equal(await q("select has_table_privilege($1,'platform_private.mobilerun_line_messages','select') v",[role]),false);
+      assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_room_base(uuid,uuid,uuid,text,uuid,text,jsonb)','execute') v",[role]),false);
+     }
+     let activated=0,grant,traceId,checked,failedCheck;
+     // PGlite uses one connection. Never roll back a concurrent bind with
+     // a negative fixture's transaction-local savepoint.
+     const checksDone=new Promise(resolve=>{checked=resolve;});
+     const observed=async(action,l,id,task,data)=>{
+      if(action==='bind_trace'&&activated)await checksDone;
+      const r=await invoke(action,l,id,action==='take'?'signals-v1':task,data);
+      if(action==='detect'&&r?.targets?.length){
+       assert.equal(await invoke(action,l,id,task,data),null,'single discovery reservation');
+       assert.equal(await invoke(action,l,id,task,data,B),null);
+       traceId=id;
+      }
+      return r;
+     };
+     const scan=createLlmScanRunner({phone,reader,ownerId,roomCall:observed,call:()=>assert.fail('legacy'),
+      warmDesk:async(token)=>{
+       activated++;try{
+       assert.equal(await desk('signal_acquire',null,crypto.randomUUID()),null);
+       grant=await desk('signal_acquire',null,token);
+       assert.ok(grant?.lease);
+       for(const change of ["update platform_private.frontdesk_staff set status='suspended'",
+        "update platform_private.mobilerun_desk_settings set revision=gen_random_uuid()",
+        "update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid()",
+        "update platform_private.mobilerun_booking_relay_lanes set lease_id=gen_random_uuid()",
+        "update platform_private.mobilerun_contact_grants set expires_at=clock_timestamp()"]){
+        await db.exec('savepoint changed_signal');await db.exec(change);
+        assert.equal(await desk('signal_start',grant.lease,token),false,change);
+        await db.exec('rollback to changed_signal');
+       }
+       assert.equal(await desk('signal_start',grant.lease,token),true);
+       assert.equal(await desk('release',grant.lease),true);
+       }catch(err){failedCheck=err;}finally{checked();}
+      },dispatchNotice:()=>assert.fail('cannot dispatch directly')});
+     const at=await q("select to_char(clock_timestamp() at time zone 'Asia/Taipei','YYYY-MM-DD HH24:MI') v");
+     const incoming={at,kind:'plain',ordinal:1,replyText:'已登記',intent:'confirmed'};
+     read=crypto.randomUUID();posts=[];
+     assert.equal(await desk('scheduled_acquire',null,lease),null);
+     assert.equal(await desk('signal_acquire',null,lease),null);
+     assert.equal(await scan.tick(await rotate()),'llm_navigation_submitted');
+     assert.match(posts[0],/一般訊息/);
+     await db.exec('savepoint no_signal');
+     replies={messages:[]};assert.equal(await scan.tick(await rotate()),null);
+     assert.equal(activated,0);
+     await db.exec('rollback to no_signal');
+     const {parseSignals}=await import(dir+'line-signals.mjs');
+     const marked=await parseSignals({output:{outcome:'observed',chat:room,messages:[incoming]}},room,{asOf:at,targets:[],limit:3});
+     const seen=marked.signals[0].key;
+     await db.exec('savepoint repeat_signal');
+     const mark=async other=>db.query("insert into platform_private.mobilerun_line_messages(tenant_id,room_key,fingerprint,message_at,completed_at) select tenant_id,case when $1 then 'other-room' else room_key end,$2,$3::timestamp,clock_timestamp() from platform_private.mobilerun_line_windows",[other,seen,at]);
+     await mark(false);
+     replies={messages:[incoming]};
+     assert.equal(await scan.tick(await rotate()),null,'seen message cannot wake a new desk');
+     assert.equal(activated,0);
+     await db.exec('rollback to repeat_signal');
+     await mark(true);
+
+     replies={messages:[incoming,{...incoming,ordinal:2,kind:'quote'}]};
+     const detectId=read;
+     const realSubmit=phone.submitDirectRead;
+     phone.submitDirectRead=async(...args)=>{read=crypto.randomUUID();return realSubmit(...args);};
+     assert.equal(await scan.tick(await rotate()),'llm_navigation_submitted');
+     phone.submitDirectRead=realSubmit;
+     if(failedCheck)throw failedCheck;
+     assert.equal(activated,1);
+     assert.ok(traceId&&grant?.lease);
+     assert.match(posts[1],/回溯/);assert.notEqual(read,detectId);
+     assert.equal(await q("select count(*)::int v from platform_private.mobilerun_line_messages where room_key<>'other-room'"),2,'same minute and independent rooms');
+     assert.equal(await q('select count(*)::int v from platform_private.mobilerun_desk_batches'),0);
+     const ready=await desk('acquire',null,null,null,'parallel');
+     assert.equal(await desk('ready',ready.lease),true);
+     const standby=await desk('standby',ready.lease);
+     assert.equal(standby.menu,'資格申請');assert.equal(standby.codes,undefined);
+     assert.equal(await desk('standby',ready.lease),null,'standby only once');
+     assert.equal(await desk('stop',ready.lease),false,'keep warm while tracing');
+     assert.equal(await desk('release',ready.lease),true);
+     await db.exec('savepoint trace_bound');
+     replies={messages:[{...incoming,codes:[]}]};
+     assert.equal(await scan.tick(await rotate()),null);
+     const drained=await desk('acquire',null,null,null,'parallel');
+     assert.equal(await desk('stop',drained.lease),true,'zero codes do not keep the desk running');
+     assert.equal(await q('select count(*)::int v from platform_private.mobilerun_desk_batches'),0);
+     await db.exec('rollback to trace_bound');
+     const group=jobs.slice(0,3).map(x=>code(x.r));
+     replies={messages:[{...incoming,codes:[...group,group[1]]}]};
+     const finalStep=await rotate();
+     assert.equal(await invoke('finish',finalStep.lease,traceId,detectId,[]),null,'no replay or cross-phase finish');
+     assert.equal(await scan.tick(finalStep),'desk_queued');
+     assert.equal(await q("select count(*)::int v from platform_private.mobilerun_desk_items where status='pending'"),3);
+     assert.equal(await q("select count(*)::int v from platform_private.mobilerun_line_messages where room_key<>'other-room' and completed_at is not null"),1);
+     const handoff=await desk('acquire',null,null,null,'parallel');
+     assert.equal(await desk('next',handoff.lease),null,'cannot overlap standby and a write');
+     await db.exec("update platform_private.mobilerun_desk_runtime set standby_at=clock_timestamp()-interval '151 seconds'");
+     assert.equal(await desk('clear_standby',handoff.lease),true);
+     await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=clock_timestamp()-interval '1 minute' where tenant_id=$1",[A]);
+     assert.equal(await q('select platform_private.mobilerun_relay_reserve_stop($1,$2) v',[A,finalStep.lease]),false);
+     const packet=await desk('next',handoff.lease);
+     assert.deepEqual(packet.codes.slice().sort(),group.slice().sort());
+     assert.equal(await desk('submit',handoff.lease,packet.scanId,null,packet.codes.join(' ')),true);
+     assert.equal(await desk('bind',handoff.lease,packet.scanId,'signal-frontdesk',digest),true);
+     assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
+     assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),0);
+     await db.query('update '+shop+'.bookings set cancellation_requested_at=now() where id=$1',[jobs[1].b]);
+     const two=(await lookup(group)).bookings;
+     assert.equal(two.length,2,'one cancelled after all three codes had been sent');
+     for(const item of two)assert.equal((await lookup([item.bookingCode],'approved',
+      {bookingId:item.id,requestId:crypto.randomUUID(),expectedUpdatedAt:item.updatedAt,status:'confirmed'},packet.scanId)).booking.status,'confirmed');
+     assert.equal((await lookup(group)).bookings.length,0);
+     assert.equal(await desk('finish',handoff.lease,packet.scanId,'signal-frontdesk','partial'),true);
+     assert.equal(await desk('stop',handoff.lease),true);
+     assert.equal(await desk('stopped',handoff.lease),true);
+     assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),2);
+    }
+    await db.exec('rollback to signals');
     const runner519=createLlmScanRunner({phone,reader,ownerId,call:()=>assert.fail('legacy scan'),roomCall:invoke,dispatchNotice:()=>assert.fail('no direct notices')});
     await db.exec('savepoint before_first_room');
     read=crypto.randomUUID();posts=[];
