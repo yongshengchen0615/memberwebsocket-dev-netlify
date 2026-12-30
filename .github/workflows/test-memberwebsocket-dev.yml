@@ -627,7 +627,10 @@ jobs:
           ! grep -q 'booking-confirm-details.js' MemberWebsocket-dev/booking/index.html
           ! grep -q 'booking-notice-dedupe.js' MemberWebsocket-dev/booking/index.html
           grep -q 'id="joinMemberButton"' MemberWebsocket-dev/booking/index.html
-          grep -q 'Booking access' MemberWebsocket-dev/booking/index.html
+          grep -Fq 'id="errorView" class="state-view hidden" role="alert"' MemberWebsocket-dev/booking/index.html
+          grep -Fq '<h1 id="errorTitle">預約功能暫時無法使用</h1>' MemberWebsocket-dev/booking/index.html
+          grep -Fq '>前往加入會員</button>' MemberWebsocket-dev/booking/index.html
+          ! grep -q 'Booking access' MemberWebsocket-dev/booking/index.html
           grep -q 'membershipRequired === true' MemberWebsocket-dev/booking/member-ui.js
           ! grep -q 'class="member-summary"' MemberWebsocket-dev/booking/index.html
           grep -q 'id="bookingConfirmModal"' MemberWebsocket-dev/booking/index.html

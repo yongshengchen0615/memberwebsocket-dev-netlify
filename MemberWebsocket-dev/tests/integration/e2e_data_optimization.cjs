@@ -76,7 +76,7 @@ async function pointsHarness(eligible = true) {
     if(body.operation==='member.redeem'){
       writes.push(body);ticket.status='used';
       w.document.getElementById('ticketHistoryList').textContent='QA 真人操作票券';
-      return {ok:true,json:async()=>({ok:true,data:{tickets:[{...ticket,pointsSpent:1}],balance:{stamps:1}}})};
+      return {ok:true,json:async()=>({ok:true,data:{requestId:body.requestId,ticketCount:1,tickets:[{...ticket,pointsSpent:1}],balance:{stamps:1}}})};
     }
     throw new Error('Unexpected operation '+JSON.stringify(body));
   };

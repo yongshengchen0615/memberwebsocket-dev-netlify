@@ -27,13 +27,24 @@ test('real points modal requires booking selection and retries the identical usa
  const writes=calls.filter(c=>c.operation==='member.redeem');assert.equal(writes.length,2);assert.equal(writes[0].bookingId,'B');assert.equal(writes[0].requestId,writes[1].requestId);assert.deepEqual(writes[0].ticketIds,['POINT']);
  }finally{dom.window.close();}});
 
-for (const issue of ['offline','invalid-json']) test('points redemption preserves unknown outcome on '+issue, async()=>{
+for (const issue of ['offline','invalid-json','internal','no-data','empty','other-request','wrong-count','other-ticket']) test('points redemption preserves unknown outcome on '+issue, async()=>{
  const {dom,w}=await pointFixture([booking('A')]);
  try {
   const doc=w.document, check=doc.querySelector('[data-ticket-select]');
   check.checked=true;check.dispatchEvent(new w.Event('change',{bubbles:true}));doc.querySelector('.ticket-overview-use').click();
   let calls=0;
-  w.fetch=async()=>{calls++;if(issue==='offline') throw new TypeError('Failed to fetch');return {ok:true,json:async()=>{throw new SyntaxError('unexpected JSON');}};};
+  w.fetch=async(_,init)=>{
+   calls++;
+   const {requestId}=JSON.parse(init.body);
+   if(issue==='offline') throw new TypeError('Failed to fetch');
+   if(issue==='invalid-json') return {ok:true,json:async()=>{throw new SyntaxError('unexpected JSON');}};
+   if(issue==='internal') return {ok:false,status:500,json:async()=>({ok:false,error:{code:'INTERNAL_ERROR',message:'服務暫時無法完成操作。'}})};
+   const data={requestId,ticketCount:1,tickets:[{ticketId:'POINT'}]};
+   if(issue==='other-request')data.requestId='OTHER';
+   if(issue==='wrong-count')data.ticketCount=2;
+   if(issue==='other-ticket')data.tickets=[{ticketId:'OTHER'}];
+   return {ok:true,json:async()=>({ok:true,data:issue==='no-data'?undefined:issue==='empty'?{}:data})};
+  };
   doc.querySelector('.ticket-batch-confirm').click();
   await new Promise(resolve=>w.setTimeout(resolve,0));
   assert.equal(calls,1);

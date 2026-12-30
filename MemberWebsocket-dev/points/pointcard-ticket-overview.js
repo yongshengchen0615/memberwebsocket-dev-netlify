@@ -269,10 +269,17 @@
     }).catch(error => { throw operation === 'member.redeem' ? uncertain() : error; });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.ok !== true) {
-      if (operation === 'member.redeem' && !data?.error?.code) throw uncertain();
+      if (operation === 'member.redeem' && (!data?.error?.code || data.error.code === 'INTERNAL_ERROR')) throw uncertain();
       const error = new Error(data && data.error && data.error.message || '票券操作暫時無法完成。');
       error.code = data && data.error && data.error.code || 'API_ERROR';
       throw error;
+    }
+    if (operation === 'member.redeem') {
+      const result = data.data;
+      if (!result || result.requestId !== payload.requestId || result.ticketCount !== payload.ticketIds.length ||
+          !Array.isArray(result.tickets) || result.tickets.length !== result.ticketCount) throw uncertain();
+      const ids = new Set(result.tickets.map(ticket => ticket?.ticketId));
+      if (payload.ticketIds.some(id => !ids.has(id))) throw uncertain();
     }
     return data.data || {};
   }
