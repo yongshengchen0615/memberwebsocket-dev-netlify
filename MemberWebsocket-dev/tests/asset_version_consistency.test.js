@@ -75,6 +75,11 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.css[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.js[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.js[^"]+offer-guide=20261230-1/,relativePath);
+    for(const asset of ['user-tour.js','user-tour.css',...(['member/index.html','booking/index.html'].includes(relativePath)?['./app.js']:[])]){
+      const url=html.split(asset+'?')[1]?.split('"')[0];
+      assert.ok(url?.includes('practice-spotlight=20261230-1'),relativePath+' '+asset);
+    }
+    assert.ok(html.indexOf('user-tour.js?')<html.indexOf('member-surface-idle.js?'),relativePath+' active practice capture order');
     if (relativePath==='member/index.html') assert.match(html,/src="\.\/app\.js[^"]+join-error-cleanup=20261229-1/);
     if (relativePath==='member/index.html') assert.match(html,/profile-unified-edit\.js[^"]+native-steps=20261229-1/);
     if (relativePath==='points/index.html') assert.match(html,/point-transfer\.js[^"]+native-steps=20261229-1/);

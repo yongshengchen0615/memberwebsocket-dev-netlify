@@ -385,7 +385,13 @@ for (const moveHint of [false,true]) test('AC961 signup invalid practice exit pr
   surname.setAttribute('aria-describedby','profileFormMessage');
   surname.value='草稿';
   el('profileSetupView').querySelector('[data-user-tour-open]').click();
-  el('profileForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  // A premature form submit cannot reach the underlying handler. The active
+  // surname field still reports its own guided validation on Enter.
+  const premature=new w.Event('submit',{bubbles:true,cancelable:true});
+  el('profileForm').dispatchEvent(premature);
+  assert.equal(premature.defaultPrevented,true);
+  assert.equal(el('profileInlineValidation'),null);
+  surname.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
   assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage memberTourDescription profileInlineValidation');
   assert.equal(surname.getAttribute('aria-invalid'),'true');
   if (moveHint) {

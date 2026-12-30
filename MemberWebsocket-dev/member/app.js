@@ -529,6 +529,12 @@
     for(const type of ['click','submit','auxclick','drop'])listen(window,type,guard,true);
     listen(window,'keydown',e=>{if(e.key==='Escape'&&(!signup||els.profileBirthdayPickerModal.classList.contains('hidden'))){e.preventDefault();e.stopImmediatePropagation();stop(true);}},true);
     listen(dismiss,'click',()=>stop(true));
+    if(signup)listen(els.profileSurname,'keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing&&!els.profileSurname.value.trim()){
+        event.preventDefault();
+        showJoinFieldError(els.profileSurname,'請填寫姓氏。');
+      }
+    });
     listen(view,'input',renderNativeSignupGuide);listen(view,'change',renderNativeSignupGuide);
     for(const type of ['business:features-changed','pagehide'])listen(window,type,()=>stop(false));
     listen(window,'member:access-ended',()=>stop(false,true));
@@ -601,10 +607,21 @@
       title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';
     } else if (!els.joinTermsAccepted.checked) {
       target=els.joinTermsAccepted;
-      title='閱讀會員條款';description='閱讀原條款並勾選同意。';
+      title='閱讀會員條款';description='核對聯絡電話，閱讀原條款並勾選同意。';
     } else {
       target=els.saveProfileButton;
       title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';
+    }
+    if(practice.kind==='memberSetup'){
+      const dialog=get('memberTourDialog');
+      if(!els.profileBirthdayPickerModal.classList.contains('hidden')){
+        if(!els.profileBirthdayPickerModal.contains(dialog))els.profileBirthdayPickerTitle.after(dialog);
+      }else if(dialog.nextElementSibling!==els.profileForm)els.profileForm.before(dialog);
+      if(phoneHint&&els.profilePhone.value.trim()){
+        const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value);
+        const warning=state.phoneVerificationRequired && phone && window.MemberPhone?.smsValidationMessage?.(phone,state.profile?.phoneVerificationCountryCodes);
+        if(warning)showPhoneVerificationMessage(warning);
+      }
     }
     window.NativePagePractice?.markPracticeTarget?.(practice,target);
     get('memberTourTitle').textContent=title;get('memberTourDescription').textContent='教學模式・'+description;get('memberTourProgress').textContent='使用教學';

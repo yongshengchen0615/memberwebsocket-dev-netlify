@@ -1,3 +1,4 @@
+const {spotlight}=require('./native-spotlight.cjs');
 const { test, expect } = require('playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -503,4 +504,35 @@ test('R3 calendar: refreshing under a different member exits the original detail
   await expect(page.locator('#memberTourDialog')).toBeHidden();
   await expect(page.locator('#calendarGrid [data-calendar-date]')).toHaveCount(0);
   await expectPracticeDetailCleared(page);
+});
+
+test('R4 spotlight follows original calendar controls, nested scrolling, touch and monthly navigation',async({page})=>{
+ await open(page,'mixed',true);await page.locator('#closeCalendarDetailButton').click();
+ const next=page.locator('#nextMonthButton'),previous=page.locator('#previousMonthButton');
+ await page.locator('#openMemberTour').click();
+ const shade=page.locator('[data-practice-spotlight]');
+ const blocked=await previous.evaluate(node=>{
+  const calls=[];
+  for(const type of ['pointerdown','touchstart','mousedown','click','keydown'])node.addEventListener(type,()=>calls.push(type),{once:true});
+  return window.outsidePracticeEvents=calls;
+ });
+ expect(blocked).toEqual([]);
+ await previous.click();
+ if(await page.evaluate(()=>navigator.maxTouchPoints>0))await previous.tap();
+ await previous.focus();
+ expect(await previous.evaluate(n=>n===document.activeElement)).toBe(false);
+ expect(await page.evaluate(()=>outsidePracticeEvents)).toEqual([]);
+ await spotlight(page,next,previous);
+ await page.setViewportSize({width:620,height:540});
+ await spotlight(page,next,previous);
+ await expect(next).toHaveAttribute('data-native-practice-target','true');
+ await next.click();
+ await expect(previous).toHaveAttribute('data-native-practice-target','true');
+ await spotlight(page,previous,next);
+ await previous.click();await page.locator('#todayButton').click();
+ await page.locator('[data-calendar-date="2026-12-12"]').click();
+ await expect(page.locator('#closeCalendarDetailButton')).toHaveAttribute('data-native-practice-target','true');
+ await page.keyboard.press('Escape');await expect(shade).toHaveCount(0);
+ await expect(page.locator('#openMemberTour')).toBeFocused();await previous.click();
+ expect(await page.evaluate(()=>outsidePracticeEvents)).toContain('click');
 });

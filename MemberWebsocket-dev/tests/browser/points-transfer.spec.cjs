@@ -1,3 +1,4 @@
+const {spotlight}=require('./native-spotlight.cjs');
 const {test,expect}=require('playwright/test');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');let server,base;
@@ -288,12 +289,16 @@ test('R3 genuine points 使用教學 entry stays simulated after closing transfe
   await open.click();
   await expect(page.locator('#pointTransferMessage')).toContainText('教學');
   await check('#pointTransferMemberCode');
-  await page.locator('#pointTransferAmount').fill(amount);
+  await page.locator('#pointTransferAmount').focus();
+  await expect(page.locator('#pointTransferAmount')).not.toBeFocused();
   await page.locator('#pointTransferChooseFriend').click();
   await check('#pointTransferFriendSelect');
+  await spotlight(page,page.locator('#pointTransferFriendSelect'),page.locator('#pointTransferUseFriend'));
   await page.locator('#pointTransferFriendSelect').selectOption('PRACTICE-RECEIVER');
   await page.locator('#pointTransferUseFriend').click();
-  await check('#pointTransferSubmit');
+  await check('#pointTransferAmount');
+  await page.locator('#pointTransferAmount').fill(amount);
+  await check('#pointTransferLookup');
   await page.locator('#pointTransferLookup').click();
   await check('#pointTransferSubmit');
   await page.locator('#pointTransferAmount').fill('99');
@@ -313,6 +318,7 @@ test('R3 genuine points 使用教學 entry stays simulated after closing transfe
  await page.locator('.ticket-overview-use').click();
  await expect(page.locator('#ticketBatchModal')).toBeVisible();
  await check('[data-ticket-booking-choice] select');
+ await spotlight(page,page.locator('[data-ticket-booking-choice] select'),page.locator('.ticket-batch-confirm'));
  await page.locator('[data-ticket-booking-choice] select').selectOption('qa-confirmed');
  await check('.ticket-batch-confirm');
  await page.locator('.ticket-batch-confirm').click();
