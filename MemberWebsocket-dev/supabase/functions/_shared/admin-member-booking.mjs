@@ -15,7 +15,9 @@ export const memberBookingProxyActions=new Set(['admin.booking.proxy.members','a
 export async function adminMemberBooking({body,native,rpc,readSlots,ErrorType}){
   const invalid=()=>new ErrorType(400,'INVALID_PROXY_BOOKING','請重新選擇會員、預約人與服務項目。');
   if(!memberBookingProxyActions.has(body.action))throw invalid();
-  const fields=['action','business','expectedPrices',...(native?['surface','workbenchSession']:['idToken','clientType'])];
+  // The admin client includes this marker even on search. It grants no price override.
+  if(body.pricePublishing!==undefined&&body.pricePublishing!==true)throw invalid();
+  const fields=['action','business','pricePublishing','expectedPrices',...(native?['surface','workbenchSession']:['idToken','clientType'])];
   try{bookingPriceOptions(body);}
   catch{throw new ErrorType(400,'INVALID_BOOKING_PRICE_QUOTE','服務價格資料不正確，請重新整理。');}
   if(body.action==='admin.booking.proxy.members'){

@@ -88,7 +88,7 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
   const send = async (operation:string,payload:Record<string,unknown>)=>{
     const response = await bookingApi.fetch(new Request(oldUrl+"/functions/v1/booking-api",{method:"POST",
       headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"admin.booking.proxy."+operation,
-        business,clientType:"admin",idToken:token,...payload})}));
+        business,clientType:"admin",idToken:token,pricePublishing:true,expectedPrices:operation==="members"?[]:expectedPrices,...payload})}));
     return await response.json();
   };
   try {

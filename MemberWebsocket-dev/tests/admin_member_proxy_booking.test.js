@@ -59,6 +59,33 @@ test('AC429-01 isolate all transport fields, use verified profile and fresh slot
   const {bookingPriceOptions}=await import('../supabase/functions/_shared/booking-price-publishing.mjs');
   assert.equal(bookingPriceOptions(write).global.headers['x-booking-price-check'],'1');
 });
+test('AC429-01 price publishing uses the admin transport for search, slots and creation on both surfaces',async()=>{
+  const context={window:{}};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../booking-price-publishing.js'),'utf8'),context);
+  const catalog=[{serviceId:service,priceAmount:100,priceVersion:tech}];
+  for(const native of [false,true]){
+    const {invoke,calls}=await harness({native});
+    const identity=native?{business:'shop',surface:'admin',workbenchSession:'a'.repeat(64)}:{business:'shop',idToken:'synthetic',clientType:'admin'};
+    const request=body=>JSON.parse(JSON.stringify({...context.window.BookingPricePublishing.payload({pricePublishing:true},body,catalog),...identity}));
+    const search=request({action:'admin.booking.proxy.members',query:' 陳 '});
+    assert.equal(search.pricePublishing,true);
+    assert.deepEqual(search.expectedPrices,[]);
+    await invoke(search);
+    const slots=request({...proposal,action:'admin.booking.proxy.slots'});
+    assert.deepEqual(slots.expectedPrices,catalog);
+    await invoke(slots);
+    const result=await invoke(request(write));
+    assert.equal(result.bookingId,booking);
+    const {action,...data}=write;
+    assert.deepEqual(calls,[{operation:'members',query:'陳'},{operation:'profile',memberId},'slots',
+      {operation:'inspect',...data},'slots',{operation:'create',...data}]);
+    for(const value of [false,'true',1,null]){
+      await assert.rejects(invoke({...search,pricePublishing:value}),{code:'INVALID_PROXY_BOOKING'});
+    }
+    await assert.rejects(invoke({...slots,expectedPrices:[{...catalog[0],priceAmount:-1}]}),{code:'INVALID_BOOKING_PRICE_QUOTE'});
+    assert.equal(calls.length,6);
+  }
+});
 test('AC429-01 no member impersonation, editing, forbidden benefits or policy fields on either surface',async()=>{
   for(const native of [true,false]){
     const {invoke,calls}=await harness({native});
