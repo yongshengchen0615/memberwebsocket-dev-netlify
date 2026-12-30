@@ -564,6 +564,9 @@ test('AC519 read three incoming replies, match a configured rich menu label and 
  const {deskSpec,deskTick,DESK_DEVICE}=await import(root+'desk-worker.mjs');
  const entry={chat,menu:'資格申請',limit:3,codes:[bookingCode,'1234567890','fff011bee1'],merchant:'合成商家',scanId};
  const spec=deskSpec(entry);
+ assert.match(spec.task,/一次確認 N 筆預約並通知/);
+ assert.doesNotMatch(spec.task,/再核對彈窗|按確定/);
+ assert.match(spec.task,/不得重按/);
  for(const part of [chat,entry.menu,entry.codes.join(' '),'預約識別碼','確認預約','找不到','LINE 查驗 '+scanId.slice(0,8)])assert.ok(spec.task.includes(part),part);
  assert.ok(deskSpec({...entry,limit:5,codes:[...entry.codes,'0000000000','0000000001']}));
  for(const bad of [{menu:''},{chat:'a\nb'},{codes:['123']},{codes:[bookingCode,bookingCode]},{codes:[...entry.codes,'0000000000']},{scanId:''}])assert.equal(deskSpec({...entry,...bad}),null);
@@ -625,4 +628,45 @@ test('AC519 Phone2 boots only when stopped, sends one bound task, waits through 
  assert.ok(api.at(-1)[0].endsWith('/stop'));assert.equal(api.filter(x=>x[0]==='tasks').length,1);
  work={lease:'4',phase:'stopping'};state='stopped';await tick();
  assert.equal(calls.at(-2)[0],'stopped');
+});
+
+test('AC519 read back the entire assigned task on Phone 2, even while busy, without resubmitting',async()=>{
+ const {deskTick,deskSpec,DESK_DEVICE}=await import(root+'desk-worker.mjs');
+ const {mobilerunPhone}=await import(root+'phone.mjs');
+ const {relayTextSha256}=await import(root+'display-reference.mjs');
+ const item={merchant:'合成',chat,menu:'資格申請',scanId,codes:[bookingCode,'1234567890','ffeeddccbb'],limit:3};
+ const task=deskSpec(item).task,digest=await relayTextSha256(task);
+ const results=[],calls=[];
+ let change={},busy=false,active=null;
+ const call=async(action,lease,id,taskId,value)=>{
+  if(action==='acquire'){
+   assert.equal(value,'parallel');
+   return {lease:'desk',phase:'owned',active};
+  }
+  assert.equal(lease,'desk');
+  if(action==='next'){assert.equal(active,null);return item;}
+  if(action==='submit')assert.equal(value,item.codes.join(' '));
+  if(action==='bind'){
+   assert.equal(value,digest);
+   active={scanId:id,taskId,receiptHash:value,expired:false};
+  }
+  if(action==='received')results.push([id,taskId,value]);
+  return true;
+ };
+ const phone=mobilerunPhone({key:'fixture',deviceId:DESK_DEVICE,fetchImpl:async(url,opts)=>{
+  const path=url.split('/v1/')[1];calls.push([path,opts.method]);
+  if(path==='devices/'+DESK_DEVICE)return Response.json({id:DESK_DEVICE,platform:'android',state:'ready',activeTaskId:busy?navId:null});
+  if(path.endsWith('/apps/jp.naver.line.android'))return new Response(null,{status:204});
+  if(path==='tasks'){assert.equal(JSON.parse(opts.body).task,task);busy=true;return Response.json({id:navId});}
+  if(path==='tasks/'+navId)return Response.json({task:{id:navId,ownerId,source:'api',deviceId:DESK_DEVICE,task,status:'running',...change}});
+  assert.fail('unexpected call');
+ }});
+ const tick=()=>deskTick({call,ownerId,phone,parallel:true});
+ for(change of [{status:'queued'},{id:sendId},{deviceId},{ownerId:'wrong'},{source:'web'},{task:task.replace(item.codes[1],'')}]){
+  await tick();assert.deepEqual(results,[]);
+ }
+ change={};await tick();
+ assert.deepEqual(results,[[scanId,navId,digest]]);
+ assert.equal(calls.filter(([path])=>path==='tasks').length,1);
+ assert.ok(!calls.some(([path])=>path.endsWith('/stop')));
 });
