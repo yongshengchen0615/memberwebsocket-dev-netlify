@@ -94,10 +94,10 @@ test('AC-006: API resolves selected service ids for ticket cards; booking UI ret
 function bookingAmountLabel(offer, entries) {
   const benefits=read('supabase/functions/_shared/booking-benefits.ts');
   const start=benefits.indexOf("const minBookingAmountMode = offer.minBookingAmountMode || 'none';");
-  const end=benefits.indexOf('\n        return {',start);
+  const end=benefits.indexOf('return { minBookingAmountMode',start);
   assert.ok(start>=0 && end>start, 'booking benefits formats event ticket amount conditions');
   const format=new Function('offer','requiredServiceTitleById',
-    benefits.slice(start,end) + '\nreturn { minBookingAmountLabel,minBookingServiceTitles };');
+    stripTypeScriptTypes(benefits.slice(start,end)) + '\nreturn { minBookingAmountLabel,minBookingServiceTitles };');
   return format(offer,new Map(entries));
 }
 

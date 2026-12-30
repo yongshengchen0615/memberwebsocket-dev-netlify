@@ -24,6 +24,129 @@
     const el=node('p');el.setAttribute('role','status');el.setAttribute('aria-live','polite');parent.append(el);return el;
   }
   const errorText=(error,fallback)=>typeof error?.message==='string'&&error.message.trim()?error.message:fallback;
+  const dayMinutes=24*60;
+  function schedulePreview(windows){
+    if(windows===null)return {times:null};
+    if(!Array.isArray(windows)||!windows.length||windows.length>dayMinutes)return {error:'請新增至少一個有效時段。'};
+    const occupied=new Uint16Array(dayMinutes),times=[];
+    const minute=time=>typeof time==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+      ?Number(time.slice(0,2))*60+Number(time.slice(3)):null;
+    for(const [index,row] of windows.entries()){
+      const start=minute(row?.start),end=minute(row?.end),hours=row?.intervalHours,label='時段 '+(index+1);
+      if(start===null||end===null)return {error:label+' 請填寫開始和結束時間。'};
+      if(start===end)return {error:label+' 的開始和結束時間不可相同。'};
+      if(!Number.isInteger(hours)||hours<1||hours>24)return {error:label+' 請輸入 1 至 24 的整數小時。'};
+      // Mark each minute once, wrapping past midnight without restarting the interval.
+      const duration=(end-start+dayMinutes)%dayMinutes;
+      for(let offset=0;offset<duration;offset++){
+        const t=(start+offset)%dayMinutes;
+        if(occupied[t])return {error:label+' 與時段 '+occupied[t]+' 重疊，請調整時間。'};
+        occupied[t]=index+1;
+        if(offset%(hours*60)===0)times.push(t);
+      }
+    }
+    const pad=value=>String(value).padStart(2,'0');
+    return {times:times.sort((a,b)=>a-b).map(t=>pad(Math.floor(t/60))+':'+pad(t%60))};
+  }
+  function sameWindows(a,b){
+    return a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&
+      a.every(({start,end,intervalHours},i)=>b[i].start===start&&b[i].end===end&&b[i].intervalHours===intervalHours);
+  }
+  function scheduleEditor(toggle,info,onSave){
+    const fields=node('fieldset');fields.className='mobilerun-schedule';
+    fields.setAttribute('aria-label','定時辨識時段');info.before(fields);
+    const modes=node('div');modes.className='mobilerun-schedule-modes';
+    function mode(title){
+      const radio=input(modes,title,'input',{type:'radio',name:'rootRelaySchedule'});
+      radio.parentElement.prepend(radio);
+      return radio;
+    }
+    const allDay=mode('全天每小時'),custom=mode('自訂時段');
+    const details=node('div');details.className='mobilerun-windows';
+    const help=node('p','從開始時間起算，不含結束時間。結束時間較早代表跨日，時段可以相接。');
+    help.className='hint';
+    const list=node('ul');list.setAttribute('aria-label','辨識時段');
+    details.append(help,list);
+    const add=button(details,'新增時段');
+    const preview=node('div');preview.className='mobilerun-schedule-preview';
+    const caption=node('strong'),times=node('output');
+    caption.setAttribute('aria-live','polite');times.setAttribute('aria-label','每日查驗時間');
+    preview.append(caption,times);
+    fields.append(modes,details,preview);
+    const save=button(fields,'儲存辨識設定');save.classList.remove('secondary');
+    const entries=[];
+    let baseline,dirty=false;
+    function draft(){
+      return !custom.checked?null:entries.map(({start,end,hours})=>({
+        start:start.value,end:end.value,intervalHours:hours.valueAsNumber
+      }));
+    }
+    function refresh(){
+      details.hidden=!custom.checked;
+      add.disabled=entries.length>=dayMinutes;
+      const windows=draft(),result=schedulePreview(windows);
+      dirty=toggle.checked!==baseline.enabled||!sameWindows(windows,baseline.windows);
+      save.disabled=!dirty||Boolean(result.error);
+      info.textContent=dirty?'尚未儲存，變更將套用至全站。':'';
+      preview.dataset.invalid=String(Boolean(result.error));
+      caption.textContent=result.error||(toggle.checked?'查驗預覽':'啟用後查驗')+' · 台灣時間';
+      if(result.times)caption.append(node('span','每日 '+result.times.length+' 次'));
+      times.hidden=Boolean(result.error);
+      times.textContent=result.error?'':result.times?result.times.join('、'):'全天每小時查驗，從上次定時查驗起算。';
+    }
+    function numberEntry(entry,index){
+      const label='時段 '+(index+1);
+      entry.title.textContent=label;
+      entry.start.setAttribute('aria-label',label+' 開始時間');
+      entry.end.setAttribute('aria-label',label+' 結束時間');
+      entry.hours.setAttribute('aria-label',label+' 間隔小時');
+      entry.remove.setAttribute('aria-label','刪除'+label);
+    }
+    function appendWindow(value){
+      const row=node('li'),header=node('div'),title=node('strong'),controls=node('div');
+      row.className='mobilerun-window';
+      header.append(title);
+      const remove=button(header,'刪除');
+      const start=input(controls,'開始時間','input',{type:'time',value:value.start});
+      const end=input(controls,'結束時間','input',{type:'time',value:value.end});
+      const hours=input(controls,'間隔小時','input',{type:'number',min:1,max:24,step:1,inputMode:'numeric',value:value.intervalHours});
+      const entry={title,start,end,hours,remove};
+      numberEntry(entry,entries.length);entries.push(entry);
+      row.append(header,controls);list.append(row);
+      remove.addEventListener('click',()=>{
+        const i=entries.indexOf(entry);
+        entries.splice(i,1);row.remove();entries.forEach(numberEntry);
+        refresh();(entries[i]?.start||add).focus();
+      });
+      return start;
+    }
+    add.addEventListener('click',()=>{
+      const start=appendWindow({start:entries.at(-1)?.end.value||'',end:'',intervalHours:1});
+      refresh();start.focus();
+    });
+    modes.addEventListener('change',()=>{
+      if(custom.checked&&!entries.length)appendWindow({start:'09:00',end:'19:00',intervalHours:1});
+      refresh();
+    });
+    list.addEventListener('input',refresh);
+    save.addEventListener('click',()=>{
+      if(save.disabled||fields.disabled)return;
+      const windows=draft();
+      if(!schedulePreview(windows).error)onSave(windows);
+    });
+    return {
+      refresh,
+      get dirty(){return dirty;},
+      lock(disabled){fields.disabled=disabled;},
+      load(value){
+        baseline=value;toggle.checked=value.enabled;
+        custom.checked=value.windows!==null;allDay.checked=!custom.checked;
+        list.replaceChildren();entries.length=0;
+        value.windows?.forEach(appendWindow);
+        refresh();
+      }
+    };
+  }
   function clear() {
     if(!view)return;
     const {panel}=view;
@@ -84,12 +207,80 @@
     force.setAttribute('aria-describedby',forceHint.id);
     forceSection.append(forceHint);
     const forceInfo=live(forceSection);
-    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,footer);
+    const hourlySection=node('section');hourlySection.className='mobilerun-section mobilerun-hourly-section';hourlySection.hidden=true;
+    const hourlyContent=document.createDocumentFragment();
+    hourlyContent.append(node('h3','LINE 預約回覆辨識'));
+    const hourly=input(hourlyContent,'每小時開機辨識（全站）','input',{type:'checkbox',disabled:true});
+    hourly.parentElement.className='mobilerun-confirm';
+    const hourlyHint=node('p','沿用各商家已設定的聊天室與預約識別碼，不必逐筆授權；啟用後僅有仍待確認的有效轉傳預約時開機，轉傳時也會順便辨識。');
+    hourlyHint.className='hint';hourlyContent.append(hourlyHint);
+    const hourlyInfo=live(hourlyContent);
+    // One-time scoped TEST approval and explicit supervised backend batch.
+    // The client never confirms individual bookings or sends notices. The backend validates the exact
+    // merchant, room and already-forwarded pending references.
+    const supervised=node('section');supervised.className='mobilerun-section';
+    supervised.append(node('h3','一次性後端確認授權（TEST）'),
+      node('p','限已核對原生回覆、已轉傳的待確認預約。僅授權所列識別碼，最多 10 筆，10 分鐘內有效；僅建立授權的操作不會確認或發送通知；另可明確授權後交由後端執行本批次。'));
+    const supervisedRoom=input(supervised,'已授權聊天室完整名稱','input',{type:'text',maxLength:120});
+    const supervisedCodes=input(supervised,'已核對的 10 碼預約識別碼（空格分隔）','input',{type:'text',maxLength:120,autocomplete:'off',spellcheck:false});
+    const grantButton=button(supervised,'建立一次性授權');
+    const executeButton=button(supervised,'授權並由後端確認與通知');
+    const grantInfo=live(supervised);
+    const grantOutput=node('code');grantOutput.hidden=true;supervised.append(grantOutput);
+    panel.replaceChildren(header,introduction,form,forceSection,quotaSection,hourlySection,supervised,footer);
     panel.setAttribute('aria-labelledby',heading.id);
     const state={panel,tenantId,heading,current:null,fetchSequence:0,busy:false,switchTouched:false,quota:null,routeUnconfirmed:false,pendingDraft:null};
-    state.force=null;state.forceUnconfirmed=false;
+    state.force=null;state.forceUnconfirmed=false;state.hourly=null;state.hourlyAvailable=false;
     view=state;
     const current=(seq)=>view===state&&seq===state.fetchSequence;
+    const approvedScope=()=>{
+      const room=supervisedRoom.value.trim();
+      const codes=supervisedCodes.value.trim().split(/\s+/u).map(code=>code.toLowerCase()).filter(Boolean);
+      const business=tenant.slug;
+      grantOutput.hidden=true;grantOutput.textContent='';
+      if(!business||!room||!codes.length||codes.length>10||
+        new Set(codes).size!==codes.length||codes.some(code=>!(/^[0-9a-f]{10}$/).test(code))){
+        grantInfo.textContent='請填入聊天室及不重複的完整識別碼。';return null;
+      }
+      return {tenantId,business,room,codes};
+    };
+    grantButton.addEventListener('click',async()=>{
+      if(view!==state||grantButton.disabled)return;
+      const scope=approvedScope();if(!scope)return;
+      const {business,room,codes}=scope;
+      grantButton.disabled=true;executeButton.disabled=true;grantInfo.textContent='正在驗證原轉傳紀錄及授權…';
+      try{
+        const result=await request(prefix+'llm-supervised.authorize',{tenantId,business,room,codes});
+        if(view!==state)return;
+        if(typeof result?.grantId!=='string'||result.count!==codes.length||typeof result.expiresAt!=='string')
+          throw Error('未能確認授權結果。');
+        grantOutput.textContent=result.grantId;grantOutput.hidden=false;
+        grantInfo.textContent='後端授權已建立；尚未確認預約或發送通知。有效至 '+new Date(result.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'});
+      }catch(error){if(view===state)grantInfo.textContent=errorText(error,'無法建立授權，預約狀態不變。');}
+      finally{if(view===state){grantButton.disabled=false;executeButton.disabled=false;}}
+    });
+    executeButton.addEventListener('click',async()=>{
+      if(view!==state||executeButton.disabled)return;
+      const scope=approvedScope();if(!scope)return;
+      // One explicit execution per open panel. Never automatically replay,
+      // including after an ambiguous response or navigation.
+      executeButton.disabled=true;grantButton.disabled=true;
+      grantInfo.textContent='後端正在驗證並執行本批次…';
+      try{
+        const result=await request(prefix+'llm-supervised.execute',scope);
+        if(view!==state)return;
+        const rows=result?.results;
+        if(!Array.isArray(rows)||rows.length!==scope.codes.length||rows.some((row,i)=>
+          row?.code!==scope.codes[i]||!['confirmed','not_confirmed','unknown','not_attempted'].includes(row.status)||
+          (row.status==='confirmed'&&row.noticeQueued!==true)))throw Error('結果不明');
+        const confirmed=rows.filter(row=>row.status==='confirmed').length;
+        const details=rows.map(row=>row.code+'：'+({confirmed:'已確認，通知已排入',not_confirmed:'未確認',unknown:'結果不明',not_attempted:'未執行'}[row.status])).join('；');
+        grantInfo.textContent='已確認且通知已排入：'+confirmed+' 筆。'+details+'。先核對實際預約與通知紀錄；不要直接重試。';
+      }catch{
+        if(view===state)grantInfo.textContent='無法確認批次結果。先核對實際預約與通知紀錄；不要直接重試。';
+      }
+    });
+
 
     const names=()=>Array.from(rooms.querySelectorAll('input'));
     const draft=()=>names().map(field=>field.value);
@@ -154,7 +345,61 @@
       updateRoomControls();
       reload.disabled=close.disabled=busy;
       syncQuotaControls();
-      syncForce();
+      syncForce();syncHourly();
+    }
+    function syncHourly(){
+      hourly.disabled=state.busy||!state.hourly;hourly.indeterminate=!state.hourly;
+      if(state.schedule)state.schedule.lock(hourly.disabled);
+      else hourly.checked=state.hourly?.enabled===true;
+      // Keep the existing hidden section contract; mount no controls for historical responses.
+      if(state.hourlyAvailable&&hourlyContent.hasChildNodes())hourlySection.append(hourlyContent);
+      hourlySection.hidden=!state.hourlyAvailable;supervised.hidden=state.hourlyAvailable;
+    }
+    function hourlyValue(value){
+      if(typeof value?.enabled!=='boolean'||typeof value.revision!=='string'||!value.revision.trim()||value.intervalMinutes!==60)return null;
+      if(Object.hasOwn(value,'windows'))return schedulePreview(value.windows).error?null:value;
+      return state.schedule?null:value;
+    }
+    function applyHourly(value){
+      state.hourly=hourlyValue(value);
+      if(state.hourly)state.hourlyAvailable=true;
+      if(state.hourly&&Object.hasOwn(state.hourly,'windows')){
+        if(!state.schedule){
+          hourly.parentElement.replaceChildren(hourly,'定時開機辨識（全站）');
+          hourlyHint.textContent='沒有已轉傳且仍待確認的有效預約，就不會定時開機。即使關閉定時辨識或在時段外，新預約和取消預約仍依原設定轉傳，並順便查驗回覆。';
+          save.textContent='儲存轉傳設定';
+          state.schedule=scheduleEditor(hourly,hourlyInfo,saveHourly);
+        }
+        state.schedule.load(state.hourly);
+      }
+      syncHourly();
+    }
+    hourly.addEventListener('change',()=>{
+      if(state.schedule)state.schedule.refresh();
+      else void saveHourly();
+    });
+    async function saveHourly(windows){
+      if(view!==state||state.busy||!state.hourly)return;
+      const enabled=hourly.checked,revision=state.hourly.revision,seq=++state.fetchSequence;
+      const body={tenantId,enabled,revision};
+      if(state.schedule)body.windows=windows;
+      lock(true);hourlyInfo.textContent='正在儲存辨識設定…';
+      try{
+        const saved=hourlyValue(await request(prefix+'settings.hourly',body));
+        if(!current(seq))return;
+        if(!saved||saved.enabled!==enabled||state.schedule&&(!sameWindows(saved.windows,windows)||saved.revision===revision))
+          throw Error('無法確認辨識設定，請重新讀取。');
+        applyHourly(saved);
+        hourlyInfo.textContent=state.schedule?'已儲存全站辨識設定，定時開機已'+(enabled?'啟用。':'停用。')
+          :enabled?'已啟用每小時開機辨識。':'已停用定時開機辨識。';
+      }catch(error){
+        if(current(seq)){
+          applyHourly(null);
+          const message=errorText(error,'無法確認辨識設定。');
+          hourlyInfo.textContent=message.includes('請重新讀取')?message:message+' 請重新讀取。';
+        }
+      }
+      finally{if(current(seq))lock(false);}
     }
     function syncForce(){
       force.disabled=state.busy||!state.force;
@@ -265,8 +510,12 @@
       return ['authorization_required','inactive','route_required'].includes(data.activation?.state)||
         (data.activation?.state==='legacy'&&data.activation.contactAuthorizationRequired===true);
     }
-    function apply(data) {
+    function apply(data,keepDraft=false) {
       state.current=data;state.switchTouched=false;applyQuota(data.quota);applyForce(data.forceAllRooms);state.forceUnconfirmed=false;
+      if(!keepDraft||!state.schedule?.dirty)applyHourly(data.llmHourly);
+      else if(state.hourly&&data.llmHourly?.revision!==state.hourly.revision){
+        applyHourly(null);hourlyInfo.textContent='全站辨識設定可能已變更，請重新讀取。';
+      }
       enabled.checked=!(data.configured===true&&data.mode==='off')&&
         (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
       rooms.replaceChildren();
@@ -303,7 +552,7 @@
       if((state.routeUnconfirmed||state.forceUnconfirmed)&&state.current)state.pendingDraft={names:draft(),enabled:enabled.checked};
       const preserve=state.pendingDraft;
       state.current=null;state.routeUnconfirmed=Boolean(preserve);enabled.checked=false;state.switchTouched=false;state.quota=null;quotaSummary.textContent='額度讀取中';delete quotaSummary.dataset.exhausted;quotaInfo.textContent='';amount.value='';
-      state.force=null;forceInfo.textContent='';forceHint.textContent='讀取中';
+      state.force=null;forceInfo.textContent='';forceHint.textContent='讀取中';state.hourly=null;hourlyInfo.textContent='';
       rooms.replaceChildren();listHint.textContent='';
       dispatchValue.textContent='讀取中';delete dispatchValue.dataset.state;
       lock(true);info.textContent='正在讀取聊天室設定…';
@@ -358,7 +607,7 @@
           if(!hasRouteVersion(data)||!data.configured||data.mode!==(forwarding?'dedicated':'off')||
             JSON.stringify(data.names)!==JSON.stringify(list))
               throw Error('無法確認轉傳設定，已保留輸入；請重新讀取。');
-          apply(data);
+          apply(data,true);
           const activation=data.activation;
           const ready=activation?.state==='active'||
             (activation?.state==='legacy'&&activation.enabled===true&&activation.contactAuthorizationRequired===false);

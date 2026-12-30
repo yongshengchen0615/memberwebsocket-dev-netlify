@@ -8,7 +8,7 @@ const SENSITIVE_WRITES = new Set([
   'admin.member.remove', 'admin.member.force-logout', 'admin.member.update',
   'admin.member-tiers.save', 'admin.terms.activate', 'admin.settings.copy',
   'admin.stamps.add', 'admin.service_minutes.add',
-  'admin.member-grants.add', 'admin.service-grants.add',
+  'admin.membership-rewards.save', 'admin.member-grants.add', 'admin.service-grants.add',
   'admin.booking.status.complete', 'admin.booking.completed.correct',
   'admin.booking.receipt.register',
   'user.pointcard.ticket.redeem', 'user.event.ticket.redeem',

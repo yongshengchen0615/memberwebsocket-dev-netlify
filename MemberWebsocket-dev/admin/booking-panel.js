@@ -29,6 +29,7 @@
       }
       if (name === 'booking-panel-core.js') {
         browserAsset.searchParams.set('root-booking-benefits', '20261221-1');
+        browserAsset.searchParams.set('pending-cancel', '20261229-1');
         browserAsset.searchParams.set('daily-ticket-cap', '20261226-1');
         browserAsset.searchParams.set('party-gender-gate', '20261223-1');
         browserAsset.searchParams.set('participant-edit-picker', '20261223-1');
@@ -52,6 +53,7 @@
     if (name === 'booking-panel-core.js') {
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('activity-exclusive-calendar', '20261226-1');
+      browserAsset.searchParams.set('friend-reward-labels', '20261228-1');
       browserAsset.searchParams.set('companion-correction', '20261227-1');
       browserAsset.searchParams.set('line-copy-link', '20261212-1');
       browserAsset.searchParams.set('booking-tone', '20261227-1');

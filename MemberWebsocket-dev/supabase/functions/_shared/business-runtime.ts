@@ -148,6 +148,14 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt});
    if(name==='platform_finish_member_join_admin_notice')
      return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt,p_result:params?.p_result});
+   // The private reward outbox accepts only a scoped receipt and its lease.
+   // Recipient, channel and credited reward are read from the control plane.
+   if(name==='platform_claim_membership_reward_notices')
+     return control().rpc(name,{p_tenant_id:current.id,p_limit:params?.p_limit});
+   if(name==='platform_read_membership_reward_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_receipt:params?.p_receipt,p_attempt:params?.p_attempt});
+   if(name==='platform_finish_membership_reward_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_receipt:params?.p_receipt,p_attempt:params?.p_attempt,p_result:params?.p_result});
    if(name==='platform_notification_delivery_recipient'){
      const adminRoute=current.module_line?.booking?.notifications?.admin;
      if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
@@ -231,6 +239,13 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_line_user_id:params?.p_line_user_id,p_event_id:params?.p_event_id,p_request_id:params?.p_request_id,
        p_notify_line:params?.p_notify_line===true,
      }:{})});
+   }
+   if(name==='platform_admin_membership_reward_settings'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,
+     p_issued_at:current.verifiedAdmin.issuedAt,p_grant_version:current.operatorGrantVersion??current.ownerAdminGrantVersion??null,
+     p_input:params?.p_input});
    }
    if(name==='platform_admin_patch_technician'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
@@ -566,7 +581,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     // merchant Messaging/notification credentials. Identity, Owner qualification,
     // tenant state and action authorization were already verified above.
     const adminIdentityOnly=name==='api'&&[
-     'admin.bootstrap','admin.summary','admin.sync.status',
+     'admin.bootstrap','admin.summary','admin.sync.status','admin.membership-rewards.get','admin.membership-rewards.save',
      'admin.session.claim','admin.session.logout','admin.session.status','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);
     const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';

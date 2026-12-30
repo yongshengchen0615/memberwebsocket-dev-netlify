@@ -39,14 +39,17 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgba(223, 107, 77, .4
 .date-input-display { flex: 1 1 auto; min-width: 0; max-width: calc(100% - 48px); padding: 11px 12px; color: #a7aaa8; font: inherit; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .date-input-display.has-value { color: var(--ink); }
 .date-input-icon { flex: 0 0 auto; margin-left: auto; padding: 0 13px; color: var(--coral); font-size: 16px; pointer-events: none; }
-.date-input-shell input[type="date"] { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; border: 0; opacity: 0; pointer-events: none; clip-path: inset(50%); }
+.date-input-shell input[type="hidden"] { display: none; }
 .profile-date-modal { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(23, 53, 46, .36); }
 .profile-date-modal-card { width: min(100%, 420px); max-height: min(88vh, 560px); overflow: auto; padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); box-shadow: 0 24px 60px rgba(23, 53, 46, .22); }
 .date-picker-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .date-picker-heading h2 { margin: 4px 0 0; color: var(--ink); font-size: 26px; letter-spacing: -.06em; line-height: 1.15; }
 .date-picker-close { flex: 0 0 auto; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer; font: inherit; font-size: 22px; line-height: 1; }
 .date-picker-description { margin: 18px 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.date-picker-fields { display: grid; grid-template-columns: 1.2fr .85fr .85fr; gap: 10px; }
+.date-picker-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#allProfileBirthday { grid-column: 1 / -1; min-width: 0; }
+#allProfileBirthday .profile-field-help:not(:empty) { display: block; margin-top: 6px; }
+.date-picker-fields select:disabled { cursor: not-allowed; }
 .date-picker-fields label { display: grid; gap: 7px; min-width: 0; color: #5d6d64; font-size: 11px; font-weight: 850; }
 .date-picker-fields select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 9px; border: 1px solid #d8e3db; border-radius: 9px; color: var(--ink); background: #fff; font: inherit; font-size: 14px; }
 .date-picker-fields select:focus { border-color: var(--coral); outline: none; box-shadow: 0 0 0 3px rgba(223, 107, 77, .1); }
@@ -97,7 +100,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgba(223, 107, 77, .4
   .date-picker-actions { justify-content: stretch; }
   .date-picker-actions .button { flex: 1 1 0; min-width: 0; }
 }
-@media (max-width: 380px) { .date-picker-fields { grid-template-columns: 1fr; } }
+@media (max-width: 340px) { .date-picker-fields { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
 
 /* Keep identity and status text readable when LINE supplies long display names. */

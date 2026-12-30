@@ -512,6 +512,12 @@ test('root merchant settings use dedicated LINE at both requested routes without
   expect(ticketSettings).toMatchObject({rule:'event-ticket-limit',value:4});
   await page.getByRole('button',{name:'載入會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員階級。');
+  // AC448-BOTH-UI: the recipient's own rate applies in either direction, independently of companions.
+  const rewardHelp=page.locator('#rootMerchantTiersForm').locator('p').filter({hasText:'回饋好友時數'});
+  await expect(rewardHelp).toBeVisible();
+  await expect(rewardHelp).toContainText(/不論誰邀請誰.*本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+  await expect(rewardHelp).toContainText(/好友同行加贈時數.*第二位起.*完成服務.*預約人.*設為 0.*不加贈/);
+  await expect(rewardHelp).not.toContainText(/受邀好友|邀請人的階級|推薦人/);
   const gold=page.locator('#rootMerchantTierRows [data-tier-key="gold"]');
   await gold.getByLabel('卡面樣式').selectOption('ocean');
   await gold.getByLabel('會員活動加成百分比').fill('8');
@@ -520,8 +526,8 @@ test('root merchant settings use dedicated LINE at both requested routes without
   const silverCaps=page.locator('#rootMerchantTierRows [data-tier-key="silver"]');
   await silverCaps.getByLabel('每日最多使用集點卡票券數').fill('0');
   await silverCaps.getByLabel('每日最多使用活動票券數').fill('');
-  await gold.getByLabel('好友預約服務時數加成（%）').fill('33');
-  await gold.getByLabel('好友同行服務時數加成（%）').fill('17');
+  await gold.getByLabel('回饋好友時數（%）').fill('33');
+  await gold.getByLabel('好友同行加贈時數（%）').fill('17');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
@@ -689,6 +695,10 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   const second=await h.approve(other,'root-settings-catalog-other');
   const schema=tenant=>'business_'+tenant.id.replaceAll('-','');
   const migration=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
+  // This fixture installs the catalog editor only. The complete PG17 suite
+  // exercises the same SQL together with provisioning, transfers and drafts.
+  await h.db.exec(migration('20261229150500_friend_ticket_transfer_policy.sql')
+    .match(/DO \$ticket_editor\$[\s\S]+?END \$ticket_editor\$;/)[0]);
   const technicianPortal=migration('20261204161000_technician_line_portal.sql');
   const eventGuard=migration('20261205162100_event_ticket_type_issuance.sql')
     .match(/CREATE FUNCTION platform_private\.activity_ticket_type_enabled\([\s\S]+?\$\$;/)[0];
@@ -729,6 +739,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
       status text not null,sort_order integer not null,created_by text not null,updated_by text not null,
       updated_at timestamptz not null default now());
     alter table ${schema(t)}.event_tickets
+      add column if not exists allow_transfer boolean not null default true,
       add column if not exists activity_url text not null default '',
       add column if not exists activity_link_name text not null default '',
       add column if not exists requires_location boolean not null default false,
@@ -986,6 +997,16 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已載入活動票券。');
   const eventForm=page.locator('#rootMerchantEventTicketsForm');
   await expect(eventForm.locator('[name=ticketType] option[value=referral]')).toHaveCount(0);
+  const transferToggle=eventForm.getByRole('checkbox',{name:/允許轉贈給好友/});
+  await expect(transferToggle).toBeChecked();
+  await expect(eventForm.locator('#rootMerchantEventTransferToggle')).toContainText('已發放的票券也無法轉贈');
+  for(const name of ['allowTransfer','requiresLocation']){
+    const box=await eventForm.locator('input[name='+name+']').boundingBox();
+    expect(box.width).toBeLessThanOrEqual(44);
+    expect(box.x+box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
+  await transferToggle.uncheck();
+  await expect(eventForm.locator('input[name=requiresLocation]')).not.toBeChecked();
   await eventForm.getByLabel('活動票券名稱').fill('總管理活動票券');
   await eventForm.getByLabel('票券說明').fill('活動說明');
   await eventForm.getByLabel('使用方式',{exact:true}).fill('出示使用');
@@ -1002,22 +1023,27 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已儲存活動票券。');
   const eventId=await eventForm.locator('[name=ticketId]').inputValue();
   const createEvent=requests.find(r=>r.action.endsWith('event-tickets.save'));
+  expect(createEvent.event.definition.allowTransfer).toBe(false);
   expect((await h.call(createEvent)).body.data.id).toBe(eventId);
   expect((await h.call({...createEvent,business:second.slug})).status).toBe(403);
   const blocked=await h.call({...createEvent,requestId:crypto.randomUUID(),event:{...createEvent.event,
     definition:{...createEvent.event.definition,ticketType:'referral'}}});
   expect(blocked.body.error.code).toBe('EVENT_TICKET_TYPE_DISABLED');
   const eventCatalog=(await h.call({action:'platform.root.merchant-entry.event-tickets.get',business:first.slug})).body.data;
+  expect(eventCatalog.tickets[0].definition.allowTransfer).toBe(false);
+  await expect(transferToggle).not.toBeChecked();
   expect(eventCatalog.tickets[0]).toMatchObject({id:eventId,validityMode:'relative',validityDays:14,
     linkUrl:'https://example.test/event',linkLabel:'活動詳情',rules:{
     minBookingAmount:600,minBookingPartySize:2,maxBookingPartySize:2}});
   expect(eventCatalog.tickets[0]).not.toHaveProperty('claims');
   await eventForm.getByLabel('活動票券名稱').fill('總管理活動票券（修改）');
+  await transferToggle.check();
   await eventForm.getByRole('button',{name:'儲存活動票券'}).click();
   await expect(eventForm.locator('[name=ticketId] option:checked')).toHaveText('總管理活動票券（修改）');
   const editEvent=requests.filter(r=>r.action.endsWith('event-tickets.save'))[1];
   expect((await h.call({...editEvent,requestId:crypto.randomUUID()})).status).toBe(409);
   const origEvent=(await h.call({action:'platform.root.merchant-entry.event-tickets.get',business:first.slug})).body.data.tickets[0];
+  expect(origEvent.definition.allowTransfer).toBe(true);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
   const retainEvent={...editEvent,expectedUpdatedAt:origEvent.updatedAt,requestId:crypto.randomUUID()};
   const deniedRewrite={...retainEvent.event,rules:{...retainEvent.event.rules,minBookingPartySize:0,maxBookingPartySize:0}};
@@ -4633,6 +4659,7 @@ test('native root member 360 saves status on mobile without changing member deta
  await page.locator('#closeGrantModal').click();
  expect(calls.filter(call=>call.action==='admin.member-grants.add')).toHaveLength(0);
  await grantButton.click();
+ await expect(page.locator('#grantMessagePreset')).toBeEnabled();
  await page.locator('#grantServiceTimeEnabled').check();
  await page.locator('#grantServiceTimeMinutes').fill('40');
  await page.locator('#saveGrantButton').click();
@@ -8988,6 +9015,92 @@ test('native booking no-show retains scope and requires manual confirmation: '+m
  expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(settled?1:0);
 });
 
+for(const mode of ['pending','day','all','conflict','revoked','uncertain'])
+test('AC509-003 native pending cancellation at start uses the selected version: '+mode,async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000509',updatedAt='2026-12-29T02:00:00.123456Z';
+ const booking={bookingId,updatedAt,status:'pending',memberDisplayName:'合成預約人',
+  bookingDate:'2026-12-29',startTime:'15:00',endTime:'15:30',startAt:'2026-12-29T15:00:00'};
+ await page.clock.setFixedTime(new Date('2026-12-29T15:00:00+08:00'));
+ let cancelled=false;
+ const list=({ok})=>ok({bookings:cancelled?[]:[{...booking,bookingSource:'member'}],groups:{}});
+ const {queueTab,calls}=await openRootPending(page,{
+  onRead:({ok})=>ok({bookings:cancelled?[]:[booking],rejectionReasons:[]}),
+  onEditList:list,onStatusRecords:list,
+  onRecordDetail:({ok})=>ok({bookingId,updatedAt,frontdeskReplacement:false,contact:{bookingId},group:{participants:[],partySize:0}}),
+  onDirectCancel:({r,ok,body,shop})=>{
+    expect(body).toEqual({action:'admin.booking.status.cancel',business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
+      bookingId,expectedUpdatedAt:updatedAt,adminNote:'取消測試'});
+    if(mode==='uncertain')return r.abort();
+    if(mode==='conflict'||mode==='revoked')return r.fulfill({status:mode==='conflict'?409:403,
+      headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:mode==='conflict'?'BOOKING_CONFLICT':'PLATFORM_FEATURE_DISABLED',message:'請重新讀取'}}});
+    cancelled=true;
+    return ok({booking:{bookingId,status:'cancelled'}});
+  },
+ });
+ await queueTab.click();
+ if(mode==='day')await openRootCalendarDate(page,booking.bookingDate);
+ if(mode==='all')await page.locator('[data-booking-filter=all]').click();
+ const card=page.locator('#bookingAdminQueue [data-booking-id="'+bookingId+'"]');
+ await card.locator('summary').click();
+ if(mode==='pending'){
+   await page.locator('[data-booking-filter=pending]').click();
+   await expect(page.locator('#bookingAdminQueueMessage')).toContainText('待確認預約已更新');
+ }
+ const action=card.getByRole('button',{name:'取消預約',exact:true});
+ await expect(action).toBeEnabled();
+ await card.getByLabel('管理端說明（選填）').fill('取消測試');
+ page.once('dialog',async d=>{expect(d.message()).toContain('取消預約');await d.dismiss();});
+ await action.click();
+ expect(calls.filter(c=>c.action==='admin.booking.status.cancel')).toHaveLength(0);
+ page.once('dialog',d=>d.accept());
+ await action.click();
+ await expect(card).toHaveCount(0);
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText(cancelled?'已取消預約':mode==='uncertain'?'無法確認':'請重新讀取');
+ if(mode==='all'||mode==='day'){
+   await page.locator('[data-booking-filter=pending]').click();
+   await expect(card).toHaveCount(0);
+ }
+ expect(calls.filter(c=>c.action==='admin.booking.status.cancel')).toHaveLength(1);
+ expect(calls.filter(c=>['admin.booking.status.update','admin.booking.status.no-show'].includes(c.action))).toHaveLength(0);
+});
+
+for(const otherStatus of ['pending','confirmed'])
+test('AC509-007 native date queue keeps the next unchanged card usable after a cancellation: '+otherStatus,async({page})=>{
+ await page.clock.setFixedTime(new Date('2026-12-29T15:01:00+08:00'));
+ const updatedAt='2026-12-29T02:00:00.123456Z';
+ const rows=[1,2].map(i=>({bookingId:'70000000-0000-4000-8000-00000000050'+i,updatedAt,status:'pending',
+  memberDisplayName:'合成預約人'+i,bookingDate:'2026-12-29',startTime:'15:00',endTime:'15:30',startAt:'2026-12-29T15:00:00'}));
+ rows[1].status=otherStatus;
+ const ids=rows.map(b=>b.bookingId);
+ const {queueTab,calls}=await openRootPending(page,{
+  onRead:({ok})=>ok({bookings:rows.filter(b=>b.status==='pending'),rejectionReasons:[]}),
+  onEditList:({ok})=>ok({bookings:rows.map(b=>({...b,bookingSource:'member'})),groups:{}}),
+  onDirectCancel:({ok,body})=>{
+   expect(body.bookingId).toBe(rows[0].bookingId);
+   expect(body.expectedUpdatedAt).toBe(updatedAt);
+   rows.shift();
+   return ok({booking:{bookingId:body.bookingId,status:'cancelled'}});
+  },
+ });
+ await queueTab.click();
+ await openRootCalendarDate(page,'2026-12-29');
+ page.on('dialog',d=>d.accept());
+ for(const id of ids){
+   const card=page.locator('#bookingAdminQueue [data-booking-id="'+id+'"]');
+   await card.locator('summary').click();
+   if(id===ids[1]&&otherStatus==='confirmed'){
+     await card.getByRole('button',{name:'爽約',exact:true}).click();
+     await expect(page.locator('#bookingAdminCrudModal')).toBeVisible();
+     expect(calls.filter(c=>c.action==='admin.booking.status.no-show')).toHaveLength(0);
+     break;
+   }
+   await card.getByRole('button',{name:'取消預約',exact:true}).click();
+   await expect(page.locator('body[data-admin-booking-pending]')).toHaveCount(0);
+   await expect(card).toHaveCount(0);
+ }
+ expect(calls.filter(c=>c.action==='admin.booking.status.cancel').map(c=>c.bookingId)).toEqual(otherStatus==='confirmed'?[ids[0]]:ids);
+});
+
 for (const mode of ['member','phone','dated','uncertain','revoked','ineligible'])
 test('native direct cancellation confirms and retains selected merchant: '+mode,async({page})=>{
  const bookingId='70000000-0000-4000-8000-000000000095', updatedAt='2099-01-08T02:00:00.123456Z';
@@ -9148,7 +9261,7 @@ test('native completed order uses the ordinary correction editor: '+mode,async({
  await modal.getByLabel('推拿 實際分鐘').fill('60');
  await modal.locator('[data-correction-reason]').fill('核對實際分鐘');
  page.on('dialog',async d=>{
-  expect(d.message()).toContain('好友預約服務時數加成：+6 分鐘');
+  expect(d.message()).toContain('回饋好友時數：+6 分鐘');
   await (mode==='declined'?d.dismiss():d.accept());
  });
  await modal.getByRole('button',{name:'預覽並確認補正'}).click();
@@ -9200,7 +9313,7 @@ test('AC505-070 native completed order previews the companion’s own correction
  const submit=modal.getByRole('button',{name:'預覽並確認補正'});
  await submit.click();
  const preview=modal.locator('[data-correction-preview]');
- await expect(preview).toContainText('好友同行服務時數加成：-6 分鐘');
+ await expect(preview).toContainText('好友同行加贈時數：-6 分鐘');
  await expect(submit).toBeEnabled();
  for(const text of [await preview.innerText(),confirmation]){
   expect(text).toContain('同行會員 1 的會員服務時間：60 → 0 分鐘（差額 -60）');

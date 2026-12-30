@@ -7,12 +7,12 @@ const permit='62538ccb-c582-4128-9da8-32845b6df982';
 
 // Exercise the real Edge adapter and phone formatter. All RPCs and device I/O
 // end inside this fixture. An HTTP acknowledgement is not a delivery receipt.
-async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit}={}){
+async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit,group=false}={}){
   const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
     MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',...flags};
-  let job={id:randomUUID(),bookingId:randomUUID(),eventKind:kind,destination:frontdesk?'合成官方櫃檯':'櫃檯通知(測試)'};
+  let job={id:randomUUID(),bookingId:randomUUID(),eventKind:kind,destination:group?'合成一般群組':frontdesk?'合成官方櫃檯':'櫃檯通知(測試)'};
   const facts={replyReference:ref,bookingDate:'2030-05-20',startTime:'08:30',partySize:1,
     ...(contact?{contact:{name:'合成會員',phone:'0900000000'}}:{}),frontdeskContact:frontdesk,
     participants:[{position:1,items:[{serviceTitle:'測試項目',quantity:1}]}]};
@@ -33,12 +33,21 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
     }
     if(name==='mobilerun_relay_authorize_dispatch')return {data:scenario!=='denied'};
     writes.push([name,{...args}]);
+    if(name==='mobilerun_llm_source_worker'){
+      if(group)return {data:null};
+      if(scenario==='prepare-error')throw Error('unavailable');
+      if(scenario==='prepare-invalid')return {data:'true'};
+    }
     if((name==='mobilerun_relay_record_submission'||args.p_action==='record_task')&&scenario==='lost')return {error:{message:'unknown'}};
     if(name==='mobilerun_relay_record_submission'&&scenario==='revoked')return {data:false};
     return {data:true};
   }};
   let handle;
-  require('node:vm').runInNewContext(script,{
+  const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
+  const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
+require('node:vm').runInNewContext(script,{
+    MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createLlmSourceCapture,createLlmPreparedRecovery,
     Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:line=>logs.push(line)},
     createClient:()=>db,relayTick,mobilerunPhone:options=>mobilerunPhone({...options,fetchImpl:async(url,opts)=>{
       if(opts.method==='GET')return Response.json({id:options.deviceId,platform:'android',state:'ready',activeTaskId:null});
@@ -158,4 +167,47 @@ test('AC-952-OA-07 one worker and one chat cannot carry a permit to the next cla
   assert.deepEqual(second.writes,[['mobilerun_relay_worker',{p_tenant:second.tenant,p_action:'record_task',
     p_lease:second.lease,p_job:second.job.id,p_value:'fixture-task'}]]);
   assert.equal(digest.mock.callCount(),1);
+});
+
+
+test('AC513-GROUP-01 normal group creation and cancellation forward once even with source capture enabled but no approved stable OA identity',async()=>{
+ const flags={MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true'};
+ for(const kind of ['created','cancelled']){
+  const {tasks,writes}=await dispatch({group:true,kind,flags});
+  assert.equal(tasks.length,1);assert.match(tasks[0],/合成一般群組/);
+  assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),kind==='created'
+   ?[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]
+   :[['mobilerun_relay_worker','record_task']]);
+ }
+});
+
+test('AC513-HANDOFF-01 only prepared new originals request a safe empty-editor handoff inside the one relay task',async()=>{
+ const flags={MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true'};
+ const {tasks,writes}=await dispatch({flags});
+ assert.equal(tasks.length,1);
+ const lines=tasks[0].split('\n'),handoff=lines.filter(line=>line.startsWith('After verifying the new outgoing bubble'));
+ assert.equal(handoff.length,1);
+ assert.ok(lines.indexOf(handoff[0])>lines.findIndex(line=>line.startsWith('Never send twice.')));
+ assert.match(handoff[0],/same exact chat.*empty.*dismiss.*keyboard.*once/i);
+ assert.match(handoff[0],/draft.*activity.*stop/i);
+ assert.match(handoff[0],/empty composer.*focused by this task alone.*keyboard you opened.*visible.*dedicated hide-keyboard control/i);
+ assert.match(handoff[0],/except for that one hide-keyboard action.*never.*button or other control/i);
+ assert.match(handoff[0],/recheck.*same chat.*keyboard is hidden.*empty composer.*focused by this task/i);
+ assert.match(handoff[0],/non-interactive blank chat background.*tap it once.*release focus.*do not retry/i);
+ assert.match(handoff[0],/never.*Back.*message.*link.*button/i);
+ assert.match(handoff[0],/keep the verified delivery outcome/i);
+ assert.match(handoff[0],/no focused editor.*original.*visible/i);
+ assert.match(handoff[0],/never.*send.*again/i);
+ assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]);
+ for(const input of [{flags,kind:'cancelled'},{flags,ref:null},{flags,group:true},{flags,scenario:'prepare-error'},{flags,scenario:'prepare-invalid'},{}]){
+  const ordinary=await dispatch(input);
+  assert.equal(ordinary.tasks.length,1);
+  assert.doesNotMatch(ordinary.tasks[0],/dismiss.*keyboard/i);
+  assert.doesNotMatch(ordinary.tasks[0],/release focus|tap it once/i);
+ }
+ const blocked=await dispatch({flags,scenario:'denied'});
+ assert.deepEqual(blocked.tasks,[]);
+ const uncertain=await dispatch({flags,scenario:'timeout'});
+ assert.equal(uncertain.tasks.length,1);
+ assert.equal(uncertain.writes.at(-1)[1].p_status,'review');
 });

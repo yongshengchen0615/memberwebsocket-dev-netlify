@@ -50,6 +50,7 @@ function harness() {
     }
   };
   const context = vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),
     ...require('../supabase/functions/_shared/member-invitations.mjs'),
     ...require('../supabase/functions/_shared/member-oa-registration-gate.mjs'),
     Deno:{ serve(callback) { handler=callback; }, env:{ get(name) { if (name==='SUPABASE_URL') return 'https://example.supabase.co'; if (name==='SUPABASE_SERVICE_ROLE_KEY') return 'test-only'; return ''; } } },
@@ -195,4 +196,19 @@ test('rollback: after 14 days an existing member can edit with a reason without 
  assert.equal(result.status,200);
  assert.equal(h.gateCalls(),0);
  assert.equal(h.member.membership_status,'active');
+});
+
+test('AC467: empty birthday survives a return and confirmed surname-only edit',async()=>{
+  const h=harness();
+  const join=await h.call('user.member.profile.save',{birthday:'',phone:'0912345678',surname:'林',salutation:'mr',termsId:'terms-1',termsVersion:'v1',accepted:true});
+  assert.equal(join.status,200);
+  h.setJoinedAt('2020-09-10T00:00:00Z');
+  const boot=await h.call('user.member.bootstrap',{view:'first-screen'});
+  assert.equal(boot.body.data.profile.profileComplete,true);
+  assert.equal(boot.body.data.profile.membershipRequired,false);
+  const edit=await h.call('user.member.profile.save',{surname:'王',reason:'更正會員姓氏'});
+  assert.equal(edit.body.data.profile.surname,'王');
+  assert.equal(edit.body.data.profile.birthday,'');
+  assert.equal(edit.body.data.profile.profileComplete,true);
+  assert.equal(h.consents.size,1);
 });

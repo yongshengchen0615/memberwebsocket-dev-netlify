@@ -201,9 +201,9 @@ test('AC-006: compact widget only loads on open, coalesces, and protects against
   await Promise.resolve(); await Promise.resolve();
   assert.equal(target.children.length,0,'old member must not render after identity changes');
   requests[1].resolve({month:'2026-11',tiers:[
-    {key:'general',label:'一般',offers:[]},
-    {key:'silver',label:'銀級',offers:[{title:'<script>alert(1)</script>',kind:'ticket'}]},
-    {key:'gold',label:'金級',offers:[]},
+    {key:'general',label:'一般',privileges:{friendBookingBonusPercent:0},offers:[]},
+    {key:'silver',label:'銀級',privileges:{friendBookingBonusPercent:16,companionBookingBonusPercent:5},offers:[{title:'<script>alert(1)</script>',kind:'ticket'}]},
+    {key:'gold',label:'金級',privileges:{friendBookingBonusPercent:10},offers:[]},
     {key:'platinum',label:'白金',offers:[]}
   ]});
   await Promise.all([same,second]);
@@ -216,8 +216,18 @@ test('AC-006: compact widget only loads on open, coalesces, and protects against
   assert.equal(renderedGroups[1].children[1].textContent,'本月尚無會員活動','empty activity section remains explicit');
   assert.equal(button.disabled,false);
   assert.equal(teaser.textContent,'收合內容','expanded panel must advertise how to close it');
+  // AC448-BOTH-UI: changing the viewed tier uses only its published rate, rounded down per friend.
+  const text = node => node.textContent + node.children.map(text).join('');
+  assert.match(text(target), /回饋好友時數\+16%.*60 分鐘.*16%.*9 分鐘/);
+  assert.match(text(target), /好友同行加贈時數\+5%/);
+  assert.doesNotMatch(text(target), /推薦人|邀請人的階級/);
+  tabs.children[2].onclick();
+  assert.match(text(target), /回饋好友時數\+10%.*60 分鐘.*10%.*6 分鐘/);
+  assert.doesNotMatch(text(target), /16%|好友同行加贈時數/);
   tabs.children[0].onclick();
   assert.equal(target.children[0].dataset.tierKey,'general');
+  assert.doesNotMatch(text(target), /回饋好友時數|好友同行加贈時數/);
+  assert.equal(requests.length,2,'tier examples do not load or identify friends');
   window.BusinessContext.slug='shop-b';
   const third = window.MemberMonthlyTierBenefits.bind(root,config,'token2',{...member,lineUserId:'B'},'member');
   assert.equal(requests.length,3);

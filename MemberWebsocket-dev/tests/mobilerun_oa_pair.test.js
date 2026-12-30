@@ -167,3 +167,48 @@ test('AC-952-OA-PAIR-06: the sent row may repeat its plain body verbatim, never 
     assert.deepEqual(await read(state,structuredClone(state)),[]);
   }
 });
+
+test('AC-513-SOURCE-01: authorized semantic decisions bind exact native reply and independent full original in each merchant room',async()=>{
+  const {nativeLlmPairDigests}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+  const {page,refs,expected}=await fixture(5);
+  const a=page(),b=page();
+  const accepted='這筆已經登記在當日時段，歡迎準時前來';
+  const pending='先幫您詢問看看';
+  // The fixture orders replies differently from the original sends.
+  const decisions=refs.map((reference,i)=>({reference,intent:i===3?'uncertain':'confirmed',replyText:i===3?pending:accepted}));
+  for(const state of [a,b]){
+    for(let i=0;i<5;i++){
+      const n=(i*3+1)%5;
+      state.a11y_tree.children[6+i].children[1].text=n===3?pending:accepted;
+    }
+  }
+  assert.deepEqual(await nativeLlmPairDigests(a,b,room,decisions),expected.filter((_,i)=>i!==3));
+  assert.deepEqual(await nativeLlmPairDigests(a,b,'另一商家櫃檯',decisions),[]);
+  const other=structuredClone(b);
+  other.a11y_tree.children[6].children[1].text='改天再幫您安排';
+  assert.deepEqual(await nativeLlmPairDigests(a,other,room,decisions),expected.filter((_,i)=>i!==3&&i!==1));
+  const missing=structuredClone(b);missing.a11y_tree.children.splice(1,1);
+  assert.deepEqual(await nativeLlmPairDigests(a,missing,room,decisions),expected.filter((_,i)=>i!==3&&i!==0));
+  assert.deepEqual(await nativeLlmPairDigests(a,b,room,[...decisions,decisions[0]]),[]);
+  assert.deepEqual(await nativeLlmPairDigests(a,b,room,decisions.map(x=>({...x,recipient:'forged'}))),[]);
+  assert.deepEqual(await nativeLlmPairDigests(a,a,room,decisions),[]);
+});
+
+test('AC513-OUTBOUND-01: future original sender capture only recognizes two independent complete native outgoing rows',async()=>{
+ const {nativeSentOriginalDigest}=await import('../supabase/functions/mobilerun-booking-relay/native-reply.mjs');
+ const {sources}=await nativeBatch(1,room);const [{reference,original}]=sources;
+ const page=()=>screen([native('chat_ui_row_text_message','',[380,180,1060,245],[native('chat_ui_message_text',original,[400,182,1040,242])])],room);
+ const a=page(),b=page();
+ assert.deepEqual(await nativeSentOriginalDigest(a,b,room,reference),{reference,messageSha256:createHash('sha256').update(original).digest('hex')});
+ assert.equal(await nativeSentOriginalDigest(a,a,room,reference),null);
+ assert.equal(await nativeSentOriginalDigest(a,{...a},room,reference),null);
+ for(const change of [
+  s=>s.a11y_tree.children[1].children[0].text+='乙',
+  s=>s.a11y_tree.children[1].children[0].text=original.slice(0,70)+'…',
+  s=>s.a11y_tree.children[1].children[0].isVisibleToUser=false,
+  s=>s.a11y_tree.children[1].children.push(native('forwarded','轉寄',[400,182,450,205])),
+  s=>s.a11y_tree.children.push(structuredClone(s.a11y_tree.children[1])),
+  s=>s.a11y_tree.children[1].children.push(native('chat_ui_sending','', [400,182,450,205])),
+  s=>s.a11y_tree.children[0].text='假房間',
+ ]){const p=page();change(p);assert.equal(await nativeSentOriginalDigest(a,p,room,reference),null,String(change));}
+});

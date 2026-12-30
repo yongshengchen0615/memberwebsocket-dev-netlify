@@ -36,7 +36,7 @@
     const profileFields=[
       input('surname','姓氏','例如：王',{maxLength:40}),
       choice('salutation','稱謂',[['mr','先生'],['ms','小姐']],{type:'select'}),
-      input('birthday',has('birthdayRequired')?'生日':'生日（選填）','例如：1990-06-15',{type:surface==='memberSetup'?'birthday-picker':'date',required:has('birthdayRequired'),pattern:/^\d{4}-\d{2}-\d{2}$/}),
+      input('birthday','生日（選填）','例如：06-15',{type:'birthday-picker',required:false,pattern:/^\d{2}-\d{2}$/}),
       choice('country','國碼',[['tw','台灣 +886'],['cn','中國 +86'],['hk','香港 +852'],['mo','澳門 +853'],['sg','新加坡 +65'],['my','馬來西亞 +60']],{type:'select'}),
       input('phone','聯絡電話（練習）','例如：0912000000',{inputMode:'tel',maxLength:24,pattern:/^[0-9+() -]{6,24}$/})
     ];
@@ -127,7 +127,10 @@
     return (step.fields||[]).every(field=>{
       const raw=values[field.key],value=typeof raw==='string'?raw.trim():raw;
       if(field.type==='checkbox')return value===true;if(value==null||value==='')return !field.required;
-      if(field.type==='date'||field.type==='birthday-picker'){const actual=new Date(value+'T00:00:00Z');if(!Number.isFinite(actual.getTime())||actual.toISOString().slice(0,10)!==value)return false;}
+      if(field.type==='birthday-picker'){
+        const reference='2000-'+value, actual=new Date(reference+'T00:00:00Z');
+        if(!Number.isFinite(actual.getTime())||actual.toISOString().slice(0,10)!==reference)return false;
+      }
       if(field.options){
         if(!field.options.some(([k])=>k===value)||field.disabledValues?.includes(value))return false;
         if(!allowedChoice(field,value,values,ownerTechnician))return false;
@@ -179,14 +182,29 @@
         const label=make('fieldset','','member-practice-field'+layout);label.append(make('legend',field.label));label.dataset.field=field.key;
         if(field.type==='birthday-picker'){
           const picker=make('div','','member-practice-picker');picker.hidden=true;picker.dataset.practiceBirthdayPicker='';
-          const launch=btn(values[field.key]||'選擇生日',()=>{picker.hidden=false;const parts=(values[field.key]||'').split('-');year.value=parts[0]||'';month.value=parts[1]||'';fillDays(parts[2]||'');confirm.disabled=!valid();year.focus({preventScroll:true});},'date-picker-trigger');launch.dataset.birthdayOpen='';
-          const dropdown=(part,title,options)=>{const wrap=make('label',title),sel=make('select');sel.dataset.datePart=part;sel.setAttribute('aria-label',title);const blank=make('option','請選擇');blank.value='';sel.append(blank);for(const val of options){const o=make('option',val);o.value=val;sel.append(o);}wrap.append(sel);picker.append(wrap);return sel;};
-          const year=dropdown('year','年份',Array.from({length:new Date().getFullYear()-1899},(_,i)=>String(1900+i)).reverse()),month=dropdown('month','月份',Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0'))),day=dropdown('day','日期',[]);
-          function fillDays(wanted=''){const size=year.value&&month.value?new Date(Date.UTC(Number(year.value),Number(month.value),0)).getUTCDate():0;day.replaceChildren();const blank=make('option','請選擇');blank.value='';day.append(blank);for(let n=1;n<=size;n++){const val=String(n).padStart(2,'0'),o=make('option',val);o.value=val;day.append(o);}day.value=[...day.options].some(o=>o.value===wanted)?wanted:'';}
-          const valid=()=>!!(year.value&&month.value&&day.value);
-          const confirm=btn('✓ 完成',()=>{if(!valid())return;set(field.key,[year.value,month.value,day.value].join('-'));launch.textContent=values[field.key];picker.hidden=true;launch.focus({preventScroll:true});});confirm.dataset.birthdayConfirm='';confirm.disabled=true;
-          for(const c of [year,month,day])c.addEventListener('change',()=>{if(c!==day)fillDays(day.value);confirm.disabled=!valid();});
-          picker.append(confirm,btn('取消',()=>{picker.hidden=true;launch.focus({preventScroll:true});},'button button-outline'));label.append(launch,picker);
+          const launch=btn(values[field.key]||'選擇生日',()=>{
+            picker.hidden=false;
+            fields.set(values[field.key]);
+            month.focus({preventScroll:true});
+          },'date-picker-trigger');
+          launch.dataset.birthdayOpen='';
+          const dropdown=(part,title)=>{
+            const wrap=make('label',title),sel=make('select');
+            sel.dataset.datePart=part;sel.setAttribute('aria-label',title);wrap.append(sel);picker.append(wrap);
+            return sel;
+          };
+          const month=dropdown('month','月份'),day=dropdown('day','日期');
+          const feedback=make('small');feedback.setAttribute('role','status');
+          const confirm=btn('✓ 完成',()=>{
+            const value=fields.read();
+            if(value===null)return;
+            set(field.key,value);launch.textContent=value||'選擇生日';
+            picker.hidden=true;launch.focus({preventScroll:true});
+          });
+          confirm.dataset.birthdayConfirm='';
+          const fields=doc.defaultView.MemberBirthday.picker(month,day,feedback,value=>{confirm.disabled=value===null;});
+          picker.append(feedback,confirm,btn('取消',()=>{picker.hidden=true;launch.focus({preventScroll:true});},'button button-outline'));
+          label.append(launch,picker);
         }else if(field.type==='member-recipient'){
           const code=makeInput(field),picker=make('div','','member-practice-picker');picker.hidden=true;picker.dataset.practiceRecipientPicker='';
           const friends=make('select');friends.dataset.recipientFriend='';friends.setAttribute('aria-label','已接受的好友');const blank=make('option','請選擇好友'),friend=make('option','練習好友 小林');blank.value='';friend.value='DEMO-002';friends.append(blank,friend);

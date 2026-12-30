@@ -126,3 +126,13 @@ test('member 360 preserves booking settlement time but withholds point details w
  assert.doesNotMatch(JSON.stringify(hidden),/internal-card|不應顯示/);
  assert.equal(data.records.bookings[0].settlement.rewardDetails[0].points,1);
 });
+
+test('AC509-002: pending cancellation mirrors booking.edit enforced by the management RPC',async()=>{
+ const {businessBootstrap}=await source();
+ const canCancel=(operatorActionGrants,booking=true)=>businessBootstrap({},{features:{booking},operatorActionGrants}).operatorCapabilities.bookingCancel;
+ assert.equal(canCancel(null),true);
+ assert.equal(canCancel(['booking.edit']),true);
+ assert.equal(canCancel(['booking.edit'],false),false);
+ for(const denied of [[],['booking.review'],['booking.customer'],['booking.settings'],['booking.roster']])
+   assert.equal(canCancel(denied),false);
+});

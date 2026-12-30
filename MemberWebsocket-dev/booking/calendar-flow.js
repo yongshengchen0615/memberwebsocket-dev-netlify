@@ -749,6 +749,27 @@
     if (note.textContent!==text) note.textContent=text;
   }
 
+  // Native focus scrolls the checkbox, which can leave its name off-screen.
+  // Keep the 2px outline and its 2px offset visible even with enlarged text.
+  function revealDateStaffLabel(event) {
+    const track=event.currentTarget, input=event.target;
+    if(input.type!=='checkbox')return;
+    const label=input.closest('label').getBoundingClientRect();
+    const margin=4;
+    if(label.height+2*margin<=window.innerHeight){
+      const top=label.top-margin, bottom=label.bottom+margin-window.innerHeight;
+      if(top<0 || bottom>0){
+        window.scrollBy({top:top<0?Math.floor(top):Math.ceil(bottom),behavior:'instant'});
+      }
+    }
+    if(track.scrollWidth<=track.clientWidth)return;
+    const row=track.getBoundingClientRect();
+    const padding=parseFloat(getComputedStyle(track).paddingInlineStart)||0;
+    const left=label.left-row.left-padding, right=label.right-row.right+padding;
+    if(left < -1)track.scrollLeft+=left;
+    else if(right > 1)track.scrollLeft+=right;
+  }
+
   function renderDateFilter() {
     if (!els.bookingDateTechnicianFilter || !els.bookingDateTechnicianChoices) return;
     const roster=visibleDateFilterRoster();
@@ -800,6 +821,18 @@
           heading.textContent=title;
           const track=document.createElement('div');
           track.className='booking-date-technician-track';
+          if(window.CSS?.supports?.('selector(:focus-visible)')){
+            track.addEventListener('focusin',event=>{
+              if(event.target.matches(':focus-visible'))revealDateStaffLabel(event);
+            });
+          }else{
+            track.addEventListener('keyup',event=>{
+              if(event.key==='Tab')revealDateStaffLabel(event);
+            });
+          }
+          track.addEventListener('keydown',event=>{
+            if(event.key===' ')revealDateStaffLabel(event);
+          });
           track.append(...rows.map(makeLabel));
           section.append(heading,track);
           return section;

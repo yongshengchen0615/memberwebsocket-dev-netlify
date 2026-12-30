@@ -1,3 +1,4 @@
+import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates } from './offer-usable-dates.mjs';
 import { AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey } from './offer-accent.mjs';
 import { PlatformError } from './platform-policy.mjs';
 const tierLabels = {general:'銅級會員',silver:'銀級會員',gold:'金級會員',platinum:'白金會員'};
@@ -28,6 +29,7 @@ export function nativeOfferInput(body,{record,nativeId,nativeDate,uuid}) {
   const mode=draftOnly===undefined?{}:{draftOnly};
   if(!saving)return {id,expectedUpdatedAt,...mode};
   if(!uuid.test(body.requestId||'')||!event&&input.itemType!=='event')throw invalid();
+  if(event&&input.allowTransfer!==undefined&&typeof input.allowTransfer!=='boolean')throw invalid();
   const groupMode=input.requiredServiceMatchMode==='groups';
   const rules={
     ...fields(input,['allowedTierKeys','visibilityPolicy','minBookingAmountMode','minBookingAmount',
@@ -39,8 +41,14 @@ export function nativeOfferInput(body,{record,nativeId,nativeDate,uuid}) {
   if(!Array.isArray(rules.requiredServiceGroups)||groupMode&&rules.requiredServiceGroups.length===0)throw invalid();
   const offer=event
     ? {...fields(input,['startsOn','endsOn','validityMode','validityDays','quota']),
-      definition:fields(input,eventDefinition),rules}
+      definition:{...fields(input,eventDefinition),...(input.allowTransfer===undefined?{}:{allowTransfer:input.allowTransfer})},rules}
     : {...fields(input,calendarDefinition),rules};
+  if(Object.hasOwn(input,'usableDates')){
+    if(!offerDateWritesEnabled||draftOnly||body.calendarDraftOnly)
+      throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','尚未開放指定可使用日期。');
+    if(!validOfferDates(input,event))throw invalid();
+    offer.usableDates=input.usableDates;
+  }
   return {id,expectedUpdatedAt,requestId:body.requestId,offer,...mode};
 }
 
@@ -55,6 +63,7 @@ export function nativeOfferOutput(action,data) {
     const keys=Array.isArray(row.allowed_tier_keys)?row.allowed_tier_keys:Object.keys(tierLabels);
     const tierAccent=event||row.item_type==='event';
     const common={
+      ...(!offerDateWritesEnabled||data.pendingActivation===true?{}:adminOfferDates(row,event)),
       title:row.title, description:row.description||'',status:row.status,startsOn:row.starts_on||'',endsOn:row.ends_on||'',
       accent:resolveOfferAccent(tierAccent?AUTO_ACCENT:row.accent,
         tiersEnabled?keys:['platinum'],tiers),
@@ -76,7 +85,7 @@ export function nativeOfferOutput(action,data) {
       ...(typeof row.calendar_enabled==='boolean'?{pendingCalendarEnabled:row.calendar_enabled}:{}),eventTicketId:row.event_ticket_id,ticketType:row.ticket_type,usageMethod:row.usage_method||'',
       usageInstructions:row.usage_instructions||'',prizes:list(row.prizes),validityMode:row.validity_mode||'fixed',
       validityDays:row.validity_days??null,quota:Number(row.quota||0),claimedCount:Number(row.claimed_count||0),
-      usedCount:Number(row.used_count||0),requiresLocation:Boolean(row.requires_location),
+      usedCount:Number(row.used_count||0),allowTransfer:row.allow_transfer!==false,requiresLocation:Boolean(row.requires_location),
       redemptionLocationNames:locations.map(location=>String(location.name||'')).filter(Boolean),redemptionLocations:locations,
       redemptionLatitude:locations[0]?.latitude??null,redemptionLongitude:locations[0]?.longitude??null,
       redemptionRadiusMeters:locations[0]?.radiusMeters??null,requiredServiceTypes:[],
@@ -84,9 +93,10 @@ export function nativeOfferOutput(action,data) {
   });
   const draft=data.pendingActivation===true?{pendingActivation:true}:{};
   if(action.endsWith('.save'))return event?{eventTicket:mapped[0]||null,...draft}:{calendarItem:mapped[0]||null,...draft};
-  if(event)return {eventTickets:mapped,bookingServices:data.bookingServices,...draft,
+  const capability=offerDateWritesEnabled&&data.pendingActivation!==true?{usableDatesEnabled}:{};
+  if(event)return {eventTickets:mapped,bookingServices:data.bookingServices,...draft,...capability,
     stats:data.pendingActivation===true?{}:{activeEventTicketCount:mapped.filter(row=>row.status==='active').length}};
-  return {calendarItems:mapped,bookingServices:data.bookingServices,...draft};
+  return {calendarItems:mapped,bookingServices:data.bookingServices,...draft,...capability};
 }
 
 export const nativeFixedReads=new Set(['admin.fixed-tickets.list']);

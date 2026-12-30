@@ -33,3 +33,16 @@ export async function scheduleBookingNotificationWake(input,waitUntil) {
   }
   return task;
 }
+
+// Internal worker-only adapter. Call after an authenticated confirmation
+// transaction returns its durable outbox receipt, never with model output or
+// caller JSON. The existing dispatcher resolves recipients from the outbox.
+export async function wakeCommittedReplyConfirmation({context,receipt,dispatch}) {
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if(!context?.id || !receipt || typeof receipt!=='object' || Array.isArray(receipt)
+    || Object.keys(receipt).length!==5 || receipt.tenantId!==context.id
+    || receipt.status!=='confirmed' || receipt.newlyCommitted!==true
+    || typeof receipt.bookingId!=='string' || !uuid.test(receipt.bookingId)
+    || typeof receipt.noticeId!=='string' || !uuid.test(receipt.noticeId)) return false;
+  return dispatchTrusted(context,dispatch);
+}

@@ -1899,3 +1899,72 @@ test('PostgreSQL 17 AC-952-OA-PREARM exact member request binds in the enqueue t
  assert.equal(await q(a,"select count(*)::int v from platform_private.mobilerun_booking_relay_jobs where status='queued' and submission_binding is null"),5);
  assert.equal(await q(a,`select count(*)::int v from ${schema}.notice_outbox`),0);
 });
+
+test('PostgreSQL 17 AC-513-SUPERVISED exact operator grant, scoped sent source, once-only canonical confirmation and real member outbox',async t=>{
+ const {fixture:{db},a,b,q,room,recipient,bookings,observed,untouched}=await supervisedOaFixture(t,3);
+ // Synthetic session boundary only; the new migration must invoke the
+ // existing checked workbench contract, not accept a supplied root actor.
+ const hash='c'.repeat(64);
+ await db.exec(`alter table platform_private.tenants add column if not exists module_line jsonb default '{}';
+  create table ${schema}.notice_config(id boolean primary key,enabled boolean);
+  insert into ${schema}.notice_config values(true,true);
+  create table public.synthetic_llm_sessions(hash text primary key,expires timestamptz,actor text);
+  insert into public.synthetic_llm_sessions values('${hash}',clock_timestamp()+interval '20 minutes','${root}');
+  create function public.platform_root_merchant_workbench_session(p_slug text,p_surface text,p_hash text)
+  returns jsonb language plpgsql security definer set search_path='' as $$
+  declare s public.synthetic_llm_sessions;t platform_private.tenants;
+  begin
+    select * into strict s from public.synthetic_llm_sessions where hash=p_hash and expires>clock_timestamp();
+    perform platform_private.mobilerun_require_platform_root(s.actor);
+    select * into strict t from platform_private.tenants where slug=p_slug and status='active';
+    if p_surface<>'admin' then raise exception 'WORKBENCH_SESSION_INVALID';end if;
+    return jsonb_build_object('business',t.slug,'tenantId',t.id,'actor',s.actor,'features',t.features,'sessionExpiresAt',s.expires);
+  end $$;
+  create function platform_private.lock_root_native_workbench_session_target(p_slug text,p_surface text,p_hash text,p_tenant uuid,p_schema text)
+  returns jsonb language plpgsql set search_path='' as $$
+  declare auth jsonb;
+  begin auth:=public.platform_root_merchant_workbench_session(p_slug,p_surface,p_hash);
+   if auth->>'tenantId'<>p_tenant::text or not exists(select 1 from platform_private.tenants where id=p_tenant and runtime_schema=p_schema) then
+     raise exception 'BUSINESS_FORBIDDEN';end if;
+   return auth;
+  end $$;
+  create table public.synthetic_llm_wakes(tenant_id uuid);
+  create function public.platform_dispatch_booking(p_tenant_id uuid) returns boolean language plpgsql as $$
+  begin insert into public.synthetic_llm_wakes values(p_tenant_id); return true;end $$;`);
+ // This disposable fixture explicitly installs migrations; execute the new
+ // migration after its synthetic workbench and dispatcher dependencies exist.
+ await db.exec(migrate('20261228024925_supervised_llm_reply_confirmation.sql'));
+ assert.ok(await q(a,"select to_regprocedure('public.platform_mobilerun_llm_supervised_authorize(text,text,uuid,text,text[])') v"));
+ const authorize=(codes,selectedRoom=room,selectedTenant=tenant,sessionHash=hash)=>q(b,
+  'select public.platform_mobilerun_llm_supervised_authorize($1,$2,$3,$4,$5) v',
+  ['synthetic',sessionHash,selectedTenant,selectedRoom,codes]);
+ const execute=(grant,code)=>q(b,'select public.platform_mobilerun_llm_supervised_confirm($1,$2) v',[grant,code]);
+ const codes=observed.map(x=>x.reference.replaceAll('-','').slice(0,10));
+ await assert.rejects(authorize(codes,room,tenant,'bad'));
+ assert.equal(await authorize(codes,'other room'),null);
+ assert.equal(await authorize(codes,room,crypto.randomUUID()),null);
+ assert.equal(await authorize([codes[0],codes[0]]),null);
+ assert.equal(await authorize(['0000000000']),null);
+ await a.query(`update ${schema}.notice_config set enabled=false`);
+ assert.equal(await authorize(codes),null);
+ await a.query(`update ${schema}.notice_config set enabled=true`);
+ const grant=await authorize(codes);assert.ok(grant?.grantId);
+ assert.equal(grant.count,3);
+ await untouched();
+ assert.equal(await execute(grant.grantId,'0000000000'),null);
+ await a.query(`update ${schema}.notice_config set enabled=false`);
+ assert.equal(await execute(grant.grantId,codes[0]),null);
+ await untouched();
+ await a.query(`update ${schema}.notice_config set enabled=true`);
+ for(const code of [codes[2],codes[0],codes[1]]){
+  assert.deepEqual(await execute(grant.grantId,code),{status:'confirmed',noticeQueued:true});
+  assert.equal(await execute(grant.grantId,code),null);
+ }
+ const notices=(await a.query(`select booking_id,recipient,status,channel from ${schema}.notice_outbox order by booking_id`)).rows;
+ assert.deepEqual(notices.map(x=>x.booking_id),bookings.toSorted());
+ assert.ok(notices.every(x=>x.recipient===recipient&&x.status==='pending'&&x.channel==='member'));
+ assert.equal(await q(a,`select count(*)::int v from ${schema}.booking_audit_events where actor_role='admin' and actor_line_user_id=$1 and action='BOOKING_CONFIRMED'`,[root]),3);
+ assert.equal(await q(a,'select count(*)::int v from public.synthetic_llm_wakes where tenant_id=$1',[tenant]),3);
+ assert.equal(await q(a,"select has_function_privilege('anon','public.platform_mobilerun_llm_supervised_confirm(uuid,text)','execute') v"),false);
+ assert.equal(await q(a,"select has_function_privilege('authenticated','public.platform_mobilerun_llm_supervised_authorize(text,text,uuid,text,text[])','execute') v"),false);
+});

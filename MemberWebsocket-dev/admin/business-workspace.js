@@ -305,6 +305,8 @@
   || data?.operatorCapabilities?.pointsActions?.[key]!==false;
  const canUseBookingSetting=(key,data=latest)=>data?.authorization==='platform-root'
   ||data?.operatorCapabilities?.bookingSettings?.[key]!==false;
+ const canCancelBooking=(data=latest)=>data?.features?.booking===true&&
+   (data.authorization==='platform-root'||data.operatorCapabilities?.bookingCancel===true);
  const canEditServiceCatalog=(data=latest)=>data?.authorization==='platform-root'||data?.operatorCapabilities?.serviceCatalog!==false;
  function apply(data,technicianObservedAt=Date.now()){
   const native=data.authorization==='platform-root';
@@ -318,11 +320,13 @@
     +['manage','grant'].map(key=>canUsePointsAction(key,data)?'1':'0').join('')
     +['tiers','terms'].map(key=>canConfigureMembershipSetting(key,data)?'1':'0').join('')
     +['shared','messages','risk'].map(key=>canUseBookingSetting(key,data)?'1':'0').join('')
+    +(canCancelBooking(data)?'1':'0')
     +(canEditServiceCatalog(data)?'1':'0')
     +['status','remove','forceLogout','grantPresets','manualGrant'].map(key=>canUseMemberAction(key,data)?'1':'0').join('');
   const changed=signature!==grantSignature;grantSignature=signature;
   const fresh=data!==latest;
   latest=data;
+  if(fresh)window.MemberWorkspaceTabs?.applyRewards?.(data);
   syncReviewBadgeSession(data);
   if(fresh&&native){
    if(reviewBadgeSession)observeTechnicianReviewCount(data.pendingTechnicianReviewCount,technicianObservedAt);
@@ -556,6 +560,6 @@
   if(latest?.authorization==='platform-root'&&window.NativeAdminWorkbench)
    renderMerchantUsage(business,usage,observedAt);
  }
- window.BusinessWorkspace=Object.freeze({apply,observeNativeMerchantUsage,setLineSettingsAccess,canEditServiceCatalog,canUseBookingSetting,canUseGrantOption,canUsePointsAction,canConfigureMembershipSetting,canReadMemberRecords:()=>latest?.operatorCapabilities?.memberRecords!==false,canUseMemberAction,canDirectlyAwardMemberEventTicket:()=>latest?.operatorCapabilities?.directEventAward===true,canUseRosterMemberAction:action=>canUseMemberAction(action)&&latest?.operatorCapabilities?.memberActions?.[action]===true,canReviewTechnicians:()=>latest?.operatorCapabilities?.technicianReview!==false,hasTechnicianMerchantScope:()=>Boolean(latest?.business?.slug),allowsTechnicianOperations:()=>permitsTechnicianOperations(),canManageTechnicianRoster,canEditTechnicianDetails:kind=>["profile","services"].includes(kind)&&latest?.operatorCapabilities?.[kind==="profile"?"technicianProfile":"technicianServices"]===true,offerRuleScope:feature=>latest?.operatorCapabilities?.offerRules?.[feature]||null,syncBookingDialogAccess,canConfigureGrantPresets:()=>canManagePresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),allowsNormalRootTechnicianDraft:()=>normalRootTechnicianDraft(latest),allowsTechnicianSchedulePreparation:()=>nativeGrantPresets(latest)&&latest.configurableFeatures?.booking===true&&
+ window.BusinessWorkspace=Object.freeze({apply,canCancelBooking,observeNativeMerchantUsage,setLineSettingsAccess,canEditServiceCatalog,canUseBookingSetting,canUseGrantOption,canUsePointsAction,canConfigureMembershipSetting,canReadMemberRecords:()=>latest?.operatorCapabilities?.memberRecords!==false,canUseMemberAction,canDirectlyAwardMemberEventTicket:()=>latest?.operatorCapabilities?.directEventAward===true,canUseRosterMemberAction:action=>canUseMemberAction(action)&&latest?.operatorCapabilities?.memberActions?.[action]===true,canReviewTechnicians:()=>latest?.operatorCapabilities?.technicianReview!==false,hasTechnicianMerchantScope:()=>Boolean(latest?.business?.slug),allowsTechnicianOperations:()=>permitsTechnicianOperations(),canManageTechnicianRoster,canEditTechnicianDetails:kind=>["profile","services"].includes(kind)&&latest?.operatorCapabilities?.[kind==="profile"?"technicianProfile":"technicianServices"]===true,offerRuleScope:feature=>latest?.operatorCapabilities?.offerRules?.[feature]||null,syncBookingDialogAccess,canConfigureGrantPresets:()=>canManagePresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),allowsNormalRootTechnicianDraft:()=>normalRootTechnicianDraft(latest),allowsTechnicianSchedulePreparation:()=>nativeGrantPresets(latest)&&latest.configurableFeatures?.booking===true&&
   ((window.NativeAdminWorkbench?.isPreparingFeatures?.()===true&&latest.features?.booking!==true)||window.NativeAdminWorkbench?.isPreparingTechnicianSchedule?.()===true),canConfigure:feature=>!latest||latest.features?.[feature]===true||canConfigureNative(feature,latest),allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
 })();

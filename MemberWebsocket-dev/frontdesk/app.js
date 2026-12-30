@@ -40,7 +40,7 @@
 
  // External entries must complete a new LINE Login callback. LIFF in-app
  // signs in automatically on init and does not support explicit login/logout.
- let idleSession=null,idleAlarm=null,idleTouch=null,idleExpired=false,idleReturnPending=false,idleWasHidden=false,idleWasBlurred=false,lastIdleTouchAt=-Infinity,routedSelected=false;
+ let idleSession=null,idleAlarm=null,idleTouch=null,idleExpired=false,idleReturnPending=false,cacheReturn=null,idleWasHidden=false,idleWasBlurred=false,lastIdleTouchAt=-Infinity,routedSelected=false;
  let closeRejectionDialog=null,verifiedStaffId=null,pendingAfterIdle=false;
  let idleMessage='櫃檯已閒置下線，返回此頁時將自動重新登入。';
  const isIdleDenial=code=>['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_REVOKED'].includes(code);
@@ -158,6 +158,28 @@
   if(button.dataset.frontdeskLockPrevious===undefined)button.dataset.frontdeskLockPrevious=button.disabled?'disabled':'enabled';
   button.disabled=true;
  }
+ // A picker change is only actionable after the first authorized page.
+ // Ordinary revision probes do not block selection, only actual page reloads do.
+ let returnPickerFocus=false;
+ function bookingPickerBlocked(){
+  return Boolean(!idToken||!syncEnabled||busy||scopeRefresh||syncRefreshing||pending.size||editAttempt);
+ }
+ function syncBookingPicker(){
+  const blocked=bookingPickerBlocked();
+  for(const button of statusTabs?.querySelectorAll('[data-view]')||[]){
+   if(button.disabled!==blocked)button.disabled=blocked;
+  }
+  if(!viewPicker)return;
+  if(!idToken||!syncEnabled||scopeRefresh||pending.size||editAttempt)returnPickerFocus=false;
+  else if(blocked&&document.activeElement===viewPicker)returnPickerFocus=true;
+  if(viewPicker.disabled!==blocked)viewPicker.disabled=blocked;
+  // Disabling the native control blurs it. Never move focus away from a new target.
+  if(!blocked&&returnPickerFocus){
+   returnPickerFocus=false;
+   if(!viewPicker.hidden&&!document.hidden&&document.activeElement===document.body)
+    viewPicker.focus({preventScroll:true});
+  }
+ }
  function lock(value){
   busy=value;
   for(const button of document.querySelectorAll('button')){
@@ -167,6 +189,7 @@
     delete button.dataset.frontdeskLockPrevious;
    }
   }
+  syncBookingPicker();
  }
  // Coalesce only overlapping authorized reads, never a completed response or
  // a write. The key includes every credential, tenant and query input.
@@ -209,6 +232,8 @@
  }
  function failure(error,keepAccount=false){
   status.textContent=error.message;
+  if(!syncEnabled&&((viewPicker&&!viewPicker.hidden)||(statusTabs&&!statusTabs.hidden))&&!error.denied&&idToken)
+   status.textContent+=' 請按「重新整理」再次載入預約清單。';
   if(error.code==='PORTAL_IDLE_REVOKED'){pending.clear();pendingAfterIdle=false;verifiedStaffId=null;}
   if(isIdleDenial(error.code))error.code='FRONTDESK_IDLE_EXPIRED';
   const invalidIdentity=['FRONTDESK_IDLE_EXPIRED','AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
@@ -286,6 +311,7 @@
  }
  const canOpenBookingView=view=>view==='new'||view==='pending'||bookingViews[view]===true;
  function paintBookingView(){
+  syncBookingPicker();
   if(viewPicker){
    const confirmedOption=viewPicker.querySelector('option[value="confirmed"]');
    if(confirmedOption)confirmedOption.hidden=!bookingViews.confirmed;
@@ -337,11 +363,11 @@
     else failure(error);
    }
   }finally{
-   if(scopeRefresh===own){scopeRefresh=null;resumeSync();}
+   if(scopeRefresh===own){scopeRefresh=null;syncBookingPicker();resumeSync();}
   }
  }
  async function selectBookingView(nextView){
-  if(scopeRefresh||busy||pending.size||editAttempt||!idToken){paintBookingView();return;}
+  if(bookingPickerBlocked()){paintBookingView();return;}
   const target=nextView||(viewPicker.value==='confirmed'?'confirmed':'pending');
   if(!canOpenBookingView(target)){paintBookingView();return;}
   const oldView=bookingView;bookingView=target;
@@ -631,6 +657,7 @@
   tabAlert?.clear();
   scopeRefresh=null;
   syncEnabled=false;syncGeneration++;syncSessionGeneration++;syncRevision=null;syncQueued=false;
+  syncBookingPicker();
   if(syncTimer!==null){clearTimeout(syncTimer);syncTimer=null;}
  }
  function suspendSync(){
@@ -653,7 +680,7 @@
  }
  function startSync(){
   if(syncEnabled)return;
-  syncEnabled=true;syncRevision=null;syncFailures=0;syncGeneration++;scheduleSync(0);
+  syncEnabled=true;syncRevision=null;syncFailures=0;syncGeneration++;syncBookingPicker();scheduleSync(0);
  }
  async function probeSync(){
   if(!canSync())return;
@@ -668,7 +695,7 @@
    if(typeof revision!=='string'||!/^[0-9]+$/.test(revision))throw Error('無法確認預約資料版本。');
    if(syncRevision!==revision){
     // Only accept the revision after all authorized booking reads succeed.
-    syncRefreshing=true;
+    syncRefreshing=true;syncBookingPicker();
     const reloaded=await load({expectedSyncGeneration:generation});
     if(reloaded&&generation===syncGeneration&&canSync())syncRevision=revision;
    }
@@ -682,7 +709,8 @@
    syncFailures++;
    status.textContent='同步暫時中斷，恢復連線後會自動更新；也可手動重新整理。';
   }finally{
-   syncInFlight=false;syncRefreshing=false;
+   syncInFlight=false;
+   if(syncRefreshing){syncRefreshing=false;syncBookingPicker();}
    if(canSync()){
     const recover=syncQueued||generation!==syncGeneration;syncQueued=false;
     scheduleSync(recover?0:syncFailures?Math.min(30000,3000*2**Math.min(syncFailures,3)):3000);
@@ -1219,7 +1247,16 @@
   idleAlarm=window.setTimeout(()=>{idleAlarm=null;if(idleSession?.remainingMs())armFrontdeskIdle();else failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));},Math.min(2147483647,idleSession.remainingMs()));
  }
  function touchFrontdeskIdle(event){
-  if(!event.isTrusted||document.hidden||navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
+  if(!event.isTrusted||document.hidden)return;
+  // The WebView may resume without visibility events or a timer tick.
+  // Request fresh authorization before attempting any activity update.
+  // A tap can deliver click after its pointerdown login was already denied.
+  const standaloneClick=event.type==='click'&&(!window.PointerEvent||!(event.detail>0));
+  const gesture=event.type==='pointerdown'||standaloneClick||(event.type==='keydown'&&!event.repeat);
+  if(frontdeskPolicy.idlePolicyVersion>=2&&gesture&&(cacheReturn==='waiting'||idleExpired||(idToken&&idleSession&&!idleSession.remainingMs()))){
+    resumeIdleAfterReturn(true);return;
+  }
+  if(navigator.onLine===false||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
   if(frontdeskPolicy.idlePolicyVersion>=2&&event.target&&(merchantNav?.contains(event.target)||techNav?.contains(event.target)))return;
   if(frontdeskPolicy.idlePolicyVersion===3&&targetBusiness&&!routedSelected)return;
   if(frontdeskPolicy.idlePolicyVersion>=2&&Date.now()-lastIdleTouchAt<Math.min(15000,(frontdeskPolicy.portalIdleMinutes??30)*15000))return;
@@ -1259,17 +1296,25 @@
  document.addEventListener('change',touchFrontdeskIdle,true);
  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,event=>{if(frontdeskPolicy.idlePolicyVersion>=2)touchFrontdeskIdle(event);},{capture:true,passive:true});
  function resumeIdleAfterReturn(returning=false){
+  // Never use a visibility change before pageshow to start a second login.
+  if(cacheReturn==='suspended')return true;
   if(idToken&&idleSession&&!idleSession.remainingMs())failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));
-  if(!idleExpired){resumeSync();return;}
-  if(returning)idleReturnPending=true;
-  if(idleReturnPending&&!document.hidden&&navigator.onLine!==false){idleReturnPending=false;void start();}
+  if(!cacheReturn&&!idleExpired){resumeSync();return;}
+  if(returning&&!document.hidden)idleReturnPending=true;
+  if(idleReturnPending&&!document.hidden&&navigator.onLine!==false){
+   cacheReturn=null;idleReturnPending=false;void start();
+  }
  }
- document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){idleWasHidden=true;suspendSync();}else{const returning=idleWasHidden;idleWasHidden=false;resumeIdleAfterReturn(returning);}});
+ document.addEventListener('visibilitychange',event=>{if(document.visibilityState==='hidden'){idleWasHidden=true;idleReturnPending=false;suspendSync();}else{const returning=idleWasHidden||event?.isTrusted;idleWasHidden=false;resumeIdleAfterReturn(returning);}});
  window.addEventListener('offline',suspendSync);
  window.addEventListener('online',()=>resumeIdleAfterReturn());
- window.addEventListener('blur',()=>{idleWasBlurred=true;});
- window.addEventListener('focus',()=>{const returning=idleWasBlurred;idleWasBlurred=false;resumeIdleAfterReturn(returning);});
- window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
- window.addEventListener('pagehide',()=>{stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);closeRejectionDialog?.(true,false);idToken=null;list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
+ window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
+ window.addEventListener('focus',event=>{const returning=idleWasBlurred||event?.isTrusted;idleWasBlurred=false;resumeIdleAfterReturn(returning);});
+ window.addEventListener('pageshow',event=>{
+  if(!event.persisted||cacheReturn!=='suspended')return;
+  cacheReturn='waiting';idleWasHidden=document.hidden;
+  resumeIdleAfterReturn(true);
+ });
+ window.addEventListener('pagehide',()=>{cacheReturn='suspended';idleReturnPending=false;stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);closeRejectionDialog?.(true,false);idToken=null;account.replaceChildren();list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

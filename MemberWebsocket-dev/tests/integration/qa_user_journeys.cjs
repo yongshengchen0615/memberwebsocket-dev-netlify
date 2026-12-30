@@ -24,7 +24,7 @@ test('member code runner exercises QR dialog copy and fails denied clipboard',as
   w.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=> 'isolated',initials:()=> 'QA',formatDate:value=>value,subscribeRealtime:()=>()=>{},request:async()=>({profile:{memberCode:'QA-CODE',displayName:'QA',profileComplete:true,membershipRequired:false,joinedAt:'2026-01-01'}})};
   w.MembershipProgress={render(){}};
   w.FriendQRCode={toCanvas:async()=>{}};
-  for(const file of ['qr-scan-dialog.js','member/member-growth.js','member/app.js'])w.eval(read(file));
+  for(const file of ['qr-scan-dialog.js','member/member-growth.js','member/profile-birthday-edit.js','member/app.js'])w.eval(read(file));
   w.dispatchEvent(new w.Event('DOMContentLoaded'));await tick();
   const n=nodes(w),result=await n.memberCodeCopyCase();
   assert.equal(result.status,'passed',JSON.stringify(result));assert.equal(clipboard,'QA-CODE');
@@ -89,10 +89,15 @@ test('accepted friend UI filters pending friends and requires explicit transfer'
  try{
   get('pointTransferButton').click();fill('pointTransferAmount','2');get('pointTransferChooseFriend').click();await tick();
   assert.deepEqual(Array.from(get('pointTransferFriendSelect').options,option=>option.value),['','BBBB']);
+  assert.equal(get('pointTransferFriendSelect').options[1].textContent,'QA recipient');
   get('pointTransferFriendSelect').value='BBBB';get('pointTransferUseFriend').click();await tick();
-  assert.match(get('pointTransferReceiver').textContent,/BBBB/);assert.equal(q.sender,5);
+  assert.equal(get('pointTransferReceiver').textContent,'收件會員：QA recipient');
+  assert.ok(get('pointTransferMemberCode').closest('label').classList.contains('hidden'));
+  assert.equal(get('pointTransferMemberCode').value,'BBBB');
+  assert.equal(q.sender,5);
   get('pointTransferSubmit').click();await tick();assert.match(get('pointTransferMessage').textContent,/轉贈完成/);
   assert.deepEqual([q.sender,q.receiver],[3,2]);assert.equal(q.calls.filter(call=>call.action==='points.transfer.create').length,1);
+  assert.equal(q.calls.find(call=>call.action==='points.transfer.create').payload.memberCode,'BBBB');
  }finally{w.close();}
 });
 
