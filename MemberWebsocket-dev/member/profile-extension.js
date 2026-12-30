@@ -351,7 +351,7 @@
 
   function applyPhoneInputs(countryId, numberId, phone) {
     const parts = window.MemberPhone?.splitForSelect?.(phone, document.getElementById(countryId))
-      || window.MemberPhone?.split(phone) || { countryCode: '+886', localNumber: String(phone || '') };
+      || window.MemberPhone?.split(phone, phone ? '' : '+886') || { countryCode: '+886', localNumber: String(phone || '') };
     setValue(countryId, parts.countryCode);
     setValue(numberId, valueOf(countryId) ? parts.localNumber : window.MemberPhone?.normalizeStored?.(phone) || parts.localNumber);
   }

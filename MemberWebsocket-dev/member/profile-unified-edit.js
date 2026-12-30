@@ -88,9 +88,13 @@
     profile = event?.detail?.profile;
     if (practice && !practiceValid()) return stopPractice(false);
     const editing = !$('allProfileEditModal').classList.contains('hidden');
-    if (editing && !practice && !saving && hasLegacyControls && !$('allProfileLegacyContact').classList.contains('hidden')) {
-      // Keep the displayed contact aligned with the latest retained value without discarding unsaved fields.
-      $('allProfileStoredPhone').textContent = normalize(profile?.phone);
+    if (editing && !practice && profileLoaded && !saving) {
+      // Refresh the policy for both regular and retained numbers without replacing the draft.
+      if (hasLegacyControls && !$('allProfileLegacyContact').classList.contains('hidden')) {
+        $('allProfileStoredPhone').textContent = normalize(profile?.phone);
+      }
+      if (sentPhone && (!profile?.phoneVerificationRequired ||
+          window.MemberPhone?.smsValidationMessage?.(sentPhone, profile.phoneVerificationCountryCodes))) sentPhone = '';
       markSmsRegions();
       refreshPhone();
     }
@@ -140,7 +144,7 @@
     birthdayPicker.set(p.birthday);
     const country = $('allProfileCountryCode');
     const parts = window.MemberPhone?.splitForSelect?.(p.phone, country)
-      || window.MemberPhone?.split?.(p.phone) || { countryCode: '+886', localNumber: p.phone || '' };
+      || window.MemberPhone?.split?.(p.phone, p.phone ? '' : '+886') || { countryCode: '+886', localNumber: p.phone || '' };
     // A cached helper can return a prefix the current menu no longer offers.
     country.value = parts.countryCode;
     const legacy = hasLegacyControls && !country.value && Boolean(parts.localNumber);
@@ -217,7 +221,8 @@
     try {
       const result = await request('user.member.phone.send', { phone: next });
       if (result?.sent) window.MemberPhone?.rememberSmsCooldown?.(result.retryAfterSeconds);
-      if (phoneValue() === next) {
+      if (phoneValue() === next && profile?.phoneVerificationRequired &&
+          !window.MemberPhone?.smsValidationMessage?.(next, profile.phoneVerificationCountryCodes)) {
         sentPhone = next;
         $('allProfileOtpCode').value = '';
         $('allProfileOtpMessage').textContent = '簡訊已發送，請輸入 6 位數驗證碼。';

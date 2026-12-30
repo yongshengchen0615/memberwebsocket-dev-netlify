@@ -74,6 +74,7 @@ async function start(consentRequired, options = {}) {
         if (typeof options.profileSaveResult === 'function') return options.profileSaveResult(payload);
         return { profile: { ...currentProfile, profileComplete: true, membershipRequired: false } };
       }
+      if (action === 'user.member.card.open' && options.recordCardOpen) return { recorded: true };
       if (action === 'user.member.phone.send' && options.phoneSendResult) return options.phoneSendResult(payload);
       if (action === 'user.member.oa.check' && options.oaCheck) return options.oaCheck();
       throw new Error(`Unexpected action: ${action}`);
@@ -747,4 +748,40 @@ test('R3-SCOPE-005: a new SMS policy during signup ends simulation, clears stale
     assert.match(get('profileCountryCode').selectedOptions[0].textContent,/未開放/);
     assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
   } finally {dom.window.close();}
+});
+
+test('AC457-007: an open edit tracks the live SMS list without losing the draft or sending a code', async () => {
+  const current = { ...profile, lineUserId: 'region-test', phone: '+886912345678', surname: '林',
+    salutation: 'mr', phoneVerificationRequired: true, phoneVerificationCountryCodes: ['+886', '+852'] };
+  let latest = current;
+  const { dom, w, calls, update } = await start(false, {
+    profile: current, loadTour: true, loadNativeMember: true, loadProfileExtension: true, recordCardOpen: true,
+    bootstrapResult: () => ({ profile: latest, terms, phoneVerificationRequired: latest.phoneVerificationRequired }),
+  });
+  const get = id => w.document.getElementById(id);
+  try {
+    get('editAllProfileButton').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const country = get('allProfileCountryCode'), phone = get('allProfilePhone');
+    const label = () => country.querySelector('option[value="+852"]').textContent;
+    assert.equal(label(), '香港 +852');
+    get('allProfileSurname').value = '王';
+    country.value = '+852';
+    country.dispatchEvent(new w.Event('change'));
+    phone.value = '61234567';
+    phone.dispatchEvent(new w.Event('input'));
+    latest = { ...current, phoneVerificationCountryCodes: ['+886'] };
+    await update();
+    assert.equal(label(), '香港 +852（未開放簡訊）');
+    get('allProfileSendCodeButton').click();
+    assert.match(get('allProfileEditMessage').textContent, /未開放/);
+    latest = current;
+    await update();
+    assert.equal(label(), '香港 +852');
+    assert.equal(country.value, '+852');
+    assert.equal(phone.value, '61234567');
+    assert.equal(get('allProfileSurname').value, '王');
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap', 'user.member.card.open',
+      'user.member.bootstrap', 'user.member.bootstrap', 'user.member.bootstrap']);
+  } finally { dom.window.close(); }
 });

@@ -18,7 +18,7 @@ const fixtureScript = String.raw`
   if(new URL(location.href).searchParams.has('regions')) profile.phoneVerificationCountryCodes=['+886','+86','+852','+853','+65','+60'];
   if (new URL(location.href).searchParams.has('withoutMacau')) profile.phoneVerificationCountryCodes=['+886','+86','+852','+65','+60'];
   if (new URL(location.href).searchParams.has('legacy')) {
-    profile.phone = '+819012345678';
+    profile.phone = new URL(location.href).searchParams.has('otherPrefix') ? '+393331234567' : '+819012345678';
     profile.phoneVerified = true;
     if (new URL(location.href).searchParams.has('blankBirthday')) profile.birthday = '';
     profile.phoneVerificationRequired = !new URL(location.href).searchParams.has('noOtp');
@@ -489,13 +489,17 @@ const retainedPhoneCases = [
   { width: 320 }, { width: 1280 },
   { width: 390, blankBirthday: true },
   { width: 375, cachedPhone: true },
+  { width: 360, cachedPhone: true, otherPrefix: true, noOtp: true },
+  { width: 412, cachedPhone: true, otherPrefix: true },
 ];
-for (const { width, blankBirthday, cachedPhone } of retainedPhoneCases) test(
+for (const { width, blankBirthday, cachedPhone, otherPrefix, noOtp } of retainedPhoneCases) test(
   'AC457-001: only six dialing options and unchanged verified legacy phone at ' + width +
   (cachedPhone ? ' with cached phone helper' : blankBirthday ? ' with blank birthday' : ''), async ({ page }) => {
   await page.route('https://**', route => route.abort());
   await page.setViewportSize({ width, height: 844 });
-  await page.goto(base + '/member/?legacy' + (cachedPhone ? '&cachedPhone' : blankBirthday ? '&blankBirthday' : ''));
+  const original = otherPrefix ? '+393331234567' : '+819012345678';
+  await page.goto(base + '/member/?legacy' + (cachedPhone ? '&cachedPhone' : '') +
+    (blankBirthday ? '&blankBirthday' : '') + (otherPrefix ? '&otherPrefix' : '') + (noOtp ? '&noOtp' : ''));
   await page.locator('#editAllProfileButton').click();
   const country = page.locator('#allProfileCountryCode');
   const expected = ['+886', '+86', '+852', '+853', '+65', '+60'];
@@ -505,8 +509,8 @@ for (const { width, blankBirthday, cachedPhone } of retainedPhoneCases) test(
   await expect(country).toBeHidden();
   await expect(country).toHaveValue('');
   await expect(page.locator('#allProfileStoredPhone')).toBeVisible();
-  await expect(page.locator('#allProfileStoredPhone')).toHaveText('+819012345678');
-  for (const id of ['profilePhone', 'phoneEditInput']) await expect(page.locator('#'+id)).toHaveValue('+819012345678');
+  await expect(page.locator('#allProfileStoredPhone')).toHaveText(original);
+  for (const id of ['profilePhone', 'phoneEditInput']) await expect(page.locator('#'+id)).toHaveValue(original);
   for (const id of ['profileCountryCode', 'phoneEditCountryCode']) await expect(page.locator('#'+id)).toHaveValue('');
   await expect(page.locator('#allProfileVerification')).toBeHidden();
   await page.evaluate(() => window.addEventListener('member-profile-updated', event => {
@@ -516,10 +520,10 @@ for (const { width, blankBirthday, cachedPhone } of retainedPhoneCases) test(
   await page.locator('#allProfileReason').fill('只需要更正姓氏');
   await page.locator('#saveAllProfileEditButton').click();
   await expect(page.locator('#allProfileEditModal')).toBeHidden();
-  expect(await page.evaluate(() => window.updatedMemberPhone)).toEqual(['+819012345678', true]);
+  expect(await page.evaluate(() => window.updatedMemberPhone)).toEqual([original, true]);
   const calls = await page.evaluate(() => window.memberQaCalls);
   expect(calls.map(c => c.action)).toEqual(['user.member.bootstrap','user.member.profile.save']);
-  expect(calls[1].payload.phone).toBe('+819012345678');
+  expect(calls[1].payload.phone).toBe(original);
   expect(calls[1].payload.birthday).toBe(blankBirthday ? '' : '06-15');
   expect(calls[1].payload.otpCode).toBeUndefined();
 });

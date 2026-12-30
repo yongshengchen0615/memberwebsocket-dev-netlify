@@ -194,6 +194,11 @@
     }
   }
 
+  function smsPolicy() {
+    const codes = state.profile?.phoneVerificationCountryCodes;
+    return JSON.stringify([state.phoneVerificationRequired, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
+  }
+
   function showStartupView(view) {
     setView(view);
     startupMark('view-' + view);
@@ -204,6 +209,7 @@
       const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
       if (!profile || signupScopeExpired) return;
+      const previousPolicy = smsPolicy();
       state.profile = profile;
       state.phoneVerificationRequired = latest.phoneVerificationRequired === true;
       nativeSignupPractice?.checkScope();
@@ -227,7 +233,7 @@
       const changed = els.memberView.classList.contains('hidden');
       renderProfile(profile);
       setView('member');
-      if (changed) announceTourReady(profile);
+      if (changed || previousPolicy !== smsPolicy()) announceTourReady(profile);
     };
     // Subscribe regardless of the initial view so later authorization and
     // membership changes render even while setup or new terms are open.
@@ -418,10 +424,6 @@
     const messages=[els.profileFormMessage,els.profilePhoneVerificationMessage,els.renewTermsMessage].map(el=>({el,text:el.textContent,className:el.className}));
     const details=[...form.querySelectorAll('details')].map(el=>({el,open:el.open}));
     const initialTerms = state.terms;
-    const smsPolicy = () => {
-      const codes = state.profile?.phoneVerificationCountryCodes;
-      return JSON.stringify([state.phoneVerificationRequired, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
-    };
     const initialPolicy = smsPolicy();
     const practice = {
       kind, completed:false, otpSentTo:'', cleanup:[],
