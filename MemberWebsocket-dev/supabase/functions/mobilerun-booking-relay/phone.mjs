@@ -1,3 +1,4 @@
+import {DESK_DEVICE,deskSpec,outcomes} from './desk-worker.mjs';
 import {directLineSpec,directLineObservation} from './direct-line.mjs';
 import {relayHeading,relayTextSha256} from './display-reference.mjs';
 import {classifyNativeReplyIntents,nativeSemanticModelTask,nativeSemanticModelResult} from './llm-reply-classifier.mjs';
@@ -879,6 +880,29 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
     // The task's apps field is not a launch acknowledgement. Reproduce
     // the successful manual handoff without touching chat or keyboard APIs.
+    async openDesk(){
+      if(deviceId!==DESK_DEVICE||!idleAndroid(await call(route,'GET',undefined,priorityReadTimeoutMs)))throw Error('DESK_BUSY');
+      let opened=false;
+      await call(route+'/apps/'+linePackage,'PUT',{},priorityReadTimeoutMs,'line_open',
+        (_,outcome,status)=>{opened=outcome==='ok'&&status===204;});
+      if(!opened)throw Error('DESK_LINE_FAILED');
+    },
+    async submitDesk(item){
+      const spec=deskSpec(item);
+      if(deviceId!==DESK_DEVICE||!spec)throw Error('DESK_UNAVAILABLE');
+      const result=await call('/tasks','POST',{deviceId,...spec,apps:[linePackage],maxSteps:36,executionTimeout:180,
+        vision:true,accessibility:true,recordingEnabled:false});
+      if(typeof result?.id!=='string'||!TASK_ID.test(result.id))throw Error('DESK_TASK_UNKNOWN');
+      return result.id;
+    },
+    async inspectDesk(taskId,ownerId){
+      if(deviceId!==DESK_DEVICE||!TASK_ID.test(taskId)||!ownerId)return 'unverified';
+      const {task}=await call('/tasks/'+taskId,'GET',undefined,priorityReadTimeoutMs)??{};
+      if(task?.id!==taskId||task.deviceId!==deviceId||task.ownerId!==ownerId||task.source!=='api')return 'unverified';
+      if(task.terminal!==true)return 'running';
+      if(task.status!=='completed'||task.succeeded!==true)return task.failureCode==='execution_timeout'?'timeout':'failed';
+      return outcomes.includes(task.output?.outcome)?task.output.outcome:'unverified';
+    },
     async foregroundDirectRoom(scope,authorize,reserve){
       const fixed=Object.freeze({...scope});
       if(!fixed.references||fixed.taskId!==null||!directLineSpec(fixed)||
@@ -927,7 +951,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
          task.ownerId!==fixed.ownerId)return reject('task_identity');
       const current=task.task===spec.task;
-      const v57=!current&&fixed.references&&task.task===directLineSpec(fixed,'v57')?.task;
+      const v57=!current&&fixed.references&&['foreground','v57'].some(v=>task.task===directLineSpec(fixed,v)?.task);
       if(!current&&!v57&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
         return reject('task_identity');
       if(task.terminal!==true)return {state:'running'};

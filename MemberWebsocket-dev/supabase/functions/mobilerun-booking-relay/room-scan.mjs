@@ -96,6 +96,10 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   }
   if(!await active())return null;
   const count=await rpc('finish',navTaskId,proofs);
+  if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
+   reader.diagnostic('room_handoff');
+   return 'desk_queued';
+  }
   if(!Number.isSafeInteger(count)||count<=0||count>proofs.length)return null;
   // The transaction already enqueued each recipient. Wake the tenant's
   // durable dispatcher once, even if multiple originals were confirmed.

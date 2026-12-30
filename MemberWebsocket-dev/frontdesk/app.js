@@ -153,7 +153,100 @@
    progress.append(step);
   }
  }
- function showBookingToolbar(visible){if(statusTabs)statusTabs.hidden=!visible||!technicianWorkspace||!!bookingId;if(viewPicker)viewPicker.hidden=!visible||technicianWorkspace||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
+ const codeForm=document.getElementById('frontdeskCodeSearch'),codeField=document.getElementById('frontdeskCodes');
+ const codeDialog=document.getElementById('frontdeskCodeResults'),codeRows=document.getElementById('frontdeskCodeRows');
+ const codeConfirm=document.getElementById('frontdeskCodeConfirm'),codeStatus=document.getElementById('frontdeskCodeStatus');
+ let codeSelection=null,codeDone=false;
+ function resetCodeSearch(){
+  if(!codeForm)return;
+  codeSelection=null;codeDone=false;codeField.value='';codeConfirm.hidden=true;
+  if(codeDialog.open)codeDialog.close();
+  codeRows.replaceChildren();codeStatus.textContent='';
+  document.getElementById('frontdeskCodeTitle').textContent='搜尋結果';
+  document.getElementById('frontdeskCodeHint').textContent='';
+ }
+ if(codeForm&&codeDialog){
+  const hint=document.getElementById('frontdeskCodeHint');
+  codeDialog.oncancel=event=>{if(busy)event.preventDefault();};
+  codeDialog.onclose=()=>{
+   const updated=codeDone;
+   resetCodeSearch();
+   if(updated&&idToken&&!busy)refresh.click();
+  };
+  document.getElementById('frontdeskCodeClose').onclick=()=>{if(!busy)codeDialog.close();};
+  codeForm.onsubmit=async event=>{
+   event.preventDefault();
+   if(codeForm.hidden||bookingPickerBlocked()||codeDialog.open)return;
+   const codes=codeField.value.trim().toLowerCase().split(/[\s,，、]+/u);
+   if(!codes.every(c=>/^[0-9a-f]{10}$/.test(c))||new Set(codes).size!==codes.length){
+    hint.textContent='請輸入不重複的完整十碼識別碼。';return;
+   }
+   const generation=epoch;
+   codeField.blur();codeField.disabled=true;lock(true);hint.textContent='正在查找待確認預約…';
+   try{
+    const data=await request('frontdesk.bookings',{bookingCodes:codes});
+    if(generation!==epoch)return;
+    const rows=data?.bookings;
+    const scan=rows?.[0]?.deskScan;
+    if(!Array.isArray(rows)||!Number.isInteger(data.limit)||data.limit<1||rows.length>data.limit||
+       new Set(rows.map(b=>b.id)).size!==rows.length||new Set(rows.map(b=>b.bookingCode)).size!==rows.length||
+       rows.some(b=>!b.id||!b.updatedAt||b.status!=='pending'||b.reviewKind!=='new'||b.cancellationPending!==false||
+        !codes.includes(b.bookingCode)||b.deskScan!==scan))throw Error('無法核對預約，請重新搜尋。');
+    hint.textContent='';
+    const marker=scan?'LINE 查驗 '+scan.slice(0,8):'';
+    document.getElementById('frontdeskCodeTitle').textContent=data.merchant+'｜搜尋結果';
+    codeStatus.textContent=(marker?marker+' · ':'')+(rows.length?'待確認 '+rows.length+' 筆，跳過 '+(codes.length-rows.length)+' 筆。':'找不到符合的待確認預約。');
+    codeRows.replaceChildren();
+    for(const b of rows){
+     const item=node('article');
+     item.append(node('strong','預約識別碼 '+b.bookingCode),node('small','待確認 · '+String(b.bookingDate||b.startAt||'').slice(0,10)+' '+(b.startTime||'')));
+     codeRows.append(item);
+    }
+    codeSelection={generation,rows,marker,total:codes.length};
+    codeConfirm.hidden=!rows.length;
+    codeConfirm.textContent='一次確認 '+rows.length+' 筆預約';
+    codeDialog.showModal();
+   }catch(error){
+    if(generation===epoch){hint.textContent=error.message;if(error.denied)failure(error);}
+   }finally{codeField.disabled=false;lock(false);}
+  };
+  codeConfirm.onclick=async()=>{
+   const picked=codeSelection;
+   if(!picked||!picked.rows.length||picked.generation!==epoch||!codeDialog.open||bookingPickerBlocked())return;
+   const {rows,marker,generation,total}=picked;
+   if(!window.confirm([marker,'確認以下 '+rows.length+' 筆預約並傳送通知？',...rows.map(b=>b.bookingCode)].filter(Boolean).join('\n')))return;
+   codeSelection=null;codeConfirm.hidden=true;lock(true);codeStatus.textContent='正在確認預約…';
+   const accepted=[];let uncertain=0;
+   try{
+    // One deliberate click. Each booking keeps its own authorization,
+    // request ID, version check, transaction and outbox dispatch.
+    for(const b of rows){
+     if(generation!==epoch)return;
+     try{
+      const result=await request('frontdesk.booking.update',{bookingId:b.id,status:'confirmed',bookingCodes:[b.bookingCode],
+       expectedUpdatedAt:b.updatedAt,requestId:crypto.randomUUID(),...(b.deskScan?{deskScan:b.deskScan}:{})});
+      if(result?.booking?.id===b.id&&result.booking.status==='confirmed'&&result.booking.bookingCode===b.bookingCode)
+       accepted.push(b.bookingCode);
+      else uncertain++;
+     }catch(error){
+      if(generation!==epoch)return;
+      if(error.denied){failure(error);return;}
+      if(error.uncertain)uncertain++;
+     }
+    }
+    if(generation!==epoch)return;
+    codeDone=true;codeRows.replaceChildren();
+    for(const id of accepted)codeRows.append(node('p',id+' 已確認'));
+    codeStatus.textContent='已確認 '+accepted.length+' 筆，跳過 '+(total-accepted.length-uncertain)+' 筆。'+(uncertain?'另有 '+uncertain+' 筆結果未明，請重新整理。':'');
+   }finally{lock(false);}
+  };
+ }
+ function showBookingToolbar(visible){
+  if(codeForm){
+   codeForm.hidden=!visible||!!bookingId||frontdeskPolicy.codeSearch!==true;
+   if(!visible&&!codeDone)resetCodeSearch();
+  }
+  if(statusTabs)statusTabs.hidden=!visible||!technicianWorkspace||!!bookingId;if(viewPicker)viewPicker.hidden=!visible||technicianWorkspace||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
  function lockButton(button){
   if(button.dataset.frontdeskLockPrevious===undefined)button.dataset.frontdeskLockPrevious=button.disabled?'disabled':'enabled';
   button.disabled=true;
@@ -239,7 +332,7 @@
   const invalidIdentity=['FRONTDESK_IDLE_EXPIRED','AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
-   epoch++;stopSync();closeBookingEditor(true);closeRejectionDialog?.(true,false);list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
+   epoch++;stopSync();closeBookingEditor(true);resetCodeSearch();closeRejectionDialog?.(true,false);list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
    clearPrivateHistory();
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
@@ -528,6 +621,9 @@
    const dateLabel=node('p','預約日期：'+(date||'待確認'));dateLabel.className='frontdesk-time';
    const timeLabel=node('p','預約時間：'+(startTime||'待確認')+(endTime?' – '+endTime:''));timeLabel.className='frontdesk-time';
    times.append(dateLabel,timeLabel);
+   if(/^[0-9a-f]{10}$/.test(booking.bookingCode||'')){
+    const code=node('p','預約識別碼：'+booking.bookingCode);code.className='frontdesk-code-label';times.append(code);
+   }
    const badge=node('span',booking.cancellationPending?'取消待審核':labels[booking.status]||booking.status||'待確認');
    badge.className='frontdesk-badge';badge.dataset.status=booking.status||'pending';
    const kind=node('span',bookingReviewKind(booking)==='modification'?'修改預約':'新預約');
@@ -1076,7 +1172,7 @@
   const stale=()=>generation!==epoch||(expectedSyncGeneration!==undefined&&expectedSyncGeneration!==syncGeneration);
   let data=verifiedNotifyState??await request('frontdesk.bootstrap',{syncLineName,includeSharedStores:true});if(stale())return false;
   let applicationError=null;
-  if(applyOnEntry&&!data.staff&&frontdeskPolicy?.notificationReady!==false){
+  if(applyOnEntry&&!data.staff&&!data.deskVisit&&frontdeskPolicy?.notificationReady!==false){
    status.textContent='正在送出櫃檯資格申請…';
    try{
     await request('frontdesk.apply',{},true);
@@ -1095,6 +1191,7 @@
   account.replaceChildren();list.replaceChildren();showBookingToolbar(false);
   const history=document.getElementById('frontdeskConflictHistory');
   const person=data.staff;
+  if(!person||person.status!=='approved'||person.permissionMode!=='review'||person.id!==verifiedStaffId)resetCodeSearch();
   if(frontdeskPolicy.idlePolicyVersion===3&&!routedSelected&&person?.status==='approved'&&person.permissionMode==='review'){
    await request('frontdesk.idle',{idleSelect:true});if(stale())return false;routedSelected=true;
   }
@@ -1315,6 +1412,6 @@
   cacheReturn='waiting';idleWasHidden=document.hidden;
   resumeIdleAfterReturn(true);
  });
- window.addEventListener('pagehide',()=>{cacheReturn='suspended';idleReturnPending=false;stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);closeRejectionDialog?.(true,false);idToken=null;account.replaceChildren();list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
+ window.addEventListener('pagehide',()=>{resetCodeSearch();cacheReturn='suspended';idleReturnPending=false;stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);closeRejectionDialog?.(true,false);idToken=null;account.replaceChildren();list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

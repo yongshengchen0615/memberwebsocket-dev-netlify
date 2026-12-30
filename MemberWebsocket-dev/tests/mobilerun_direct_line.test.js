@@ -556,3 +556,73 @@ test('AC513-OPEN-03: preserve the exact v57 task and its coverage contract witho
   assert.equal(h.notices,Number(mode==='exact'),mode);
  }
 });
+
+test('AC519 read three incoming replies, match a configured rich menu label and skip a missed search',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ const {task}=directLineSpec({chat,ownerId,scanId,references:[reference,sendId,jobId]});
+ assert.match(task,/最多三則/);
+ const {deskSpec,deskTick,DESK_DEVICE}=await import(root+'desk-worker.mjs');
+ const entry={chat,menu:'資格申請',limit:3,codes:[bookingCode,'1234567890','fff011bee1'],merchant:'合成商家',scanId};
+ const spec=deskSpec(entry);
+ for(const part of [chat,entry.menu,entry.codes.join(' '),'預約識別碼','確認預約','找不到','LINE 查驗 '+scanId.slice(0,8)])assert.ok(spec.task.includes(part),part);
+ assert.ok(deskSpec({...entry,limit:5,codes:[...entry.codes,'0000000000','0000000001']}));
+ for(const bad of [{menu:''},{chat:'a\nb'},{codes:['123']},{codes:[bookingCode,bookingCode]},{codes:[...entry.codes,'0000000000']},{scanId:''}])assert.equal(deskSpec({...entry,...bad}),null);
+ assert.notEqual(DESK_DEVICE,deviceId);
+ const calls=[],call=async(action,l,scan,task,reason)=>{
+  calls.push([action,l,scan,task,reason]);
+  if(action==='acquire')return {lease:'held',phase:'owned',active:{scanId,taskId:navId}};
+  if(action==='next')return null;
+  return true;
+ };
+ let stopped=0;
+ const phone={status:async()=>({state:'ready',busy:false}),inspectDesk:async()=> 'not_found',stop:async()=>stopped++};
+ await deskTick({phone,ownerId,call});
+ assert.ok(calls.some(c=>c[0]==='finish'&&c[2]===scanId&&c[3]===navId&&c[4]==='not_found'));
+ assert.equal(calls.at(-1)[0],'release');
+ assert.equal(stopped,1);
+});
+
+test('AC519 Phone2 boots only when stopped, sends one bound task, waits through ambiguity and closes only its boot',async()=>{
+ const {deskTick,DESK_DEVICE}=await import(root+'desk-worker.mjs');
+ const {mobilerunPhone}=await import(root+'phone.mjs');
+ const item={merchant:'合成商家',chat,menu:'資格申請',scanId,codes:[bookingCode],limit:12};
+ const calls=[],api=[];
+ let work=null,state='stopped',running=false,submitted=false,queued=true;
+ const phone=mobilerunPhone({key:'fixture',deviceId:DESK_DEVICE,fetchImpl:async(url,options)=>{
+  const path=url.split('/v1/')[1];api.push([path,options.method]);
+  if(path==='devices/'+DESK_DEVICE)return Response.json({id:DESK_DEVICE,platform:'android',state,activeTaskId:running?navId:null});
+  if(path.endsWith('/resume')||path.endsWith('/stop')||path.endsWith('/apps/jp.naver.line.android'))return new Response(null,{status:204});
+  if(path==='tasks'){
+   const request=JSON.parse(options.body);
+   assert.equal(request.deviceId,DESK_DEVICE);assert.equal(request.recordingEnabled,false);
+   assert.deepEqual(request.apps,['jp.naver.line.android']);assert.equal(submitted,false);submitted=true;
+   return Response.json({id:navId});
+  }
+  if(path==='tasks/'+navId)return Response.json({task:{id:navId,ownerId,deviceId:DESK_DEVICE,source:'api',status:'completed',terminal:true,succeeded:true,output:{outcome:'confirmed'}}});
+  assert.fail('unexpected provider call');
+ }});
+ const call=async(a,l,s,t,r)=>{
+  calls.push([a,s,t,r]);
+  if(a==='acquire')return work;
+  if(a==='next')return queued?item:null;
+  if(a==='bind'){assert.equal(s,scanId);assert.equal(t,navId);queued=false;}
+  return true;
+ };
+ const tick=()=>deskTick({call,ownerId,phone});
+ assert.equal(await tick(),false);assert.equal(api.length,0);
+ work={lease:'1',phase:'off'};state='ready';await tick();
+ assert.equal(calls.at(-2)[3],'external_busy');assert.equal(api.length,1);
+ state='stopped';await tick();assert.ok(api.at(-1)[0].endsWith('/resume'));
+ state='ready';work={lease:'2',phase:'starting'};await tick();
+ assert.deepEqual(calls.slice(-4).map(x=>x[0]),['next','submit','bind','release']);
+ work={lease:'3',phase:'owned',active:{scanId,taskId:null,expired:false}};
+ await tick();assert.equal(calls.at(-2)[0],'acquire');
+ work.active.taskId=navId;running=true;await tick();
+ assert.equal(calls.at(-2)[0],'acquire');
+ running=false;await tick();
+ assert.deepEqual(calls.slice(-4).map(x=>x[0]),['finish','next','stop','release']);
+ assert.equal(calls.at(-4)[3],'confirmed');
+ assert.ok(api.at(-1)[0].endsWith('/stop'));assert.equal(api.filter(x=>x[0]==='tasks').length,1);
+ work={lease:'4',phase:'stopping'};state='stopped';await tick();
+ assert.equal(calls.at(-2)[0],'stopped');
+});
