@@ -2166,6 +2166,21 @@ test('R3 narrow booking tutorial highlights the current real controls and keeps 
   await step('.participant-card[data-participant-index="0"] .service-picker-fieldset','選擇服務');
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
   await step('.participant-card[data-participant-index="0"] .service-picker-fieldset','選擇服務');
+  // AC961-R4: only the parent uses display:none. Tab must skip each concealed
+  // child and a queued click must not start a service or issue a slot read.
+  const triggers=first.locator('#servicePicker .service-category-trigger');
+  const concealed=first.locator('#servicePicker .service-add-button').first();
+  await expect(concealed).toBeHidden();
+  await triggers.first().focus();await page.keyboard.press('Tab');
+  const moved=await triggers.nth(1).evaluate(button=>document.activeElement===button);
+  const ignored=await concealed.evaluate(button=>{
+   let handled=false;
+   button.addEventListener('click',()=>{handled=true;},{once:true});
+   button.click();
+   return !handled;
+  });
+  expect({moved,ignored}).toEqual({moved:true,ignored:true});
+  expect(await page.evaluate(()=>fixtureSlotStreams.length)).toBe(0);
   await first.getByRole('button',{name:'腳底（1）',exact:true}).click();
   await step('.participant-card[data-participant-index="0"] [data-service-category-open="true"] .service-picker','增加');
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
