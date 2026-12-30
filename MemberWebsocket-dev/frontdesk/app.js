@@ -156,6 +156,7 @@
  const codeForm=document.getElementById('frontdeskCodeSearch'),codeField=document.getElementById('frontdeskCodes');
  const codeDialog=document.getElementById('frontdeskCodeResults'),codeRows=document.getElementById('frontdeskCodeRows');
  const codeConfirm=document.getElementById('frontdeskCodeConfirm'),codeStatus=document.getElementById('frontdeskCodeStatus');
+ const codeSubmit=codeForm?.querySelector('button[type="submit"]');
  let codeSelection=null,codeDone=false;
  function resetCodeSearch(){
   if(!codeForm)return;
@@ -169,6 +170,9 @@
   const hint=document.getElementById('frontdeskCodeHint');
   codeDialog.oncancel=event=>{if(busy)event.preventDefault();};
   codeDialog.onclose=()=>{
+   // A programmatic reset already cleared the old selection. Its queued close
+   // event must not erase a later authorized draft or a new result.
+   if(codeDialog.open||(!codeSelection&&!codeDone))return;
    const updated=codeDone;
    resetCodeSearch();
    if(updated&&idToken&&!busy)refresh.click();
@@ -202,9 +206,9 @@
      item.append(node('strong','預約識別碼 '+b.bookingCode),node('small','待確認 · '+String(b.bookingDate||b.startAt||'').slice(0,10)+' '+(b.startTime||'')));
      codeRows.append(item);
     }
-    codeSelection={generation,rows,marker,total:codes.length};
+    codeSelection={generation,rows,total:codes.length};
     codeConfirm.hidden=!rows.length;
-    codeConfirm.textContent='一次確認 '+rows.length+' 筆預約';
+    codeConfirm.textContent='一次確認 '+rows.length+' 筆預約並通知';
     codeDialog.showModal();
    }catch(error){
     if(generation===epoch){hint.textContent=error.message;if(error.denied)failure(error);}
@@ -213,8 +217,7 @@
   codeConfirm.onclick=async()=>{
    const picked=codeSelection;
    if(!picked||!picked.rows.length||picked.generation!==epoch||!codeDialog.open||bookingPickerBlocked())return;
-   const {rows,marker,generation,total}=picked;
-   if(!window.confirm([marker,'確認以下 '+rows.length+' 筆預約並傳送通知？',...rows.map(b=>b.bookingCode)].filter(Boolean).join('\n')))return;
+   const {rows,generation,total}=picked;
    codeSelection=null;codeConfirm.hidden=true;lock(true);codeStatus.textContent='正在確認預約…';
    const accepted=[];let uncertain=0;
    try{
@@ -259,6 +262,9 @@
  }
  function syncBookingPicker(){
   const blocked=bookingPickerBlocked();
+  for(const control of [codeField,codeSubmit,codeConfirm]){
+   if(control&&control.disabled!==blocked)control.disabled=blocked;
+  }
   for(const button of statusTabs?.querySelectorAll('[data-view]')||[]){
    if(button.disabled!==blocked)button.disabled=blocked;
   }
@@ -791,9 +797,21 @@
    if(typeof revision!=='string'||!/^[0-9]+$/.test(revision))throw Error('無法確認預約資料版本。');
    if(syncRevision!==revision){
     // Only accept the revision after all authorized booking reads succeed.
+    // Store and target are fixed for this document. Only the typed codes can
+    // survive a same-session refresh, never the scan or a confirmed result.
+    const reviewer=verifiedStaffId;
+    const draft=reviewer&&codeForm&&!codeForm.hidden&&!codeDone&&(!codeSelection||codeDialog.open)
+     ?codeField.value:'';
     syncRefreshing=true;syncBookingPicker();
+    if(!codeDone)resetCodeSearch();
     const reloaded=await load({expectedSyncGeneration:generation});
-    if(reloaded&&generation===syncGeneration&&canSync())syncRevision=revision;
+    if(reloaded&&generation===syncGeneration&&canSync()){
+     syncRevision=revision;
+     if(draft&&token===idToken&&reviewer===verifiedStaffId&&!codeForm.hidden&&!codeField.value){
+      codeField.value=draft;
+      document.getElementById('frontdeskCodeHint').textContent='預約清單已更新，請重新搜尋識別碼。';
+     }
+    }
    }
    syncFailures=0;
   }catch(error){
