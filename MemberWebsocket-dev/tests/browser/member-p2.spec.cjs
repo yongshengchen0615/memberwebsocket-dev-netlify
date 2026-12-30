@@ -230,7 +230,7 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await page.evaluate(surface=>{
       const tiers=[
         {key:'general',label:'一般會員',styleKey:'forest',offers:[{kind:'ticket',title:'一般級券',startsOn:'2026-11-01',endsOn:'2026-11-30'}]},
-        {key:'silver',label:'銀級會員',styleKey:'lavender',offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-15',endsOn:'2026-11-15'}]},
+        {key:'silver',label:'銀級會員',styleKey:'lavender',privileges:{maxOnlineBookingDays:30},offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-15',endsOn:'2026-11-15'}]},
         {key:'gold',label:'金級會員',styleKey:'cherry',offers:[]},
         {key:'platinum',label:'白金會員',styleKey:'ocean',offers:[{kind:'ticket',title:'白金優惠',startsOn:'2026-11-03',endsOn:'2026-11-30'}]}
       ];
@@ -305,6 +305,12 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     }
     await expect(widget.locator('[data-member-monthly-tier-tabs] button[aria-pressed="true"] .member-monthly-tab-count')).toHaveText('1');
     await expect(widget.locator('[data-member-monthly-tier-tabs] button.is-current')).toHaveAttribute('aria-label',/目前會員階級/);
+    // AC-446-06: all five portals use the shared heading only for visible benefits.
+    const title=widget.getByRole('heading',{level:5,name:'會員專屬禮遇',exact:true});
+    await expect(title).toBeVisible();
+    await expect(widget).not.toContainText('階級特權');
+    await expect(widget.locator('.member-monthly-privilege-value')).toHaveText('30 天');
+    expect(await title.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth)).toBe(true);
     const palette = await widget.evaluate(node=>{
       const rgb=str=>[...String(str).matchAll(/\d+(?:\.\d+)?/g)].slice(0,3).map(m=>Number(m[0]));
       const luminance=c=>rgb(c).map(n=>{const v=n/255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;})
@@ -320,6 +326,8 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
         heading:contrast(a.foreground,getComputedStyle(node.querySelector('summary')).backgroundColor),
         tab:contrast(b.foreground,b.background),
         offer:contrast(c.foreground,p.background),
+        benefits:contrast(getComputedStyle(node.querySelector('.member-monthly-privilege-title')).color,
+          getComputedStyle(node.querySelector('.member-monthly-privilege-group')).backgroundColor),
         surface:getComputedStyle(node).backgroundColor,
         tabBackground:b.background
       };
@@ -327,6 +335,7 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     expect(palette.heading).toBeGreaterThanOrEqual(4.5);
     expect(palette.tab).toBeGreaterThanOrEqual(4.5);
     expect(palette.offer).toBeGreaterThanOrEqual(4.5);
+    expect(palette.benefits).toBeGreaterThanOrEqual(4.5);
     const surfaceRGB=Number(palette.surface.match(/\d+/)?.[0]||0);
     expect(theme==='dark'?surfaceRGB<100:surfaceRGB>200).toBe(true);
     await expect(widget.locator('[data-member-monthly-tier-overview] .member-monthly-tier')).toHaveCount(1);
@@ -336,6 +345,7 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await expect(widget.locator('[data-member-monthly-tier-overview]')).not.toContainText('一般級券');
     await widget.locator('[data-member-monthly-tier-tabs] button').first().click();
     await expect(widget.locator('[data-member-monthly-tier-overview]')).toContainText('一般級券');
+    await expect(widget.locator('.member-monthly-privilege-title')).toHaveCount(0);
     await widget.locator('[data-member-monthly-tier-tabs] button').last().click();
     await expect(widget.locator('[data-member-monthly-tier-overview]')).toContainText('白金優惠');
     await expect(widget.locator('[data-member-monthly-ticket-claim]')).toHaveCount(0);
@@ -365,6 +375,11 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     expect(compactLayout.contained).toBe(true);
     expect(compactLayout.height).toBeLessThanOrEqual(66);
     await info.attach('compact-monthly-tier-'+surface,{body:await widget.screenshot(),contentType:'image/png'});
+    await widget.evaluate((root,surface)=>window.MemberMonthlyTierBenefits.bind(root,
+      {supabaseUrl:location.origin,business:'QA',membershipTierEnabled:false},'qa-id-token',
+      {lineUserId:'QA-A',tierKey:'silver',status:'active',profileComplete:true},surface),surface);
+    await expect(widget).toBeHidden();
+    expect(await page.evaluate(()=>window.__tierRequests.length)).toBe(1);
   });
 }
 

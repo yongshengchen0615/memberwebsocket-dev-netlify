@@ -59,7 +59,7 @@
       ].filter(([label, value]) => Number.isInteger(value) && (value > 0 || label === '最少提前預約'));
       if (rows.length > 0) {
         const group = element('section', 'member-monthly-privilege-group');
-        group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));
+        group.append(element('h5', 'member-monthly-privilege-title', '會員專屬禮遇'));
         const list = element('dl', 'member-monthly-privilege-grid');
         for (const [label, value, unit, prefix, explanation] of rows) {
           const item = element('div', 'member-monthly-privilege-item');
