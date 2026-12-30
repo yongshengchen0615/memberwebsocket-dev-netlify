@@ -34,6 +34,10 @@ test('application entry pages do not render escaped newline text', () => {
 
 test('AC457: member identity changes and retained phone handling use refreshed scripts', () => {
   const html = read('member/index.html');
+  for (const file of ['../member-system.js','../business-context.js','./app.js']) {
+    const script = html.split('src="' + file + '?')[1]?.split('"')[0];
+    assert.ok(script?.includes('membership-restore=20261230-1'), file);
+  }
   assert.match(html, /\.\/app\.js\?[^"]+member-identity=20261230-1/);
   assert.match(html, /\.\/profile-unified-edit\.js\?[^"]+member-regions=20261230-4/);
 });

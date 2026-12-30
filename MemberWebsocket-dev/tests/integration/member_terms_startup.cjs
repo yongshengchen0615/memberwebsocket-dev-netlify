@@ -1076,3 +1076,55 @@ for (const change of ['member switch','missing identity','access revocation']) t
     assert.equal(Boolean(get('nativePagePracticeNotice')),change==='member switch');
   }finally{w.dispatchEvent(new w.Event('pagehide'));dom.window.close();}
 });
+
+for (const mode of ['failed read','missing identity','same member','session ended','new session','other shop']) test('AC457-015: regrant rejects stale reads and requires a fresh profile, '+mode,async t=>{
+  const old = Promise.withResolvers(), fresh = Promise.withResolvers();
+  const active = {...legacyMember,status:'active'};
+  const {w,get,open,update,calls} = await startProfileEdit(t,{
+    config:{business:'fixture-shop',grantedFeatures:{membership:true}},
+    bootstrapResult:n=>n===2?old.promise:n===3?fresh.promise:{profile:active,terms}
+  });
+  const grant = membership=>w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{membership}}}));
+  const closed = () => {
+    assert.ok(get('editAllProfileButton').disabled);
+    assert.ok(get('allProfileEditModal').classList.contains('hidden'));
+    assertProfileCleared(get);
+  };
+  const late = update();
+  grant(false);
+  closed();
+  await assert.rejects(update(),/會員功能尚未開放/);
+  assert.equal(calls.filter(c=>c.action==='user.member.bootstrap').length,2);
+  grant(true);
+  closed();
+  old.resolve({profile:otherMember,terms});
+  await late;
+  closed();
+  const pending = update();
+  closed();
+  if(mode==='failed read'){
+    fresh.reject(Error('fixture unavailable'));
+    await assert.rejects(pending,/fixture unavailable/);
+  }else if(['missing identity','new session','other shop'].includes(mode)){
+    const previous = w.MemberSystem.getSession;
+    if(mode==='new session')w.MemberSystem.getSession=()=>({...previous(),idToken:'other-session'});
+    if(mode==='other shop')w.MemberSystem.getSession=()=>({...previous(),config:{business:'other-shop'}});
+    fresh.resolve({profile:mode==='missing identity'?{...active,lineUserId:''}:active,terms});
+    await assert.rejects(pending,/無法確認目前的會員資料/);
+    w.MemberSystem.getSession=previous;
+  }else{
+    if(mode==='session ended')w.dispatchEvent(new w.Event('member:access-ended'));
+    fresh.resolve({profile:active,terms});
+    await pending;
+  }
+  if(mode!=='same member'){
+    closed();
+    if(mode==='session ended')return;
+    await update();
+  }
+  assert.equal(get('editAllProfileButton').disabled,false);
+  await open();
+  assert.equal(get('allProfileStoredPhone').textContent,legacyMember.phone);
+  assert.equal(get('allProfileReason').value,'');
+  assert.ok(calls.every(c=>['user.member.bootstrap','user.member.card.open'].includes(c.action)));
+});

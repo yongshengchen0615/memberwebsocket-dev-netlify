@@ -204,11 +204,37 @@
     startupMark('view-' + view);
     showStartupDiagnostics();
     const config = state.config, idToken = state.idToken;
+    // Public discovery can reopen this tab before the authorized profile arrives.
+    // Keep the old card hidden and invalidate reads even across a same-user regrant.
+    const business = config.business;
+    const canRestore = () => {
+      const session = window.MemberSystem.getSession?.('member');
+      return Boolean(idToken) && session?.idToken === idToken && session.config?.business === business &&
+        config.business === business && (window.BusinessContext?.slug || business) === business &&
+        window.BusinessContext?.allows?.('membership') !== false;
+    };
+    let grant = { allowed: true, pending: false };
+    window.addEventListener('business:features-changed', event => {
+      const membership = event.detail?.features?.membership;
+      if (membership === false) {
+        grant = { allowed: false, pending: true };
+        els.memberView.classList.add('hidden');
+      } else if (membership === true) grant.allowed = true;
+    });
+    window.addEventListener('member:access-ended', () => { signupScopeExpired = true; }, { once: true });
     const update = async () => {
       if (signupScopeExpired) return;
-      const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      const current = grant;
+      if (!current.allowed || (current.pending && !canRestore())) throw Error('會員功能尚未開放。');
+      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap');
+      if (current !== grant || signupScopeExpired) return;
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
-      if (!profile || signupScopeExpired) return;
+      if (current.pending && (!canRestore() || profile?.status !== 'active' ||
+          typeof profile.lineUserId !== 'string' || !profile.lineUserId.trim() ||
+          typeof profile.profileComplete !== 'boolean' || typeof profile.membershipRequired !== 'boolean')) {
+        throw Error('無法確認目前的會員資料。');
+      }
+      if (!profile) return;
       const previousPolicy = smsPolicy();
       const contactChanged = state.profile?.lineUserId !== profile.lineUserId || state.profile?.phone !== profile.phone;
       state.profile = profile;
@@ -220,21 +246,24 @@
       if (latest.consentRequired && profile.profileComplete) {
         const changed = els.termsRenewView.classList.contains('hidden');
         setView('termsRenew');
-        if (changed) announceTourReady(profile);
+        if (changed || current.pending) announceTourReady(profile);
+        current.pending = false;
         return;
       }
       if (!profile.profileComplete || profile.membershipRequired) {
-        if (!els.memberView.classList.contains('hidden')) {
+        if (current.pending || !els.memberView.classList.contains('hidden')) {
           setView('profileSetup');
           announceTourReady(profile);
         }
+        current.pending = false;
         return;
       }
-      if (await returnAfterJoin(profile)) return;
+      if (await returnAfterJoin(profile) || current !== grant || signupScopeExpired) return;
       const changed = els.memberView.classList.contains('hidden');
       renderProfile(profile);
       setView('member');
-      if (changed || contactChanged || previousPolicy !== smsPolicy()) announceTourReady(profile);
+      if (changed || current.pending || contactChanged || previousPolicy !== smsPolicy()) announceTourReady(profile);
+      current.pending = false;
     };
     // Subscribe regardless of the initial view so later authorization and
     // membership changes render even while setup or new terms are open.
