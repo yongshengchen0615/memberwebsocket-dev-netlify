@@ -27,7 +27,9 @@ export function directLineSpec({chat,scanId,ownerId,reference,references},versio
        !Array.isArray(references)||!references.length||references.length>10||
        !references.every(r=>relayHeading({eventKind:'created',replyReference:r})))return null;
     const prefixes=[...new Set(references.map(r=>r.slice(0,2)))].sort().join('、');
-    if(version==='current')return {task:[
+    if(version==='current'||version==='v57')return {task:[
+      version==='current'?
+      '只讀 Android 的 LINE 原生 App。目標聊天室是 '+JSON.stringify(chat)+'。已啟動 LINE，等載入完成。若正顯示該對話就留在原處，否則到「聊天」分頁。先在聊天清單找完整房名，找不到再從聊天分頁上方搜尋，選唯一相符的聊天室。搜尋頁只看聊天結果。只進此房。空白輸入框的提示字不是草稿。':
       '只讀 Android 的 LINE 原生 App。未在前景先開 LINE。若已在 '+JSON.stringify(chat)+' 就留在原處，否則從聊天清單或搜尋進入唯一同名聊天室。只進此房。',
       '先收起空白鍵盤，回到最新訊息。已在底部不用動，否則點右下向下箭頭或捲到底。只看對話，忽略閒聊、轉傳、自答、取消通知。',
       '找對方用 LINE 原生引用回覆我方新預約的氣泡。全部 '+references.length+' 筆待查，別停在第一筆。前兩碼「'+prefixes+'」只供定位，可能重複。',

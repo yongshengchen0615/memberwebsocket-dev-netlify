@@ -3284,6 +3284,12 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
    let sending,read,replies,posts;
    const fetchImpl=async(url,options)=>{
     const host='https://api.mobilerun.ai/v1';
+    if(url===host+'/devices/'+device+'/apps/jp.naver.line.android'&&options.method==='PUT'){
+     assert.equal(sending,null);
+     assert.equal(posts.length,0);
+     assert.deepEqual(JSON.parse(options.body),{});
+     return new Response(null,{status:204});
+    }
     if(url===host+'/tasks'&&options.method==='POST'){
      const {task}=JSON.parse(options.body);
      if(!sending){posts.push(task);return Response.json({id:read});}

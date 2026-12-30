@@ -87,6 +87,7 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   }
   if(!proofs.length)return await discard(replies?'room_no_match':'room_source_missing');
   if(!navTaskId){
+   if(await phone.foregroundDirectRoom(scope,active,reserve)!==true)return await discard('room_launch_unverified');
    submitted=true;
    const task=await phone.submitDirectRead(scope,active,reserve);
    if(!validTask(task)||await rpc('bind',task)!==true)return 'llm_navigation_uncertain';

@@ -877,6 +877,32 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       await permitted();
       return result;
     },
+    // The task's apps field is not a launch acknowledgement. Reproduce
+    // the successful manual handoff without touching chat or keyboard APIs.
+    async foregroundDirectRoom(scope,authorize,reserve){
+      const fixed=Object.freeze({...scope});
+      if(!fixed.references||fixed.taskId!==null||!directLineSpec(fixed)||
+         typeof authorize!=='function'||typeof reserve!=='function')return false;
+      // A live scope lookup supplies both authorization and remaining lease
+      // time. Keep a full submit and bind budget after each device call.
+      const windowMs=async()=>{
+        const started=now(),[allowed,budget]=await Promise.all([authorize(fixed),reserve(fixed)]);
+        if(allowed!==true||!Number.isSafeInteger(budget)||budget>45000)return 0;
+        return Math.min(priorityReadTimeoutMs,Math.floor(budget-(now()-started)-replyPostBudgetMs));
+      };
+      try{
+        const probeMs=await windowMs();
+        if(probeMs<1)return false;
+        const device=await call(route,'GET',undefined,probeMs);
+        if(!idleAndroid(device))return false;
+        const launchMs=await windowMs();
+        if(launchMs<1)return false;
+        let opened=false;
+        await observe('direct_line_foreground',()=>call(route+'/apps/'+linePackage,'PUT',{},launchMs,'line_open',
+          (_,outcome,status)=>{opened=outcome==='ok'&&status===204;}));
+        return opened&&await windowMs()>0;
+      }catch{return false;}
+    },
     // Navigation and reading are one read-only device task. Only the
     // room, a two-character locator and a per-scan marker go to the agent.
     async submitDirectRead(scope,authorize,reserve){
@@ -901,7 +927,8 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       if(task?.id!==fixed.taskId||task.deviceId!==deviceId||task.source!=='api'||
          task.ownerId!==fixed.ownerId)return reject('task_identity');
       const current=task.task===spec.task;
-      if(!current&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
+      const v57=!current&&fixed.references&&task.task===directLineSpec(fixed,'v57')?.task;
+      if(!current&&!v57&&(!fixed.references||!['v56','v55'].some(v=>task.task===directLineSpec(fixed,v)?.task)))
         return reject('task_identity');
       if(task.terminal!==true)return {state:'running'};
       // A failed provider execution is different from a lost POST, a busy
@@ -910,7 +937,7 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
          (task.failureCode==='execution_timeout'||(task.failureCode==null&&task.message==='Task execution timed out after 115 seconds')))
         return {state:'timeout'};
       if(task.status!=='completed'||task.succeeded!==true)return reject('task_failed');
-      const observed=directLineObservation(task,fixed.chat,current&&Boolean(fixed.references));
+      const observed=directLineObservation(task,fixed.chat,Boolean((current||v57)&&fixed.references));
       if(!observed)return reject(task.output==null?'message_unverified':'output_unverified');
       return await authorize(fixed)===true?{state:'observed',...observed}:null;
     },

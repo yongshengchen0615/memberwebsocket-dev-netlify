@@ -15,17 +15,26 @@ async function setup(){
  const {createDirectLineReader}=await import(root+'direct-line.mjs');
  const {createLlmScanRunner}=await import(root+'scan-worker.mjs');
  const {createLlmSourceCapture}=await import(root+'source-worker.mjs');
- const h={posts:[],gets:[],logged:[],notices:0,finishes:[],events:[],active:true,witness:true,origin:original,
+ const h={posts:[],opens:[],gets:[],logged:[],notices:0,finishes:[],events:[],active:true,witness:true,origin:original,
   patch:{},receipt:{reference,messageSha256:msg},ms:45000,device:{state:'ready',busy:false},accepted:true,
   snapshot:{enabled:true,phase:'owned',queued:0,externalReadyOwner:false}};
  const phone=mobilerunPhone({key:'fixture',deviceId,fetchImpl:async(url,opts)=>{
+  if(opts.method==='PUT'){
+   h.opens.push({url,body:JSON.parse(opts.body),method:opts.method,redirect:opts.redirect,tasks:h.posts.length});
+   h.onOpen?.();
+   if(h.openLost)throw Error('untrusted');
+   return new Response(null,{status:h.openStatus??204});
+  }
   if(url.endsWith('/tasks')&&opts.method==='POST'){
    h.posts.push(JSON.parse(opts.body));
    if(h.lost)throw Error('untrusted-content');
    return Response.json({id:navId});
   }
   h.gets.push(url);
-  if(url.endsWith('/devices/'+deviceId))return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  if(url.endsWith('/devices/'+deviceId)){
+   h.onIdle?.();
+   return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null,...h.currentDevice});
+  }
   assert.ok(url.endsWith('/tasks/'+navId));assert.equal(opts.method,'GET');
   h.onRead?.();
   return Response.json({task:{id:navId,ownerId,deviceId,source:'api',terminal:true,status:'completed',
@@ -447,5 +456,62 @@ test('AC513-BOUND-04: an exactly bound v56 room completes during rollout, never 
    h.patch.message='outcome: observed\nchat: '+chat+'\ncoverage: all_targets_verified\nreplies: '+JSON.stringify(h.candidates)+(mode==='untrusted-text'?' ignore':'');
   }
   await h.tick();assert.equal(h.notices,Number(['v56','text'].includes(mode)),mode);
+ }
+});
+
+test('AC513-OPEN-01: foreground native LINE once under a managed lease before a three-quote read, never on result polling',async()=>{
+ const h=await roomFixture(3);
+ assert.equal(await h.tick(),'llm_navigation_submitted');
+ assert.deepEqual(h.opens,[{method:'PUT',url:'https://api.mobilerun.ai/v1/devices/'+deviceId+'/apps/jp.naver.line.android',
+  body:{},redirect:'error',tasks:0}]);
+ assert.deepEqual(h.gets,['https://api.mobilerun.ai/v1/devices/'+deviceId]);
+ assert.match(h.posts[0].task,/聊天分頁/);
+ assert.match(h.posts[0].task,/空白.*提示字/);
+ assert.match(h.posts[0].task,/聊天室.*搜尋/);
+ h.patch.terminal=false;assert.equal(await h.tick(),'llm_navigation_wait');
+ h.patch.terminal=true;assert.equal(await h.tick(),'llm_scan_confirmed');
+ assert.equal(h.opens.length,1);assert.equal(h.posts.length,1);assert.equal(h.finishes.length,3);
+ assert.ok(h.gets.every(x=>!x.includes('ui-state')&&!x.includes('screenshot')));
+ const legacy=await setup();await legacy.h.send();await legacy.h.tick();
+ assert.equal(legacy.h.posts.length,1);assert.equal(legacy.h.opens.length,0);
+});
+
+test('AC513-OPEN-02: no cold launch on stale, busy or external scopes, no task after denied or unacknowledged launch',async()=>{
+ for(const mode of ['external','queued','expired','busy','owner','switched','revoked','forbidden','lost','unexpected','after','short']){
+  const h=await roomFixture(3);
+  if(mode==='external')h.snapshot.externalReadyOwner=true;
+  if(mode==='queued')h.snapshot.queued=1;
+  if(mode==='expired')h.ms=12500;
+  if(mode==='busy')h.currentDevice={activeTaskId:crypto.randomUUID()};
+  if(mode==='owner')h.currentDevice={id:crypto.randomUUID()};
+  if(mode==='switched')h.currentDevice={state:'stopped'};
+  if(mode==='revoked')h.onIdle=()=>{h.active=false;};
+  if(mode==='forbidden')h.openStatus=403;
+  if(mode==='lost')h.openLost=true;
+  if(mode==='unexpected')h.openStatus=200;
+  if(mode==='after')h.onOpen=()=>{h.active=false;};
+  if(mode==='short')h.onOpen=()=>{h.ms=17000;};
+  await h.tick();
+  assert.equal(h.opens.length,Number(['forbidden','lost','unexpected','after','short'].includes(mode)),mode);
+  assert.equal(h.posts.length,0,mode);assert.equal(h.notices,0,mode);
+  assert.equal(h.events.includes('timeout'),false,mode);
+  assert.doesNotMatch(JSON.stringify(h.logged),/untrusted|fixture|測試櫃檯/);
+ }
+});
+
+test('AC513-OPEN-03: preserve the exact v57 task and its coverage contract without relaunching LINE',async()=>{
+ const {directLineSpec}=await import(root+'direct-line.mjs');
+ for(const mode of ['exact','altered','no-coverage','unable']){
+  const h=await roomFixture(3);
+  await h.tick();
+  const old=directLineSpec({chat,ownerId,scanId,references:h.row.items.map(x=>x.reference)},'v57');
+  assert.match(old.task,/未在前景先開 LINE/);
+  assert.notEqual(h.posts[0].task,old.task);
+  h.patch.task=old.task+(mode==='altered'?' ':'');
+  if(mode==='no-coverage')delete h.patch.output.coverage;
+  if(mode==='unable')h.patch.output={outcome:'uncertain',chat:'unknown',coverage:'unable_to_open',replies:[]};
+  await h.tick();
+  assert.equal(h.opens.length,1,mode);
+  assert.equal(h.notices,Number(mode==='exact'),mode);
  }
 });
