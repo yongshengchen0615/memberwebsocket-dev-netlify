@@ -27,9 +27,12 @@ export function directLineSpec({chat,scanId,ownerId,reference,references},versio
        !Array.isArray(references)||!references.length||references.length>10||
        !references.every(r=>relayHeading({eventKind:'created',replyReference:r})))return null;
     const prefixes=[...new Set(references.map(r=>r.slice(0,2)))].sort().join('、');
-    if(version==='current')return {task:[
+    if(['current','foreground','v57'].includes(version))return {task:[
+      version!=='v57'?
+      '只讀 Android 的 LINE 原生 App。目標聊天室是 '+JSON.stringify(chat)+'。已啟動 LINE，等載入完成。若正顯示該對話就留在原處，否則到「聊天」分頁。先在聊天清單找完整房名，找不到再從聊天分頁上方搜尋，選唯一相符的聊天室。搜尋頁只看聊天結果。只進此房。空白輸入框的提示字不是草稿。':
       '只讀 Android 的 LINE 原生 App。未在前景先開 LINE。若已在 '+JSON.stringify(chat)+' 就留在原處，否則從聊天清單或搜尋進入唯一同名聊天室。只進此房。',
       '先收起空白鍵盤，回到最新訊息。已在底部不用動，否則點右下向下箭頭或捲到底。只看對話，忽略閒聊、轉傳、自答、取消通知。',
+      ...(version==='current'?['每組從最新的回覆找起，最多三則有回覆的預約。跳過沒有引用的閒聊。每一則都先找引用，再讀識別碼及判斷是否確認。']:[]),
       '找對方用 LINE 原生引用回覆我方新預約的氣泡。全部 '+references.length+' 筆待查，別停在第一筆。前兩碼「'+prefixes+'」只供定位，可能重複。',
       '從最新往前看到這批所有我方原始預約為止，最多最近 20 則。原件已齊就不必湊滿 20 則。先記住各回覆位置和正文，包括否定及改約。',
       '逐一處理：預覽截斷、看不到碼也要點開。必須點開引用框跳回我方原始預約，即使預覽有十碼。只從跳回的原件「預約識別碼：」後讀完整十碼（0–9、a–f），配對原回覆正文。禁止從預覽、順序或鄰訊猜碼。',
@@ -123,9 +126,22 @@ export function directLineObservation(task,chat,withCoverage){
 // Only disambiguate the wording of a single, independently verified reply.
 // A question, condition or additional clause must never match by substring.
 const arranged=/^(?:這(?:一)?筆)?(?:有排到|(?:已經?|有)(?:(?:幫|為|替)[您你])?(?:排好(?:了)?|排到|保留時段|預約好了|登記好了)|(?:幫|為|替)[您你](?:排好了|留好了))(?:喔|哦|囉)?[。！!～~ ]*$/u;
+// Veto explicit conflicts even on a model-reported confirmation. Ignore
+// separators only for vetoes, never for a positive match or the reply digest.
+const acknowledgementOnly=/^(?:好的?|已?收到(?:預約)?|ok(?:ay)?|嗯|了解|知道了|沒問題|(?:謝謝|感謝)[您你]?)+$/iu;
+const unavailable=/(?:沒(?:有)?|不|未)(?:辦法|排|約到|位子|名額|時段|(?:幫|為|替)[您你])|(?:排|約|訂|留)不(?:到|下|了)|不(?:行|清楚|知道|明確)|好像|候補/u;
+const alternative=/(?:改|換)(?:到|成|為|時間|時段|日期|技師|明天|下週|其他|另|\d)|(?:時間|時段|日期|須|要)(?:改|換)|改天|改派|改單|改碼/u;
+const pending=/先登記再|請幫(?:我|忙)|請(?:您|你)?確認|能否|可否|請等|要等|等.{0,10}(?:確認|回覆|同意)|還要確認|才(?:算|會|可|能)|尚需|需先|之後再|稍後|後才/u;
+const future=/(?:會|將|再|打算)(?:(?:幫|為|替)[您你]?)?(?:排|約|預約|登記|安排|確認|保留|處理)/u;
+function conflictingWording(text){
+  const normalized=text.normalize('NFKC');
+  const words=normalized.replace(/[^\p{L}\p{N}]/gu,'');
+  return !/\p{L}/u.test(words)||hasReplyContradiction(normalized)||hasReplyContradiction(words)||
+    acknowledgementOnly.test(words)||unavailable.test(words)||alternative.test(words)||pending.test(words)||future.test(words);
+}
 function replyIntent(intent,text){
   if(intent==='not_confirmed')return intent;
-  if(hasReplyContradiction(text)||/候補|先登記再|請幫我|等確認|才算|才會|尚需|需先|之後再/u.test(text))return 'uncertain';
+  if(conflictingWording(text))return 'uncertain';
   if(intent==='uncertain'&&(isOaConfirmation(text)||arranged.test(text)))return 'confirmed';
   return intent;
 }
