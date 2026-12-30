@@ -357,6 +357,126 @@ test('PG17 AC448-SHOP: real approval rejects stale template, then provisions iso
       platform_private.membership_reward_fulfillment_enabled() awards`),{dates:true,awards:false});
     assert.equal((await one('select count(*)::int n from platform_private.membership_reward_notices')).n,0);
   });
+
+  await t.test('AC455-RETENTION: existing shops and fresh approvals use the local seven-day index under contention', async () => {
+    const revision = migrations.find(m => m.filename.endsWith('_merchant_realtime_retention_cutoff.sql'));
+    assert.ok(revision);
+    const prior = migrations.filter(m => m.version < revision.version);
+    const through = prior.at(-1).version;
+    await db.exec(migrationSQL({migrations:prior},'8'.repeat(40),{verifiedThrough:'20261229173151'}));
+    const release = migrationSQL({migrations:[...prior,revision]},'9'.repeat(40),{verifiedThrough:through});
+    const old = existing.runtime_schema;
+    const state = async s => one(`select p.oid, p.proowner, p.proacl::text, p.proconfig, p.prosecdef,
+      pg_get_triggerdef(t.oid) as trigger, t.tgenabled, pg_get_indexdef($2::regclass) as idx
+      from pg_proc p join pg_trigger t on t.tgfoid=p.oid
+      where p.oid=$1::regprocedure and t.tgname='realtime_events_prune_after_insert'`,
+      [s+'.prune_realtime_events()',s+'.realtime_events_created_idx']);
+    const before = await state(old);
+    assert.ok(before?.idx && before.tgenabled==='O');
+    const body = s => definition(s+'.prune_realtime_events()');
+    const previous = await body(old);
+    const originalTemplate = (await one(template)).snapshot;
+    const blocker = await db.connect();
+    for (const lock of [
+      "select pg_advisory_xact_lock(hashtextextended('platform:business-provision',0))",
+      "select id from platform_private.tenants where runtime_schema is not null for update",
+      "lock table platform_private.business_templates in share mode"
+    ]) {
+      await blocker.query('begin');
+      try {
+        await blocker.query(lock);
+        await assert.rejects(db.exec(release),{code:'55P03'});
+      } finally {
+        await blocker.query('rollback');
+        await db.exec('rollback');
+      }
+      assert.equal((await one('select max(version) v from deployment_private.schema_releases')).v,through);
+      assert.equal(await body(old),previous);
+    }
+    await db.exec('begin');
+    try {
+      await db.exec(previous.replace("interval '7 days'","interval '6 days'"));
+      await assert.rejects(db.exec(revision.sql),/RETENTION_TENANT_DRIFT/);
+    } finally { await db.exec('rollback'); }
+    assert.deepEqual((await one(template)).snapshot,originalTemplate);
+    await db.exec('begin');
+    try {
+      const altered = structuredClone(originalTemplate);
+      altered.functions.find(f=>f.name==='prune_realtime_events').definition += '-- drift';
+      await db.query("update platform_private.business_templates set snapshot=$1 where version='business-v1-20261019'",[altered]);
+      await assert.rejects(db.exec(revision.sql),/RETENTION_BLUEPRINT_DRIFT/);
+    } finally { await db.exec('rollback'); }
+
+    // A normal writer's FOR SHARE must not prevent the upgrade.
+    await blocker.query('begin');
+    try {
+      await blocker.query('select id from platform_private.tenants where runtime_schema=$1 for share',[old]);
+      await db.exec(release);
+    } finally { await blocker.query('rollback'); }
+    await db.exec(release);
+    assert.equal((await one('select count(*)::int n from deployment_private.schema_releases where version=$1',[revision.version])).n,1);
+    assert.deepEqual(await state(old),before);
+    assert.equal(await definition(scope),guard);
+
+    const next = await service('select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result',
+      [actor,'Synthetic retention shop','retention-shop',randomUUID()]);
+    await service("select public.platform_review_merchant_application($1,$2,$3,'approved','',$4,$5) result",
+      [h.root,next.id,next.version,flags,randomUUID()]);
+    const {runtime_schema:opened} = await one("select runtime_schema from platform_private.tenants where slug='retention-shop'");
+    assert.match(opened,/^business_[0-9a-f]{32}$/);
+    const upgraded = await body(old);
+    assert.equal(await body(opened),upgraded.replaceAll(old,opened));
+
+    // In this isolated rollback only, pin the clock after each DST transition.
+    // A strict seven-day boundary keeps equality and removes one microsecond earlier.
+    for (const [instant,hours] of [['2024-03-14 12:00Z',167],['2024-11-06 12:00Z',169]]) {
+      await db.exec('begin');
+      try {
+        await db.exec("set local timezone='America/New_York'");
+        await db.exec(upgraded.replace('clock_timestamp()',`timestamptz '${instant}'`));
+        await db.query(`insert into ${old}.realtime_events(scope,event_type,created_at)
+          select 'admin','AC455-edge-'||i, $1::timestamptz - make_interval(hours=>$2) + i*interval '1 microsecond'
+          from generate_series(-1,1) i`,[instant,hours]);
+        assert.deepEqual((await db.query(`select event_type from ${old}.realtime_events
+          where event_type like 'AC455-edge-%' order by event_type`)).rows.map(r=>r.event_type),
+          ['AC455-edge-0','AC455-edge-1']);
+      } finally { await db.exec('rollback'); }
+    }
+    assert.equal(await body(old),upgraded);
+    for (const s of [old,opened]) {
+      assert.deepEqual(await one(`select has_function_privilege('anon',$1,'execute') outsider,
+        has_function_privilege('authenticated',$1,'execute') member,
+        has_function_privilege('service_role',$1,'execute') service`,[s+'.prune_realtime_events()']),
+        {outsider:false,member:false,service:true});
+      await db.exec(`insert into ${s}.realtime_events(scope,event_type,created_at)
+        select 'admin','AC455-fresh',clock_timestamp()-make_interval(secs=>i) from generate_series(1,16000) i;
+        insert into ${s}.realtime_events(scope,event_type) values('admin','AC455-aged');
+        update ${s}.realtime_events set created_at=clock_timestamp()-interval '8 days' where event_type='AC455-aged';
+        analyze ${s}.realtime_events`);
+    }
+    const aged = async s => (await one(`select count(*)::int n from ${s}.realtime_events where event_type='AC455-aged'`)).n;
+    const emit = (tx,s) => tx.exec(`insert into ${s}.realtime_events(scope,event_type) values ('admin','AC455-emit')`);
+    const abort = new Error('synthetic rollback');
+    await assert.rejects(db.transaction(async tx => {
+      await emit(tx,old);
+      assert.equal((await tx.query(`select count(*)::int n from ${old}.realtime_events where event_type='AC455-aged'`)).rows[0].n,0);
+      throw abort;
+    }),e=>e===abort);
+    assert.equal(await aged(old),1);
+    for (const s of [old,opened]) {
+      assert.equal(await aged(s),1);
+      await db.transaction(async tx => {
+        await tx.exec("set local timezone='America/New_York'");
+        await emit(tx,s);
+        const {seq,idx} = (await tx.query(`select seq_scan::int seq,idx_scan::int idx
+          from pg_stat_xact_user_tables where relid=$1::regclass`,[s+'.realtime_events'])).rows[0];
+        assert.equal(seq,0,'retention must not rescan all 16,000 recent events');
+        assert.ok(idx>0);
+      });
+      assert.equal(await aged(s),0);
+      assert.equal((await one(`select count(*)::int n from ${s}.realtime_events where event_type='AC455-fresh'`)).n,16000);
+    }
+  });
 });
 
 test('PG17 AC451: accepted friends, isolated ticket settings and one transfer under concurrent retry', async t => {
