@@ -1190,7 +1190,9 @@
   async function dateChanged() {
     state.slotRestoration = null;
     state.benefitSlot = null;
-    clearFormMessage();
+    // A participant edit can remove a ticket and dispatch this same-date reload in one action.
+    if (!state.benefitRemovalDate || state.benefitRemovalDate !== els.bookingDate.value) clearFormMessage();
+    state.benefitRemovalDate = null;
     state.selectedSlot = null;
     if (els.bookingBenefits) els.bookingBenefits.hidden = true;
     refreshReminderOptions();
@@ -2390,12 +2392,14 @@
     return `NT$${Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)).toLocaleString('zh-Hant-TW') : '0'}`;
   }
 
-  function showFormMessage(message, type) {
+  function showFormMessage(message, type, benefitRemoved = false) {
+    state.benefitRemovalDate = benefitRemoved ? els.bookingDate.value : null;
     els.formMessage.textContent = message;
     els.formMessage.className = `form-message ${type || ''}`;
   }
 
   function clearFormMessage() {
+    state.benefitRemovalDate = null;
     els.formMessage.textContent = '';
     els.formMessage.className = 'form-message hidden';
   }
@@ -2451,7 +2455,7 @@
     if(!state.submitting&&!event.detail?.readinessOnly)state.pendingBookingWrite=null;
     if (!els.bookingBenefits) return;
     if (event.detail?.removed && !state.submitting)
-      showFormMessage('優惠資格或可用張數已變更，已取消不適用的票券。', 'error');
+      showFormMessage('優惠資格或可用張數已變更，已取消不適用的票券。', 'error', true);
     window.BookingBenefits?.renderSummary?.(els.selectionSummary);
     updateBenefitControls();
   });

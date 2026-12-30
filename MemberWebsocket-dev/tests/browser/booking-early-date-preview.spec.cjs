@@ -873,6 +873,38 @@ async function pickBenefitSlot(page,h,named){
   await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
 }
 
+test('AC507-05: switching away from the designated technician keeps the ticket removal notice through slot reload', async ({page}) => {
+  await page.setViewportSize({width:390,height:780});
+  const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,offerDetails:true});
+  try {
+    await pickBenefitSlot(page,h,true);
+    await page.locator('#bookingBenefits').getByRole('checkbox').check();
+    await expect(page.locator('#selectionSummary')).toContainText('腳底優惠券');
+    const count=await page.evaluate(()=>fixtureSlotStreams.length);
+    await page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select').selectOption('tech-all');
+    await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBeGreaterThan(count);
+    await page.evaluate(date=>{
+      const stream=fixtureSlotStreams.at(-1);
+      stream.push({type:'batch',slots:[{startTime:'11:00',endTime:'11:40',startAt:date+'T11:00',endAt:date+'T11:40',available:true}]});
+      stream.finish({totalDurationMinutes:40});
+    },h.open);
+    const next=page.locator('#slotGrid').getByRole('button',{name:/11:00/});
+    await expect(next).toBeVisible();
+    await expect(next).toHaveAttribute('aria-pressed','false');
+    await expect(page.locator('#bookingBenefits')).toBeHidden();
+    await expect(page.locator('#selectionSummary')).not.toContainText('腳底優惠券');
+    expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([]);
+    const notice=page.locator('#formMessage');
+    await expect(notice).toContainText('已取消不適用的票券');
+    await expect(notice).toBeVisible();
+    await next.click();
+    await expect(next).toHaveAttribute('aria-pressed','true');
+    await expect(notice).toBeHidden();
+    await expect(page.locator('#submitBookingButton')).toBeEnabled();
+    expect(h.calls).not.toContain('user.booking.group.create');
+  } finally { h.hold.release(); }
+});
+
 for (const [width, colorScheme] of [[320, 'light'],[390, 'dark'],[1280, 'light'],[1280, 'dark']]) {
  test('AC507-01: inline benefits update the quote before the only confirmation '+width+'/'+colorScheme, async ({page})=>{
   await page.setViewportSize({width,height:780});
