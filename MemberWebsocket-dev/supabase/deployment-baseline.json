@@ -419,7 +419,8 @@
     "20261228024925_supervised_llm_reply_confirmation.sql",
     "20261229141600_line516_scheduled_windows.sql",
     "20261229143000_line516_relay_cycle_recheck.sql",
-    "20261229162000_line513_room_scan.sql"],
+    "20261229162000_line513_room_scan.sql",
+    "20261230031500_line513_bounded_room_recheck.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

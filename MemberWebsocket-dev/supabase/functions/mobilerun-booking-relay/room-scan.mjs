@@ -1,5 +1,5 @@
-// One read-only provider task for up to ten witnessed deliveries in the
-// same authorized room. Only the server chooses the immutable membership.
+// New claims cap the room at three witnessed deliveries. Accept up to ten
+// to finish pre-upgrade tasks with their original server-bound membership.
 import {validRelayDestination} from '../_shared/mobilerun-route-input.mjs';
 import {relayHeading} from './display-reference.mjs';
 
@@ -48,8 +48,18 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   if(navTaskId){
    const result=await phone.inspectDirectRead(scope,active);
    if(result?.state==='running')return 'llm_navigation_wait';
+   if(result?.state==='timeout'&&items.length>1){
+    const split=await rpc('timeout');
+    reader.diagnostic(split===true?'room_timeout_closed':'room_timeout_stale');
+    return null;
+   }
    if(result?.state!=='observed'||!Array.isArray(result.replies))return await discard('room_unverified');
    replies=result.replies;
+   if(!replies.length&&result.coverage==='no_native_quote')return await discard('room_no_native_quote');
+   if(!replies.length&&result.coverage==='unable_to_open')return await discard('room_unable_to_open');
+   // AI coverage is diagnostic only. Count actual, unambiguous matches.
+   const complete=items.every(item=>replies.filter(r=>r.bookingCode===code(item.reference)).length===1);
+   reader.diagnostic(complete?'room_all_verified':'room_partial');
   }
   // Verify the outgoing task before asking for a read. At completion only
   // matching codes need another corroboration. Bound concurrent GETs and
