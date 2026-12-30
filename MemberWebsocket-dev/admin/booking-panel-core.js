@@ -2139,7 +2139,9 @@
           (receiptChanged && result.settings.bookingReceiptReviewEnabled !== bookingReceiptReviewEnabled) ||
           (copySettingChanged && result.settings.appendFrontdeskCopyLink !== appendFrontdeskCopyLink))
         throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本或名稱；請重新載入核對後再操作。');
-      state.booking.settings = result.settings;
+      // Party size and technician policies come from the resource bootstrap,
+      // which is not repeated when switching directly to registration.
+      state.booking.settings = { ...state.booking.settings, ...result.settings };
       if(copySettingChanged)window.BookingCopyText?.invalidateFrontdesk?.();
       renderSettings(true);
       showMessage(els.bookingAdminSettingsMessage, '預約與票券共用設定已儲存。', 'success');
@@ -2166,6 +2168,7 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    if (els.bookingAdminCrudModalBody && !canBookForMember()) clearProxyAccess();
     const benefitsForm=els.bookingAdminCrudModalBody?.querySelector('[data-native-booking-benefits]');
     if(benefitsForm && benefitsForm.dataset.nativeBookingBenefits!==nativeBookingBenefitsRights())closeModal(true);
     if(els.bookingAdminQueue && (window.NativeAdminWorkbench ? rootBookingQueueVisible() : state.booking.bookings.length))renderBookings();
@@ -2905,6 +2908,13 @@
     return workspace?.allows('membership','booking')===true && workspace.canReadMemberRecords?.()===true &&
       workspace.canCancelBooking?.()===true && !parkedBooking();
   }
+
+  function clearProxyAccess() {
+    const body=els.bookingAdminCrudModalBody;
+    if(body?.querySelector('[data-member-query],[data-proxy-member]'))closeModal(true);
+    else body?.querySelector('[data-proxy-select]')?.remove();
+  }
+  window.addEventListener('member-admin-session-cleared',clearProxyAccess);
 
   function openBookingMemberSearch(request,current) {
     if(state.busy || !current()) return;
@@ -5886,7 +5896,7 @@
     phoneMissingFields = undefined;
     dialog.classList.add('hidden');
     // A feature-level revocation can close this dialog before the catalog's access update.
-    if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-native-booking-edit],[data-native-phone-registration],[data-native-booking-settlement],[data-native-booking-no-show],[data-native-booking-benefits],[data-native-booking-correction]'))
+    if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-member-query],[data-proxy-member],[data-native-booking-edit],[data-native-phone-registration],[data-native-booking-settlement],[data-native-booking-no-show],[data-native-booking-benefits],[data-native-booking-correction]'))
       els.bookingAdminCrudModalBody.replaceChildren();
     delete dialog.dataset.serviceCatalogEditor;
     delete dialog.dataset.bookingSettingsForm;

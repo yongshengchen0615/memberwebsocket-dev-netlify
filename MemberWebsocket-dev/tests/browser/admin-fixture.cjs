@@ -190,7 +190,15 @@ function transport(s, action, p={}, slug='api',record=true) {
     s.settings={...s.settings,...Object.fromEntries(keys.map(key=>[key,p[key]])),updatedAt:stamp()};
     return {messages:Object.fromEntries(keys.map(key=>[key,s.settings[key]])),updatedAt:s.settings.updatedAt};
   }
-  if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){s.settings={...s.settings,...p,...(Array.isArray(p.primaryTechnicianIds)?{primaryTechnicianId:p.primaryTechnicianIds[0]||'',requirePrimaryTechnician:p.primaryTechnicianIds.length>0}:{}),allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};return {settings:s.settings};}
+  if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){
+    s.settings={...s.settings,...p,...(Array.isArray(p.primaryTechnicianIds)?{primaryTechnicianId:p.primaryTechnicianIds[0]||'',requirePrimaryTechnician:p.primaryTechnicianIds.length>0}:{}),allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};
+    if(action==='admin.booking.settings.save'){
+      // The shared settings API omits fields owned by the separate resource reader.
+      const {maxPartySize,primaryTechnicianIds,primaryTechnicianId,requirePrimaryTechnician,allowMemberOnsiteGeneral,allowMemberOnsiteFemale,...settings}=s.settings;
+      return {settings};
+    }
+    return {settings:s.settings};
+  }
   if(action==='admin.booking.resources.technician.profile.update'||action==='admin.booking.resources.technician.services.update'){
     const profile=action.endsWith('.profile.update');
     if(s.operatorCapabilities?.[profile?'technicianProfile':'technicianServices']!==true)throw new Error('BUSINESS_FORBIDDEN');

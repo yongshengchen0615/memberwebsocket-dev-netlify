@@ -1,6 +1,6 @@
 {
   "bookingMemberOptions429Review": "2026-12-30 #429 共用設定沿用 BOOKING_SHARED_SETTINGS 管理員旅程，分別關閉改約與收據送審，驗證重讀、未修改欄位、無櫃檯功能仍可重開兩項。總管與商家讀寫、過期版本、跨店及新版建店由資料庫和 Edge 契約測試核對。",
-  "bookingProxy429Review": "#429 管理員與總管沿用登記預約，經同店與會員資格核驗才可代約。AC429-01、03、04 核對會員技師與時段、撤權及舊搜尋結果。AC429-ROOT 與 AC429-TECH 核對總管原生表單及被指定技師的唯讀日曆，保留一般登記、確認權限與既有通知範圍。",
+  "bookingProxy429Review": "#429 管理員與總管沿用登記預約，經同店與會員資格核驗才可代約。AC429-01、03、04 核對儲存共用設定後保留多人預約、會員技師與時段、撤權時清除搜尋結果與已選會員，以及忽略過期搜尋結果。AC429-ROOT 與 AC429-TECH 核對總管原生表單及被指定技師的唯讀日曆，保留一般登記、確認權限與既有通知範圍。",
   "line519MobileReview": "2026-12-30 #513／#519 櫃檯核碼沿用原授權、查詢及確認。frontdesk-booking.spec.cjs 兩個 AC519 情境覆蓋窄螢幕十碼輸入、按鈕對比、精確查詢、同店同員工重新核權後僅保留文字、更換身分與降權清除。重新載入不沿用舊結果、不自動送出。管理端 63 項流程與 236 案例對應不變。",
   "platinumExchange450Review": "#450 沿用 MEMBER_TIERS 分頁及集點卡入口。platinum-exchange.spec.cjs AC450 覆蓋各店授權、規則、收款核對與分頁、未儲存保護、撤權、兩卡共用額度、回執重試及長卡名。",
   "memberPerksTitle446Review": "#446 第 6 項僅更名會員五頁共用禮遇標題。calendar/index.html 更新腳本版本，calendar.24–26 及 calendar.42 的管理端操作、權限與資料契約不變。member-p2.spec.cjs 及 monthly-tier-full-offers.spec.cjs 檢查顯示條件與原優惠。",
@@ -257,7 +257,7 @@
     "admin/pointcard-redemption-limit.js": "e4cb0918d1f65e17e890390f2760ee201d3fe2945deb9fa992d8bf8fa5291f97",
     "admin/event-ticket-redemption-limit.js": "1eae4410e66d3493010eb1fdfdbac0f07c360e382bc903534b093d2bc396f757",
     "admin/booking-panel.js": "a98cf40f724e6a6f016a44a730838ee34a374d7f6fea35e259798cd61d0690f6",
-    "admin/booking-panel-core.js": "16051174b018415609568ed289cd409e50ac454b220d0b16c11d75b53d37c402",
+    "admin/booking-panel-core.js": "6ffce1fd737aa2dcbc3b0ab7d90c5e46c784d5363bf515b8aee312d19bc40f01",
     "admin/booking-resources.js": "5ea86365f39bb05abe122d18e86aae4c707b1fcdd8c9deb7b2de0951da777226",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "20907c2b0581ca3e3300224f28063d48cff98ab1e8cc75e5607a3d613212b2e0",
