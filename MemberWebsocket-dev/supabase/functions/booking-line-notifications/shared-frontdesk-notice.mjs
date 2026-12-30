@@ -8,8 +8,9 @@ export function hasMemberBookingEditSections(message) {
     /^【原預約】$/m.test(message || '') && /^【修改後預約】$/m.test(message || '');
 }
 
-const proxyCreated=job=>Boolean(job.booking_id)&&job.event_key===job.booking_id+':created'&&
-  String(job.message_text||'').startsWith('【登記預約申請】\n');
+const proxyCreated=(job,entry)=>Boolean(job.booking_id)&&job.event_key===job.booking_id+':created'&&
+  (job.channel==='shared_frontdesk'?entry?.proxyBookingCreated===true:
+    String(job.message_text||'').startsWith('【登記預約申請】\n'));
 
 // The OA's administrators can see outbound activity. A shared OA is a signal
 // only, not a second place to disclose customer or booking data.
@@ -47,6 +48,12 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
     /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(entry.reviewTargetBusiness) && entry.reviewTargetBusiness.length<=40
     ? entry.reviewTargetBusiness : '';
   const isReviewer = typeof entry.reviewMessage === 'string' && entry.reviewMessage.length>0;
+  const proxy = proxyCreated(job,entry);
+  // A reviewer may receive the existing admin snapshot when there is no
+  // local desk row. Only its creation title differs from the proxy card.
+  const reviewMessage = isReviewer && proxy
+    ? entry.reviewMessage.replace(/^【預約(?:申請)?】(?=\n|$)/,'【登記預約申請】')
+    : entry.reviewMessage;
   const labelLine=bookingBusiness?'商家：'+bookingBusiness:'';
   const withLabel=(message)=>{
     if(!labelLine)return message;
@@ -58,8 +65,8 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
     ...(isReviewer && /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '') ? { event_key: job.event_key } : {}),
     ...(isReviewer && isMemberBookingEditEvent(job.event_key,job.booking_id) && hasMemberBookingEditSections(entry.reviewMessage)
       ? { event_key:job.event_key, memberBookingEditComparison:true } : {}),
-    message_text: isReviewer ? withLabel(entry.reviewMessage)
-      : proxyCreated(job) ? withLabel('【登記預約申請】\n請開啟所屬商家的櫃檯查看。')
+    message_text: isReviewer ? withLabel(reviewMessage)
+      : proxy ? withLabel('【登記預約申請】\n請開啟所屬商家的櫃檯查看。')
       : /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
       ? withLabel('【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。')
       : bookingBusiness

@@ -217,3 +217,39 @@ REVOKE ALL ON FUNCTION public.platform_admin_member_booking(uuid,text,timestampt
  public.platform_root_native_member_booking(text,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_admin_member_booking(uuid,text,timestamptz,integer,jsonb),
  public.platform_root_native_member_booking(text,text,jsonb) TO service_role;
+
+-- Shared work items carry an opaque route proof, never a copy of the local
+-- card. Classify only the authorized creation event, without changing its
+-- proof, audience, lease, idempotency key or review privileges.
+CREATE FUNCTION platform_private.shared_frontdesk_proxy_notice(s text,bid uuid,ek text)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE is_proxy boolean;
+BEGIN
+ IF s IS NULL OR s !~ '^business_[0-9a-f]{32}$' OR bid IS NULL OR ek IS DISTINCT FROM (bid::text||':created')
+ THEN RETURN '{}'::jsonb; END IF;
+ EXECUTE format($check$
+   SELECT EXISTS(SELECT 1 FROM %1$I.bookings b
+     WHERE b.id=$1 AND starts_with(b.request_id,'BOOK-PROXY:')
+     AND EXISTS(SELECT 1 FROM %1$I.booking_audit_events a
+       WHERE a.target_type='booking' AND a.target_id=b.id::text AND a.actor_role='admin'
+         AND a.action='BOOKING_PROXY_REQUESTED' AND a.result='success'))
+ $check$,s) INTO is_proxy USING bid;
+ RETURN CASE WHEN is_proxy THEN '{"proxyBookingCreated":true}'::jsonb ELSE '{}'::jsonb END;
+END $fn$;
+REVOKE ALL ON FUNCTION platform_private.shared_frontdesk_proxy_notice(text,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+DO $shared$
+DECLARE
+ src text:=pg_get_functiondef('public.platform_shared_frontdesk_notice_delivery(uuid,uuid,integer)'::regprocedure);
+ anchor text;
+BEGIN
+ FOREACH anchor IN ARRAY ARRAY[
+   $a$jsonb_build_object('recipientId',v.recipient,'liffId',chosen->'liffId'$a$,
+   $a$jsonb_build_object('recipientId',v.recipient,'liffId',v.liff_id$a$
+ ] LOOP
+   src:=platform_private.booking_roster_replace_once(src,'return '||anchor,
+     'return platform_private.shared_frontdesk_proxy_notice(t.runtime_schema,j.booking_id,j.event_key)||'||anchor);
+ END LOOP;
+ EXECUTE src;
+END $shared$;

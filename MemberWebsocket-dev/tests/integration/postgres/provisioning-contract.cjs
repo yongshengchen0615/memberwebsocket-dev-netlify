@@ -869,14 +869,71 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   assert.deepEqual(await dayOf(technicianId,'2099-01-01T00:00:00Z'),[]);
   assert.deepEqual(await monthOf(technicianId),[day]);
   assert.deepEqual(await monthOf(otherTech),[]);
+  // AC429-02. The two shared routes store an opaque routing marker, not a
+  // copy of the local notice. Exercise the real trigger, lease and renderer.
+  const {sharedFrontdeskOperationsNotice}=await import('../../../supabase/functions/booking-line-notifications/shared-frontdesk-notice.mjs');
+  const sharedStaff='U'+'7'.repeat(32),portal='2010123456',provider='2010999999';
+  for(const [tenant,login] of [[shop,'2010666666'],[elsewhere,provider]]){
+    await db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
+      module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',jsonb_build_object(
+        'enabled',true,'loginChannelId',$2::text,'liffId',$2::text||'-desk','oaId','@local','revision',1))) where id=$1`,[tenant.id,login]);
+    await db.query(`insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at)
+      values($1,'booking','frontdesk','custom',$2,$3,now())`,[tenant.id,login,{version:1,iv:'a'.repeat(16),data:'b'.repeat(48)}]);
+  }
+  await db.query("update platform_private.shared_frontdesk_portal set enabled=true,login_channel_id=$1,liff_id=$1||'-shared' where singleton",[portal]);
+  const staff=await one(`insert into platform_private.shared_frontdesk_staff(login_channel_id,identity_generation,line_user_id,display_name,status)
+    select $1,identity_generation,$2,'Shared staff','approved' from platform_private.shared_frontdesk_portal where singleton returning id`,[portal,sharedStaff]);
+  await db.query('insert into platform_private.shared_frontdesk_stores(tenant_id,enabled,allow_notify) values($1,true,true)',[shop.id]);
+  await db.query('insert into platform_private.shared_frontdesk_merchant_consents(tenant_id,enabled) values($1,true)',[shop.id]);
+  await db.query('insert into platform_private.shared_frontdesk_grants(tenant_id,staff_id,can_notify) values($1,$2,true)',[shop.id,staff.id]);
+  await db.query(`insert into platform_private.shared_frontdesk_notice_proofs(tenant_id,staff_id,source_key)
+    select id,$2,platform_private.shared_frontdesk_notice_source(t)->>'proofKey' from platform_private.tenants t where id=$1`,[shop.id,staff.id]);
+  const claim=(job,tenant=shop,attempt=1)=>call('select public.platform_shared_frontdesk_notice_delivery($1,$2,$3) result',[tenant.id,job.id,attempt]);
+  const deliver=async (id,marker,proxy)=>{
+    const jobs=(await db.query(`update ${s}.notice_outbox set status='sending',attempt_count=1
+      where booking_id=$1 and channel='shared_frontdesk' and status='pending' returning *`,[id])).rows;
+    assert.equal(jobs.length,1);
+    const [job]=jobs;
+    assert.equal(job.message_text,marker);
+    assert.equal(job.recipient,sharedStaff);
+    assert.equal(await claim(job,elsewhere),null);
+    assert.equal(await claim(job,shop,2),null);
+    const route=await claim(job);
+    assert.equal(route?.recipientId,sharedStaff);
+    assert.equal(route.proxyBookingCreated,proxy?true:undefined);
+    assert.equal(route.reviewMessage,null);
+    const notice=sharedFrontdeskOperationsNotice(job,route);
+    assert.equal(notice.message_text.startsWith('【登記預約申請】'),proxy,notice.message_text);
+    for(const value of [user,memberId,id,create.adminNote,'陳會員','服務 1'])assert.equal(JSON.stringify(notice).includes(value),false);
+    return job;
+  };
   const ordinary=await one(`select r.id from ${s}.create_group_booking_with_benefits_reminder_v2(
     $1,$2,$3,time '18:00',$4,'','member',null,null,null,'[]',false,time '09:00') r`,
     ['BOOK-'+randomUUID(),memberId,day,participants]);
   assert.ok(ordinary.id);
   assert.deepEqual(await dayOf(),shown);
+  await deliver(ordinary.id,'櫃檯預約通知',false);
   const pair=await Promise.all(['12:00','13:30'].map(startTime=>admin({...create,requestId:'PROXY-'+randomUUID(),startTime})));
   assert.equal(new Set(pair.map(r=>r.bookingId)).size,2);
   assert.equal(pair.every(r=>r.replayed===false&&r.status==='pending'),true);
+  const shared=await deliver(pair[0].bookingId,'櫃檯預約通知',true);
+  await db.query('update platform_private.shared_frontdesk_grants set can_notify=false where staff_id=$1',[staff.id]);
+  assert.equal(await claim(shared),null);
+  const other=await one(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
+    values($1,$2,$3,'Source desk',clock_timestamp(),'approved') returning id`,[elsewhere.id,provider,sharedStaff]);
+  await db.query(`insert into platform_private.frontdesk_notification_proofs(staff_id,source_key)
+    select $2,platform_private.frontdesk_effective_notification(t)->>'key' from platform_private.tenants t where id=$1`,[elsewhere.id,other.id]);
+  await db.query('update platform_private.merchant_frontdesk_shared_source set tenant_id=$1,version=2 where singleton',[elsewhere.id]);
+  await db.query('insert into platform_private.merchant_frontdesk_shared_choices(tenant_id,source_version) values($1,2)',[shop.id]);
+  const adopted={...create,requestId:'PROXY-'+randomUUID(),startTime:'16:30'};
+  const {bookingId:adoptedId}=await admin(adopted);
+  assert.equal((await admin(adopted)).replayed,true);
+  const adoptedJob=await deliver(adoptedId,'merchant-source:2',true);
+  await db.query('update platform_private.merchant_frontdesk_shared_source set version=3 where singleton');
+  assert.equal(await claim(adoptedJob),null);
+  for(const role of ['anon','authenticated','service_role']){
+    assert.equal((await one("select has_function_privilege($1,'platform_private.shared_frontdesk_proxy_notice(text,uuid,text)','execute') ok",[role])).ok,false);
+  }
   for(const fn of ['public.platform_admin_member_booking(uuid,text,timestamptz,integer,jsonb)','public.platform_root_native_member_booking(text,text,jsonb)']){
     for(const role of ['anon','authenticated','service_role'])assert.equal((await one('select has_function_privilege($1,$2,$3) ok',[role,fn,'execute'])).ok,role==='service_role');
   }

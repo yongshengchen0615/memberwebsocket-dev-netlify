@@ -1377,3 +1377,26 @@ Deno.test('AC429-02 proxy booking title, review link and shared notification-onl
     assert(!JSON.stringify(signal).includes('陳會員')&&!JSON.stringify(signal).includes('合成服務'),'redact unapproved details');
   }
 });
+
+Deno.test('AC429-02 shared proxy title uses the verified route, preserving source proof and review privacy',()=>{
+  const id='22222222-2222-4222-8222-222222222222';
+  const entry={business:'tenant-a',liffId:'2010999999-desk',recipientId:'U'+'a'.repeat(32),
+    bookingBusinessName:'甲店',proxyBookingCreated:true};
+  for(const message_text of ['櫃檯預約通知','merchant-source:2']){
+    const job={id:'11111111-1111-4111-8111-111111111111',booking_id:id,event_key:id+':created',
+      channel:'shared_frontdesk',attempt_count:1,message_text};
+    const generic=sharedFrontdeskOperationsNotice(job,entry);
+    assert(generic?.message_text.startsWith('【登記預約申請】\n商家：甲店\n'),'verified shared title');
+    assert(!JSON.stringify(generic).includes(id)&&!JSON.stringify(generic).includes('merchant-source:'),'signal only');
+    const card=buildBookingFlexMessage(generic!);
+    assert(card.altText.startsWith('登記預約申請')&&JSON.stringify(card.contents.header).includes('登記預約申請'),'shared push title');
+    const details='\n預約人：陳會員\n服務：合成服務';
+    for(const title of ['【預約】','【預約申請】','【登記預約申請】']){
+      const reviewed=sharedFrontdeskOperationsNotice(job,{...entry,reviewMessage:title+details});
+      assert(reviewed?.message_text==='【登記預約申請】\n商家：甲店'+details,'review title with authorized details');
+    }
+    assert(!sharedFrontdeskOperationsNotice(job,{...entry,proxyBookingCreated:false})?.message_text.includes('登記預約申請'),'ordinary booking');
+    assert(!sharedFrontdeskOperationsNotice({...job,event_key:id+':modified:1'},entry)?.message_text.includes('登記預約申請'),'other event');
+    assert(job.message_text===message_text,'unchanged source marker');
+  }
+});
