@@ -39,6 +39,7 @@ test('AC457: member identity changes and retained phone handling use refreshed s
     assert.ok(script?.includes('membership-restore=20261230-1'), file);
   }
   assert.match(html, /\.\/app\.js\?[^"]+member-identity=20261230-1/);
+  assert.match(html, /\.\/app\.js\?[^"]+terms-regions=20261230-1/);
   assert.match(html, /\.\/profile-unified-edit\.js\?[^"]+member-regions=20261230-4/);
 });
 
