@@ -204,11 +204,37 @@
     startupMark('view-' + view);
     showStartupDiagnostics();
     const config = state.config, idToken = state.idToken;
+    // Public discovery can reopen this tab before the authorized profile arrives.
+    // Keep the old card hidden and invalidate reads even across a same-user regrant.
+    const business = config.business;
+    const canRestore = () => {
+      const session = window.MemberSystem.getSession?.('member');
+      return Boolean(idToken) && session?.idToken === idToken && session.config?.business === business &&
+        config.business === business && (window.BusinessContext?.slug || business) === business &&
+        window.BusinessContext?.allows?.('membership') !== false;
+    };
+    let grant = { allowed: true, pending: false };
+    window.addEventListener('business:features-changed', event => {
+      const membership = event.detail?.features?.membership;
+      if (membership === false) {
+        grant = { allowed: false, pending: true };
+        els.memberView.classList.add('hidden');
+      } else if (membership === true) grant.allowed = true;
+    });
+    window.addEventListener('member:access-ended', () => { signupScopeExpired = true; }, { once: true });
     const update = async () => {
       if (signupScopeExpired) return;
-      const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      const current = grant;
+      if (!current.allowed || (current.pending && !canRestore())) throw Error('會員功能尚未開放。');
+      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap');
+      if (current !== grant || signupScopeExpired) return;
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
-      if (!profile || signupScopeExpired) return;
+      if (current.pending && (!canRestore() || profile?.status !== 'active' ||
+          typeof profile.lineUserId !== 'string' || !profile.lineUserId.trim() ||
+          typeof profile.profileComplete !== 'boolean' || typeof profile.membershipRequired !== 'boolean')) {
+        throw Error('無法確認目前的會員資料。');
+      }
+      if (!profile) return;
       const previousPolicy = smsPolicy();
       const contactChanged = state.profile?.lineUserId !== profile.lineUserId || state.profile?.phone !== profile.phone;
       state.profile = profile;
@@ -220,21 +246,24 @@
       if (latest.consentRequired && profile.profileComplete) {
         const changed = els.termsRenewView.classList.contains('hidden');
         setView('termsRenew');
-        if (changed) announceTourReady(profile);
+        if (changed || current.pending) announceTourReady(profile);
+        current.pending = false;
         return;
       }
       if (!profile.profileComplete || profile.membershipRequired) {
-        if (!els.memberView.classList.contains('hidden')) {
+        if (current.pending || !els.memberView.classList.contains('hidden')) {
           setView('profileSetup');
           announceTourReady(profile);
         }
+        current.pending = false;
         return;
       }
-      if (await returnAfterJoin(profile)) return;
+      if (await returnAfterJoin(profile) || current !== grant || signupScopeExpired) return;
       const changed = els.memberView.classList.contains('hidden');
       renderProfile(profile);
       setView('member');
-      if (changed || contactChanged || previousPolicy !== smsPolicy()) announceTourReady(profile);
+      if (changed || current.pending || contactChanged || previousPolicy !== smsPolicy()) announceTourReady(profile);
+      current.pending = false;
     };
     // Subscribe regardless of the initial view so later authorization and
     // membership changes render even while setup or new terms are open.
@@ -437,6 +466,7 @@
     const listen=(el,type,fn,options)=>{el.addEventListener(type,fn,options);practice.cleanup.push(()=>el.removeEventListener(type,fn,options));};
     const stop=(restore, accessEnded=false)=>{
       if(nativeSignupPractice!==practice)return;
+      window.NativePagePractice?.markPracticeTarget?.(practice,null);
       nativeSignupPractice=null;practice.cleanup.forEach(fn=>fn());
       clearJoinFieldError();
       if(hint.parentNode!==originalParent)originalParent.insertBefore(hint,originalNext?.parentNode===originalParent?originalNext:null);
@@ -539,15 +569,44 @@
     const practice=nativeSignupPractice;if(!practice)return;
     const get=id=>document.getElementById(id);
     const phoneHint = practice.kind === 'memberSetup' && signupPracticePhoneHint();
-    let title,description;
-    if(practice.completed){title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';}
-    else if(practice.kind==='memberTerms'){title='閱讀並同意新版條款';description='使用原本條款與勾選按鈕，讀完後按原「同意並繼續」。';}
-    else if(!String(get('profileSurname').value||'').trim()||!get('profileSalutation').value){title='填寫姓氏及稱謂';description='在原欄位輸入練習姓氏並選擇稱謂。';}
-    else if(phoneHint){title='輸入練習手機';description=(els.profileBirthday.value ? '' : '生日可留白或選擇月日。')+phoneHint;}
-    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';}
-    else if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456'){title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';}
-    else if(!els.joinTermsAccepted.checked){title='閱讀會員條款';description='閱讀原條款並勾選同意。';}
-    else{title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';}
+    let target,title,description;
+    if (practice.completed) {
+      target=get('memberTourDismiss');
+      title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';
+      description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';
+    } else if (practice.kind==='memberTerms') {
+      target=els.renewTermsAccepted.checked?els.renewTermsButton:els.renewTermsAccepted;
+      title='閱讀並同意新版條款';
+      description=els.renewTermsAccepted.checked?'按「同意並繼續」模擬完成。':'讀完條款後，勾選同意。';
+    } else if (!els.profileBirthdayPickerModal.classList.contains('hidden')) {
+      target=!els.profileBirthdayMonth.value ? els.profileBirthdayMonth
+        : els.confirmProfileBirthdayPicker.disabled ? els.profileBirthdayDay : els.confirmProfileBirthdayPicker;
+      title='生日（選填）';
+      description=els.profileBirthdayPickerMessage.textContent || (els.profileBirthdayMonth.value
+        ? '按「完成」套用練習月日。' : '可選擇月份和日期，或保留「不填寫」並按「完成」。');
+    } else if (!els.profileSurname.value.trim() || !els.profileSalutation.value) {
+      target=els.profileSurname.value.trim()?els.profileSalutation:els.profileSurname;
+      title='填寫姓氏及稱謂';
+      description=target===els.profileSurname?'輸入練習姓氏，例如「林」。':'選擇練習用的稱謂。';
+    } else if (phoneHint) {
+      const allowed=state.profile?.phoneVerificationCountryCodes;
+      target=state.phoneVerificationRequired && Array.isArray(allowed) && !allowed.includes(els.profileCountryCode.value)
+        ? els.profileCountryCode : els.profilePhone;
+      title='輸入練習手機';description=(els.profileBirthday.value ? '' : '生日可留白或選擇月日。')+phoneHint;
+    } else if (state.phoneVerificationRequired && !practice.otpSentTo) {
+      target=els.profilePhoneSendCodeButton;
+      title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';
+    } else if (state.phoneVerificationRequired && els.profilePhoneCode.value.trim()!=='123456') {
+      target=els.profilePhoneCode;
+      title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';
+    } else if (!els.joinTermsAccepted.checked) {
+      target=els.joinTermsAccepted;
+      title='閱讀會員條款';description='閱讀原條款並勾選同意。';
+    } else {
+      target=els.saveProfileButton;
+      title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';
+    }
+    window.NativePagePractice?.markPracticeTarget?.(practice,target);
     get('memberTourTitle').textContent=title;get('memberTourDescription').textContent='教學模式・'+description;get('memberTourProgress').textContent='使用教學';
   }
 
@@ -875,10 +934,13 @@
   function showUncertainSaveMessage() { showMessage('無法確認資料是否已儲存。請先重新整理確認；在確認前請勿再次送出。'); els.refreshProfileButton.classList.remove('hidden'); els.saveProfileButton.disabled = true; els.saveProfileButton.textContent = '請重新整理確認'; }
   function clearJoinFieldError() {
     if (!joinFieldError) return;
-    const {control,group,inline,oldDescription,oldInvalid}=joinFieldError;
+    const {control,group,inline,oldInvalid}=joinFieldError;
     group.classList.remove('join-field-invalid');
-    if (oldDescription === null) control.removeAttribute('aria-describedby');
-    else control.setAttribute('aria-describedby',oldDescription);
+    // A tutorial hint may have moved or closed since the error appeared.
+    // Remove only the validation message from the current list of descriptions.
+    const descriptions=(control.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id && id!==inline.id);
+    if (descriptions.length) control.setAttribute('aria-describedby',descriptions.join(' '));
+    else control.removeAttribute('aria-describedby');
     if (oldInvalid === null) control.removeAttribute('aria-invalid');
     else control.setAttribute('aria-invalid',oldInvalid);
     inline.remove();
@@ -906,7 +968,7 @@
     control.setAttribute('aria-describedby',[oldDescription,inline.id].filter(Boolean).join(' '));
     control.setAttribute('aria-invalid','true');
     group.classList.add('join-field-invalid');
-    joinFieldError={control,group,inline,oldDescription,oldInvalid,message};
+    joinFieldError={control,group,inline,oldInvalid,message};
     control.focus({preventScroll:true});
     group.scrollIntoView?.({block:'center',inline:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
@@ -918,6 +980,7 @@
     state.birthdayPicker.fields.set(els.profileBirthday.value);
     els.profileBirthdayPickerModal.classList.remove('hidden');
     els.profileBirthdayMonth.focus();
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function closeBirthdayPicker() {
@@ -925,6 +988,7 @@
     els.profileBirthdayPickerModal.classList.add('hidden');
     if (state.birthdayPicker.opener instanceof HTMLElement && document.contains(state.birthdayPicker.opener)) state.birthdayPicker.opener.focus();
     state.birthdayPicker.opener = null;
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function confirmBirthdayPicker() {
