@@ -9,6 +9,7 @@
   const originalConfirm = window.confirm.bind(window);
   let lastProfile = null;
   let expandedBookingId = '';
+  let bookingStatusSequence = 0;
   // Each rendered summary gets its own listener; detached cards are garbage-collectable.
   const boundBookingHistorySummaries = new WeakSet();
   let cancellationMode = 'unavailable';
@@ -135,6 +136,14 @@
     const summary = details.querySelector(':scope > summary');
     if (summary) {
       summary.setAttribute('aria-expanded', String(expanded));
+      // Keep the action, date and time as the name. Describe this card with its visible status.
+      const status = top?.querySelector(':scope > .status-badge');
+      if (status) {
+        if (!status.id) status.id = `booking-history-status-${++bookingStatusSequence}`;
+        summary.setAttribute('aria-describedby', status.id);
+      } else {
+        summary.removeAttribute('aria-describedby');
+      }
       const title = summary.querySelector('.booking-history-summary-label');
       if (title) title.textContent = expanded ? '收合預約詳細資料' : '展開預約詳細資料';
       // Use only the two displayed header values, including the current weekday format.

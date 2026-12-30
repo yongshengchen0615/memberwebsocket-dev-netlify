@@ -1139,3 +1139,85 @@ test('AC449-read-14 direct calendar retains published fixed tickets by UUID with
   assert.equal(db.calls.filter(c=>c.table==='event_tickets').length,1);
  }
 });
+
+test('AC450 member identity comes from checked LINE membership and only confirmed receipts report success',async()=>{
+ const shop={features:{points:true,membership:true,booking:true},entitlements:{membershipTiers:['platinum'],membershipTierEnabled:true}};
+ const context=api(shop),action='user.pointcard.platinum.exchange';
+ const input={requestId:crypto.randomUUID(),cardId:'CARD',expectedVersion:1,expectedCount:0};
+ const body={...input,actor:'other',memberId:'other',minutes:1,points:100,tenantId:'other'};
+ const db=database(),original=db.rpc.bind(db),submitted=[];
+ const receipt={requestId:input.requestId,cardId:'CARD',minutes:60,points:2,alreadyApplied:false};
+ let result={data:receipt};
+ db.rpc=(name,args)=>{
+  if(name!=='platform_member_platinum_exchange')return original(name,args);
+  submitted.push(args);
+  return Promise.resolve(result);
+ };
+ assert.equal(context.clientTypeForAction(action),'points');
+ const run=()=>context.handleAction(db,identity,action,body);
+ assert.equal((await run()).points,2);
+ assert.deepEqual(structuredClone(submitted),[{p_member_id:member.id,p_actor:identity.lineUserId,p_input:input}]);
+ for(const bad of [null,{}, {...receipt,cardId:'X'},{...receipt,minutes:0},{...receipt,requestId:crypto.randomUUID()}]){
+  result={data:bad};
+  await assert.rejects(run(),{code:'API_RESPONSE_UNCERTAIN'});
+ }
+ for(const [code,status] of [['PLATINUM_WEEKLY_LIMIT',409],['PLATFORM_CONFLICT',409],['PLATINUM_CARD_UNAVAILABLE',409],['PLATINUM_MINUTES_SHORT',409],['PLATINUM_ONLY',403],['BUSINESS_FORBIDDEN',403]]){
+  result={error:{message:code}};
+  await assert.rejects(run(),{code,status});
+ }
+ const disabled=database({rows:{members:[{...member,status:'disabled'}]}});
+ await assert.rejects(context.handleAction(disabled,identity,action,body),{code:'MEMBER_DISABLED'});
+ assert.equal(disabled.calls.some(c=>c.table==='platform_member_platinum_exchange'),false);
+});
+
+test('AC450 optional wallet data cannot disrupt the existing point-card surface',async()=>{
+ const shop={features:{points:true,membership:true,booking:true},entitlements:{membershipTiers:['platinum']}};
+ const context=api(shop);
+ const inputs=[];
+ for(const tier of ['gold','platinum']){
+  const db=database({rows:{membership_tier_settings:[{tier_key:tier,tier_label:'Example',required_service_minutes:0}]}});
+  const base=db.rpc.bind(db);
+  let data={enabled:true,version:1,minutes:30,points:1,weeklyLimit:2,count:0,remainingPoints:2,availableMinutes:40,missingMinutes:0,adjustmentMinutes:0,cards:[{cardId:'CARD',title:'Foot'}]};
+  db.rpc=(name,args)=>{
+   if(name!=='platform_member_platinum_exchange')return base(name,args);
+   inputs.push(args);
+   if(data===undefined)throw new Error('Connection lost');
+   return data?Promise.resolve({data}):Promise.resolve({error:{message:'DATABASE_UNAVAILABLE'}});
+  };
+  const first=await context.pointBootstrap(db,member);
+  assert.equal(first.platinumExchange?.enabled,tier==='platinum'?true:undefined);
+  assert.equal(first.cards[0].cardId,'CARD');
+  data=null;
+  const next=await context.pointBootstrap(db,member);
+  assert.equal(next.cards[0].cardId,'CARD');
+  assert.equal(next.platinumExchange?.enabled,undefined);
+  data=undefined;
+  const disconnected=await context.pointBootstrap(db,member);
+  assert.equal(disconnected.cards[0].cardId,'CARD');
+  assert.equal(disconnected.platinumExchange,undefined);
+ }
+ assert.equal(inputs.length,3);
+ assert.deepEqual(structuredClone(inputs[0]),{p_actor:member.line_user_id,p_member_id:member.id,p_input:{}});
+});
+
+test('AC450 admin scope strips caller identity and separates payment, configuration and reads',async()=>{
+ const context=api(),db=database(),captured=[];
+ const setting={enabled:true,minutes:60,points:2,weeklyLimit:4,cardIds:['CARD']};
+ const payment={bookingId:crypto.randomUUID(),participantId:crypto.randomUUID(),revision:crypto.randomUUID(),minutes:60,paid:true};
+ const input={requestId:crypto.randomUUID(),expectedVersion:1};
+ const snapshot={...setting,version:2,alreadyApplied:false,cards:[{cardId:'CARD',title:'Test'}],pending:[],hasMore:false};
+ db.rpc=async(name,args)=>{
+  assert.equal(name,'platform_admin_platinum_exchange');
+  captured.push(structuredClone(args));
+  return {data:{...snapshot,version:args.p_input.setting?2:1,requestId:args.p_input.requestId??null}};
+ };
+ for(const [action,projected] of [['admin.platinum.get',{}],['admin.platinum.save',{...input,setting}],['admin.platinum.confirm',{...input,payment}]]){
+  const result=await context.handleAction(db,identity,action,{...input,setting,payment,memberId:'other',actor:'other',business:'override'});
+  assert.equal(result.enabled,true);
+  assert.deepEqual(captured.at(-1),{p_actor:member.line_user_id,p_input:projected});
+ }
+ const confirm=body=>context.handleAction(db,identity,'admin.platinum.confirm',body);
+ await assert.rejects(confirm({}),{code:'INVALID_PLATINUM_EXCHANGE'});
+ db.rpc=async()=>({data:snapshot});
+ await assert.rejects(confirm({...input,payment}),{code:'API_RESPONSE_UNCERTAIN'});
+});

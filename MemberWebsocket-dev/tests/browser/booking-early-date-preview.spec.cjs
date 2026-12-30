@@ -299,6 +299,7 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"] .calendar-booking-times small')).toHaveText('15:00–16:00 確認預約');
   await expect(pending.first()).toBeVisible();
   await expect(pending.first().locator('.calendar-booking-times small')).toHaveText('10:00–11:00 待確認預約');
+  await require('./booking-tone.cjs').checkMemberStatus(notice.locator('.calendar-booking-times small[data-booking-time-status]'),16);
   await expect(pending.first()).toContainText('10:00–11:00');
   await expect(pending.last()).toContainText('12:00–13:00');
   expect(await pending.first().evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(colors.expectedBackground);
@@ -944,7 +945,7 @@ test('AC448-CATALOG-05: saved admin alternatives reach the real member review th
   } finally {h.hold.release();}
 });
 
-for (const width of [390,1280]) test('AC448-CATALOG-06: delayed inventory and a service repaint preserve only an eligible keyboard choice '+width,async({page})=>{
+for (const width of [320,390,1280]) test('AC448-CATALOG-06: delayed inventory and a service repaint preserve only an eligible keyboard choice '+width,async({page})=>{
   await page.setViewportSize({width,height:844});
   const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,benefitGrant:true,offerDetails:true,holdBenefits:true});
   try {
@@ -961,6 +962,19 @@ for (const width of [390,1280]) test('AC448-CATALOG-06: delayed inventory and a 
     await expect(details).toHaveJSProperty('open',true);
     const choice=page.locator('#bookingBenefitsList input');
     await expect(choice).toBeVisible();
+    // The ticket decoration must not intercept the checkbox even when a normal
+    // keyboard selection works. Exercise the actual pointer target after repaint.
+    await choice.scrollIntoViewIfNeeded();
+    expect(await choice.evaluate(input=>{
+      const r=input.getBoundingClientRect();
+      return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===input;
+    })).toBe(true);
+    await choice.check();
+    await expect(choice).toBeChecked();
+    await expect(page.locator('#bookingBenefitLimits')).toContainText('當日還可選 0 張');
+    await choice.uncheck();
+    await expect(choice).not.toBeChecked();
+    await expect(page.locator('#bookingBenefitLimits')).toContainText('當日還可選 1 張');
     await choice.focus();
     const repaint=id=>page.evaluate(serviceId=>BookingBenefits.setServiceContext([{serviceId,amount:600}],1),id);
     await repaint('80000000-0000-4000-8000-000000000001');
@@ -1497,6 +1511,14 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
   expect(margin).toBeGreaterThanOrEqual(3); // Allow subpixel rounding.
  }
  const left=i=>tracks.nth(i).evaluate(el=>el.scrollLeft);
+ // Assistive technology can center the checkbox again after focus or a state change.
+ const centerCheckbox=box=>box.evaluate(el=>{
+  const track=el.closest('.booking-date-technician-track'),before=track.scrollLeft;
+  el.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'});
+  if(track.scrollLeft!==before)return new Promise(resolve=>{
+   track.addEventListener('onscrollend' in track?'scrollend':'scroll',()=>resolve(),{once:true});
+  });
+ });
  await boxes(0).first().focus();
  for(const i of [0,1]){
   const other=await left(1-i);
@@ -1511,13 +1533,33 @@ for(const [width,scale] of [[390,1],[320,2]])test('AC505-C06: keyboard navigatio
    await visible(boxes(i).nth(n));
   }
   const last=boxes(i).last();
+  await centerCheckbox(last);
+  await visible(last);
   // User pans the list while the checkbox retains keyboard focus.
-  await tracks.nth(i).evaluate(el=>{el.scrollLeft=0;});
+  const row=tracks.nth(i),bounds=await row.boundingBox();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  // Restore keyboard focus with the pointer stationary before the very first wheel event.
+  await page.keyboard.press('Shift+Tab');
+  await visible(boxes(i).nth(5));
+  await page.keyboard.press('Tab');
+  await visible(last);
+  const end=await left(i);
+  expect(end).toBeGreaterThan(0);
+  // Firefox limits each wheel delta to one page. Assert the first step separately.
+  const step=Math.floor(bounds.width/2);
+  expect(step).toBeGreaterThan(0);
+  await page.mouse.wheel(-step,0);
+  await expect.poll(()=>left(i)).toBe(Math.max(0,end-step));
+  for(let x=end-step;x>0;x-=step)await page.mouse.wheel(-step,0);
+  await expect.poll(()=>left(i)).toBe(0);
   await page.keyboard.press('Space');
   await expect(last).toBeChecked();
   await visible(last);
+  await centerCheckbox(last);
+  await visible(last);
   expect(await left(1-i)).toBe(other);
  }
+ await expect(tracks.first()).toHaveCSS('scroll-snap-type','none');
  await expect(page.locator('#calendarGrid [data-date]')).toHaveCount(1);
  await expect(page.locator('#calendarGrid [data-date]')).toHaveAttribute('data-date',h.secondOpen);
  await page.keyboard.press('Space');

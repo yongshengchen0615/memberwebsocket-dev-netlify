@@ -54,6 +54,7 @@ test('shared membership assets use one cache version across every client entry',
     const html = read(relativePath);
     assert.match(html,/user-tour\.js[^"]+tier-exit-refresh=20261227-2/,relativePath+' delayed tour exit cache');
     assert.match(html,/monthly-tier-benefits\.js[^"]+tier-exit-refresh=20261227-2/,relativePath+' pending tier render cache');
+    assert.match(html,/monthly-tier-benefits\.js[^"]+member-perks-title=20261230-1/,relativePath+' shared benefits heading cache');
     assert.match(html,/user-tour\.js[^"]+tier-disclosure=20261227-1/,relativePath+' nested tier practice cache');
     assert.match(html,/user-tour\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive tour cache');
     assert.match(html,/user-practice\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive practice cache');
@@ -124,6 +125,8 @@ test('member booking entry loads only the current single render pipeline', () =>
   assert.ok(html.includes('liff-fresh-login.js?v=member-presence-20260920-1'));
   assert.ok(html.includes('group-booking.css?v=booking-participant-colors-20260918-1-confirm-tickets-20261002-1'));
   assert.ok(html.includes('booking-history.css?v=booking-history-accordion-20260918-1'));
+  assert.match(html, /booking-mobile\.css\?v=[^"]+&amp;weekday-header=20261230-1/);
+  assert.match(html, /booking-benefits\.css\?v=[^"]+&amp;ticket-hit-area=20261230-1/);
   assert.ok(html.includes('member-booking-format.css?v=booking-service-type-colors-webview-20260918-2'));
   assert.ok(html.includes('service-type-color.js?v=booking-shared-type-color-map-20260918-4'));
   assert.ok(html.includes('group-booking.js?v=async-architecture-20260921-1-ticket-service-requirements-20261002-1'));

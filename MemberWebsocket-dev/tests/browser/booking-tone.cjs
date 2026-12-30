@@ -30,4 +30,27 @@ async function checkTone(card,tone,label,theme,width){
 async function setTheme(page,theme){
  await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
 }
-module.exports={checkTone,setTheme};
+
+// Check actual glyphs and their containers. Page width alone misses a tag
+// clipped by a collapsed card, or by the received-history disclosure.
+async function checkMemberStatus(labels, minimumSize){
+ const samples=await labels.evaluateAll(nodes=>nodes.map(node=>{
+  const css=getComputedStyle(node), box=node.getBoundingClientRect();
+  const range=document.createRange();range.selectNodeContents(node);
+  const row=node.closest('.booking-date-item,.booking-item,li'), bounds=row.getBoundingClientRect();
+  let surface=node;
+  while(surface.parentElement&&getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)')surface=surface.parentElement;
+  return {text:node.textContent,size:parseFloat(css.fontSize),weight:Number(css.fontWeight),
+   ink:css.color,fill:getComputedStyle(surface).backgroundColor,
+   fits:row.scrollWidth<=row.clientWidth+1&&box.width>0&&box.height>0&&box.left>=Math.max(0,bounds.left)-1&&box.right<=Math.min(innerWidth,bounds.right)+1
+    &&[...range.getClientRects()].every(rect=>rect.left>=box.left-1&&rect.right<=box.right+1&&rect.top>=box.top-1&&rect.bottom<=box.bottom+1)};
+ }));
+ expect(samples.length).toBeGreaterThan(0);
+ for(const sample of samples){
+  expect(sample.size,sample.text).toBeGreaterThanOrEqual(minimumSize);
+  expect(sample.weight,sample.text).toBeGreaterThanOrEqual(900);
+  expect(sample.fits,sample.text).toBe(true);
+  expect(ratio(sample.ink,sample.fill),sample.text).toBeGreaterThanOrEqual(4.5);
+ }
+}
+module.exports={checkTone,setTheme,checkMemberStatus};
