@@ -576,7 +576,7 @@ test('AC-888 stale queued snapshot can stop only when fresh snapshot is drained,
  }
 });
 
-test('AC895-10: display ten characters of the same UUID with one empty line and retain the ordinary body',async()=>{
+test('AC895-10: display ten characters only on creation and retain the ordinary body',async()=>{
  const {formatRelayBooking}=await load();
  const replyReference='c7b8801d-5970-4fbe-a53d-77a82d019e61';
  const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
@@ -585,7 +585,9 @@ test('AC895-10: display ten characters of the same UUID with one empty line and 
  const cancelled=formatRelayBooking({...seed,replyReference,eventKind:'cancelled'},options);
  const prefix='預約識別碼：c7b8801d59\n\n';
  assert.equal(newMessage,prefix+ordinary);
- assert.equal(cancelled,'-----取消預約-----\n'+prefix+ordinary);
+ assert.equal(cancelled,'-----取消預約-----\n'+ordinary);
+ assert.doesNotMatch(cancelled,/預約識別碼|c7b8801d59|TEST-/);
+ assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference}),'-----取消預約-----\n'+formatRelayBooking(seed));
  assert.match(newMessage,/^預約識別碼：c7b8801d59\n\n預約日期：2026-12-24\n預約時間：08:30/);
  assert.ok(!newMessage.includes(replyReference)&&!cancelled.includes(replyReference));
  assert.match(newMessage,/預約人數：2 位\n\n第一位預約[\s\S]*預約技師：10\n\n第二位預約[\s\S]*預約技師：06$/);
@@ -599,7 +601,17 @@ test('AC895-10: display ten characters of the same UUID with one empty line and 
  assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference:null},options),'-----取消預約-----\n'+ordinary,'historic cancellation preserves header');
 });
 
-test('AC895-11: submitted references require the frozen full UUID, exact short display, event header and spacing',async()=>{
+test('AC513-CANCEL: one guest receives the exact cancellation layout without an internal or display identifier',async()=>{
+ const {formatRelayBooking}=await load();
+ const booking={...seed,eventKind:'cancelled',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61',
+  name:'測試先生',bookingDate:'2027-01-03',startTime:'12:20',partySize:1,
+  participants:[{position:1,gender:'male',technicianName:'10',items:[{serviceTitle:'指壓2節',quantity:1}]}]};
+ const message=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.equal(message,['-----取消預約-----','預約日期：2027-01-03','預約時間：12:20','預約人：測試先生',
+  '電話：0900000000','預約人數：1 位','','第一位預約','性別：男','預約項目：指壓2節','預約技師：10'].join('\n'));
+});
+
+test('AC895-11: submitted references require the frozen full UUID, event-specific display, header and spacing',async()=>{
  const {formatRelayBooking}=await load();
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const calls=[],ref='c7b8801d-5970-4fbe-a53d-77a82d019e61',other='d7b8801d59';
@@ -616,11 +628,20 @@ test('AC895-11: submitted references require the frozen full UUID, exact short d
   assert.equal(booking.replyReference,ref);
   assert.ok(!calls.at(-1).task.includes(ref));
   await assert.rejects(phone.submit({...entry,booking:{...booking,replyReference:code}},message),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+  if(eventKind==='cancelled'){
+   const header='-----取消預約-----\n',body=message.slice(header.length);
+   assert.equal(message,header+formatRelayBooking(seed,options));
+   assert.ok(!calls.at(-1).task.includes(code));
+   for(const invalid of [body,header+header+body,header+'\n'+body,header+prefix+body,
+     prefix+message,message+'\n預約識別碼：'+code,message+'\n預約識別碼:'+ref])
+    await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+   continue;
+  }
   for(const invalid of [message.replace(code,other),message.replace(code,code.slice(0,8)),message.replace(code,ref),
     message.replace(prefix,prefix.trimEnd()+'\n'),message.replace(prefix,prefix+'\n'),
     message+'\n預約識別碼：'+code,message.replace(prefix,'')+'\n預約識別碼：'+code,message.replace(prefix,''),
     message.replace(prefix,prefix+'-----取消預約-----\n'),
-    eventKind==='created'?'-----取消預約-----\n'+message:message.replace('-----取消預約-----\n','')])
+    '-----取消預約-----\n'+message])
     await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
  }
  assert.equal(calls.length,2);

@@ -787,15 +787,14 @@ export function mobilerunPhone({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         : ordinary
         ? /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
-      // Keep legacy messages without identifiers unchanged. For numbered
-      // messages require the exact event heading followed directly by the date.
-      const numbered=entry?.booking?.replyReference!=null;
-      const expectedPrefix=numbered?relayHeading(entry.booking):'';
+      // A cancellation can carry the internal reference of its original.
+      // Only a new booking displays the code. Check the exact heading at send.
+      const cancelled=entry?.booking?.eventKind==='cancelled';
+      const numbered=!cancelled&&entry?.booking?.replyReference!=null;
+      const expectedPrefix=relayHeading(entry?.booking);
       const referenceLines=typeof message==='string'?(message.match(/^預約識別碼[：:].*$/gm)??[]):[];
-      const referenceValid=numbered
-        ? expectedPrefix!==null && typeof message==='string' && referenceLines.length===1 &&
-          message.startsWith(expectedPrefix+(frontdesk?'預約日期：':'日期：'))
-        : referenceLines.length===0;
+      const referenceValid=expectedPrefix!==null&&typeof message==='string'&&referenceLines.length===(numbered?1:0)&&
+        (!(numbered||cancelled)||message.startsWith(expectedPrefix+(frontdesk?'預約日期：':'日期：')));
       if(!validRelayDestination(destination)||(frontdesk&&(!ordinary||authorizeDestination===null))||(ordinary&&!frontdesk&&destination!==DESTINATION)||!/^TEST-[A-F0-9]{8,16}$/.test(entry.reference??'')||
         typeof message!=='string'||!referenceValid||!messageHeader.test(message.slice(expectedPrefix.length))||message.includes(entry.reference)||
         (!ordinary&&/^電話：(?!（電話未轉傳）$)/m.test(message))||

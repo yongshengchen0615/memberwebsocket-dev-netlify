@@ -915,8 +915,10 @@ for(const agedQueue of [false,true])test('AC-RELAY-MULTI-009 new-shop audits, ro
    const display=formatRelayBooking({...payload,...payload.contact,reference:'TEST-00000000',eventKind:job.eventKind},
      {allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
    const expectedCode=references.get(tenant).replaceAll('-','').slice(0,10);
-   const heading=job.eventKind==='cancelled'?'-----取消預約-----\n':'';
-   assert.ok(display.startsWith(heading+'預約識別碼：'+expectedCode+'\n\n預約日期：'));
+   if(job.eventKind==='cancelled'){
+    assert.ok(display.startsWith('-----取消預約-----\n預約日期：'));
+    assert.ok(!display.includes('預約識別碼')&&!display.includes(expectedCode));
+   }else assert.ok(display.startsWith('預約識別碼：'+expectedCode+'\n\n預約日期：'));
    assert.ok(!display.includes(payload.replyReference));
    assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant===A?B:A,key,job.id]),null,'reference cannot bypass existing lease and tenant authorization');
    assert.equal(await get('select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,crypto.randomUUID(),job.id]),null);
