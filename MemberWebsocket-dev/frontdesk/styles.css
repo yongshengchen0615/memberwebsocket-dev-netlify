@@ -532,7 +532,7 @@ html[data-theme="dark"] .frontdesk-page [data-booking-tone="no_show"] {
 .frontdesk-code-search label{display:block;font-weight:700}
 .frontdesk-code-search span,.frontdesk-code-results small{display:block;color:var(--fd-muted);font-size:.9rem}
 .frontdesk-code-search div,.frontdesk-code-results footer{display:flex;align-items:center;gap:10px;margin-top:10px}
-.frontdesk-code-search input{min-width:0;flex:1;width:100%;padding:10px;border:1px solid var(--fd-border);border-radius:10px;background:var(--fd-bg);color:var(--fd-text);font:16px monospace}
+.frontdesk-code-search input{min-width:0;min-height:44px;flex:1;width:100%;padding:10px;border:1px solid var(--fd-border);border-radius:10px;background:var(--fd-bg);color:var(--fd-text);font:16px monospace}
 .frontdesk-code-search p:empty{display:none}
 .frontdesk-code-results{width:min(92vw,460px);max-height:85vh;max-height:85dvh;overflow:auto;overflow-wrap:anywhere}
 .frontdesk-code-results::backdrop{background:rgb(8 22 30 / 55%)}
@@ -541,5 +541,5 @@ html[data-theme="dark"] .frontdesk-page [data-booking-tone="no_show"] {
 .frontdesk-code-results article{padding:10px 0;border-top:1px solid var(--fd-border)}
 .frontdesk-code-results footer{position:sticky;bottom:0;padding:6px 0;background:var(--fd-card);flex-wrap:wrap}
 .frontdesk-code-search button,.frontdesk-code-results button{min-height:44px;width:auto}
-#frontdeskCodeConfirm{flex:1;padding:10px;border:0;border-radius:10px;background:var(--fd-primary);color:var(--fd-on-primary);font-weight:700}
+#frontdeskCodeConfirm{flex:1;padding:10px;border:0;border-radius:10px;background:var(--fd-primary);color:var(--fd-on-primary,#fff);font-weight:700}
 .frontdesk-code-label{font-size:.94rem;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
