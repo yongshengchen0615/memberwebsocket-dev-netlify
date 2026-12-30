@@ -168,7 +168,10 @@
   function stepControls(s) {
     const state=s.read();
     if (!state || (state.valid && !state.valid())) return {controls:[],hints:[]};
-    const available=node=>visiblePracticeElement(node)&&!node.closest('[inert]')&&!node.matches(':disabled');
+    // A collapsed service group can hide an otherwise enabled button with
+    // CSS on an ancestor. Exclude it from both Tab order and activation.
+    const available=node=>visiblePracticeElement(node)&&!node.closest('[inert]')&&!node.matches(':disabled')&&
+      (node.checkVisibility?.() ?? (!document.documentElement.getClientRects().length || node.getClientRects().length>0));
     const controls=[...new Set(state.controls || [])].filter(available);
     // Passing a length check midway through typing should not steal focus.
     // A covered input cannot acquire this exception by calling focus().
