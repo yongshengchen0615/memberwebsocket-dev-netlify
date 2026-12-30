@@ -523,6 +523,28 @@ test('R4 spotlight follows original calendar controls, nested scrolling, touch a
  expect(await previous.evaluate(n=>n===document.activeElement)).toBe(false);
  expect(await page.evaluate(()=>outsidePracticeEvents)).toEqual([]);
  await spotlight(page,next,previous);
+ // Pinch zoom changes the visual viewport without resizing the layout.
+ if(page.context().browser()?.browserType().name()==='chromium'){
+  const cdp=await page.context().newCDPSession(page);
+  try{
+   await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1.5});
+   await expect.poll(()=>page.evaluate(()=>visualViewport.scale)).toBeGreaterThan(1);
+   await next.evaluate(el=>el.scrollIntoView({block:'center',inline:'center'}));
+   await spotlight(page,next);
+   await expect.poll(()=>page.evaluate(()=>{
+    const {offsetLeft:x,offsetTop:y,width,height}=visualViewport;
+    const holes=[...document.querySelectorAll('[data-practice-hole]')];
+    return holes.length>0 && holes.every(hole=>{
+     const n=k=>Number(hole.getAttribute(k));
+     return n('x')>=x-1 && n('x')+n('width')<=x+width+1 &&
+       n('y')>=y-1 && n('y')+n('height')<=y+height+1;
+    });
+   })).toBe(true);
+  }finally{
+   await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});
+   await cdp.detach();
+  }
+ }
  await page.setViewportSize({width:620,height:540});
  await spotlight(page,next,previous);
  await expect(next).toHaveAttribute('data-native-practice-target','true');

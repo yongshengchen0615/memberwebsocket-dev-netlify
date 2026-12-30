@@ -168,7 +168,10 @@
   function stepControls(s) {
     const state=s.read();
     if (!state || (state.valid && !state.valid())) return {controls:[],hints:[]};
-    const available=node=>visiblePracticeElement(node)&&!node.closest('[inert]')&&!node.matches(':disabled');
+    // A collapsed service group can hide an otherwise enabled button with
+    // CSS on an ancestor. Exclude it from both Tab order and activation.
+    const available=node=>visiblePracticeElement(node)&&!node.closest('[inert]')&&!node.matches(':disabled')&&
+      (node.checkVisibility?.() ?? (!document.documentElement.getClientRects().length || node.getClientRects().length>0));
     const controls=[...new Set(state.controls || [])].filter(available);
     // Passing a length check midway through typing should not steal focus.
     // A covered input cannot acquire this exception by calling focus().
@@ -641,7 +644,7 @@
     clearNativeStep(session);
     step.textContent=text;
     if(dialog)step.append(session.exit);
-    if(session.surface==='event' && target?.closest('.ticket-reservation-disclosure'))step.append(session.back);
+    if(target?.matches('.ticket-reservation-cancel'))step.append(session.back);
     if(tier){
       session.skip.textContent=session.done.has('tier')?'繼續教學':'略過優惠';
       step.append(session.skip);
@@ -680,7 +683,7 @@
     session.back.addEventListener('click',()=>{
       const disclosure=session.guideTarget?.closest('.ticket-reservation-disclosure');
       if(disclosure)disclosure.open=false;
-      session.done.delete('transfer');session.done.delete('use');session.done.delete('bind-booking');
+      for(const action of ['transfer','use','bind-booking','pointTransferClose'])session.done.delete(action);
       showNativeStep(session);
     });
     session.skip=exit.cloneNode(true);
