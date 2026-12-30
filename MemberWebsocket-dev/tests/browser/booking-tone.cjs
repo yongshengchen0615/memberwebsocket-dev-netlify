@@ -53,4 +53,4 @@ async function checkMemberStatus(labels, minimumSize){
   expect(ratio(sample.ink,sample.fill),sample.text).toBeGreaterThanOrEqual(4.5);
  }
 }
-module.exports={checkTone,setTheme,checkMemberStatus};
+module.exports={checkTone,setTheme,checkMemberStatus,ratio};

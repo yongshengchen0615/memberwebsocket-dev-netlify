@@ -543,5 +543,6 @@ html[data-theme="dark"] .frontdesk-page [data-booking-tone="no_show"] {
 .frontdesk-code-results article+article{margin-top:8px}
 .frontdesk-code-results footer{position:sticky;bottom:0;padding:6px 0;background:var(--fd-card);flex-wrap:wrap}
 .frontdesk-code-search button,.frontdesk-code-results button{min-height:44px;width:auto}
-#frontdeskCodeConfirm{flex:1;padding:10px;border:0;border-radius:10px;background:var(--fd-primary);color:var(--fd-on-primary,#fff);font-weight:700}
+#frontdeskCodeClose{transition-property:border-color}
+#frontdeskCodeConfirm{flex:1;text-wrap:balance;padding:10px;border:0;border-radius:10px;background:var(--fd-primary);color:var(--fd-on-primary,#fff);font-weight:700}
 .frontdesk-code-label{font-size:.94rem;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

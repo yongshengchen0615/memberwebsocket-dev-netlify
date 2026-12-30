@@ -2883,7 +2883,7 @@ async function openDeskCodeReview(page,adopted=false){
 }
 
 for(const adopted of [false,true])test('AC456-LOOKUP pending results keep their own tone for '+(adopted?'adopted':'ordinary')+' stores',async({page})=>{
- const {checkTone,setTheme}=require('./booking-tone.cjs');
+ const {checkTone,ratio}=require('./booking-tone.cjs');
  const {input,writes,codes,state}=await openDeskCodeReview(page,adopted);
  state.merchant='合成商家'+'VeryLongStore'.repeat(5);
  const search=page.locator('#frontdeskCodeSearch button'),dialog=page.locator('#frontdeskCodeResults');
@@ -2896,11 +2896,24 @@ for(const adopted of [false,true])test('AC456-LOOKUP pending results keep their 
  await expect(dialog.locator('[data-booking-tone]')).toHaveCount(4);
  await expect(page.locator('#frontdeskCodeTitle')).toBeFocused();
  for(const theme of ['light','dark']){
-  await setTheme(page,theme);
+  const closePaint=await dialog.evaluate((d,mode)=>{
+   document.documentElement.dataset.theme=mode;
+   const css=getComputedStyle(d.querySelector('#frontdeskCodeClose'));
+   return [css.color,css.backgroundColor];
+  },theme);
+  expect.soft(ratio(...closePaint),theme+' close contrast at theme change').toBeGreaterThanOrEqual(4.5);
   for(const [width,px] of [[320,16],[320,32],[390,16],[768,16],[1280,16]]){
    await page.setViewportSize({width,height:720});
    await page.evaluate(size=>document.documentElement.style.fontSize=size+'px',px);
    await checkTone(rows.first(),'pending','small',theme,width);
+   if(width===320&&px===16){
+    const tail=await dialog.locator('#frontdeskCodeConfirm').evaluate(button=>{
+     const text=button.firstChild,range=document.createRange();
+     range.setStart(text,text.length-2);range.setEnd(text,text.length);
+     return [...range.getClientRects()].map(rect=>rect.top);
+    });
+    expect.soft(new Set(tail).size,theme+' 320px keeps 通知 together').toBe(1);
+   }
    expect(await dialog.evaluate(d=>{
     const cards=[...d.querySelectorAll('article')],sample=getComputedStyle(cards[0]);
     return d.scrollWidth<=d.clientWidth&&cards.every(card=>{
