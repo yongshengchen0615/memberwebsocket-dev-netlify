@@ -1542,13 +1542,14 @@
     const changed = reviewing && benefitsReviewChanged();
     els.confirmBookingButton.disabled = locked || changed || !dayReady;
     if (locked || !reviewing) return;
+    if (changed) els.bookingConfirmSummary.querySelector('.booking-selected-offers')?.remove();
+    // An independent slot, reminder or write error takes priority over background inventory reads.
+    if (els.bookingConfirmMessage.textContent && !state.benefitNotice) return;
     if (changed) {
-      els.bookingConfirmSummary.querySelector('.booking-selected-offers')?.remove();
-      if (!els.bookingConfirmMessage.textContent.startsWith('優惠已變更'))
-        showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
+      showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error', true);
     } else if (!dayReady) {
-      showConfirmMessage('尚未確認此預約日期的票卷張數，請返回重新載入或取消勾選。', 'error');
-    } else if (els.bookingConfirmMessage.textContent.startsWith('尚未確認此預約日期')) {
+      showConfirmMessage('尚未確認此預約日期的票卷張數，請返回重新載入或取消勾選。', 'error', true);
+    } else if (state.benefitNotice) {
       clearConfirmMessage();
     }
   }
@@ -1695,7 +1696,7 @@
       return showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
     const benefits = currentBenefits();
     if (benefits.length && window.BookingBenefits?.isBookingDateReady?.() === false)
-      return showConfirmMessage('尚未確認此預約日期的票卷張數，請返回重新載入或取消勾選。', 'error');
+      return showConfirmMessage('尚未確認此預約日期的票卷張數，請返回重新載入或取消勾選。', 'error', true);
     if (state.editing && !canEditOnline({
       status: state.editing.originalStatus,
       bookingDate: state.editing.originalDate,
@@ -2371,13 +2372,15 @@
     els.formMessage.className = 'form-message hidden';
   }
 
-  function showConfirmMessage(message, type) {
+  function showConfirmMessage(message, type, benefitNotice = false) {
+    state.benefitNotice = benefitNotice;
     const target = els.bookingConfirmMessage;
     target.textContent = message;
     target.className = `form-message ${type || ''}`;
   }
 
   function clearConfirmMessage() {
+    state.benefitNotice = false;
     els.bookingConfirmMessage.textContent = '';
     els.bookingConfirmMessage.className = 'form-message hidden';
   }

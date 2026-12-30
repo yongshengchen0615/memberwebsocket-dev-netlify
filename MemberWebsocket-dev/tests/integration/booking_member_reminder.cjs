@@ -700,6 +700,13 @@ test('AC-REMINDER-EMPTY: actual member form hides an unavailable reminder choice
       updateConfirmationAction();
       await confirmBooking();
       assert.match(els.bookingConfirmMessage.textContent,/提醒時間已更新/);
+      // A background ticket read must not erase the reason a different safety check stopped the write.
+      for (const ready of [false,true]) {
+        w.BookingBenefits.isBookingDateReady=()=>ready;
+        w.dispatchEvent(new w.Event('booking:benefits-readiness'));
+        assert.equal(els.confirmBookingButton.disabled,Boolean(benefits.length&&!ready));
+        assert.match(els.bookingConfirmMessage.textContent,/提醒時間已更新/);
+      }
     }
     assert.equal(writes,0);
 
