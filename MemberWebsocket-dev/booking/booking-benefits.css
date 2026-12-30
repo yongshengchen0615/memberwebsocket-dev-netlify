@@ -97,7 +97,7 @@ html[data-theme="dark"] #bookingBenefits .booking-benefit.event-ticket[data-tier
 #clearBookingBenefitsButton { min-height: 44px; }
 .booking-selected-offers { margin: 6px 0 0; color: var(--theme-text); line-height: 1.55; overflow-wrap: anywhere; }
 #bookingBenefits .booking-benefit-select { font-size: .9rem; }
-#bookingBenefits .booking-benefit.is-selected:not(.event-ticket):not([data-tier-card-style]) {
+#bookingBenefits .booking-benefit.is-selected:not(.event-ticket, [data-tier-card-style], [data-card-style]) {
   border-color: var(--theme-accent); background: var(--theme-surface-raised);
   box-shadow: inset 0 0 0 1px var(--theme-accent);
 }
@@ -139,7 +139,7 @@ html[data-theme="dark"] #bookingBenefits .booking-benefit.event-ticket[data-tier
   #bookingBenefits .booking-benefit-compact .booking-benefit-select { padding: 10px 11px; }
 }
 
-/* The modal keeps the configured membership-tier palette without the tall ticket card. */
+/* The inline list keeps the configured membership-tier palette without the tall ticket card. */
 #bookingBenefits .booking-benefit-compact[data-tier-card-style] {
   background: var(--ticket-card-background); color: #fdf7ed;
   border-color: var(--ticket-card-accent);

@@ -962,6 +962,16 @@ test('AC507-02: merchant grants revalidate mixed selections and cannot silently 
   await expect(page.locator('#formMessage')).toContainText('已取消不適用');
   await expect(page.locator('#selectionSummary')).not.toContainText('合成集點券');
   expect(await selected()).toEqual([]);
+  await refresh({events:false,points:false,calendar:true});
+  await expect(region).toBeVisible();
+  await expect(region).toContainText('合成會員活動');
+  await expect(region).toHaveAccessibleName('活動資訊');
+  await expect(region.locator('.booking-benefits-title')).toBeHidden();
+  await expect(region.getByRole('checkbox')).toHaveCount(0);
+  offerDetails.items=offerDetails.items.filter(item=>item.kind!=='calendar');
+  await page.evaluate(()=>BookingBenefits.syncNow());
+  await expect(region.locator('[data-benefit-kind="calendar"]')).toHaveCount(0);
+  await expect(region).toBeHidden();
   expect(writes()).toHaveLength(0);
   await submit.click();
   await expect(confirm).toBeEnabled();

@@ -98,6 +98,7 @@ for(const width of [320,390,768,844,1280])for(const theme of ['light','dark'])te
    const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style.background).toBeTruthy();
    if(surface==='booking'){
     await page.locator('input[data-booking-benefit-id="PT-1"]').check();
+    expect(await card.evaluate(el=>getComputedStyle(el).backgroundImage)).toContain('linear-gradient');
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'points',id:'PT-1'}]);
     expect(await page.evaluate(()=>layoutCalls.some(c=>/create|redeem|bind/.test(c.action)))).toBe(false);
     await capture(page.locator('#bookingBenefits'),info,`booking-offers-${width}-${theme}`);

@@ -1496,12 +1496,25 @@
     return skipsBenefitReview() ? [] : (window.BookingBenefits?.selectionPayload?.() || []);
   }
 
+  function updateInlineBenefitVisibility() {
+    if (!els.bookingBenefits) return false;
+    const enabled = Boolean(state.selectedSlot && els.bookingDate.value && !skipsBenefitReview());
+    const tickets = ['points','event'].some(kind => window.BusinessContext?.allowsBenefit?.(kind) !== false);
+    // Calendar entries are information only. Wait for real content before exposing a calendar-only section.
+    els.bookingBenefits.hidden = !enabled || (!tickets &&
+      !window.BookingBenefits?.getItems?.().some(item => item.kind === 'calendar'));
+    const heading = els.bookingBenefits.querySelector?.('.booking-benefits-title');
+    if (heading) {
+      heading.hidden = !tickets;
+      els.bookingBenefits.setAttribute('aria-label', tickets ? '優惠選項' : '活動資訊');
+    }
+    return enabled;
+  }
+
   function syncInlineBenefits() {
     if (!els.bookingBenefits) return;
-    const visible = Boolean(state.selectedSlot && els.bookingDate.value && !skipsBenefitReview());
-    els.bookingBenefits.hidden = !visible;
     els.bookingBenefits.inert = !els.bookingConfirmModal.classList.contains('hidden');
-    if (visible) {
+    if (updateInlineBenefitVisibility()) {
       const slot = [state.editing?.bookingId, els.bookingDate.value, state.selectedSlot.startTime].join('|');
       // A background slot repaint must not request the same inventory again.
       if (slot !== state.benefitSlot) {
@@ -2417,6 +2430,7 @@
   window.addEventListener('pagehide', () => {window.clearTimeout(state.priceRefreshTimer);window.clearTimeout(state.restrictionExpiryTimer);window.clearTimeout(state.noShowHistoryTimer);});
   window.addEventListener('business:features-changed', syncInlineBenefits);
   window.addEventListener('booking:date-technicians-updated', syncInlineBenefits);
+  window.addEventListener('booking:benefits-loaded', updateInlineBenefitVisibility);
   window.addEventListener('booking:benefits-readiness', updateBenefitControls);
   window.addEventListener('booking:benefits-changed',event=>{
     if(!state.submitting&&!event.detail?.readinessOnly)state.pendingBookingWrite=null;

@@ -418,6 +418,13 @@ for (const theme of ['light', 'dark']) {
       expect(reading.stops, reading.style).toBeGreaterThan(1);
       expect(reading.ratio, reading.style).toBeGreaterThanOrEqual(4.5);
     }
+    // Selecting a ticket must not replace the measured gradient with the generic raised surface.
+    const first = cards.first();
+    const palette = () => first.evaluate(card => getComputedStyle(card).backgroundImage);
+    const original = await palette();
+    await first.getByRole('checkbox').check();
+    await expect(first).toHaveClass(/is-selected/);
+    expect(await palette()).toBe(original);
   });
 }
 
