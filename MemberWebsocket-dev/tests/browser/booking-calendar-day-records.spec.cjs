@@ -571,7 +571,10 @@ for(const theme of ['light','dark'])test('AC515 date and day statuses wrap witho
   await checkMemberStatus(times,rootSize);
  }
  await day.click();
- await expect(badges).toHaveText(['已確認','等待管理端確認','無法取消預約','爽約']);
+ const statuses=['已確認','等待管理端確認','無法取消預約','爽約'];
+ await expect(badges).toHaveText(statuses);
+ const summaries=page.locator('#bookingList details.booking-history-native > summary');
+ for(const [i,status] of statuses.entries())await expect(summaries.nth(i)).toHaveAccessibleDescription(status);
  const waiting=page.locator('#bookingList [data-booking-id="waiting"]');
  const details=waiting.locator('details.booking-history-native');
  await expect(details).not.toHaveAttribute('open','');
@@ -588,6 +591,7 @@ for(const theme of ['light','dark'])test('AC515 date and day statuses wrap witho
  await details.locator('summary').focus();
  await page.keyboard.press('Enter');
  await expect(details).toHaveAttribute('open','');
+ await expect(details.locator('summary')).toHaveAccessibleDescription('等待管理端確認');
  await checkMemberStatus(badges,32);
  await expect(waiting.locator('.booking-actions button').first()).toBeVisible();
  await page.keyboard.press('Escape');
