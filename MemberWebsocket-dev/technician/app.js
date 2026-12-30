@@ -88,7 +88,7 @@
   const dayRetry = byId('bookingDayRetry');
   const dayManual = byId('bookingDayManual');
   const dayManualText = byId('bookingDayManualText');
-  const dayLabels = {confirmed:'已確認',cancelled:'已取消'};
+  const dayLabels = {pending:'待確認',confirmed:'已確認',cancelled:'已取消'};
   let agendaMonth = '';
   let agendaDay = '';
   let dayText = '';
@@ -570,7 +570,8 @@
       const clipboard = globalThis.BookingCopyText.formatClipboard({
         bookingDate:starts.slice(0,10),startTime:starts.slice(11,16),name,partySize,participants,
       },{includePhone:false});
-      return {heading:'【'+dayLabels[row.status]+'】'+name,details,clipboard};
+      return {heading:'【'+dayLabels[row.status]+'】'+name,details,
+        clipboard:row.status==='pending'?'【登記預約申請・待確認】\n'+clipboard:clipboard};
     });
   }
 

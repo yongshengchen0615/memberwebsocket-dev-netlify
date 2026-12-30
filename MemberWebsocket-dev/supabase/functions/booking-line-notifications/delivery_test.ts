@@ -1362,3 +1362,18 @@ Deno.test('copy URL in notification follows the same current merchant projection
  allowed=true;business='shop-b';assert(await frontdeskRouteForStore(db,'shop-a')==='','other merchant projection cannot append an entrance');
  business='shop-a';fail=true;assert(await frontdeskRouteForStore(db,'shop-a')==='','unavailable projection preserves the notice without a link');
 });
+
+Deno.test('AC429-02 proxy booking title, review link and shared notification-only privacy', () => {
+  const id='22222222-2222-4222-8222-222222222222';
+  const job={id:'11111111-1111-4111-8111-111111111111',booking_id:id,event_key:id+':created',channel:'frontdesk',
+    attempt_count:1,recipient:'U'+'a'.repeat(32),message_text:'【登記預約申請】\n預約人：陳會員\n服務：合成服務'};
+  const entry={business:'tenant-a',liffId:'2010999999-desk',recipientId:job.recipient,permissionMode:'notify'};
+  const base='https://liff.line.me/'+entry.liffId+'?business='+entry.business;
+  const card=buildBookingFlexMessage({...job,frontdeskCanReview:true,frontdeskUri:base+'&bookingId='+id});
+  assert(card.altText.startsWith('登記預約申請')&&JSON.stringify(card.contents.header).includes('登記預約申請'),'header and push title');
+  assert(JSON.stringify(card.contents.footer).includes(base+'"'),'review opens same merchant queue');
+  for(const signal of [sharedFrontdeskDeliveryJob(job,entry),sharedFrontdeskOperationsNotice(job,entry)]){
+    assert(signal?.message_text.startsWith('【登記預約申請】'),'preserve title on shared route');
+    assert(!JSON.stringify(signal).includes('陳會員')&&!JSON.stringify(signal).includes('合成服務'),'redact unapproved details');
+  }
+});

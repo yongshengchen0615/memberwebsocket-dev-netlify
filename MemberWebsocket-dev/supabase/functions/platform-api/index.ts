@@ -62,6 +62,7 @@ export const handler = createPlatformHandler({
       (status:number,code:string,message:string)=>new PlatformError(status,code,message));
     return JSON.stringify([revision, day, grants]);
   },
+  nativeMemberProxy: bookingApi.nativeMemberProxy,
   readNativePhoneSlots: bookingApi.readNativePhoneSlots,
   registerNativePhoneBooking: bookingApi.registerNativePhoneBooking,
   readNativeBookingDay: (tenant,date) => adminDayBookingCopy(

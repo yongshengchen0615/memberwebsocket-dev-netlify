@@ -68,6 +68,7 @@ const CONFIRMATION_GREEN = '#2F8F61';
 const TITLE_STYLES: Record<string, { color: string; eyebrow: string }> = {
   '預約': { color: '#DF6B4D', eyebrow: 'NEW BOOKING' },
   '預約申請': { color: '#397AA3', eyebrow: 'PENDING CONFIRMATION' },
+  '登記預約申請': { color: '#397AA3', eyebrow: 'PENDING CONFIRMATION' },
   '修改預約': { color: '#C56E32', eyebrow: 'BOOKING UPDATED' },
   '櫃檯確認預約': { color: CONFIRMATION_GREEN, eyebrow: 'FRONTDESK REVIEW' },
   '用戶已取消預約': { color: '#68756F', eyebrow: 'BOOKING CANCELLED' },
@@ -780,7 +781,7 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   if (job.channel === 'frontdesk' && (job.frontdeskCanReview === true || job.sharedFrontdeskPortal === true) && /^https:\/\/liff\.line\.me\/\d{5,30}-[A-Za-z0-9_-]+\?/.test(job.frontdeskUri || '')) {
     const entry = new URL(job.frontdeskUri!);
     const merchant = entry.searchParams.get('business');
-    const pendingReview = ['預約', '預約申請', '修改預約'].includes(displayTitle);
+    const pendingReview = ['預約', '預約申請', '登記預約申請', '修改預約'].includes(displayTitle);
     if (job.sharedFrontdeskPortal === true && merchant) {
       const targetBusiness = job.frontdeskTargetBusiness;
       const target = typeof targetBusiness === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness) && targetBusiness.length<=40;

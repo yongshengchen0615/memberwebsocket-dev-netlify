@@ -240,6 +240,14 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_notify_line:params?.p_notify_line===true,
      }:{})});
    }
+   if(name==='platform_admin_member_booking'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    // Preserve the trusted booking price headers on the control-plane RPC.
+    return baseClient(...args).rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,
+     p_issued_at:current.verifiedAdmin.issuedAt,p_grant_version:current.operatorGrantVersion??current.ownerAdminGrantVersion??null,
+     p_input:params?.p_input});
+   }
    if(name==='platform_admin_membership_reward_settings'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});

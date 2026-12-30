@@ -59,7 +59,7 @@ const operatorActionGroups={
  'calendar.manage':['admin.calendar-items.save','admin.calendar-items.batch','admin.calendar-items.delete'],
  'booking.review':['admin.booking.reject-walkin','admin.booking.reject-vacation','admin.booking.notifications.read'],
  'booking.edit':[
-  'admin.booking.phone.create','admin.booking.items.update','admin.booking.participants.items.update',
+  'admin.booking.phone.create','admin.booking.proxy.create','admin.booking.proxy.members','admin.booking.proxy.slots','admin.booking.items.update','admin.booking.participants.items.update',
   'admin.booking.participants.technicians.update','admin.booking.benefits.update',
  ],
  'booking.complete':[
@@ -215,7 +215,7 @@ export function assertOperatorAction(details,endpoint,action,body){
   return;
  }
  if(details==null)return;
- if((action==='admin.member-records.list'||action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save')&&!memberRecordsAllowed(details))
+ if((action==='admin.member-records.list'||action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save'||action.startsWith('admin.booking.proxy.'))&&!memberRecordsAllowed(details))
   throw Object.assign(Error('你沒有查看會員使用紀錄的權限，請聯絡總管理員。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
  const requirements=operatorActionRequirements(endpoint,action,body);
  if(!Array.isArray(details)||requirements===null||!requirements.every(permission=>acceptsOperatorPermission(details,permission,endpoint,action))){

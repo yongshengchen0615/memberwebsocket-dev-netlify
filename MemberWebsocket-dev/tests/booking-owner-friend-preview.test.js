@@ -15,7 +15,7 @@ async function setup(){
  const context={activityExclusiveTechnicianIds,businessContext:()=>contextValue,
   AbortController,TextEncoder,ReadableStream,Response,cors:()=>({}),setTimeout,clearTimeout};
  vm.createContext(context);
- vm.runInContext(stripTypeScriptTypes(readFn('async function readOwnerRewardPreview(','serveBusiness('),{mode:'strip'}),context);
+ vm.runInContext(stripTypeScriptTypes(readFn('async function readOwnerRewardPreview(','async function handleRequest('),{mode:'strip'}),context);
  return {context,setContext:value=>{contextValue=value;}};
 }
 const plain=value=>JSON.parse(JSON.stringify(value));

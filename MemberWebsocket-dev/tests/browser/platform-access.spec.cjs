@@ -2527,7 +2527,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onLeaveCalen
   if(b.action==='admin.booking.record.detail'&&onRecordDetail)return onRecordDetail({r,ok,body:b,shop});
   if(b.action==='admin.booking.status.records'&&onStatusRecords)return onStatusRecords({r,ok,body:b,shop});
   if(b.action.startsWith('admin.booking.cancellation.')&&onCancellation)return onCancellation({r,ok,body:b,shop});
-  if(b.action.startsWith('admin.booking.phone.')&&onRegistration){
+  if((b.action.startsWith('admin.booking.phone.')||b.action.startsWith('admin.booking.proxy.'))&&onRegistration){
    expect(new URL(r.request().url()).pathname).toBe('/functions/v1/platform-api');
    return onRegistration({r,ok,body:b,shop});
   }
@@ -9739,4 +9739,56 @@ test('AC456-TONE root day respects an unreviewed cancellation on the matching qu
  expect(await card.getAttribute('data-booking-tone')).toBeNull();
  await expect(card.locator('summary .booking-queue-tone-label')).toHaveCount(0);
  expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(0);
+});
+
+test('AC429-ROOT — native selected merchant submits a pending application on behalf of an eligible member',async({page})=>{
+ const serviceId='70000000-0000-4000-8000-000000000041',technicianId='70000000-0000-4000-8000-000000000042';
+ const memberId='70000000-0000-4000-8000-000000000043',bookingId='70000000-0000-4000-8000-000000000044';
+ const date=await page.evaluate(()=>new Date(Date.now()+86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}));
+ const {queueTab,calls}=await openRootPending(page,{
+  catalog:{serviceTypes:[{id:'type-body',name:'身體',sortOrder:0}],services:[
+    {serviceId,title:'合成服務',serviceType:'身體',isActive:true,durationMinutes:30,priceAmount:200}
+  ]},
+  resources:{settings:{primaryTechnicianIds:[technicianId],requirePrimaryTechnician:true},
+    technicians:[{technicianId,name:'技師10',gender:'female',isActive:true}]},
+  onEditList:({ok,body})=>{
+   expect(body.date).toBe(date);
+   return ok({bookings:[{bookingId,bookingDate:date,startTime:'10:00',endTime:'10:40',bookingSource:'member',
+    status:'pending',partySize:1,memberDisplayName:'合成會員',editCapabilities:{technician:false,items:false}}],
+    groups:{[bookingId]:{partySize:1,participants:[{position:1,technicianId,items:[{serviceId,serviceTitle:'合成服務',quantity:1}]}]}}});
+  },
+  onRegistration:({ok,body,shop})=>{
+   expect(body).toMatchObject({business:shop,surface:'admin'});
+   if(body.action==='admin.booking.proxy.members'){
+    expect(body.query).toBe('QA001');
+    return ok({members:[{memberId,displayName:'合成會員',memberCode:'QA001',salutation:'ms',
+      allowedTechnicianIds:[technicianId],requirePrimaryTechnician:true,earliestBookingDate:date}],activeTechnicianIds:[technicianId]});
+   }
+   expect(body).toMatchObject({memberId,bookingDate:date,participants:[{gender:'female',technicianId,items:[{serviceId,quantity:1}]}]});
+   if(body.action==='admin.booking.proxy.slots')return ok({totalDurationMinutes:40,storeServiceMinutes:10,
+     slots:[{startTime:'10:00',endTime:'10:40',startAt:date,endAt:date,available:true}]});
+   expect(body.action).toBe('admin.booking.proxy.create');
+   expect(body.requestId).toMatch(/^PROXY-[0-9a-f-]{36}$/);
+   expect(body.startTime).toBe('10:00');
+   return ok({bookingId,status:'pending',replayed:false});
+  },
+ });
+ await queueTab.click();
+ await page.getByRole('button',{name:'登記預約',exact:true}).click();
+ const form=page.locator('[data-phone-booking-form]');
+ await form.getByRole('button',{name:'選會員代約'}).click();
+ await form.getByRole('textbox',{name:'會員編號或姓名'}).fill('QA001');
+ await form.getByRole('button',{name:'搜尋會員'}).click();
+ await form.getByRole('button',{name:/合成會員.*QA001/}).click();
+ await expect(form.locator('[data-phone-date]')).toHaveValue(date);
+ await form.locator('.service-category-trigger').click();
+ await form.getByRole('button',{name:'增加 合成服務',exact:true}).click();
+ await form.locator('.booking-phone-slot').filter({hasText:'10:00'}).click();
+ page.once('dialog',async dialog=>dialog.accept());
+ await form.getByRole('button',{name:'送出登記預約申請'}).click();
+ await expect(page.locator('#bookingAdminCrudModal')).toBeHidden();
+ expect(calls.filter(b=>b.action.startsWith('admin.booking.proxy.')).map(b=>b.action)).toEqual([
+  'admin.booking.proxy.members','admin.booking.proxy.slots','admin.booking.proxy.create']);
+ expect(calls.some(b=>b.action.startsWith('admin.booking.phone.'))).toBe(false);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
 });

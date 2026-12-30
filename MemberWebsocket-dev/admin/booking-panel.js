@@ -29,6 +29,7 @@
       }
       if (name === 'booking-panel-core.js') {
         browserAsset.searchParams.set('member-options', '20261230-1');
+        browserAsset.searchParams.set('proxy-booking','20261230-1');
         browserAsset.searchParams.set('root-booking-benefits', '20261221-1');
         browserAsset.searchParams.set('pending-cancel', '20261229-1');
         browserAsset.searchParams.set('daily-ticket-cap', '20261226-1');

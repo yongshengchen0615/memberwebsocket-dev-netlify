@@ -1,5 +1,6 @@
 {
   "bookingMemberOptions429Review": "2026-12-30 #429 共用設定沿用 BOOKING_SHARED_SETTINGS 管理員旅程，分別關閉改約與收據送審，驗證重讀、未修改欄位、無櫃檯功能仍可重開兩項。總管與商家讀寫、過期版本、跨店及新版建店由資料庫和 Edge 契約測試核對。",
+  "bookingProxy429Review": "#429 管理員與總管沿用登記預約，經同店與會員資格核驗才可代約。AC429-01、03、04 核對會員技師與時段、撤權及舊搜尋結果。AC429-ROOT 與 AC429-TECH 核對總管原生表單及被指定技師的唯讀日曆，保留一般登記、確認權限與既有通知範圍。",
   "line519MobileReview": "2026-12-30 #513／#519 櫃檯核碼沿用原授權、查詢及確認。frontdesk-booking.spec.cjs 兩個 AC519 情境覆蓋窄螢幕十碼輸入、按鈕對比、精確查詢、同店同員工重新核權後僅保留文字、更換身分與降權清除。重新載入不沿用舊結果、不自動送出。管理端 63 項流程與 236 案例對應不變。",
   "line519DeskReview": "2026-12-30 #513／#519 使用既有商家轉傳設定。mobilerun-legacy-contact.spec.cjs AC519 覆蓋總管設定聊天室、選單名稱、每批筆數、儲存及回應核對。frontdesk-booking.spec.cjs AC519 驗證 320px 櫃檯顯示完整十碼、精確搜尋、跳過未命中、核對結果後單鍵確認並通知、連按防重與逐筆更新。frontdesk_handler 與 platform_root_admin_line 補驗權限、資料範圍和輸入。一般管理端既有 63 項流程及 236 個案例對應不變。",
   "memberRegrant961Review": "2026-12-30 #961、#898 已核對 business-context.js。停用及清除會員讀取只適用同店的會員頁，管理端操作流程不變。member-feature-grants.spec.cjs 的 AC457-014 分別測試同版本與變更版本復權，重新取得授權資料才恢復編輯和教學。",
@@ -237,9 +238,9 @@
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
-    "admin/booking-admin-ux.js": "cd518fe1bdce0c149745d34f505a9c89800b08a3151ff47006e5518d219a8fdc",
+    "admin/booking-admin-ux.js": "3434be38ecd79108b1af9d1d1cf7c64d7eec0018a0f11725f00ff005857a86a9",
     "dialog-accessibility.js": "3b91a0a06c1d8015dc18c0b1dd18005db53ab38a66f15b0d7809e0e380b88048",
-    "admin/index.html": "8c0f40b21ce56f7e590d8d0c1c65ea8fa6591bd37e30c075f6f5f92c5d07cd45",
+    "admin/index.html": "3f9469ea70bdde1619580a3c5f3b8f4e70fa8ec555c891a0725b20fff78c1a07",
     "admin/app.js": "33c23537e1e87ab246ae411f07119f2c3f20c403091bdcb4eb520e3fec5c54cd",
     "admin/member-workspace-tabs.js": "ca700f51e8c718fc3546b4f3a418060fc8fa0963d20eb4c11b6182eaba1b84ae",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -250,8 +251,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "e4cb0918d1f65e17e890390f2760ee201d3fe2945deb9fa992d8bf8fa5291f97",
     "admin/event-ticket-redemption-limit.js": "1eae4410e66d3493010eb1fdfdbac0f07c360e382bc903534b093d2bc396f757",
-    "admin/booking-panel.js": "f05cd703dbb150ed3a33852fbb019e9944af64dacb97f9a5eb3a2fc8742eb86c",
-    "admin/booking-panel-core.js": "02f26b496878039fbb4fcfb22acab0d236905e2bdd3b416944ab91e9a352bd0f",
+    "admin/booking-panel.js": "a98cf40f724e6a6f016a44a730838ee34a374d7f6fea35e259798cd61d0690f6",
+    "admin/booking-panel-core.js": "16051174b018415609568ed289cd409e50ac454b220d0b16c11d75b53d37c402",
     "admin/booking-resources.js": "5ea86365f39bb05abe122d18e86aae4c707b1fcdd8c9deb7b2de0951da777226",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "20907c2b0581ca3e3300224f28063d48cff98ab1e8cc75e5607a3d613212b2e0",
@@ -961,7 +962,10 @@
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION",
-        "AC505-072"
+        "AC505-072",
+        "AC429-01",
+        "AC429-03",
+        "AC429-04"
       ]
     },
     {

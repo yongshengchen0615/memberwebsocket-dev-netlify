@@ -8,6 +8,9 @@ export function hasMemberBookingEditSections(message) {
     /^【原預約】$/m.test(message || '') && /^【修改後預約】$/m.test(message || '');
 }
 
+const proxyCreated=job=>Boolean(job.booking_id)&&job.event_key===job.booking_id+':created'&&
+  String(job.message_text||'').startsWith('【登記預約申請】\n');
+
 // The OA's administrators can see outbound activity. A shared OA is a signal
 // only, not a second place to disclose customer or booking data.
 export function sharedFrontdeskDeliveryJob(job, entry) {
@@ -15,7 +18,9 @@ export function sharedFrontdeskDeliveryJob(job, entry) {
   const business = String(entry?.business || '');
   return {
     id: job.id, recipient: job.recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
-    message_text: /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
+    message_text: proxyCreated(job)
+      ? '【登記預約申請】\n請開啟你所屬商家的櫃檯頁面查看。'
+      : /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
       ? '【櫃檯修改預約】\n請開啟你所屬商家的櫃檯頁面查看。'
       : '【櫃檯預約通知】\n請開啟你所屬商家的櫃檯頁面查看。',
     frontdeskCanReview: entry?.permissionMode === 'review',
@@ -54,6 +59,7 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
     ...(isReviewer && isMemberBookingEditEvent(job.event_key,job.booking_id) && hasMemberBookingEditSections(entry.reviewMessage)
       ? { event_key:job.event_key, memberBookingEditComparison:true } : {}),
     message_text: isReviewer ? withLabel(entry.reviewMessage)
+      : proxyCreated(job) ? withLabel('【登記預約申請】\n請開啟所屬商家的櫃檯查看。')
       : /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
       ? withLabel('【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。')
       : bookingBusiness

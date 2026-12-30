@@ -1,3 +1,5 @@
+import { adminMemberBooking, memberBookingProxyActions } from '../_shared/admin-member-booking.mjs';
+import groupSlotsApi from '../booking-group-slots-api/index.ts';
 import { memberTechnicianIds, memberTechnicianAllowed, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
@@ -48,6 +50,7 @@ const WRITE_ACTIONS = new Set([
   "admin.booking.reject-walkin",
   "admin.booking.reject-vacation",
   "admin.booking.phone.create",
+  "admin.booking.proxy.create",
   "admin.booking.notifications.read",
 ]);
 
@@ -1752,6 +1755,10 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
     };
     return data;
   }
+  if (memberBookingProxyActions.has(action)) {
+    if (!businessContext()?.verifiedAdmin) throw new ApiError(403,"BUSINESS_FORBIDDEN","請先選擇已授權商家。");
+    return await memberProxy(supabase,body,{p_actor:identity.lineUserId});
+  }
   if (action === "admin.booking.phone.slots") return await adminPhoneSlots(supabase, body);
   if (action === "admin.booking.phone.create") return await adminCreatePhoneBooking(supabase, identity, body);
   if (action === "admin.booking.settings.save") return await adminSettingsSave(supabase, identity, body);
@@ -1819,6 +1826,52 @@ async function handleRequest(request: Request) {
   }
 }
 
+async function memberProxy(supabase: SupabaseClient, body: Json,
+  authority: {p_actor:string} | {p_slug:string,p_session_hash:string}, tenant?: {tenantId:string,features:Record<string,boolean>}) {
+  const native = "p_session_hash" in authority;
+  try {
+    return await adminMemberBooking({
+      body, native, ErrorType:ApiError,
+      rpc:async (input: Json) => {
+        const name = native ? "platform_root_native_member_booking" : "platform_admin_member_booking";
+        const result = await supabase.rpc(name,{...authority,p_input:input});
+        if (result.error) {
+          const reason = String(result.error.message || "");
+          if (reason === "WORKBENCH_SESSION_INVALID") throw new ApiError(401,reason,"工作台登入已失效，請重新開啟。");
+          if (["BUSINESS_FORBIDDEN","PLATFORM_ADMIN_REQUIRED","OPERATOR_ACTION_FORBIDDEN"].includes(reason))
+            throw new ApiError(403,reason,"商家或人員權限已更新，請重新登入。");
+          if (reason === "PROXY_MEMBER_UNAVAILABLE") throw new ApiError(409,reason,"請重新搜尋符合預約資格的會員。");
+          if (reason === "MEMBER_TECHNICIAN_RESTRICTED") throw new ApiError(409,reason,"請重新選擇會員可預約的技師。");
+          throw mapDatabaseError(result.error);
+        }
+        return result.data;
+      },
+      readSlots: (member: Json,input: Json) => {
+        if (!tenant) return groupSlotsApi.readAdminMemberSlots(supabase,member,input);
+        const {tenantId,features} = tenant;
+        return scope.run({id:tenantId,features,runtime_schema:"business_"+tenantId.replaceAll("-","").toLowerCase()},
+          () => groupSlotsApi.readAdminMemberSlots(dbClient(body),member,input));
+      }
+    });
+  } catch(error) {
+    if (error instanceof groupSlotsApi.ApiError) throw new ApiError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+async function nativeMemberProxy(tenant:{tenantId:string,features:Record<string,boolean>,business:string},body:Json,digest:string) {
+  try {
+    // The public RPC independently locks and resolves the session. Only the
+    // roster read uses the tenant schema checked by the platform handler.
+    return await memberProxy(dbClient(body),body,{p_slug:tenant.business,p_session_hash:digest},tenant);
+  } catch(error) {
+    if (error instanceof ApiError) throw new PlatformError(error.status,error.code,error.message);
+    if (error instanceof Error && error.message==="INVALID_BOOKING_PRICE_QUOTE")
+      throw new PlatformError(400,error.message,"請重新確認服務價格。");
+    throw error;
+  }
+}
+
 // The platform handler checks the root workbench around this read; the
 // existing booking runtime binds tables and roster RPCs to that same tenant.
 async function readNativePhoneSlots(tenant: {tenantId: string}, body: Json): Promise<Json> {
@@ -1868,4 +1921,4 @@ async function readNativeBookingStatusRecords(
   }
 }
 
-export default { fetch: businessHandler('booking-api', handleRequest), readNativePhoneSlots, registerNativePhoneBooking, readNativeBookingStatusRecords };
+export default { fetch: businessHandler('booking-api', handleRequest), nativeMemberProxy, readNativePhoneSlots, registerNativePhoneBooking, readNativeBookingStatusRecords };

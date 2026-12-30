@@ -253,7 +253,21 @@ function transport(s, action, p={}, slug='api',record=true) {
   };
   const adminPhoneItemMinutes=people=>Math.max(...people.map(person=>person.requested.reduce(
     (sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0)));
-  if(action==='admin.booking.phone.slots'){
+  if(action==='admin.booking.proxy.members'){
+    return {activeTechnicianIds:s.technicians.map(t=>t.technicianId),
+      members:s.members.filter(m=>m.memberCode.includes(p.query)).map(({memberId,displayName,memberCode})=>({
+        memberId,displayName,memberCode,salutation:'ms',allowedTechnicianIds:['tech-1'],requirePrimaryTechnician:true,
+        earliestBookingDate:today(),latestBookingDate:null,
+      }))};
+  }
+  if(action==='admin.booking.proxy.create'){
+    const old=s.bookings.find(b=>b.requestId===p.requestId);
+    if(old)return {bookingId:old.bookingId,status:old.status,replayed:true};
+    const row={bookingId:'proxy-'+(++s.seq),bookingSource:'member',status:'pending',updatedAt:stamp(),...p};
+    s.bookings.push(row);
+    return {bookingId:row.bookingId,status:row.status,replayed:false};
+  }
+  if(action==='admin.booking.proxy.slots'||action==='admin.booking.phone.slots'){
     const storeServiceMinutes=Number(s.settings.storeServiceMinutes??10);
     const serviceMinutes=adminPhoneItemMinutes(adminPhonePeople());
     const totalDurationMinutes=serviceMinutes+storeServiceMinutes;
