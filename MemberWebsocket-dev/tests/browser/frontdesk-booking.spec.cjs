@@ -2865,7 +2865,7 @@ async function openDeskCodeReview(page,submitted=5,matches=4){
   else if(b.action==='frontdesk.sync.status')data={revision:String(state.revision)};
   else if(b.action==='frontdesk.bookings'){
    if(b.bookingCodes){state.queries++;expect(b.bookingCodes).toEqual(codes);}else state.reads++;
-   data={bookings:b.bookingCodes?bookings.slice(0,matches):bookings,limit:submitted,merchant:'合成商家'};
+   data={bookings:b.bookingCodes?(state.results??bookings.slice(0,matches)):bookings,limit:submitted,merchant:'合成商家'};
   }else if(b.action==='frontdesk.booking.update'){
    writes.push(b);data={booking: {...bookings.find(x=>x.id===b.bookingId),status:'confirmed'}};
   }else throw Error(b.action);
@@ -2876,7 +2876,7 @@ async function openDeskCodeReview(page,submitted=5,matches=4){
  await expect(page.locator('.frontdesk-code-label').first()).toContainText(codes[0]);
  await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(2);
  await expect(page.locator('#frontdeskBookingView')).toBeEnabled();
- return {state,input,writes,codes,scan};
+ return {state,input,writes,codes,scan,bookings};
 }
 
 for(const found of [2,0])test('AC513-SIGNAL desk receives three, confirms only '+found+' without a second prompt',async({page})=>{
@@ -2984,4 +2984,16 @@ test('AC519 a revision can restore only the same reviewer’s text and never reu
  await expect(input).toBeHidden();await expect(input).toHaveValue('');
  expect(state.queries).toBe(2);
  expect(writes).toEqual([]);
+});
+
+test('AC513-ENTRIES desk search shows other sources, never confirms a closed booking',async({page})=>{
+ const {state,input,writes,codes,bookings}=await openDeskCodeReview(page,3,3);
+ state.results=bookings.map((b,i)=>({...b,deskScan:undefined,status:['pending','confirmed','cancelled'][i],codeReadOnly:i!==0}));
+ await input.fill(codes.join(' '));await input.press('Enter');
+ const dialog=page.locator('#frontdeskCodeResults');
+ await expect(dialog).toContainText('已確認');
+ await expect(dialog).toContainText('已取消');
+ await dialog.getByRole('button',{name:'一次確認 1 筆預約並通知',exact:true}).click();
+ await expect(dialog).toContainText('已確認 1 筆，未確認 0 筆');
+ expect(writes.map(x=>x.bookingCodes[0])).toEqual([codes[0]]);
 });
