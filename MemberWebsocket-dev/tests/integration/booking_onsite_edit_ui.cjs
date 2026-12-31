@@ -8,24 +8,28 @@ const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const appointmentDate = '2099-01-02';
 const notice = '請攜帶預約編號至現場辦理修改。';
 
-for (const minAdvanceDays of [0, 1]) {
-  test('AC-001/002 member booking actual DOM respects configured online cutoff: '+minAdvanceDays, async () => {
+for (const [minAdvanceDays, hideEdit, status] of [
+  [0, false, 'confirmed'], [1, false, 'confirmed'], [0, false, 'pending'],
+  [0, true, 'pending'], [0, true, 'confirmed'], [1, true, 'confirmed'],
+]) {
+  test('AC-001/002 member booking actual DOM respects configured online cutoff: '+[minAdvanceDays, hideEdit, status].join('/'), async () => {
     const dom = new JSDOM(read('booking/index.html'), {
       url: 'https://bookings.test/booking/?business=test-shop',
       runScripts: 'outside-only', pretendToBeVisual:true,
     });
     const w = dom.window;
+    if (hideEdit) w.document.documentElement.dataset.hideMemberEdit = 'true';
     const tick = () => new Promise(resolve => setTimeout(resolve, 45));
     const bookingId = '30000000-0000-4000-8000-000000000001';
     const serviceId = '20000000-0000-4000-8000-000000000001';
     const booking = {
-      bookingId, status:'confirmed',updatedAt:'2099-01-01T09:00:00Z',
+      bookingId, status,updatedAt:'2099-01-01T09:00:00Z',
       bookingDate:appointmentDate,startTime:'10:00',endTime:'11:00',
       items:[{ serviceId, serviceTitle:'測試服務', quantity:1 }],
     };
     const data = {
       serverNow:'2099-01-02T09:00:00+08:00',
-      today:appointmentDate,
+      today:appointmentDate, cancellationMode:'direct',
       settings:{
         minAdvanceDays, maxAdvanceDays:60, workStartTime:'09:00',workEndTime:'18:00',
         onsiteEditMessage:notice,
@@ -63,6 +67,13 @@ for (const minAdvanceDays of [0, 1]) {
       const label = minAdvanceDays===0?'修改預約':'現場修改';
       const button = [...cards[0].querySelectorAll('button')]
         .find(el=>el.textContent.trim()===label);
+      const cancel = [...cards[0].querySelectorAll('button')].find(el => el.textContent.trim() === '取消預約');
+      assert.ok(cancel && !cancel.disabled, 'cancellation stays available');
+      if (hideEdit && minAdvanceDays === 0) {
+        assert.equal(button, undefined, 'no online edit action in the DOM');
+        assert.doesNotMatch(cards[0].textContent, /現場修改|攜帶預約編號/);
+        return;
+      }
       assert.ok(button, 'expected member action '+label);
       if(minAdvanceDays===1) {
         assert.match(cards[0].textContent, /請攜帶預約編號至現場辦理修改/);
