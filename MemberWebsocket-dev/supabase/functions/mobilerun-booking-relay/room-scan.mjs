@@ -125,12 +125,9 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
   }
   const fresh=await current();
   if(!fresh?.items.some(live))return null;
-  // Only an actual conflict for this exact code is a skip. Missing and
-  // incomplete quotes (including new sends) or failed GETs stay eligible.
-  const skipped=fresh.items.filter((item,i)=>live(item,i)&&
-   replies.filter(r=>r.bookingCode===code(item.reference)).length>1
-  ).map(({scanId})=>({scanId,skipped:true}));
-  if(!proofs.length&&!skipped.length)return await discard('room_no_match');
+  // Conflicting observations yield no proof for that booking. Close
+  // only this read so a later, unambiguous reply can still be verified.
+  if(!proofs.length)return await discard('room_no_match');
   if(timeline){
    // Keep the newest reply's original order. The desk's remaining slots
    // can be smaller than its configured lookback across room groups.
@@ -140,13 +137,12 @@ export async function readRoom({row,call,lease,reader,ownerId,phone,dispatchNoti
    proofs.splice(timeline.available??timeline.limit);
   }
   const count=timeline?await rpc('finish_trace',navTaskId,{proofs,groups}):
-   await rpc('finish',navTaskId,[...proofs,...skipped]);
+   await rpc('finish',navTaskId,proofs);
   if(timeline){
    if(!Number.isSafeInteger(count?.queued))return 'llm_navigation_wait';
    reader.diagnostic(count.queued?'room_handoff':'room_no_match');
    return count.queued?'desk_queued':null;
   }
-  if(!proofs.length){reader.diagnostic('room_no_match');return null;}
   if(Number.isSafeInteger(count?.queued)&&count.queued>0&&count.queued<=proofs.length){
    reader.diagnostic('room_handoff');
    return 'desk_queued';

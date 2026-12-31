@@ -425,7 +425,8 @@
     "20261230091500_line519_verified_handoff.sql",
     "20261230105000_line513_skip_reviewed_replies.sql",
     "20261230125200_line513_scheduled_desk_start.sql",
-    "20261230141800_line513_message_backtracking.sql"],
+    "20261230141800_line513_message_backtracking.sql",
+    "20261231012300_line513_pending_notice.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",

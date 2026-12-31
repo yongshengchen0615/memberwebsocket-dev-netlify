@@ -3485,10 +3485,12 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
     // AC513-SIGNAL: signed message discovery, read-only standby, trace, and scoped desk queue.
     await db.exec('savepoint signals');
     {
-     for(const name of ['20261230105000_line513_skip_reviewed_replies.sql','20261230125200_line513_scheduled_desk_start.sql','20261230141800_line513_message_backtracking.sql'])
+     for(const name of ['20261230105000_line513_skip_reviewed_replies.sql','20261230125200_line513_scheduled_desk_start.sql','20261230141800_line513_message_backtracking.sql','20261231012300_line513_pending_notice.sql'])
       await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/'+name),'utf8')
        .replaceAll('aa76b478-5d29-4ef0-81da-f5a2ec2f5dc2',device));
      for(const role of ['anon','authenticated','service_role']){
+      for(const internal of ['mobilerun_desk_reopen_message()','mobilerun_desk_unfinished(timestamptz,text)','mobilerun_desk_close(uuid,text)'])
+       assert.equal(await q("select has_function_privilege($1,$2,'execute') v",[role,'platform_private.'+internal]),false);
       assert.equal(await q("select has_table_privilege($1,'platform_private.mobilerun_line_messages','select') v",[role]),false);
       assert.equal(await q("select has_function_privilege($1,'platform_private.mobilerun_llm_room_base(uuid,uuid,uuid,text,uuid,text,jsonb)','execute') v",[role]),false);
      }
@@ -3586,11 +3588,83 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      await db.exec("update platform_private.mobilerun_desk_runtime set standby_at=clock_timestamp()-interval '151 seconds'");
      assert.equal(await desk('clear_standby',handoff.lease),true);
      await db.query("update platform_private.mobilerun_booking_relay_lanes set idle_since=clock_timestamp()-interval '1 minute' where tenant_id=$1",[A]);
+     // AC513-NOTICE: a failed transfer with no task in an older boot cannot
+     // keep today's verified codes from the desk. Keep every live stop fence.
+     const orphan=crypto.randomUUID();
+     await db.query("insert into platform_private.mobilerun_booking_relay_jobs(id,tenant_id,booking_id,booking_version,event_kind,status,created_at,updated_at,failure_reason,stop_review_pending) values($1,$2,gen_random_uuid(),now(),'created','review',now()-interval '2 days',now()-interval '1 day','uncertain',true)",[orphan,A]);
+     const blocked=()=>q('select platform_private.mobilerun_relay_stop_blocked() v');
+     assert.equal(await blocked(),false,'orphan from an earlier boot blocked desk sealing');
+     for(const change of ["updated_at=clock_timestamp()","provider_task_id='live-task'","review_lease=gen_random_uuid()","tenant_id=gen_random_uuid()"]){
+      await db.exec('savepoint keep_fence');
+      await db.query("update platform_private.mobilerun_booking_relay_jobs set "+change+" where id=$1",[orphan]);
+      assert.equal(await blocked(),true,change);
+      await db.exec('rollback to keep_fence');
+     }
+     for(const change of ["mobilerun_reply_runtime set cycle_managed=false","mobilerun_booking_relay_lanes set lease_until=clock_timestamp()"]){
+      await db.exec('savepoint keep_fence');
+      await db.exec('update platform_private.'+change);
+      assert.equal(await blocked(),true,change);
+      await db.exec('rollback to keep_fence');
+     }
      assert.equal(await q('select platform_private.mobilerun_relay_reserve_stop($1,$2) v',[A,finalStep.lease]),false);
+     assert.equal(await q('select sealed_at is not null v from platform_private.mobilerun_desk_batches'),true);
+     const countState=status=>q("select count(*)::int v from platform_private.mobilerun_desk_items where status=$1",[status]);
+     const eligible=j=>q("select platform_private.mobilerun_llm_configured_source_matches(s.reference,j.tenant_id,j.booking_id,j.destination_id,j.route_epoch,j.chat_name,j.booking_version) v from platform_private.mobilerun_llm_backend_scans s join platform_private.mobilerun_booking_relay_jobs j on j.id=s.job_id where j.id=$1",[j]);
+     const delivered=()=>q("select cardinality(delivered) v from platform_private.mobilerun_line_messages where room_key<>'other-room' and fingerprint=$1",[seen]);
+     assert.equal(await delivered(),3);
+     // Replay only the upgrade's data repair with a mixture of old attempts.
+     // Neither a cancellation nor an existing confirmation notice can be released.
+     await db.exec('savepoint previous_version');
+     await db.exec("update platform_private.mobilerun_desk_batches set status='closed',outcome='stopped';update platform_private.mobilerun_desk_items set status='skipped',reason='stopped'");
+     await db.query("update "+shop+".bookings set cancellation_requested_at=clock_timestamp() where id=$1",[jobs[1].b]);
+     await db.query("insert into "+shop+".notice_outbox(booking_id,channel,event_key,status,attempt_count) values($1,'member',$2,'accepted',1)",[jobs[2].b,jobs[2].b+':confirmed:synthetic']);
+     const upgrade=readFileSync(resolve(__dirname,'../../supabase/migrations/20261231012300_line513_pending_notice.sql'),'utf8');
+     await db.exec(upgrade.slice(upgrade.indexOf('do $repair$')));
+     assert.equal(await countState('retry_pending'),1);
+     assert.equal(await eligible(job),true);
+     assert.equal(await delivered(),2);
+     assert.equal(await q("select count(*)::int v from "+shop+".notice_outbox"),1);
+     await db.exec('rollback to previous_version');
+     // Technician confirmations use a route-specific key. An outstanding
+     // member notice must never cause another frontdesk submission.
+     await db.exec('savepoint technician_receipt');
+     await db.query("insert into "+shop+".notice_outbox(booking_id,channel,event_key,status,attempt_count,accepted_at) values($1,'technician',$2,'accepted',1,clock_timestamp())",[jobs[0].b,'technician-v2:confirmed:1:'+digest.slice(0,32)]);
+     assert.equal(await eligible(job),false,'an accepted technician confirmation prevents a repeat');
+     await db.exec("update platform_private.mobilerun_desk_batches set status='closed',outcome='stopped';update platform_private.mobilerun_desk_items set status='skipped',reason='stopped'");
+     await db.exec(upgrade.slice(upgrade.indexOf('do $repair$')));
+     assert.equal(await countState('retry_pending'),2);
+     assert.equal(await delivered(),1);
+     await db.exec('rollback to technician_receipt');
+     await db.exec('savepoint interrupted');
+     assert.equal(await desk('cancel',handoff.lease,null,null,'stopped'),true);
+     assert.equal(await countState('skipped'),0);
+     assert.equal(await countState('retry_pending'),3);
+     assert.equal(await delivered(),0);
+     assert.equal(await q("select completed_at is null v from platform_private.mobilerun_line_messages where room_key<>'other-room' and fingerprint=$1",[seen]),true);
+     assert.equal(await q("select completed_at is not null v from platform_private.mobilerun_line_messages where room_key='other-room'"),true);
+     assert.equal(await eligible(job),true);
+     assert.equal(await q('select platform_private.mobilerun_llm_scan_blocked($1,$2) v',[A,job]),true,'no same-cycle loop');
+     await db.exec("update platform_private.mobilerun_llm_backend_scans set created_at=clock_timestamp()-interval '8 minutes';update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid(),cycle_started_at=clock_timestamp()");
+     assert.equal(await q('select platform_private.mobilerun_llm_scan_blocked($1,$2) v',[A,job]),false,'later cycle can read again');
+     assert.equal(await q('select platform_private.mobilerun_llm_scan_pending($1,$2,$3) v',[A,finalStep.lease,device]),true);
+     await db.exec('rollback to interrupted');
      const packet=await desk('next',handoff.lease);
      assert.deepEqual(packet.codes.slice().sort(),group.slice().sort());
      assert.equal(await desk('submit',handoff.lease,packet.scanId,null,packet.codes.join(' ')),true);
      assert.equal(await desk('bind',handoff.lease,packet.scanId,'signal-frontdesk',digest),true);
+     await db.exec('savepoint no_hits');
+     assert.equal(await desk('finish',handoff.lease,packet.scanId,'signal-frontdesk','not_found'),true);
+     assert.equal(await countState('retry_pending'),3);
+     assert.equal(await delivered(),0);
+     assert.equal(await eligible(job),true);
+     await db.exec('rollback to no_hits');
+     await db.exec('savepoint uncertain');
+     assert.equal(await desk('finish',handoff.lease,packet.scanId,'signal-frontdesk','timeout'),true);
+     assert.equal(await countState('needs_review'),3);
+     assert.equal(await countState('skipped'),0);
+     assert.equal(await eligible(job),false,'unknown result held without resubmitting');
+     assert.equal(await delivered(),3);
+     await db.exec('rollback to uncertain');
      assert.equal(await q('select count(*)::int v from '+shop+'.notice_outbox'),0);
      assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),0);
      await db.query('update '+shop+'.bookings set cancellation_requested_at=now() where id=$1',[jobs[1].b]);
@@ -3600,6 +3674,11 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
       {bookingId:item.id,requestId:crypto.randomUUID(),expectedUpdatedAt:item.updatedAt,status:'confirmed'},packet.scanId)).booking.status,'confirmed');
      assert.equal((await lookup(group)).bookings.length,0);
      assert.equal(await desk('finish',handoff.lease,packet.scanId,'signal-frontdesk','partial'),true);
+     assert.equal(await countState('retry_pending'),1);
+     assert.equal(await countState('confirmed'),2);
+     assert.equal(await delivered(),2);
+     assert.equal(await eligible(jobs[1].j),false,'cancel request remains ineligible');
+     assert.equal(await eligible(job),false,'no repeated frontdesk confirmation');
      assert.equal(await desk('stop',handoff.lease),true);
      assert.equal(await desk('stopped',handoff.lease),true);
      assert.equal(await q("select count(*)::int v from "+shop+".bookings where status='confirmed'"),2);

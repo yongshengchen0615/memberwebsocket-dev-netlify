@@ -514,7 +514,7 @@ test('AC513-BOUND-05: coverage counts corroborated unique quotes independently o
   await h.tick();
   const complete=mode==='complete';
   assert.deepEqual(h.finishes.map(x=>x.intent),complete?['confirmed','not_confirmed','uncertain']:['not_confirmed','uncertain'],mode);
-  assert.deepEqual(h.skipped.map(d=>d.scanId),mode==='duplicate'?[h.row.items[0].scanId]:[],mode);
+  assert.deepEqual(h.skipped,[],mode);
   assert.equal(h.notices,complete?1:0,mode);
   assert.deepEqual(h.logged.map(x=>x.reason).filter(r=>r==='room_all_verified'||r==='room_partial'),
    [complete?'room_all_verified':'room_partial'],mode);
@@ -579,7 +579,7 @@ test('AC513-OPEN-03: preserve the exact v57 task and its coverage contract witho
  }
 });
 
-test('AC519 read three incoming replies, match a configured rich menu label and skip a missed search',async()=>{
+test('AC519 read three incoming replies, match a configured rich menu label and keep a missed search pending',async()=>{
  const {directLineSpec}=await import(root+'direct-line.mjs');
  const {task}=directLineSpec({chat,ownerId,scanId,references:[reference,sendId,jobId]});
  assert.match(task,/最多三則/);
@@ -587,6 +587,8 @@ test('AC519 read three incoming replies, match a configured rich menu label and 
  const entry={chat,menu:'資格申請',limit:3,codes:[bookingCode,'1234567890','fff011bee1'],merchant:'合成商家',scanId};
  const spec=deskSpec(entry);
  assert.match(spec.task,/一次確認 N 筆預約並通知/);
+ assert.match(spec.task,/未命中.*保留待處理/);
+ assert.doesNotMatch(spec.task,/跳過/);
  assert.doesNotMatch(spec.task,/再核對彈窗|按確定/);
  assert.match(spec.task,/不得重按/);
  for(const part of [chat,entry.menu,entry.codes.join(' '),'預約識別碼','確認預約','找不到','LINE 查驗 '+scanId.slice(0,8)])assert.ok(spec.task.includes(part),part);
@@ -693,7 +695,7 @@ test('AC519 read back the entire assigned task on Phone 2, even while busy, with
  assert.ok(!calls.some(([path])=>path.endsWith('/stop')));
 });
 
-test('AC513-SKIP: an explicit conflict is final, a missing or unreadable reply stays eligible',async()=>{
+test('AC513-SKIP: conflicting, missing and unreadable replies close this read only',async()=>{
  for(const mode of ['unmatched','uncertain','duplicate','missing-receipt','wrong-chat','unable','no-quote']){
   const h=await roomFixture(1);
   await h.tick();
@@ -703,10 +705,9 @@ test('AC513-SKIP: an explicit conflict is final, a missing or unreadable reply s
    replies:mode==='duplicate'?[target,target]:mode==='missing-receipt'?[target]:[]};
   if(mode==='missing-receipt')h.badSend=h.row.items[0].source.taskId;
   await h.tick();
-  const skipped=mode==='duplicate';
-  assert.equal(h.events.includes('finish'),skipped,mode);
-  assert.deepEqual(h.skipped??[],skipped?[{scanId:h.row.items[0].scanId,skipped:true}]:[],mode);
-  assert.equal(h.events.includes('discard'),!skipped,mode);
+  assert.equal(h.events.includes('finish'),false,mode);
+  assert.deepEqual(h.skipped??[],[],mode);
+  assert.equal(h.events.includes('discard'),true,mode);
   assert.equal(h.notices,0);assert.equal(h.finishes.length,0);
   assert.equal(await h.tick(),null);assert.equal(h.posts.length,1);
  }
