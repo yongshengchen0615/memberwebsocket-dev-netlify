@@ -1347,10 +1347,11 @@
     const unavailable = Number.isFinite(start) && options.length === 1;
     if (unavailable) desired = state.reminderWanted = 'none';
     const clock = select.closest?.('.booking-reminder-clock');
-    // Refreshing slots (including a rejected quote) clears the time before
-    // the next valid selection. A lone "不提醒" then looks like a real choice.
+    // Keep the initial opt-out accessible. A time cleared after review
+    // (e.g. a rejected price quote) must be reselected before another choice.
     const needsSlot = !Number.isFinite(start);
-    if (clock) clock.hidden = needsSlot || unavailable;
+    const awaitingReselection = needsSlot && state.reminderReviewedPreference != null;
+    if (clock) clock.hidden = awaitingReselection || unavailable;
     if (els.bookingReminderUnavailable) {
       const hint = els.bookingReminderUnavailable;
       hint.hidden = !needsSlot && !unavailable;
