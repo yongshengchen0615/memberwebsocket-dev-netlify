@@ -9,9 +9,9 @@ const chat='合成櫃檯';
 const permit=randomUUID(),lease=randomUUID(),reference=randomUUID();
 const base={p_permit:permit,p_device:device},scope={...base,p_lease:lease};
 
-// Real handler, phone, raw AndroidState parser, and worker-secret comparison.
+// HTTP retirement plus offline coverage of the archived trial parser. No live Edge trial route.
 // Only the database and HTTP transport are replaced with synthetic peers.
-async function invoke({mode='observe',write,headers={},anonymous=false,env={},claim={},deviceChange,
+async function invoke({edge=false,mode='observe',write,headers={},anonymous=false,env={},claim={},deviceChange,
   deny=0,fail=0,changed=false,finish,method='POST',cross=false,budget=null,elapsed={},landing,tapResult}={}){
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   const {runOaTrial}=await import('../supabase/functions/mobilerun-booking-relay/oa-trial.mjs');
@@ -61,6 +61,19 @@ async function invoke({mode='observe',write,headers={},anonymous=false,env={},cl
       native('chat_ui_message_text',original,[400,182,1040,242])]);
     return Response.json(screen([outgoing,row(0,1)],changed&&reads.length===4?'其他櫃檯':chat));
   };
+  if(!edge){
+    let result;
+    try{
+      result=await runOaTrial({permit,deviceId:device,rpc:async(name,args)=>{
+          const {data,error}=await rpc(name,args);
+          if(error)throw Error('fixture RPC');
+          return data;
+        },allowConfirm:write==='true',
+        allowJump:config.MOBILERUN_OA_TRIAL_JUMP_ENABLED==='true',
+        phoneFactory:()=>mobilerunPhone({key:config.MOBILERUN_API_KEY,deviceId:device,fetchImpl,now:()=>time})});
+    }catch{result=null;}
+    return {status:result?200:409,body:result?JSON.stringify(result):'',calls,reads,expected,trace};
+  }
   const log=(...args)=>logs.push(args);
   const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
 require('node:vm').runInNewContext(script,{
@@ -80,20 +93,20 @@ require('node:vm').runInNewContext(script,{
 
 test('AC-952-OA-EDGE-01 default off and isolated from callbacks, relay work and retired diagnostics',async()=>{
   for(const [opts,status] of [
-    [{env:{MOBILERUN_OA_TRIAL_ENABLED:undefined}},404],[{env:{MOBILERUN_RELAY_ENABLED:'false'}},404],
+    [{},410],[{env:{MOBILERUN_OA_TRIAL_ENABLED:undefined}},410],[{env:{MOBILERUN_RELAY_ENABLED:'false'}},404],
     [{env:{SUPABASE_URL:'https://other.invalid'}},404],[{method:'GET'},405],
     [{anonymous:true},401],[{headers:{'x-relay-worker':'untrusted'}},401],
-    [{headers:{'x-relay-native-proof':permit}},410],[{headers:{'x-mobilerun-signature':'unused'}},400],
-    [{headers:{'x-mobilerun-timestamp':'1'}},400],
-    [{headers:{'x-oa-trial-permit':''}},409],[{headers:{'x-oa-trial-permit':permit+','+permit}},409],
+    [{headers:{'x-relay-native-proof':permit}},410],[{headers:{'x-mobilerun-signature':'unused'}},410],
+    [{headers:{'x-mobilerun-timestamp':'1'}},410],
+    [{headers:{'x-oa-trial-permit':''}},410],[{headers:{'x-oa-trial-permit':permit+','+permit}},410],
   ]){
-    const result=await invoke(opts);
+    const result=await invoke({...opts,edge:true});
     assert.equal(result.status,status,JSON.stringify(opts));
     assert.deepEqual([result.calls,result.reads,result.body],[[],[],'']);
   }
 });
 
-test('AC-952-OA-EDGE-02 server-only scope, two GET readings, recheck authority at every boundary and return counts only',async()=>{
+test('AC-952-OA-OFFLINE-02 server-only scope, two GET readings, recheck authority at every boundary and return counts only',async()=>{
   for(const [mode,write] of [['observe',undefined],['observe','true'],['confirm','true']]){
     const {status,body,calls,reads,expected,trace}=await invoke({mode,write});
     assert.equal(status,200);
@@ -108,7 +121,7 @@ test('AC-952-OA-EDGE-02 server-only scope, two GET readings, recheck authority a
   }
 });
 
-test('AC-952-OA-EDGE-03 no reads when unavailable, malformed or missing additional confirmation switch',async()=>{
+test('AC-952-OA-OFFLINE-03 no reads when unavailable, malformed or missing additional confirmation switch',async()=>{
   for(const opts of [{claim:null},{claim:{lease:null}},{mode:'confirm'},{mode:'confirm',write:'1'},{mode:'unknown'},
     {claim:{chat:''}},{claim:{references:[]}},{claim:{references:[reference,reference]}},
     {claim:{references:['bad']}},{claim:{references:Array.from({length:11},()=>randomUUID())}},
@@ -121,7 +134,7 @@ test('AC-952-OA-EDGE-03 no reads when unavailable, malformed or missing addition
   }
 });
 
-test('AC-952-OA-EDGE-04 revoked scope, changed screen, busy phone or transport failure never submits observations',async()=>{
+test('AC-952-OA-OFFLINE-04 revoked scope, changed screen, busy phone or transport failure never submits observations',async()=>{
   const cases=[{changed:true,limit:5}];
   for(let n=1;n<=6;n++){
     cases.push({deny:n,limit:n-1});
@@ -140,7 +153,7 @@ test('AC-952-OA-EDGE-04 revoked scope, changed screen, busy phone or transport f
   }
 });
 
-test('AC-952-OA-EDGE-05 never retry an uncertain finish, never pass through unexpected response data',async()=>{
+test('AC-952-OA-OFFLINE-05 never retry an uncertain finish, never pass through unexpected response data',async()=>{
   for(const finish of ['lost',{matched:2,confirmed:0},{matched:1,confirmed:1},{matched:0,confirmed:-1},{matched:'1',confirmed:0}]){
     const {status,body,calls}=await invoke({finish});
     assert.ok(status>=400);
@@ -149,7 +162,7 @@ test('AC-952-OA-EDGE-05 never retry an uncertain finish, never pass through unex
   }
 });
 
-test('AC-952-OA-EDGE-06 phone adapter itself requires explicit permission even outside the HTTP worker',async()=>{
+test('AC-952-OA-OFFLINE-06 phone adapter itself requires explicit permission even outside the HTTP worker',async()=>{
   const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
   let requests=0;
   const phone=mobilerunPhone({deviceId:device,key:'mock',fetchImpl:async()=>{requests++;throw Error('unexpected');}});
@@ -160,7 +173,7 @@ test('AC-952-OA-EDGE-06 phone adapter itself requires explicit permission even o
 });
 
 const jump={env:{MOBILERUN_OA_TRIAL_JUMP_ENABLED:'true'},cross:true,budget:30000};
-test('AC-952-OA-EDGE-07 only the exact off-screen original can be reached once with independent authorization',async()=>{
+test('AC-952-OA-OFFLINE-07 only the exact off-screen original can be reached once with independent authorization',async()=>{
   for(const mode of ['observe','confirm']){
     const {status,body,calls,reads,expected,trace}=await invoke({...jump,mode,write:mode==='confirm'?'true':undefined});
     assert.equal(status,200);
@@ -174,7 +187,7 @@ test('AC-952-OA-EDGE-07 only the exact off-screen original can be reached once w
   }
 });
 
-test('AC-952-OA-EDGE-08 no navigation for same screen, missing switch, multiple jobs, changed UI or stale target',async()=>{
+test('AC-952-OA-OFFLINE-08 no navigation for same screen, missing switch, multiple jobs, changed UI or stale target',async()=>{
   for(const opts of [{cross:false},{env:{}},{env:{MOBILERUN_OA_TRIAL_JUMP_ENABLED:'1'}},
     {claim:{references:[reference,randomUUID()]}},{changed:true},{elapsed:{4:2000}},{elapsed:{5:2000}}]){
     const {reads,calls}=await invoke({...jump,...opts});
@@ -184,7 +197,7 @@ test('AC-952-OA-EDGE-08 no navigation for same screen, missing switch, multiple 
   }
 });
 
-test('AC-952-OA-EDGE-09 require fresh scope and bounded integer time left after reserve round trip and final live check',async()=>{
+test('AC-952-OA-OFFLINE-09 require fresh scope and bounded integer time left after reserve round trip and final live check',async()=>{
   for(const opts of [{budget:null},{budget:'lost'},{budget:22999},{budget:'30000'},{budget:true},{budget:27000.2},
     {budget:45001},{elapsed:{jump:2000}},{elapsed:{jump:1000,auth6:1000}},{elapsed:{jump:-1}},
     {budget:23100,elapsed:{jump:50,auth6:51}},{deny:6}]){
@@ -198,7 +211,7 @@ test('AC-952-OA-EDGE-09 require fresh scope and bounded integer time left after 
   assert.equal(boundary.calls.at(-1)[1].p_observed.length,1);
 });
 
-test('AC-952-OA-EDGE-10 no repeat or positive proof after uncertain tap, revocation, timeout or unstable landing',async()=>{
+test('AC-952-OA-OFFLINE-10 no repeat or positive proof after uncertain tap, revocation, timeout or unstable landing',async()=>{
   const cases=[{tapResult:{success:false},limit:6},{elapsed:{6:30000},limit:6},{elapsed:{11:30000},limit:11},
     {landing:'unchanged'},{landing:'mismatch'},{landing:'moved'}];
   for(let n=6;n<=11;n++)cases.push({fail:n,limit:n},{deny:n+1,limit:n});

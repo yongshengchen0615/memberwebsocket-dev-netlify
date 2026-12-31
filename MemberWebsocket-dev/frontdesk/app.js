@@ -191,19 +191,17 @@
     const data=await request('frontdesk.bookings',{bookingCodes:codes});
     if(generation!==epoch)return;
     const rows=data?.bookings;
-    const scan=rows?.[0]?.deskScan;
     const readLabels={confirmed:'已確認',cancelled:'已取消',completed:'已完成',rejected:'已拒絕',no_show:'爽約'};
-    const readOnly=b=>b.codeReadOnly===true&&!scan&&Object.hasOwn(readLabels,b.status);
+    const readOnly=b=>b.codeReadOnly===true&&Object.hasOwn(readLabels,b.status);
     if(!Array.isArray(rows)||!Number.isInteger(data.limit)||data.limit<1||rows.length>data.limit||
        new Set(rows.map(b=>b.id)).size!==rows.length||new Set(rows.map(b=>b.bookingCode)).size!==rows.length||
        rows.some(b=>!b.id||!b.updatedAt||(b.codeReadOnly===true?!readOnly(b):
         (b.status!=='pending'||b.reviewKind!=='new'||b.cancellationPending!==false||['started','cancellation'].includes(b.editUnavailableReason)))||
-        !codes.includes(b.bookingCode)||b.deskScan!==scan))throw Error('無法核對預約，請重新搜尋。');
+        !codes.includes(b.bookingCode)||b.deskScan!==undefined))throw Error('無法核對預約，請重新搜尋。');
     hint.textContent='';
     const actionable=rows.filter(b=>!readOnly(b));
-    const marker=scan?'LINE 查驗 '+scan.slice(0,8):'';
     document.getElementById('frontdeskCodeTitle').textContent=data.merchant+'｜搜尋結果';
-    codeStatus.textContent=(marker?marker+' · ':'')+(rows.length?'待確認 '+actionable.length+' 筆，未命中 '+(codes.length-rows.length)+' 筆。':'找不到符合的待確認預約。');
+    codeStatus.textContent=(rows.length?'待確認 '+actionable.length+' 筆，未命中 '+(codes.length-rows.length)+' 筆。':'找不到符合的待確認預約。');
     codeRows.replaceChildren();
     for(const b of rows){
      const item=node('article');
@@ -231,7 +229,7 @@
      if(generation!==epoch)return;
      try{
       const result=await request('frontdesk.booking.update',{bookingId:b.id,status:'confirmed',bookingCodes:[b.bookingCode],
-       expectedUpdatedAt:b.updatedAt,requestId:crypto.randomUUID(),...(b.deskScan?{deskScan:b.deskScan}:{})});
+       expectedUpdatedAt:b.updatedAt,requestId:crypto.randomUUID()});
       if(result?.booking?.id===b.id&&result.booking.status==='confirmed'&&result.booking.bookingCode===b.bookingCode)
        accepted.push(b.bookingCode);
       else uncertain++;

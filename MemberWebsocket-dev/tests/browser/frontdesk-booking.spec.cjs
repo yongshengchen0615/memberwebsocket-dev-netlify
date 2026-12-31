@@ -2851,7 +2851,7 @@ async function openDeskCodeReview(page,submitted=5,matches=4){
  const state={staffId:scan,revision:1,queries:0,reads:0};
  const codes=['1234567890','bbbbb00001','ccc0011223','fff0011223','0000011223'].slice(0,submitted);
  const bookings=codes.slice(0,4).map((bookingCode,i)=>({id:'10000000-0000-4000-8000-00000000000'+(i+1),
-  deskScan:scan,bookingCode,reviewKind:'new',cancellationPending:false,status:'pending',updatedAt:'2026-11-18T12:00:00+08:00',
+  bookingCode,reviewKind:'new',cancellationPending:false,status:'pending',updatedAt:'2026-11-18T12:00:00+08:00',
   startAt:'2027-01-02T11:30:00',startTime:'11:30',name:'合成',services:[]}));
  await page.setViewportSize({width:320,height:720});
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"fixture"}'}));
@@ -2892,7 +2892,7 @@ for(const found of [2,0])test('AC513-SIGNAL desk receives three, confirms only '
   await expect(dialog).toContainText('已確認 2 筆，未確認 1 筆');
  }
  expect(writes.map(b=>b.bookingCodes[0])).toEqual(codes.slice(0,found));
- expect(writes.every(b=>b.deskScan===scan&&b.status==='confirmed')).toBe(true);
+ expect(writes.every(b=>b.deskScan===undefined&&b.status==='confirmed')).toBe(true);
 });
 
 test('AC519 one narrow-screen review searches five codes, reports misses and uses only the displayed matches',async({page})=>{
@@ -2914,7 +2914,7 @@ test('AC519 one narrow-screen review searches five codes, reports misses and use
  await page.setViewportSize({width:320,height:720});
  await input.fill(codes.join(' '));await search.click();
  const dialog=page.locator('#frontdeskCodeResults');
- await expect(dialog).toContainText('LINE 查驗 10000000');
+ await expect(dialog).not.toContainText('LINE 查驗');
  await expect(dialog).toContainText('待確認 4 筆，未命中 1 筆');
  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  for(const code of codes.slice(0,4))await expect(dialog).toContainText(code);
@@ -2943,7 +2943,7 @@ test('AC519 one narrow-screen review searches five codes, reports misses and use
  expect(prompts).toEqual([]);
  await expect(dialog).toContainText('已確認 4 筆，未確認 1 筆');
  expect(writes.map(x=>x.bookingCodes[0])).toEqual(codes.slice(0,4));
- expect(writes.every(x=>x.deskScan===scan&&x.status==='confirmed')).toBe(true);
+ expect(writes.every(x=>x.deskScan===undefined&&x.status==='confirmed')).toBe(true);
  expect(new Set(writes.map(x=>x.requestId)).size).toBe(4);
  await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
 });

@@ -7,7 +7,7 @@ test('AC952-WITHDRAW-001: merchant and platform settings expose no retired recog
  assert.doesNotMatch(admin,/bookingReplySettings|platform\.mobilerun\.reply\.|booking-line-reply-confirmed/);
  // Preserve ordinary forwarding, quota control, and the existing booking card.
  assert.match(platform,/LINE 預約轉傳/);
- assert.match(platform,/settings\.hourly/);
+ assert.doesNotMatch(platform,/settings\.(hourly|desk)|llm-supervised/);
  assert.doesNotMatch(platform,/settings\.confirmSource/);
  assert.match(platform,/重新讀取/);
  assert.match(platform,/儲存/);
