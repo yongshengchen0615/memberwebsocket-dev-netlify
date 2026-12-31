@@ -158,6 +158,7 @@ Deno.serve(async request => {
     const hourlyCall=(p_action:string,p_lease:string)=>rpc('mobilerun_llm_hourly_worker',{p_tenant:id,p_lease,p_device:deviceId,p_action});
     const hourlyRunner=scanEnabled?{requested:work.llmHourly===true||work.llmExternal===true,
       scheduled:workerHeader!==null&&work.llmHourly===true&&!deviceHint,reserve:(l:string)=>hourlyCall('reserve',l),
+      authorized:(l:string)=>hourlyCall('authorized',l),
       adopt:(l:string)=>hourlyCall('adopt',l),ready:(l:string)=>hourlyCall('ready',l),handoff:(l:string)=>hourlyCall('handoff',l)}:null;
     await relayTick({queue:{...queue,...sourceCapture},phone,scanRunner,hourlyRunner,
       onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),

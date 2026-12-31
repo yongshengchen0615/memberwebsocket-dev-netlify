@@ -807,7 +807,7 @@ test('AC513-DUAL: desk preheating needs the exact second grant and a stopped idl
  }
 });
 
-for(const current of [false,true])test('AC513-UNIFIED: all triggers share '+(current?'signal then trace':'legacy bound visible-code')+' and desk handoff',async()=>{
+for(const current of [false,true])test('AC513-UNIFIED: only independent starts reach '+(current?'signal then trace':'legacy bound visible-code')+' and desk handoff',async()=>{
  const {relayTick}=await import(root+'queue.mjs');
  for(const trigger of ['created','cancelled','scheduled','immediate']){
   const h=await roomFixture(3);
@@ -824,19 +824,25 @@ for(const current of [false,true])test('AC513-UNIFIED: all triggers share '+(cur
    acquire:async()=>String(++leases),release:async()=>{releases++;},
    snapshot:async()=>({...h.snapshot,phase,active:warm&&!sent?receipt:null}),
    finish:async(l,id,status)=>{assert.equal(status,'sent');sent=true;return true;},
-   reserveStopAfterReceipt:async()=>assert.fail('pending room must be checked before stop')
+   reserveStopAfterReceipt:async()=>warm
   };
   const phone={
    status:async()=>({state:phase==='off'?'stopped':'ready',busy:false}),
-   resume:async()=>{starts++;phase='starting';},
+   resume:async()=>{starts++;phase='starting';},stop:async()=>{phase='stopping';},
    inspect:async()=>({verifiedTaskId:'task',terminal:true,status:'completed',
     output:{outcome:'sent_observed',reference:receipt.reference,chat}})
   };
   const hourlyRunner={requested:!warm,scheduled:!warm,
-   reserve:async()=>!warm,ready:async()=>{phase='owned';return true;}};
+   authorized:async()=>!warm,reserve:async()=>!warm,ready:async()=>{phase='owned';return true;}};
   const scanRunner={managedOnly:true,pending:async()=>h.active,tick:h.runner.tick};
   const run=()=>relayTick({queue,phone,scanRunner,hourlyRunner,now:()=>0});
-  assert.equal(await run(),warm?'llm_scan_ready':'resume',trigger);
+  if(warm){
+   assert.equal(await run(),'reserve_stop',trigger);
+   assert.equal(phase,'stopping');assert.equal(starts,0);assert.equal(leases,releases);
+   assert.equal(h.posts.length,0);assert.equal(h.notices,0);assert.equal(h.wakeAt,undefined);
+   assert.deepEqual(h.finishes,[]);continue;
+  }
+  assert.equal(await run(),'resume',trigger);
   assert.equal(await run(),'llm_navigation_submitted',trigger+' starts as soon as the managed lease is ready');
   const [a,b,c]=h.candidates;
   if(current){

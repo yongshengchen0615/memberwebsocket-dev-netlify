@@ -1133,10 +1133,10 @@ test('AC513-SCAN-QUEUE-01 idle owned ready lane gives the leased scan runner a t
  const queue={acquire:async()=> 'lease',release:async()=>calls.push('release'),snapshot:async()=>({phase:'owned',enabled:true,queued:0,active:null,idleGraceElapsed:true})};
  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>assert.fail('scan has reserved this idle cycle')};
  const scanRunner={tick:async(s)=>{assert.equal(s.lease,'lease');calls.push('scan');return 'llm_scan_submitted';}};
- assert.equal(await relayTick({queue,phone,scanRunner}),'llm_scan_submitted');
+ assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner:{authorized:async l=>l==='lease'}}),'llm_scan_submitted');
  assert.deepEqual(calls,['scan','release']);
 });
-test('AC513-SCAN-QUEUE-02 after ordinary success retain owned phone for eligible future scan, not when absent',async()=>{
+test('AC513-SCAN-QUEUE-02 after ordinary success never ask for pending scans, even if eligible',async()=>{
  const {relayTick}=await load();
  for(const pending of [true,false]){
   const calls=[],active={id:'job',state:'running',taskId:'task',reference:'TEST-11223344',destination:'合成櫃檯'};
@@ -1145,13 +1145,13 @@ test('AC513-SCAN-QUEUE-02 after ordinary success retain owned phone for eligible
   const phone={status:async()=>({state:'ready',busy:false}),inspect:async()=>({verifiedTaskId:'task',terminal:true,status:'completed',output:{outcome:'sent_observed',reference:active.reference,chat:active.destination}}),
    stop:async()=>calls.push('stop')};
   const scanRunner={tick:async()=>assert.fail('ordinary receipt priority'),pending:async()=>{calls.push('eligible');return pending;}};
-  assert.equal(await relayTick({queue,phone,scanRunner}),pending?'llm_scan_ready':'reserve_stop');
-  assert.deepEqual(calls,pending?['sent','eligible','release']:['sent','eligible','reserve-stop','stop','release']);
+  assert.equal(await relayTick({queue,phone,scanRunner}),'reserve_stop');
+  assert.deepEqual(calls,['sent','reserve-stop','stop','release']);
  }
 });
 
 for(const eventKind of ['cancelled','created'])for(const race of ['busy','drained']){
- test('AC516-RELAY: '+eventKind+' receipt with '+race+' snapshot preserves eligible scans for the next lease',async()=>{
+ test('AC516-RELAY: '+eventKind+' receipt with '+race+' snapshot only forwards and drains',async()=>{
   const {relayTick}=await load();
   for(const mode of ['eligible','none','external']){
    const calls=[],entry={id:'job',state:'running',taskId:'task',reference:seed.reference,destination:'合成櫃檯',eventKind};
@@ -1172,16 +1172,9 @@ for(const eventKind of ['cancelled','created'])for(const race of ['busy','draine
     pending:async lease=>{calls.push('pending-'+lease);return mode!=='none';},
     tick:async({lease,device})=>{assert.equal(device.busy,false);calls.push('scan-'+lease);return 'llm_scan_submitted';}};
    const run=()=>relayTick({queue,phone,scanRunner,now:()=>0});
-   if(mode==='eligible'){
-    assert.equal(await run(),'llm_scan_ready');
-    assert.deepEqual(calls,['sent','pending-1','release-1']);
-    assert.equal(await run(),'llm_scan_submitted');
-    assert.deepEqual(calls,['sent','pending-1','release-1','scan-2','release-2']);
-   }else{
-    assert.equal(await run(),mode==='external'?'inspect':'reserve_stop');
-    assert.deepEqual(calls,mode==='external'?['sent','reserve','release-1']:['sent','pending-1','reserve','stop','release-1']);
-    assert.equal(statusReads,2,'stop still requires a fresh idle observation');
-   }
+   assert.equal(await run(),mode==='external'?'inspect':'reserve_stop');
+   assert.deepEqual(calls,mode==='external'?['sent','reserve','release-1']:['sent','reserve','stop','release-1']);
+   assert.equal(statusReads,2,'stop still requires a fresh idle observation');
   }
  });
 }
@@ -1297,7 +1290,7 @@ test('AC513-HOURLY-QUEUE-03 externally ready phone is adopted only with live app
  const hourlyRunner={requested:true,scheduled:false,adopt:async()=>{calls.push('adopt');owned=true;return true;}};
  const scanRunner={tick:async()=>{calls.push('scan');return null;},pending:async()=>false};
  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'external_idle');
- assert.deepEqual(calls,['adopt','scan','external-release','release']);
+ assert.deepEqual(calls,['adopt','external-release','release']);
 });
 test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a server-selected due tenant; default gate never boots',async()=>{
  const {relayTick}=await load();
@@ -1393,7 +1386,7 @@ test('AC513-HOURLY-HANDOFF: completed current lane can yield the already-ready d
  reserveStopIfEmpty:async()=>{calls.push('reserve-stop');return true;}};
  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>calls.push('stop')};
  const scanRunner={tick:async()=>{calls.push('scan');return null;},pending:async()=>false};
- const hourlyRunner={requested:false,scheduled:false,handoff:async l=>{assert.equal(l,'lease');calls.push('handoff');return true;}};
+ const hourlyRunner={requested:false,scheduled:false,authorized:async()=>true,handoff:async l=>{assert.equal(l,'lease');calls.push('handoff');return true;}};
  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'llm_scan_handoff');
  assert.deepEqual(calls,['scan','handoff','release']);
 });
@@ -1521,5 +1514,20 @@ test('AC513-COLD-04 only a signed scheduled worker can spend a recovery claim, c
   await Promise.all(pending);
   assert.deepEqual(actions,mode==='worker'?['claim','semantic','pending']:mode==='denied'?[]:mode==='device-other'?['pending','semantic','pending']:['pending','pending'],mode);
   assert.deepEqual(checks,mode==='denied'?[]:mode==='device-other'?[null,false]:mode==='worker'?[null,true]:['llm_recovery_wait',true],mode);
+ }
+});
+
+test('AC513-SPLIT: no implicit recognition on a later idle lease, stale callback or lost schedule permission',async()=>{
+ const {relayTick}=await load();
+ for(const authorized of [undefined,async()=>false,async()=>{throw Error('unavailable');}]){
+  const calls=[];
+  const queue={acquire:async()=>'lease',release:async()=>calls.push('release'),
+   snapshot:async()=>({phase:'owned',enabled:true,externalReadyOwner:false,queued:0,active:null,idleGraceElapsed:true}),
+   reserveStopIfEmpty:async()=>{calls.push('reserve');return true;}};
+  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>calls.push('stop')};
+  const scanRunner={managedOnly:true,tick:async()=>assert.fail('ordinary lane cannot read LINE'),pending:async()=>assert.fail('no pending probe')};
+  const hourlyRunner={requested:true,scheduled:true,authorized,handoff:async()=>assert.fail('no implicit handoff')};
+  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'reserve_stop');
+  assert.deepEqual(calls,['reserve','stop','release']);
  }
 });
