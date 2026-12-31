@@ -436,11 +436,15 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
   // Keep the previous release's full ledger as an immutable prefix in each environment.
   assert.equal(pinned(testing, 520), 'c7d7cfe63ed9b8ae01b4be07e70077e5719bff9f3bf3c49d9409ca2580b70d52');
   assert.equal(pinned(production, 447), '65432696c9ec7e3beb270fd23fdccb66a98119ed9262cdee1175b5d2f5704d85');
-  assert.equal(pinned(testing), 'd5ce07da06b759a20b9da70328f6622834d84fee37301b6d1851afbd19ab0d7b');
-  assert.equal(pinned(production), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
+  assert.equal(pinned(testing, 530), 'd5ce07da06b759a20b9da70328f6622834d84fee37301b6d1851afbd19ab0d7b');
+  assert.equal(pinned(production, 449), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
+  assert.equal(pinned(testing), 'ae2eae9edc41f32cfe00c4090a13521da6b8523691f03721e3507b91bf73376b');
+  assert.equal(pinned(production), '5d6a4539097f16d635a4d47a71951356ee81610d3f7e85c08d241a96e272855f');
+  assert.equal(production.migrations.at(-1).checksum, 'da3f5d27b26e72b4507480a37d1c90c33cdce20cfbdbe4fb6145a81a863aa54f');
   const promoted = [
     '20261229150500_friend_ticket_transfer_policy.sql',
     '20261229163000_booking_activity_exclusive_merchant_correction.sql',
+    '20261231095341_bronze_tenant_tier_label.sql',
   ];
   assert.deepEqual(production.migrations.slice(447).map(m => m.filename), promoted);
   for (const filename of [
@@ -499,8 +503,8 @@ test('511 rehearsal matches the candidate, fails on missing prerequisites and ch
   const rehearsal = loadIsolatedRehearsal(root);
   const production = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  assert.equal(production.migrations.length, 449);
-  assert.equal(testing.migrations.length, 530);
+  assert.equal(production.migrations.length, 450);
+  assert.equal(testing.migrations.length, 531);
   assert.equal(production.functions.length, 31);
   assert.deepEqual(rehearsal, production);
   assert.ok(rehearsal.migrations.every(m => !/_(mobilerun|line513)_|supervised_llm_reply/.test(m.filename)));
