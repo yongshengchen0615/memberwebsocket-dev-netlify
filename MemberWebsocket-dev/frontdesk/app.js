@@ -199,7 +199,7 @@
     hint.textContent='';
     const marker=scan?'LINE 查驗 '+scan.slice(0,8):'';
     document.getElementById('frontdeskCodeTitle').textContent=data.merchant+'｜搜尋結果';
-    codeStatus.textContent=(marker?marker+' · ':'')+(rows.length?'待確認 '+rows.length+' 筆，跳過 '+(codes.length-rows.length)+' 筆。':'找不到符合的待確認預約。');
+    codeStatus.textContent=(marker?marker+' · ':'')+(rows.length?'待確認 '+rows.length+' 筆，未命中 '+(codes.length-rows.length)+' 筆。':'找不到符合的待確認預約。');
     codeRows.replaceChildren();
     for(const b of rows){
      const item=node('article');
@@ -240,7 +240,7 @@
     if(generation!==epoch)return;
     codeDone=true;codeRows.replaceChildren();
     for(const id of accepted)codeRows.append(node('p',id+' 已確認'));
-    codeStatus.textContent='已確認 '+accepted.length+' 筆，跳過 '+(total-accepted.length-uncertain)+' 筆。'+(uncertain?'另有 '+uncertain+' 筆結果未明，請重新整理。':'');
+    codeStatus.textContent='已確認 '+accepted.length+' 筆，未確認 '+(total-accepted.length-uncertain)+' 筆。'+(uncertain?'另有 '+uncertain+' 筆結果未明，請重新整理。':'');
    }finally{lock(false);}
   };
  }

@@ -2887,15 +2887,15 @@ for(const found of [2,0])test('AC513-SIGNAL desk receives three, confirms only '
   await expect(dialog).toContainText('找不到符合的待確認預約');
   await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
  }else{
-  await expect(dialog).toContainText('待確認 2 筆，跳過 1 筆');
+  await expect(dialog).toContainText('待確認 2 筆，未命中 1 筆');
   await dialog.getByRole('button',{name:'一次確認 2 筆預約並通知',exact:true}).click();
-  await expect(dialog).toContainText('已確認 2 筆，跳過 1 筆');
+  await expect(dialog).toContainText('已確認 2 筆，未確認 1 筆');
  }
  expect(writes.map(b=>b.bookingCodes[0])).toEqual(codes.slice(0,found));
  expect(writes.every(b=>b.deskScan===scan&&b.status==='confirmed')).toBe(true);
 });
 
-test('AC519 one narrow-screen review searches five codes, skips misses and uses only the displayed matches',async({page})=>{
+test('AC519 one narrow-screen review searches five codes, reports misses and uses only the displayed matches',async({page})=>{
  const {input,writes,codes,scan}=await openDeskCodeReview(page);
  await input.fill('1234567890 1234567890');await input.press('Enter');
  await expect(page.locator('#frontdeskCodeHint')).toContainText('不重複');
@@ -2915,7 +2915,7 @@ test('AC519 one narrow-screen review searches five codes, skips misses and uses 
  await input.fill(codes.join(' '));await search.click();
  const dialog=page.locator('#frontdeskCodeResults');
  await expect(dialog).toContainText('LINE 查驗 10000000');
- await expect(dialog).toContainText('待確認 4 筆，跳過 1 筆');
+ await expect(dialog).toContainText('待確認 4 筆，未命中 1 筆');
  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  for(const code of codes.slice(0,4))await expect(dialog).toContainText(code);
  await expect(dialog).not.toContainText(codes[4]);
@@ -2941,7 +2941,7 @@ test('AC519 one narrow-screen review searches five codes, skips misses and uses 
  await confirm.click();
  await page.locator('#frontdeskCodeConfirm').evaluate(button=>button.click());
  expect(prompts).toEqual([]);
- await expect(dialog).toContainText('已確認 4 筆，跳過 1 筆');
+ await expect(dialog).toContainText('已確認 4 筆，未確認 1 筆');
  expect(writes.map(x=>x.bookingCodes[0])).toEqual(codes.slice(0,4));
  expect(writes.every(x=>x.deskScan===scan&&x.status==='confirmed')).toBe(true);
  expect(new Set(writes.map(x=>x.requestId)).size).toBe(4);

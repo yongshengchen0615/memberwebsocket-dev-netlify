@@ -39,8 +39,8 @@ export function deskSpec({chat,menu,merchant,scanId,codes,limit}){
   '收鍵盤，展開底部圖文選單。逐字核對並只點名稱為 '+JSON.stringify(menu)+' 的圖文按鈕。沒有就回 menu。只用現有登入進入櫃檯，若要登入、申請、授權或切帳號就停，回 login。絕對不可提交資格申請。',
   '在櫃檯的「預約識別碼」搜尋框一次輸入以下完整文字，按「搜尋」：'+codes.join(' '),
   '只看搜尋結果視窗。如顯示「找不到符合的待確認預約」就立即結束回 not_found，不必查找批次標記。其餘核對商家為 '+JSON.stringify(merchant)+'，有「LINE 查驗 '+scanId.slice(0,8)+'」。核對列出的每個完整十碼都在上述清單，沒有其他碼，僅限待確認的新預約。',
-  '找不到的跳過。只要有符合就按實際筆數確認，例如交來 3 碼只找到 2 筆就按一次確認 2 筆，不能等第 3 筆。全無符合立即結束回 not_found，不得按確認。商家或標記不符、重複、模糊、權限不足回 unavailable。禁止從下方一般列表操作。',
-  '確認預約前核對視窗內的十碼、商家、標記與筆數。只按一次「一次確認 N 筆預約並通知」，N 必須等於實際符合筆數。點擊即送出，不需再次確認。不得重按。等候並讀回「已確認」筆數，全數回 confirmed，部分回 partial，不明回 unverified。',
+  '未命中的保留待處理，本輪不重查。只要有符合就按實際筆數確認，例如交來 3 碼只找到 2 筆就按一次確認 2 筆，不能等第 3 筆。全無符合立即結束回 not_found，不得按確認。商家或標記不符、重複、模糊、權限不足回 unavailable。禁止從下方一般列表操作。',
+  '確認預約前核對視窗內的十碼、商家、標記與筆數。只按一次「一次確認 N 筆預約並通知」，N 必須等於實際符合筆數。點擊即送出，不需再次確認。不得重按。等候並讀回「已確認」筆數，有結果未明就回 unverified，不得重試。其餘依原清單筆數，全數回 confirmed，部分回 partial。',
   '禁止傳訊息、申請資格、付款、修改其他資料、其他 App 或外部連結。僅回 outcome，不回傳個資或畫面內容。'
  ].join('\n'),outputSchema:{type:'object',additionalProperties:false,required:['outcome'],properties:{outcome:{type:'string',enum:outcomes}}}};
 }
