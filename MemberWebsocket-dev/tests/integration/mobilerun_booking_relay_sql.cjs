@@ -3617,7 +3617,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      await db.exec('savepoint previous_version');
      await db.exec("update platform_private.mobilerun_desk_batches set status='closed',outcome='stopped';update platform_private.mobilerun_desk_items set status='skipped',reason='stopped'");
      await db.query("update "+shop+".bookings set cancellation_requested_at=clock_timestamp() where id=$1",[jobs[1].b]);
-     await db.query("insert into "+shop+".notice_outbox(booking_id,channel,event_key,status,attempt_count) values($1,'member',$2,'sent',1)",[jobs[2].b,jobs[2].b+':confirmed:synthetic']);
+     await db.query("insert into "+shop+".notice_outbox(booking_id,channel,event_key,status,attempt_count) values($1,'member',$2,'accepted',1)",[jobs[2].b,jobs[2].b+':confirmed:synthetic']);
      const upgrade=readFileSync(resolve(__dirname,'../../supabase/migrations/20261231012300_line513_pending_notice.sql'),'utf8');
      await db.exec(upgrade.slice(upgrade.indexOf('do $repair$')));
      assert.equal(await countState('retry_pending'),1);
@@ -3625,6 +3625,16 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
      assert.equal(await delivered(),2);
      assert.equal(await q("select count(*)::int v from "+shop+".notice_outbox"),1);
      await db.exec('rollback to previous_version');
+     // Technician confirmations use a route-specific key. An outstanding
+     // member notice must never cause another frontdesk submission.
+     await db.exec('savepoint technician_receipt');
+     await db.query("insert into "+shop+".notice_outbox(booking_id,channel,event_key,status,attempt_count,accepted_at) values($1,'technician',$2,'accepted',1,clock_timestamp())",[jobs[0].b,'technician-v2:confirmed:1:'+digest.slice(0,32)]);
+     assert.equal(await eligible(job),false,'an accepted technician confirmation prevents a repeat');
+     await db.exec("update platform_private.mobilerun_desk_batches set status='closed',outcome='stopped';update platform_private.mobilerun_desk_items set status='skipped',reason='stopped'");
+     await db.exec(upgrade.slice(upgrade.indexOf('do $repair$')));
+     assert.equal(await countState('retry_pending'),2);
+     assert.equal(await delivered(),1);
+     await db.exec('rollback to technician_receipt');
      await db.exec('savepoint interrupted');
      assert.equal(await desk('cancel',handoff.lease,null,null,'stopped'),true);
      assert.equal(await countState('skipped'),0);

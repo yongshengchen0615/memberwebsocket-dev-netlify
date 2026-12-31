@@ -102,7 +102,14 @@ begin
  d:=pg_get_functiondef('platform_private.mobilerun_llm_configured_source_matches(uuid,uuid,uuid,uuid,uuid,text,timestamptz)'::regprocedure);
  anchor:='desk.status=''skipped''';
  if length(d)-length(replace(d,anchor,''))<>length(anchor) then raise exception 'LINE513_REVIEW_DRIFT';end if;
- execute replace(d,anchor,'desk.status in (''skipped'',''needs_review'')');
+ d:=replace(d,anchor,'desk.status in (''skipped'',''needs_review'')');
+
+ -- A technician confirmation has its own event key. A missing member
+ -- delivery is for the outbox to resolve, even after a partial delivery.
+ anchor:=$member$n.channel='member' and n.event_key like b.id::text||':confirmed:%%'$member$;
+ if length(d)-length(replace(d,anchor,''))<>length(anchor) then raise exception 'LINE513_NOTICE_DRIFT';end if;
+ execute replace(d,anchor,$notice$n.channel in ('member','technician')
+      and split_part(n.event_key,':',2)='confirmed'$notice$);
 end $patch$;
 
 -- Recover only outstanding versions. Leave settled history, cancelled
@@ -128,7 +135,7 @@ begin
      and not exists(select 1 from %1$I.booking_audit_events a where a.target_type='booking'
       and a.target_id=b.id::text and a.action='BOOKING_CONFIRMED' and a.result='success')
      and not exists(select 1 from %1$I.notice_outbox n where n.booking_id=b.id
-      and n.event_key like b.id::text||':confirmed:%%')
+      and n.channel in ('member','technician') and split_part(n.event_key,':',2)='confirmed')
    ), released as (
     update platform_private.mobilerun_llm_backend_scans s set reply_skipped=false
      from outstanding o where s.id=o.id and s.reply_skipped
