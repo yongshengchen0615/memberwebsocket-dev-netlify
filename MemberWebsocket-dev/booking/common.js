@@ -462,7 +462,13 @@
     const body = window.TestModeClient && typeof window.TestModeClient.payload === 'function'
       ? window.TestModeClient.payload(requestBody) : requestBody;
     const data = await postJson(endpoint, config, body, '預約服務', streaming ? {onSlotBatch, signal} : {});
-
+    // The member API enforces quotes for versioned catalogs even when the
+    // release profile omits the admin price-publishing UI flag. Keep the
+    // capability on this booking session, including through history-only reads.
+    if (clientType === 'member' && action === 'user.booking.bootstrap'
+        && Array.isArray(data?.services) && data.services.some(service => service?.priceVersion)) {
+      config.pricePublishing = true;
+    }
     return data;
   }
 
