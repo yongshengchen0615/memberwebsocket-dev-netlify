@@ -4,9 +4,8 @@
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
   const TYPE_PREFIX = '__TYPE__:';
   const DEFAULT_STORE_SERVICE_MINUTES = 10;
-  const hideMemberEdit = document.documentElement?.dataset?.hideMemberEdit === 'true';
-  const practiceActions = hideMemberEdit ? '新增或取消' : '新增、修改或取消';
   const state = {
+    hideMemberEdit: document.documentElement?.dataset?.hideMemberEdit === 'true',
     config: null,
     idToken: '',
     data: { today: '', settings: {}, services: [], bookings: [] },
@@ -48,6 +47,7 @@
     restrictionExpiryTimer: 0,
     nativePractice: null,
   };
+  const practiceActions = state.hideMemberEdit ? '新增或取消' : '新增、修改或取消';
   const els = {};
   // Native practice owns a clean draft and never enters the write pipeline.
   // Enabled only after the complete original-page practice journey is wired.
@@ -562,7 +562,7 @@
   function bookingPracticeCapabilities(){
     const settings=state.data.settings;
     return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
-      modifyBooking:!hideMemberEdit && window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
+      modifyBooking:!state.hideMemberEdit && window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
       ...(window.MemberPractice?.bookingTechnicianCapabilities?.(settings)??{
         primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true)
       }),
@@ -2139,7 +2139,7 @@
         });
         const startsAt = Date.parse(booking.startAt || `${booking.bookingDate}T${booking.startTime}:00+08:00`);
         const mayOfferEdit = Number.isFinite(startsAt) && startsAt > currentServerTimeMs();
-        if (mayOfferEdit && (!onlineEditAllowed || !hideMemberEdit)) actions.append(editButton);
+        if (mayOfferEdit && (!onlineEditAllowed || !state.hideMemberEdit)) actions.append(editButton);
         actions.append(cancelButton);
         item.appendChild(actions);
         if (mayOfferEdit && !onlineEditAllowed) {
