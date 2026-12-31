@@ -9,7 +9,7 @@ const permit='62538ccb-c582-4128-9da8-32845b6df982';
 // end inside this fixture. An HTTP acknowledgement is not a delivery receipt.
 async function dispatch({kind='created',ref=reference,frontdesk=true,contact=true,scenario='ok',flags={},capture=permit,group=false}={}){
   const {relayTick}=await import('../supabase/functions/mobilerun-booking-relay/queue.mjs');
-  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/relay-device.mjs');
   const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
     MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',...flags};
   let job={id:randomUUID(),bookingId:randomUUID(),eventKind:kind,destination:group?'合成一般群組':frontdesk?'合成官方櫃檯':'櫃檯通知(測試)'};
@@ -39,7 +39,7 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
       if(scenario==='prepare-invalid')return {data:'true'};
     }
     if((name==='mobilerun_relay_record_submission'||args.p_action==='record_task')&&scenario==='lost')return {error:{message:'unknown'}};
-    if(name==='mobilerun_relay_record_submission'&&scenario==='revoked')return {data:false};
+    if(args.p_action==='record_task'&&scenario==='revoked')return {data:false};
     return {data:true};
   }};
   let handle;
@@ -77,15 +77,13 @@ const trial={MOBILERUN_OA_TRIAL_ENABLED:'true'};
 test('AC-952-OA-01 exact submitted text, full reference and scope use a single task write',async t=>{
   const digest=t.mock.method(crypto.subtle,'digest');
   const {job,tenant,lease,tasks,writes,checks}=await dispatch({flags:trial});
-  assert.deepEqual(checks,[{p_tenant:tenant,p_lease:lease,p_job:job.id}]);
-  assert.equal(digest.mock.callCount(),1);
+  assert.deepEqual(checks,[]);
+  assert.equal(digest.mock.callCount(),0);
   assert.equal(tasks.length,1);
   const line=tasks[0].split('\n').find(t=>t.startsWith('Verify the chat header and compose this exact message, then send once only: '));
   const text=JSON.parse(line.slice(line.indexOf(': ')+2));
   assert.ok(text.startsWith('預約識別碼：c7b8801d59\n\n預約日期：2030-05-20\n預約時間：08:30\n'));
-  assert.deepEqual(writes,[['mobilerun_relay_record_submission',{p_tenant:tenant,p_lease:lease,p_job:job.id,p_task:'fixture-task',
-    p_submission:{capturePermit:permit,bookingId:job.bookingId,destination:job.destination,eventKind:'created',replyReference:reference,
-      displayCode:'c7b8801d59',bookingDate:'2030-05-20',startTime:'08:30',messageSha256:createHash('sha256').update(text,'utf8').digest('hex')}}]]);
+  assert.deepEqual(writes,[['mobilerun_relay_worker',{p_tenant:tenant,p_action:'record_task',p_lease:lease,p_job:job.id,p_value:'fixture-task'}]]);
   assert.doesNotMatch(JSON.stringify(writes),/合成會員|0900000000|測試項目|untrusted/);
 });
 
@@ -105,7 +103,7 @@ test('AC-952-OA-03 no fallback submission after missing authority, malformed ref
     [{scenario:'timeout'},1,'review'],[{scenario:'lost'},1,'review'],[{scenario:'revoked'},1,'review']]){
     const {tasks,writes}=await dispatch({...input,flags:trial});
     assert.equal(tasks.length,attempts);
-    if(input.scenario==='lost'||input.scenario==='revoked')assert.equal(writes.shift()[0],'mobilerun_relay_record_submission');
+    if(input.scenario==='lost'||input.scenario==='revoked')assert.equal(writes.shift()[1].p_action,'record_task');
     assert.equal(writes.length,1);
     assert.equal(writes[0][0],'mobilerun_relay_record_outcome');
     assert.equal(writes[0][1].p_status,expected);
@@ -121,7 +119,7 @@ test('AC-952-OA-04 byte-exact matching does not merge spelling, newlines or repl
   await assert.rejects(relayTextSha256('合成 \ud800\n'),/RELAY_INVALID_TEXT/);
 });
 
-test('AC-952-OA-05 only an explicit trial opt-in records submission evidence for a dedicated relay',async t=>{
+test('AC-952-OA-05 obsolete trial opt-in never captures submission data',async t=>{
   const digest=t.mock.method(crypto.subtle,'digest');
   for(const flags of [{},...['false','TRUE','1','true '].map(value=>({MOBILERUN_OA_TRIAL_ENABLED:value})),
     {MOBILERUN_OA_TRIAL_CONFIRM_ENABLED:'true',MOBILERUN_OA_TRIAL_JUMP_ENABLED:'true'}]){
@@ -145,7 +143,7 @@ test('AC-952-OA-06 unavailable or malformed capture permit never fingerprints or
   for(const input of [...invalid.map(capture=>({capture})),{scenario:'missing'},{scenario:'rpc-error'},{scenario:'unreachable'}]){
     const {job,tenant,lease,tasks,writes,checks}=await dispatch({...input,flags:trial});
     assert.equal(digest.mock.callCount(),0);
-    assert.deepEqual(checks,[{p_tenant:tenant,p_lease:lease,p_job:job.id}]);
+    assert.deepEqual(checks,[]);
     assert.equal(tasks.length,1);
     assert.deepEqual(writes,[['mobilerun_relay_worker',{p_tenant:tenant,p_action:'record_task',p_lease:lease,p_job:job.id,p_value:'fixture-task'}]]);
   }
@@ -159,14 +157,14 @@ test('AC-952-OA-07 one worker and one chat cannot carry a permit to the next cla
   assert.equal(first.job.destination,second.job.destination);
   assert.notEqual(first.job.id,second.job.id);
   for(const {job,tenant,lease,tasks,writes,checks} of [first,second]){
-    assert.deepEqual(checks,[{p_tenant:tenant,p_lease:lease,p_job:job.id}]);
+    assert.deepEqual(checks,[]);
     assert.equal(tasks.length,1);
     assert.equal(writes.length,1);
   }
-  assert.equal(first.writes[0][1].p_submission.capturePermit,permit);
+  assert.equal(first.writes[0][1].p_submission,undefined);
   assert.deepEqual(second.writes,[['mobilerun_relay_worker',{p_tenant:second.tenant,p_action:'record_task',
     p_lease:second.lease,p_job:second.job.id,p_value:'fixture-task'}]]);
-  assert.equal(digest.mock.callCount(),1);
+  assert.equal(digest.mock.callCount(),0);
 });
 
 
@@ -175,30 +173,15 @@ test('AC513-GROUP-01 normal group creation and cancellation forward once even wi
  for(const kind of ['created','cancelled']){
   const {tasks,writes}=await dispatch({group:true,kind,flags});
   assert.equal(tasks.length,1);assert.match(tasks[0],/合成一般群組/);
-  assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),kind==='created'
-   ?[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]
-   :[['mobilerun_relay_worker','record_task']]);
+  assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),[['mobilerun_relay_worker','record_task']]);
  }
 });
-
-test('AC513-HANDOFF-01 only prepared new originals request a safe empty-editor handoff inside the one relay task',async()=>{
- const flags={MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true'};
- const {tasks,writes}=await dispatch({flags});
- assert.equal(tasks.length,1);
- const lines=tasks[0].split('\n'),handoff=lines.filter(line=>line.startsWith('After verifying the new outgoing bubble'));
- assert.equal(handoff.length,1);
- assert.ok(lines.indexOf(handoff[0])>lines.findIndex(line=>line.startsWith('Never send twice.')));
- assert.match(handoff[0],/same exact chat.*empty.*dismiss.*keyboard.*once/i);
- assert.match(handoff[0],/draft.*activity.*stop/i);
- assert.match(handoff[0],/empty composer.*focused by this task alone.*keyboard you opened.*visible.*dedicated hide-keyboard control/i);
- assert.match(handoff[0],/except for that one hide-keyboard action.*never.*button or other control/i);
- assert.match(handoff[0],/recheck.*same chat.*keyboard is hidden.*empty composer.*focused by this task/i);
- assert.match(handoff[0],/non-interactive blank chat background.*tap it once.*release focus.*do not retry/i);
- assert.match(handoff[0],/never.*Back.*message.*link.*button/i);
- assert.match(handoff[0],/keep the verified delivery outcome/i);
- assert.match(handoff[0],/no focused editor.*original.*visible/i);
- assert.match(handoff[0],/never.*send.*again/i);
- assert.deepEqual(writes.map(([name,args])=>[name,args.p_action]),[['mobilerun_llm_source_worker','prepare'],['mobilerun_relay_worker','record_task']]);
+test('AC513-HANDOFF-01 a stale source switch cannot prepare or initiate a handoff',async()=>{
+ const flags={MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:'true'};
+ const sent=await dispatch({flags});
+ assert.equal(sent.tasks.length,1);
+ assert.deepEqual(sent.writes.map(([name,args])=>[name,args.p_action]),[['mobilerun_relay_worker','record_task']]);
+ assert.doesNotMatch(sent.tasks[0],/dismiss.*keyboard|release focus|tap it once/i);
  for(const input of [{flags,kind:'cancelled'},{flags,ref:null},{flags,group:true},{flags,scenario:'prepare-error'},{flags,scenario:'prepare-invalid'},{}]){
   const ordinary=await dispatch(input);
   assert.equal(ordinary.tasks.length,1);

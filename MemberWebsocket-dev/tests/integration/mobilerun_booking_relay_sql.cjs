@@ -2681,8 +2681,8 @@ test('AC-REPLY-INHERIT-UI: neither administrator route exposes the withdrawn fea
   assert.equal(p.querySelector('.mobilerun-reply-section'),null);
   assert.equal(p.querySelector('.mobilerun-reply-record'),null);
   assert.equal(p.querySelector('img'),null);
-  assert.equal(p.querySelector('.mobilerun-hourly-section').hidden,true,'new hourly setting stays hidden when backend does not advertise it');
-  assert.equal(p.querySelector('.mobilerun-hourly-section').childElementCount,0,'legacy response must not mount the new heading or controls');
+  assert.equal(p.querySelector('.mobilerun-hourly-section'),null,'old responses cannot mount the retired controls');
+  assert.doesNotMatch(p.textContent,/定時辨識|開機辨識|一次性後端確認|第二支手機|櫃檯批次確認/);
   assert.doesNotMatch(p.textContent,/回覆文字紀錄/);
   assert.deepEqual(calls.map(c=>c.action),['platform.root.mobilerun.settings.read']);
   assert.doesNotMatch(src('admin/booking-panel-core.js'),/bookingReplySettings|mobilerunReplySettingsPreview|reply\.label/);
@@ -3575,6 +3575,43 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
       await db.exec("update platform_private.mobilerun_reply_runtime set phone_cycle=gen_random_uuid()");
       assert.equal(await canRead(),false,'new forwarding cycle cannot inherit the last grant');
       assert.equal(await worker('authorized'),false);
+      // AC513-OFF: upgrade from a previously configured account. The rest of
+      // this suite continues to exercise older migrations at their own boundary.
+      const retire=readFileSync(resolve(__dirname,'../../supabase/migrations/20261231053844_line513_forwarding_only.sql'),'utf8');
+      await db.exec(`
+       update platform_private.mobilerun_desk_runtime set phase='owned',active=null,lease_until=null;
+       update platform_private.mobilerun_desk_batches set status='closed';
+       update platform_private.mobilerun_llm_backend_scans set expires_at=now()-interval '1 hour';
+       update platform_private.mobilerun_llm_hourly_policy set enabled=true,cycle_until=null;
+       create function platform_private.mobilerun_relay_next_tenant_normal() returns uuid language sql as $$select null::uuid$$;
+      `);
+      await expectDenied(()=>db.exec(retire),/LINE513_WAIT_FOR_IDLE/);
+      assert.equal(await q('select enabled v from platform_private.mobilerun_llm_hourly_policy'),true);
+      await db.exec("update platform_private.mobilerun_desk_runtime set phase='off'");
+      await db.exec(retire);
+      assert.equal(await q('select public.mobilerun_relay_next_work() v'),null);
+      await db.exec('select platform_private.mobilerun_relay_tick_when_needed()');
+      await db.exec(`create or replace function platform_private.mobilerun_relay_next_tenant_normal() returns uuid language sql as $$select '${A}'::uuid$$`);
+      assert.deepEqual(await q('select public.mobilerun_relay_next_work() v'),{tenantId:A,replyRelevant:false});
+      assert.equal(await q("select not enabled and next_due_at is null and deferred_slot is null and reader_cycle is null v from platform_private.mobilerun_llm_hourly_policy"),true);
+      for(const name of ['mobilerun_desk_worker','mobilerun_llm_hourly_worker','mobilerun_llm_room_worker','platform_mobilerun_llm_window_settings','platform_mobilerun_desk_settings']){
+       assert.equal(await q("select bool_and(not has_function_privilege('service_role',p.oid,'execute')) v from pg_proc p where p.pronamespace='public'::regnamespace and p.proname=$1",[name]),true,name);
+      }
+      for(const name of ['platform_private.mobilerun_relay_tick_when_needed()','public.mobilerun_relay_webhook_wake_device(uuid,boolean)','public.mobilerun_relay_next_work()','public.mobilerun_relay_stop_after_receipt(uuid,uuid,uuid)','platform_private.mobilerun_relay_reserve_stop(uuid,uuid)']){
+       const body=await q("select prosrc v from pg_proc where oid=$1::regprocedure",[name]);
+       assert.doesNotMatch(body,/mobilerun_llm_|mobilerun_desk_|deskPending/);
+      }
+      assert.equal(await q("select has_function_privilege('service_role','public.mobilerun_relay_next_work()','execute') v"),true);
+      assert.deepEqual((await lookup(keys)).bookings.map(b=>b.id),[manualIds[0],manualIds[2]],'manual lookup excludes the known collision');
+      const fresh=crypto.randomUUID();
+      await db.query("insert into "+shop+".bookings(id,status,updated_at,start_at,contact_source) values($1,'pending',now(),'2099-01-01','frontdesk')",[fresh]);
+      const row=(await lookup([code(fresh)])).bookings[0];
+      assert.equal(row.id,fresh);assert.equal(row.deskScan,undefined);
+      await expectDenied(()=>confirmCode({...row,updatedAt:'2000-01-01T00:00:00Z'}),/BOOKING_CONFLICT/);
+      assert.equal((await confirmCode(row)).booking.status,'confirmed');
+      await expectDenied(()=>confirmCode(row),/BOOKING_CONFLICT/);
+      await expectDenied(()=>lookup(keys,'revoked'),/FRONTDESK_UNAVAILABLE/);
+      await expectDenied(()=>lookup([keys[0]],'approved',{bookingId:manualIds[0],expectedUpdatedAt:found[0].updatedAt,status:'confirmed'},crypto.randomUUID()),/PLATFORM_INVALID_INPUT/);
      }
      await db.exec('rollback to separated');
      for(const role of ['anon','authenticated','service_role']){
@@ -5131,7 +5168,7 @@ test('AC513-SOURCE-FUTURE: only a new leased original may bind an existing confi
  }finally{await db.close();}
 });
 
-test('AC513-HOURLY-UI: configured root room settings expose only the hourly recognition option, not additional per-booking approval',async()=>{
+test('AC513-HOURLY-UI: retired settings are not rendered for old configured merchants',async()=>{
  const {JSDOM}=require('jsdom'),wait=()=>new Promise(r=>setImmediate(r));
  const d=new JSDOM('<dialog></dialog>',{runScripts:'outside-only'}),w=d.window,p=w.document.querySelector('dialog');
  p.showModal=()=>p.open=true;p.close=()=>p.open=false;
@@ -5143,12 +5180,9 @@ test('AC513-HOURLY-UI: configured root room settings expose only the hourly reco
    if(action.endsWith('settings.hourly'))return {enabled:body.enabled,revision:'next',intervalMinutes:60};
    return {configured:true,mode:'dedicated',names:['甲'],revision:'r',epoch:'e',testDispatchAvailable:true,activation:{state:'active',enabled:true},llmHourly:{enabled:false,revision:'initial',intervalMinutes:60}};
   },{id:'shop',name:'合成店',slug:'fixture'});await wait();
-  const hourly=p.querySelector('.mobilerun-hourly-section');assert.ok(hourly&&!hourly.hidden);
-  const toggle=hourly.querySelector('input[type=checkbox]');assert.equal(toggle.checked,false);assert.equal(toggle.disabled,false);
-  const supervised=[...p.querySelectorAll('section')].find(x=>x.textContent.includes('一次性後端確認授權（TEST）'));
-  assert.ok(!supervised||supervised.hidden);
-  toggle.checked=true;toggle.dispatchEvent(new w.Event('change'));await wait();
-  assert.equal(toggle.checked,true);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),['platform.root.mobilerun.settings.hourly',{tenantId:'shop',enabled:true,revision:'initial'}]);
+  assert.equal(p.querySelector('.mobilerun-hourly-section'),null);
+  assert.doesNotMatch(p.textContent,/定時辨識|開機辨識|一次性後端確認|第二支手機|櫃檯批次確認/);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],'platform.root.mobilerun.settings.read');
  }finally{w.close();}
 });
