@@ -127,6 +127,12 @@ test('AC-001/002: complete bundles contain only their branch project including r
    const config=JSON.parse(readFileSync(path.join(output,'config.json'),'utf8'));
    assert.equal(config.supabaseUrl,'https://'+ref+'.supabase.co');
    assert.equal(config.__environmentNotes,undefined,'authoring notes must not leak to Netlify');
+   const bookingHtml=readFileSync(path.join(output,'booking/index.html'),'utf8');
+   assert.equal(bookingHtml.includes('data-hide-member-edit="true"'),branch==='master','hide member edit only on production');
+   assert.equal(bookingHtml.includes('可用的修改、取消'),branch!=='master','keep the action hint consistent');
+   for(const entry of ['admin/index.html','booking/admin/index.html','frontdesk/index.html']){
+     assert.equal(readFileSync(path.join(output,entry),'utf8').includes('data-hide-member-edit'),false,entry);
+   }
    const home=readFileSync(path.join(output,'index.html'),'utf8');
    const template=readFileSync(path.join(fixture,'MemberWebsocket-dev/index.html'),'utf8');
    const links=html=>Array.from(html.matchAll(/<a href="([^"]+)"/g),m=>m[1]);

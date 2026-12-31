@@ -4,6 +4,8 @@
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
   const TYPE_PREFIX = '__TYPE__:';
   const DEFAULT_STORE_SERVICE_MINUTES = 10;
+  const hideMemberEdit = document.documentElement?.dataset?.hideMemberEdit === 'true';
+  const practiceActions = hideMemberEdit ? '新增或取消' : '新增、修改或取消';
   const state = {
     config: null,
     idToken: '',
@@ -105,7 +107,7 @@
       }
     }else if(visible('#bookingDayModal')){
       target=els.bookingList;
-      text=p.cancelled.size?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇新增、修改或取消預約；只操作畫面上可用的按鈕。';
+      text=p.cancelled.size?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇' + practiceActions + '預約；只操作畫面上可用的按鈕。';
     }else{
       target=find('#bookingDateList');text='第1步：選擇日期。點選可預約日期，開啟當天紀錄；再選擇要練習的功能。';
     }
@@ -129,7 +131,7 @@
     const group=window.BookingGroupUI?.capturePracticeDraft?.(),calendar=window.BookingCalendarPractice?.capture?.();
     if(!group||!calendar)return false;
     const notice=document.createElement('aside');notice.id='nativeBookingPracticeNotice';notice.className='service-info';notice.setAttribute('role','status');
-    const label=document.createElement('span');label.textContent='使用教學・可以在原頁面練習新增、修改或取消符合條件的預約，不會建立真實預約或變更已有資料。';
+    const label=document.createElement('span');label.textContent='使用教學・可以在原頁面練習' + practiceActions + '符合條件的預約，不會建立真實預約或變更已有資料。';
     const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePractice());notice.append(label,exit);
     // Keep the exit visible in both original booking modes.
     els.bookingView.prepend(notice);
@@ -521,7 +523,7 @@
   function bookingPracticeCapabilities(){
     const settings=state.data.settings;
     return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
-      modifyBooking:window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
+      modifyBooking:!hideMemberEdit && window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
       ...(window.MemberPractice?.bookingTechnicianCapabilities?.(settings)??{
         primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true)
       }),
@@ -2098,7 +2100,7 @@
         });
         const startsAt = Date.parse(booking.startAt || `${booking.bookingDate}T${booking.startTime}:00+08:00`);
         const mayOfferEdit = Number.isFinite(startsAt) && startsAt > currentServerTimeMs();
-        if (mayOfferEdit) actions.append(editButton);
+        if (mayOfferEdit && (!onlineEditAllowed || !hideMemberEdit)) actions.append(editButton);
         actions.append(cancelButton);
         item.appendChild(actions);
         if (mayOfferEdit && !onlineEditAllowed) {
