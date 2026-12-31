@@ -1347,8 +1347,17 @@
     const unavailable = Number.isFinite(start) && options.length === 1;
     if (unavailable) desired = state.reminderWanted = 'none';
     const clock = select.closest?.('.booking-reminder-clock');
-    if (clock) clock.hidden = unavailable;
-    if (els.bookingReminderUnavailable) els.bookingReminderUnavailable.hidden = !unavailable;
+    // Keep the initial opt-out accessible. A time cleared after review
+    // (e.g. a rejected price quote) must be reselected before another choice.
+    const needsSlot = !Number.isFinite(start);
+    const awaitingReselection = needsSlot && state.reminderReviewedPreference != null;
+    if (clock) clock.hidden = awaitingReselection || unavailable;
+    if (els.bookingReminderUnavailable) {
+      const hint = els.bookingReminderUnavailable;
+      hint.hidden = !needsSlot && !unavailable;
+      const message = needsSlot ? '請先選擇預約時段，再設定 LINE 提醒。' : '本次預約無可用的提醒時間。';
+      if (hint.textContent !== message) hint.textContent = message;
+    }
     if (!options.some(([value]) => value === desired)) {
       // When another usable reminder exists, require an explicit replacement or opt-out.
       options.unshift(['', Number.isFinite(start) ? '提醒時間已過，請重新選擇' : '選擇預約時段後確認提醒']);
@@ -1361,7 +1370,7 @@
         return option;
       }));
     }
-    select.value=value;
+    if (select.value !== value) select.value=value;
     // timer-policy: deadline; reason=remove the next elapsed reminder option without polling; cleanup=refresh or pagehide; test=booking-benefit-review.spec.cjs
     if (boundaries.length) state.reminderBoundaryTimer=setTimeout(()=>refreshReminderOptions(),
       Math.min(2147483647, Math.max(1, Math.min(...boundaries)-currentServerTimeMs()+10)));
