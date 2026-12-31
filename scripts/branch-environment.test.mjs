@@ -127,6 +127,12 @@ test('AC-001/002: complete bundles contain only their branch project including r
    const config=JSON.parse(readFileSync(path.join(output,'config.json'),'utf8'));
    assert.equal(config.supabaseUrl,'https://'+ref+'.supabase.co');
    assert.equal(config.__environmentNotes,undefined,'authoring notes must not leak to Netlify');
+   const bookingHtml=readFileSync(path.join(output,'booking/index.html'),'utf8');
+   assert.equal(bookingHtml.includes('data-hide-member-edit="true"'),branch==='master','hide member edit only on production');
+   assert.equal(bookingHtml.includes('可用的修改、取消'),branch!=='master','keep the action hint consistent');
+   for(const entry of ['admin/index.html','booking/admin/index.html','frontdesk/index.html']){
+     assert.equal(readFileSync(path.join(output,entry),'utf8').includes('data-hide-member-edit'),false,entry);
+   }
    for(const [key,value] of Object.entries(expectedLiff(branch)))assert.equal(config[key],value,branch+': LIFF overwritten by merged source: '+key);
    assert.equal(readFileSync(path.join(output,'admin/index.html'),'utf8').includes('https://'+ref+'.supabase.co'),true,'receipt CSP uses the same project');
    for(const file of readdirSync(output,{recursive:true}).filter(f=>/\.(html|js|json|css)$/.test(f)))assert.equal(readFileSync(path.join(output,file),'utf8').includes(forbidden),false,branch+': '+file+' leaks another project');
