@@ -449,3 +449,45 @@ test('AC447 PG17 daily point-ticket quota shares a Taipei date across bookings a
   });
  }finally{await db.close();}
 });
+
+test('bronze label survives repeated saves on existing and newly provisioned merchants',async()=>{
+ const h=await fixture(await database());
+ const migrate=file=>h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',file),'utf8'));
+ const create=async digit=>(await h.approve('U'+digit.repeat(32),'bronze-'+random().slice(0,8))).runtime_schema;
+ const settings=['general','silver','gold','platinum'].map((tierKey,i)=>({
+  tierKey,requiredServiceMinutes:[0,600,1800,3600][i],styleKey:['forest','ocean','gold','platinum'][i]
+ }));
+ const save=(s,rows=settings)=>h.db.query('select '+s+'.save_tier_settings($1,$2::jsonb)',[h.root,JSON.stringify(rows)]);
+ const tiers=async s=>(await h.db.query('select * from '+s+'.membership_tier_settings order by required_service_minutes')).rows;
+ const attrs=async s=>(await h.db.query("select oid,proacl::text,proconfig,prosecdef from pg_proc where pronamespace=$1::regnamespace and proname='save_tier_settings'",[s])).rows;
+ const fix=()=>migrate('20261231095341_bronze_tenant_tier_label.sql');
+ try{
+  const original=await create('2');
+  await migrate('20261128155000_general_tier_bronze_label.sql');
+  const later=await create('3');
+  await save(later);
+  const before=await tiers(later),acl=await attrs(later);
+  assert.equal(before[0].tier_label,'一般會員');
+  await h.db.exec("update "+original+".membership_tier_settings set tier_label='自訂稱呼' where tier_key='general'");
+  const custom=await tiers(original);
+  await fix();
+  assert.deepEqual(await tiers(later),before.map(row=>row.tier_key==='general'?{...row,tier_label:'銅級會員'}:row));
+  assert.deepEqual(await attrs(later),acl);
+  assert.deepEqual(await tiers(original),custom);
+  const fresh=await create('4');
+  for(const scope of [later,fresh]){
+   for(let i=0;i<2;i++){
+    await save(scope);
+    const after=await tiers(scope);
+    assert.deepEqual(after.map(r=>r.tier_label),['銅級會員','銀級會員','金級會員','白金會員']);
+    assert.deepEqual(after.map(r=>[r.tier_key,r.required_service_minutes,r.style_key]),
+     settings.map(r=>[r.tierKey,r.requiredServiceMinutes,r.styleKey]));
+   }
+   await assert.rejects(save(scope,settings.map(r=>({...r,expectedUpdatedAt:'2001-01-01T00:00:00Z'}))),/CONFLICT/);
+  }
+  const stable=await tiers(later);
+  await fix();
+  assert.deepEqual(await tiers(later),stable);
+  assert.deepEqual(await tiers(original),custom);
+ }finally{await h.db.close();}
+});
