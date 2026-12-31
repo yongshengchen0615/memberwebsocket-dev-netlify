@@ -2681,8 +2681,8 @@ test('AC-REPLY-INHERIT-UI: neither administrator route exposes the withdrawn fea
   assert.equal(p.querySelector('.mobilerun-reply-section'),null);
   assert.equal(p.querySelector('.mobilerun-reply-record'),null);
   assert.equal(p.querySelector('img'),null);
-  assert.equal(p.querySelector('.mobilerun-hourly-section').hidden,true,'new hourly setting stays hidden when backend does not advertise it');
-  assert.equal(p.querySelector('.mobilerun-hourly-section').childElementCount,0,'legacy response must not mount the new heading or controls');
+  assert.equal(p.querySelector('.mobilerun-hourly-section'),null,'old responses cannot mount the retired controls');
+  assert.doesNotMatch(p.textContent,/定時辨識|開機辨識|一次性後端確認|第二支手機|櫃檯批次確認/);
   assert.doesNotMatch(p.textContent,/回覆文字紀錄/);
   assert.deepEqual(calls.map(c=>c.action),['platform.root.mobilerun.settings.read']);
   assert.doesNotMatch(src('admin/booking-panel-core.js'),/bookingReplySettings|mobilerunReplySettingsPreview|reply\.label/);
