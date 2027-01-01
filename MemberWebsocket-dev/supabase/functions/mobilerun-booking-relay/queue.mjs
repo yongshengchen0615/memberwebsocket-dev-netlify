@@ -127,7 +127,7 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
     let body;
     try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
     catch{await queue.finish(lease,entry.id,'review');return 'review';}
-    let taskId;
+    let taskId,cutoff=false;
     const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
     try{
       // Future-only source capture is separate from delivery. Record the
@@ -140,9 +140,13 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
         try{prepared=await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body))===true;}
         catch{/* not eligible for automated confirmation */}
       }
-      taskId=await phone.submit(entry,body,prepared,{continueCurrentRoom,leaseRemainingMs});
+      taskId=await phone.submit(entry,body,prepared,{continueCurrentRoom,leaseRemainingMs,onCutoff:()=>{cutoff=true;}});
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
     }catch(error){
+      // A provider error (even with the same text) cannot attest a cutoff.
+      // The SQL action checks the original lease, job and one-deferral limit.
+      if(cutoff&&!submission&&entry.dispatchLease===lease&&leaseRemainingMs()>0&&
+        await queue.deferUnposted?.(lease,entry.id,entry.destination)===true)return 'deferred';
       // Let the next lease reconcile expiry. A late grant is not revocation.
       if(error?.message==='RELAY_DISPATCH_WINDOW_CLOSED')throw error;
       if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){

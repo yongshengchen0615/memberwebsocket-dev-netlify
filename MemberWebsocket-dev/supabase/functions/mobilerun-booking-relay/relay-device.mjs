@@ -5,7 +5,7 @@ const HOST='https://api.mobilerun.ai/v1';
 const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
 const DESTINATION='櫃檯通知(測試)';
-const providerPostTimeoutMs=15000,priorityReadTimeoutMs=6000,bindReceiptMarginMs=5000;
+const providerPostTimeoutMs=15000,minProviderPostMs=5000,priorityReadTimeoutMs=6000,bindReceiptMarginMs=5000;
 const replyPostBudgetMs=providerPostTimeoutMs+bindReceiptMarginMs;
 
 // Only a prepared new original gets the handoff. Keep the original version
@@ -256,9 +256,8 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       let terminalSource=null;
       try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId,onSourceDiagnostic);}catch{/* no proof; ordinary delivery unchanged */}
       const receipt=forwardingOnly&&r.task.output==null?forwardingTextReceipt(r.task,sourceOwnerId):null;
-      const conflict=forwardingOnly&&(r.task.succeeded===false||
-        (sourceOwnerId&&r.task.ownerId!=null&&r.task.ownerId!==sourceOwnerId)||
-        (r.task.source!=null&&r.task.source!=='api'));
+      const conflict=(sourceOwnerId&&r.task.ownerId!=null&&r.task.ownerId!==sourceOwnerId)||
+        (r.task.source!=null&&r.task.source!=='api');
       let output=r.task.output;
       if(conflict)output=null;
       else if(receipt)output=receipt.output;
@@ -278,7 +277,7 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
     resume:()=>observe('resume_api',()=>call(route+'/resume','POST')),
     stop:()=>observe('stop_api',()=>call(route+'/stop','POST')),
-    async submit(entry,message,prepared=false,{continueCurrentRoom=false,leaseRemainingMs=null}={}){
+    async submit(entry,message,prepared=false,{continueCurrentRoom=false,leaseRemainingMs=null,onCutoff=null}={}){
       const ordinary=entry?.ordinaryFormat===true;
       const destination=entry?.destination;
       const frontdesk=entry?.frontdeskFormat===true;
@@ -314,11 +313,18 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const task=relayTaskPrompt(destination,entry.reference,message,handoff,sameRoom,Boolean(live));
       return await observe('submit_api',async()=>{
         // Check after the last await and immediately before the sole POST.
-        // Keep the existing provider timeout and binding margin available.
-        if(leaseRemainingMs&&!(leaseRemainingMs()>providerPostTimeoutMs+bindReceiptMarginMs))
+        // Shorten the HTTP deadline, never the binding margin. Do not
+        // initiate a write if less than five seconds remain for the POST.
+        const timeoutMs=leaseRemainingMs
+          ? Math.min(providerPostTimeoutMs,Math.floor(leaseRemainingMs()-bindReceiptMarginMs))
+          : providerPostTimeoutMs;
+        if(!(timeoutMs>=minProviderPostMs)){
+          // Only this branch can attest that the provider POST never began.
+          if(live)onCutoff?.();
           throw Error('RELAY_DISPATCH_WINDOW_CLOSED');
+        }
         const r=await call('/tasks','POST',{deviceId,task,maxSteps:18,executionTimeout:115,recordingEnabled:false,
-          outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}});
+          outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}},timeoutMs);
         if(typeof r?.id!=='string'||!TASK_ID.test(r.id))throw Error('RELAY_TASK_ID_UNKNOWN');
         return r.id;
       });

@@ -2080,28 +2080,34 @@ test('PostgreSQL 17 AC-895-R5-06: no cross-shop continuation or reuse on aged FI
  assert.equal(await q(a,"select has_function_privilege('authenticated','public.mobilerun_relay_claim_warm(uuid,uuid,uuid)','execute') v"),false);
 });
 
-test('PostgreSQL 17 AC-895-R5-HANDOFF only the receiving shop’s own receipt permits continuity',async t=>{
+test('PostgreSQL 17 AC-895-R5-12: a transferred lane can continue only after its own verified first delivery',async t=>{
  const {db,a,b,q,worker,other,enqueue}=await sharedRelayFixture(t);
  await installForwarding(db);
  const first=await enqueue(),second=await enqueue(other),third=await enqueue(other);
  const lease=await worker(a,'acquire');
  assert.equal(await worker(a,'resume',lease),true);
  assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
- const deliver=async(shop,key,booking,prior=null)=>{
-   const job=prior?await q(b,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[shop,key,prior])
-     :await q(b,"select public.mobilerun_relay_worker($1,'claim',$2) v",[shop,key]);
-   assert.deepEqual([job.bookingId,job.continueCurrentRoom===true],[booking,Boolean(prior)]);
-
-   assert.equal(await q(b,"select public.mobilerun_relay_worker($1,'record_task',$2,$3,$4) v",[shop,key,job.id,'task-'+job.id]),true);
-   assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[shop,key,job.id]),true);
-   return job.id;
+ const finish=async(shop,token,job)=>{
+  assert.equal(await q(a,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[shop,token,job.id,job.destination]),true);
+  assert.equal(await q(a,"select public.mobilerun_relay_worker($1,'record_task',$2,$3,$4) v",[shop,token,job.id,'mock-'+job.id]),true);
+  assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[shop,token,job.id]),true);
  };
- const earlier=await deliver(tenant,lease,first);
+ const one=await worker(a,'claim',lease);
+ assert.equal(one.bookingId,first);
+ await finish(tenant,lease,one);
  assert.equal(await worker(a,'release',lease),true);
- const next=(await q(b,'select public.mobilerun_relay_acquire_work($1) v',[other])).lease;
- assert.equal(await q(b,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[other,next,earlier]),null);
- const own=await deliver(other,next,second);
- await deliver(other,next,third,own);
+ const {lease:next}=await q(b,'select public.mobilerun_relay_acquire_work($1) v',[other]);
+ const warm=id=>q(a,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[other,next,id]);
+ assert.equal(await warm(one.id),null,'different shop cannot inherit the old receipt');
+ const two=await q(b,"select public.mobilerun_relay_worker($1,'claim',$2) v",[other,next]);
+ assert.equal(two.bookingId,second);
+ assert.notEqual(two.continueCurrentRoom,true);
+ await finish(other,next,two);
+ const three=await warm(two.id);
+ assert.equal(three.bookingId,third);
+ assert.equal(three.continueCurrentRoom,true);
+ await finish(other,next,three);
+ assert.equal(await q(b,'select count(*)::int v from net.calls'),0);
 });
 
 test('PostgreSQL 17 AC-895-R5-WAKE forwarding-only callback, expiry-safe lease rotation and independent event binding',async t=>{
@@ -2142,4 +2148,48 @@ test('PostgreSQL 17 AC-895-R5-WAKE forwarding-only callback, expiry-safe lease r
    if(kind==='created')assert.equal(await cancel(b,booking),1);
    assert.equal(await q(a,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,lease,job.id]),kind==='cancelled');
  }
+});
+
+test('PostgreSQL 17 AC-895-R5-DEFER proven pre-POST cutoff preserves quota, only once under original lease',async t=>{
+ const room='合成逾時群';
+ const {a,b,q,worker,book,quota,balance,jobs}=await roomPairFixture(t,[room]);
+ const finite=await quota(a,'unlimited-off',0);
+ await quota(a,'increase',1,finite.revision);
+ const id=await book();
+ await balance(1,1);
+ const lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const j=await worker(a,'claim',lease);
+ const defer=(key=lease,destination=room)=>worker(b,'defer_unposted',key,j.id,destination);
+ assert.equal(await defer(crypto.randomUUID()),null);
+ assert.equal(await defer(lease,'其他聊天室'),false);
+ await b.query('begin');
+ try{
+   assert.equal(await worker(b,'release',lease),true);
+   const replacement=await worker(b,'acquire');
+   assert.ok(replacement);
+   assert.equal(await defer(replacement),false,'new lease cannot attest an older claim');
+ }finally{await b.query('rollback');}
+ await b.query('begin');
+ try{
+   assert.equal(await worker(b,'record_task',lease,j.id,'bound-task'),true);
+   assert.equal(await defer(),false,'already bound before any deferral');
+ }finally{await b.query('rollback');}
+ assert.equal(await defer(),true);
+ assert.equal(await defer(),false);
+ assert.equal((await jobs())[0].status,'queued');
+ await balance(1,1);
+ assert.equal(await worker(a,'reserve_stop',lease),false);
+ assert.equal(await worker(a,'release',lease),true);
+ const next=await worker(b,'acquire');
+ const retried=await worker(a,'claim',next);
+ assert.deepEqual([retried.id,retried.bookingId],[j.id,id]);
+ assert.equal(await defer(next),false);
+ assert.equal(await worker(a,'record_task',next,j.id,'synthetic-post'),true);
+ assert.equal(await defer(next),false);
+ assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,next,j.id]),true);
+ assert.equal(await defer(next),false);
+ await balance(0,0);
+ assert.equal(await q(b,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,next,j.id]),true);
 });
