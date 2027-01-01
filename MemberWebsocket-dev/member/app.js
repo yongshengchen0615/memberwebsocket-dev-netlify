@@ -796,7 +796,12 @@
         ...window.MemberTechnicianPreferences?.changes('joinPreferredTechnicians', state.profile),
         ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
-      if (result.joinTechniciansAdjusted === true) await acknowledgeJoinChange();
+      if (result.joinTechniciansAdjusted === true) {
+        // Feedback captures clicks and makes every other control inert. The
+        // write has completed, so release it before waiting for an answer.
+        finishFeedback?.();
+        await acknowledgeJoinChange();
+      }
       if (signupScopeExpired || await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');

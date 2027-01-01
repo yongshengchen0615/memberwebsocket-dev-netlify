@@ -440,10 +440,13 @@ for(const returning of [false,true])test('AC518: acknowledge unavailable prefere
  });
  await page.route(base+'/calendar/',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<h1>原活動入口</h1>'}));
  await page.goto(base+'/member-join'+(returning?'?joinFrom=calendar':''));
+ // The production feedback controller blocks all clicks during a write.
+ await page.addScriptTag({url:base+'/async-action-feedback.js'});
  await page.locator('#joinPreferredTechnicians').getByLabel('37 號').check();
  await fillRequiredJoinFields(page);
  await page.locator('#saveProfileButton').click();
  const dialog=page.getByRole('dialog',{name:'已加入會員'});
+ await expect(page.locator('.async-action-feedback')).toBeHidden();
  await expect(dialog).toContainText('已略過不再開放的常預約技師');
  await dialog.getByRole('button',{name:'我知道了'}).click();
  if(returning)await expect(page).toHaveURL(base+'/calendar/');
