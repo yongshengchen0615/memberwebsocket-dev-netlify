@@ -15,7 +15,11 @@ test('my bookings keeps pending, confirmed and no-show cards, including when a n
   assert.match(app, /return status === 'pending' \|\| status === 'confirmed' \|\| status === 'no_show'/);
   assert.match(app, /if \(requestedBooking === String\(booking.bookingId\)\) item.classList.add\('booking-detail-target'\)/);
   assert.doesNotMatch(ui, /bookingHistoryTab-|bookingHistoryPanel-/);
-  assert.match(page, /只顯示當天待審核、已確認及爽約的預約/);
+  assert.match(page, /id="myBookingsTitle">我的預約/);
+  const memberCopy = page + read('booking/group-booking.js');
+  for (const fragment of ['選擇日期後，再挑服務', '只顯示當天待審核', '依項目類型瀏覽', '以所選預約時段為準', '請確認預約項目、時間與受服務對象', '相同類型會集中顯示']) {
+    assert.equal(memberCopy.includes(fragment), false, fragment);
+  }
   assert.doesNotMatch(page, /id="bookingLinkedRecord"/);
 });
 test('active booking view keeps booking cancellation and card accordion interfaces intact', () => {

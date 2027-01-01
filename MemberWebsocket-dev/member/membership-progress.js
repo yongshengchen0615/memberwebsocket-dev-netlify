@@ -46,14 +46,13 @@
     const progress = progressForProfile(profile);
     const currentTier = String(profile && profile.tier || '銅級會員');
     const currentTierText = `目前會員階級：${currentTier}`;
-    let summaryText = `累積 ${formatMinutes(progress.serviceMinutesTotal)}・下一階段資料載入中`;
+    let summaryText = `累積 ${formatMinutes(progress.serviceMinutesTotal)}`;
     let remainingText = '下一階段資料載入中';
 
     if (progress.hasNextTier) {
       summaryText = `累積 ${formatMinutes(progress.serviceMinutesTotal)}・下一階段 ${progress.nextTierLabel} ${formatMinutes(progress.nextRequiredServiceMinutes)}`;
       remainingText = `距離 ${progress.nextTierLabel} 還需要 ${formatMinutes(progress.remainingServiceMinutes)}`;
     } else if (progress.isHighestTier) {
-      summaryText = `累積 ${formatMinutes(progress.serviceMinutesTotal)}・已達最高會員階級`;
       remainingText = '已達最高會員階級';
     }
 

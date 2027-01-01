@@ -255,6 +255,7 @@
       throw error;
     }
 
+    const uncertain = () => Object.assign(new Error('暫時無法確認票券使用結果。'), { code: 'API_RESPONSE_UNCERTAIN' });
     const response = await fetch(extensionUrl(), {
       method: 'POST',
       headers: {
@@ -265,12 +266,20 @@
       body: JSON.stringify(window.TestModeClient && typeof window.TestModeClient.payload === 'function'
         ? window.TestModeClient.payload({ ...payload, operation, idToken: state.idToken })
         : { ...payload, operation, idToken: state.idToken })
-    });
+    }).catch(error => { throw operation === 'member.redeem' ? uncertain() : error; });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.ok !== true) {
+      if (operation === 'member.redeem' && (!data?.error?.code || data.error.code === 'INTERNAL_ERROR')) throw uncertain();
       const error = new Error(data && data.error && data.error.message || '票券操作暫時無法完成。');
       error.code = data && data.error && data.error.code || 'API_ERROR';
       throw error;
+    }
+    if (operation === 'member.redeem') {
+      const result = data.data;
+      if (!result || result.requestId !== payload.requestId || result.ticketCount !== payload.ticketIds.length ||
+          !Array.isArray(result.tickets) || result.tickets.length !== result.ticketCount) throw uncertain();
+      const ids = new Set(result.tickets.map(ticket => ticket?.ticketId));
+      if (payload.ticketIds.some(id => !ids.has(id))) throw uncertain();
     }
     return data.data || {};
   }
@@ -286,7 +295,7 @@
       overview = document.createElement('div');
       overview.className = 'ticket-overview-extension';
       overview.dataset.allTicketOverview = 'true';
-      overview.innerHTML = '<div class="ticket-overview-toolbar"><div class="ticket-overview-selection"><strong data-ticket-selection>尚未選擇票券</strong><small data-ticket-selection-hint>本張集點卡的兌換節點會顯示於下方；點數不足的票券無法勾選。</small></div><button class="ticket-overview-use" type="button" disabled>使用已選票券</button></div><div class="ticket-overview-error" data-ticket-error hidden></div><div class="ticket-overview-groups"></div>';
+      overview.innerHTML = '<div class="ticket-overview-toolbar"><div class="ticket-overview-selection"><strong data-ticket-selection>尚未選擇票券</strong><small data-ticket-selection-hint>點數不足的票券無法選用。</small></div><button class="ticket-overview-use" type="button" disabled>使用已選票券</button></div><div class="ticket-overview-error" data-ticket-error hidden></div><div class="ticket-overview-groups"></div>';
       root.append(overview);
       overview.addEventListener('change', handleSelectionChange);
     }
@@ -411,7 +420,7 @@
           thresholdStamps,
           ticketType: String(ticket ? ticket.ticketType : reward.rewardType || 'coupon'),
           ticketTitle: String(ticket ? ticket.ticketTitle : reward.rewardTitle || '票券'),
-          ticketDescription: String(ticket ? ticket.ticketDescription : reward.rewardDescription || '達到此集點節點後即可使用這張票券。'),
+          ticketDescription: String(ticket ? ticket.ticketDescription : reward.rewardDescription || '集滿指定點數後可依票券條件使用。'),
           usageMethod: String(ticket ? ticket.usageMethod : reward.usageMethod || ''),
           usageInstructions: String(ticket ? ticket.usageInstructions : reward.usageInstructions || ''),
           requiredServiceRequirementLabel: String(reward.requiredServiceRequirementLabel || ''),
@@ -514,8 +523,8 @@
     const ticketSummary = document.getElementById('ticketSummary');
     if (!ticketSummary) return;
     ticketSummary.textContent = totalNodes
-      ? `共 ${totalNodes} 個票券節點・目前 ${currentlyUsable} 個可使用・${redemptionLimitLabel()}`
-      : '此集點卡尚未設定票券節點。';
+      ? `共 ${totalNodes} 項票券・目前 ${currentlyUsable} 個可使用・${redemptionLimitLabel()}`
+      : '此集點卡尚未設定票券。';
   }
 
   function createLotteryPrizeOpportunities(offer) {
@@ -548,7 +557,7 @@
     if (!requirement) return null;
     const notice = document.createElement('p');
     notice.className = 'member-ticket-booking-requirement';
-    notice.textContent = `預約使用條件：${requirement}`;
+    notice.textContent = `預約：${requirement}`;
     return notice;
   }
 
@@ -595,7 +604,7 @@
     if (!totalNodes) {
       const empty = document.createElement('div');
       empty.className = 'ticket-empty';
-      empty.innerHTML = '<span aria-hidden="true">○</span><p>此集點卡尚未設定票券節點。</p>';
+      empty.innerHTML = '<span aria-hidden="true">○</span><p>此集點卡尚未設定票券。</p>';
       groups.append(empty);
       updateSelection();
       return;
@@ -617,7 +626,7 @@
        const reservationSummary = snapshotReserved > 0
          ? `・一般預約 ${generalReserved} 點＋快照待審核 ${snapshotReserved} 點＝合計 ${generalReserved + snapshotReserved} 點已預約`
          : '';
-       meta.textContent = `目前可用 ${points(card.availableStamps ?? card.stamps)} 點${reservationSummary}・共 ${offers.length} 個票券節點`;
+       meta.textContent = `目前可用 ${points(card.availableStamps ?? card.stamps)} 點${reservationSummary}・共 ${offers.length} 項票券`;
       heading.append(title, meta);
       section.append(heading);
 
@@ -652,7 +661,7 @@
         name.textContent = text(offer.ticketTitle || '票券');
 
         const description = document.createElement('p');
-        description.textContent = text(offer.ticketDescription || '達到此集點節點後即可使用。');
+        description.textContent = text(offer.ticketDescription || '集滿指定點數後可依票券條件使用。');
 
         const method = document.createElement('p');
         method.className = 'member-ticket-method';
@@ -769,7 +778,7 @@
     if (selectionHint) {
       selectionHint.textContent = practice?.result || (count
         ? `預計扣點：${spendSummaryText(tickets)}`
-        : '本張集點卡的票券節點會顯示於下方；點數不足或目前不可用的票券不能勾選。');
+        : '點數不足或暫不可用的票券無法選用。');
     }
     if (useButton) {
       useButton.disabled = state.busy || count === 0;
@@ -899,7 +908,10 @@
       const current = points(ticket.cardStamps);
       balance.textContent = `目前 ${current} 點・使用後 ${Math.max(0, current - spent)} 點`;
 
-      line.append(head, spend, balance);
+      line.append(head);
+      const requirement = createBookingRequirement(ticket);
+      if (requirement) line.append(requirement);
+      line.append(spend, balance);
       return line;
     }));
 
@@ -1037,7 +1049,9 @@
         cancel.hidden = true;
         window.setTimeout(() => window.location.reload(), 150);
       } else {
-        message.textContent = error && error.message || '票券使用失敗，請重新整理後再試。';
+        message.textContent = error?.code === 'API_RESPONSE_UNCERTAIN'
+          ? `${error.message} 請先重新整理查看使用紀錄，勿重複送出。`
+          : error?.message || '暫時無法使用票券，請重新整理後再試。';
         confirm.dataset.mode = 'redeem';
         confirm.disabled = false;
         confirm.textContent = '重新確認';

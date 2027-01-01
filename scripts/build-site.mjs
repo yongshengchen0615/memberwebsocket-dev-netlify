@@ -108,8 +108,7 @@ for (const entry of entryPages) {
     .replace(/https:\/\/(?:dbuquirnaskrwcamdxki|bmwhojszsnxliekkhrka)\.supabase\.co/g, publishedConfig.supabaseUrl);
   // Temporary production-only presentation rule. Never change cancellation or API privileges.
   if (entry === 'booking/index.html' && publishedConfig.supabaseUrl === 'https://dbuquirnaskrwcamdxki.supabase.co') {
-    html = html.replace('<html ', '<html data-hide-member-edit="true" ')
-      .replace('不必展開卡片即可使用可用的修改、取消或收據操作。', '');
+    html = html.replace('<html ', '<html data-hide-member-edit="true" ');
   }
   if (!html.includes('</head>') || !html.includes('</body>')) {
     throw new Error(`Missing HTML head or body: ${entry}`);

@@ -13,6 +13,7 @@ w.BookingSystem={loadConfig:async()=>({}),signIn:async()=>'fixture-token',subscr
  calls.push({action,payload});
  if(action==='user.booking.bootstrap')return structuredClone(data);
  if(action==='user.booking.slots')return {slots:[{startTime:'10:00',endTime:'11:10',startAt:'2099-01-15T10:00:00+08:00',endAt:'2099-01-15T11:10:00+08:00',available:true},
+ {startTime:'01:00',endTime:'02:10',startAt:'2099-01-16T01:00:00+08:00',endAt:'2099-01-16T02:10:00+08:00',available:true},
  {startTime:'11:00',endTime:'12:10',startAt:'2099-01-15T11:00:00+08:00',endAt:'2099-01-15T12:10:00+08:00',available:false,unavailableReason:'occupied'}]};
  if(action==='user.booking.update')return {booking:{...booking,...payload,status:'pending'}};
  throw Error(action);
@@ -37,11 +38,12 @@ clickText('修改預約');await tick();
 assert.equal(w.document.getElementById('appointmentModalTitle').textContent,'修改預約');
 assert.equal(w.document.getElementById('memberNote').value,'Original note');
 assert.equal(calls.filter(x=>x.action==='user.booking.slots').at(-1).payload.bookingId,booking.bookingId);
-assert.deepEqual([...w.document.querySelectorAll('#slotGrid button')].map(button=>button.textContent),['10:00–11:10']);
+assert.deepEqual([...w.document.querySelectorAll('#slotGrid button')].map(button=>button.textContent),['10:00','隔日 01:00']);
 assert.equal(w.document.querySelector('#slotGrid button:disabled'),null);
-clickText('10:00–11:10');
+clickText('10:00');
 w.document.getElementById('bookingForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
 assert.equal(w.document.getElementById('bookingConfirmTitle').textContent,'確認修改預約');
+assert.match(w.document.getElementById('bookingConfirmSummary').textContent,/2099-01-15 10:00–2099-01-15 11:10/);
 assert.equal(w.document.getElementById('bookingConfirmModal').classList.contains('hidden'), false);
 assert.equal(w.document.getElementById('bookingBenefitModal'), null);
 clickText('確認預約送出');await tick();

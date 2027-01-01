@@ -156,7 +156,7 @@ for (const width of [320, 390, 1280]) {
     await open(page, 'mixed');
     const modal = page.locator('#calendarDetailModal');
     await expect(modal.locator('.calendar-detail-group.available.tickets')).toContainText('當日可用的票卷');
-    await expect(modal.locator('.calendar-detail-group.locked.activities')).toContainText('未解鎖的會員活動');
+    await expect(modal.locator('.calendar-detail-group.locked.activities')).toContainText('尚未開放使用的會員活動');
     await expect(modal.locator('.calendar-detail-group.available .calendar-detail-item')).toHaveCount(1);
     await expect(modal.locator('.calendar-detail-group.locked .calendar-detail-item')).toHaveCount(1);
     await expect(modal.locator('.calendar-detail-group.locked')).toContainText('需符合銀級會員');
@@ -218,7 +218,7 @@ for (const width of [320, 390, 1280]) {
     const modal = page.locator('#calendarDetailModal');
     await expect(modal.locator('.calendar-detail-group-header h3')).toHaveText([
       '當日可用的會員活動','當日可用的票卷',
-      '未解鎖的會員活動','未解鎖的票卷'
+      '尚未開放使用的會員活動','尚未開放使用的票券'
     ]);
     await expect(modal.locator('.available.activities h4')).toHaveText(['可用白金活動','可用一般活動']);
     await expect(modal.locator('.available.tickets h4')).toHaveText(['可用金級票券','可用銀級票券']);
@@ -454,7 +454,7 @@ test('R3 calendar AC-001: an open teaching detail follows the current offers unt
   await expect(items).toContainText('更新後的限定活動');
   await expect(items).not.toContainText(available.title);
   await expect(items.locator('a')).toHaveCount(0);
-  await expect(page.locator('#calendarDetailDate')).toHaveText('0 項可用 · 1 項未解鎖');
+  await expect(page.locator('#calendarDetailDate')).toHaveText('0 項可用 · 1 項尚未開放使用');
   await expect(page.locator('#calendarDetailModal #memberTourDialog')).toBeVisible();
   await expect(page.locator('#memberTourProgress')).toHaveText('使用教學 5 / 6');
   await expect(page.locator('#memberTourNext')).toBeHidden();
