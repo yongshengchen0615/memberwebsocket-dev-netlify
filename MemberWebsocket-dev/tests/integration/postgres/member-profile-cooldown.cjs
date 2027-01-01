@@ -154,9 +154,10 @@ test('AC518: scoped optional choices participate in initial consent, verified jo
     await db.exec(sql('20261204204600_booking_roster_internal_base_writers.sql').match(/create function platform_private\.booking_roster_replace_once[\s\S]+?\$fn\$;/i)[0]);
     const installRoster = s => db.exec(`
       alter table ${s}.members add column booking_allowed_technician_ids uuid[];
-      alter table ${s}.booking_settings add column primary_technician_ids uuid[];
       alter table ${s}.booking_technicians add column allowed_service_ids uuid[], add column removed_at timestamptz;
     `);
+    await db.exec(sql('20261205164550_booking_primary_selection_policy.sql'));
+    await db.exec(sql('20261226031000_booking_activity_exclusive_settings.sql'));
     await installRoster('public');
     await installRoster(a.runtime_schema);
     await db.exec(sql('20270101151800_member_preferred_technicians.sql'));
@@ -212,7 +213,11 @@ test('AC518: scoped optional choices participate in initial consent, verified jo
       await db.query(`update ${s}.members set joined_at=now()-interval '15 days' where line_user_id=$1`,[user]);
       await assert.rejects(edit([denied]),/INVALID_PROFILE_FIELDS/);
       await assert.rejects(edit([other],'x'),/PROFILE_REASON_REQUIRED/);
-      await db.query(`update ${s}.booking_technicians set is_active=false where id=$1`,[primary]);
+      const disablePrimary=()=>db.query(`update ${s}.booking_technicians set is_active=false where id=$1`,[primary]);
+      await assert.rejects(disablePrimary(),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+      await db.query(`update ${s}.booking_settings set primary_technician_ids='{}' where id=1`);
+      assert.ok((await roster(user)).every(t=>!t.exclusive && t.preferred));
+      await disablePrimary();
       assert.deepEqual((await roster(user)).map(t=>t.technicianId),[other]);
       assert.deepEqual((await edit([])).saved.preferred_technician_ids,[]);
       assert.ok((await member()).profile_confirmed_at);
@@ -220,6 +225,14 @@ test('AC518: scoped optional choices participate in initial consent, verified jo
       assert.deepEqual(audit.detail.profileFields,['preferredTechnicianIds']);
       const grants=await one(`select has_function_privilege('anon',$1,'EXECUTE') anon,has_function_privilege('authenticated',$1,'EXECUTE') auth,has_function_privilege('service_role',$1,'EXECUTE') service`,[s+'.member_technician_choices(text)']);
       assert.deepEqual(grants,{anon:false,auth:false,service:true});
+      // #493 may ship before or after this migration. The first tenant
+      // already exercised the absent-column path above.
+      await db.exec('alter table platform_private.tenants add column if not exists starts_at timestamptz');
+      await db.query(`update platform_private.tenants set starts_at=now()+interval '1 hour' where id=$1`,[tenant.id]);
+      assert.deepEqual(await roster(user),[]);
+      await assert.rejects(edit([]),/INVALID_PROFILE_FIELDS/);
+      await db.query(`update platform_private.tenants set starts_at=now()-interval '1 hour' where id=$1`,[tenant.id]);
+      assert.deepEqual((await roster(user)).map(t=>t.technicianId),[other]);
       await db.query(`update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1`,[tenant.id]);
       assert.deepEqual(await roster(user),[]);
       await assert.rejects(edit([]),/INVALID_PROFILE_FIELDS/);

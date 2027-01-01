@@ -22,7 +22,10 @@ begin
     if shop is not null and not exists (
       select 1 from platform_private.tenants t where t.id=shop and t.runtime_schema=%1$L
         and t.status='active' and t.features->'booking'='true'::jsonb
-        and t.features->'membership'='true'::jsonb and (t.expires_at is null or t.expires_at>statement_timestamp())
+        and t.features->'membership'='true'::jsonb
+        -- #493 is optional on older installations. Null or missing means no lower bound.
+        and coalesce((to_jsonb(t)->>'starts_at')::timestamptz<=statement_timestamp(),true)
+        and (t.expires_at is null or t.expires_at>statement_timestamp())
     ) then return; end if;
     return query
      select k.id, k.name::text, coalesce(k.id=any(cfg.primary_technician_ids),false),
