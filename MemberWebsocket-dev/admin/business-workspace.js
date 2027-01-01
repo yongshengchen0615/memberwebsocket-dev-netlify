@@ -52,6 +52,14 @@
   if(!container||!usage||!Object.hasOwn(usage,'expiresAt')){summary?.remove();return;}
   const expires=usage.expiresAt===null?null:new Date(usage.expiresAt);
   let text='使用期限：'+(expires===null?'無期限':Number.isFinite(+expires)?usageDate.format(expires):'目前無法確認');
+  const start=Date.parse(usage.startsAt);
+  if(Number.isFinite(start)){
+   text='開始時間：'+usageDate.format(new Date(start))+'｜'+text;
+   if(expires!==null&&Number.isFinite(+expires)){
+    const days=Math.max(0,Math.ceil((+expires-Math.max(Date.now(),start))/86400000));
+    text+=days?'｜剩餘 '+days+' 天':'｜已到期';
+   }
+  }
   const quota=usage.forwardingQuota;
   if(quota?.unlimited===true)text+='｜可轉傳點數：不限';
   else if(quota?.unlimited===false&&Number.isSafeInteger(quota.available)&&quota.available>=0)

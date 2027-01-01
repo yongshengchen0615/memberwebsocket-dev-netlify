@@ -1,6 +1,6 @@
 import { membershipRewardFlexForDelivery } from "./membership-reward-flex.ts";
 import { notificationToken } from "./notification-routes.mjs";
-import { normalizeExpiry, tenantExpired } from "./tenant-access.mjs";
+import { normalizeExpiry, tenantExpired, tenantNotStarted } from "./tenant-access.mjs";
 
 const pushUrl = "https://api.line.me/v2/bot/message/push";
 const timeoutMs = 10_000;
@@ -139,7 +139,7 @@ export async function deliverMembershipReward(
     const failure = error as { status?: number; code?: string } | null;
     if (
       failure?.status === 401 || failure?.status === 403 ||
-      ["BUSINESS_FORBIDDEN", "TENANT_EXPIRED", "FEATURE_DISABLED", "PLATFORM_FEATURE_DISABLED"].includes(
+      ["BUSINESS_FORBIDDEN", "TENANT_NOT_STARTED", "TENANT_EXPIRED", "FEATURE_DISABLED", "PLATFORM_FEATURE_DISABLED"].includes(
         failure?.code || "",
       )
     ) {
@@ -156,7 +156,7 @@ export async function deliverMembershipReward(
   if (!message) return "cancelled";
   const now = clock(deps);
   if (
-    !Number.isFinite(now) || tenantExpired(current.tenant, now + dispatchMargin) ||
+    !Number.isFinite(now) || tenantNotStarted(current.tenant, now) || tenantExpired(current.tenant, now + dispatchMargin) ||
     !(timestamp(current.leaseUntil) > now + dispatchMargin)
   ) return "cancelled";
   const cutoff = timestamp(current.retryUntil);

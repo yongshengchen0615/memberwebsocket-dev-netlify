@@ -3,7 +3,7 @@ import {
   type MembershipRewardClaim,
   type MembershipRewardProof,
 } from "./membership-reward-delivery.ts";
-import { tenantExpired } from "./tenant-access.mjs";
+import { tenantExpired, tenantNotStarted } from "./tenant-access.mjs";
 
 const limit = 4;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -72,7 +72,7 @@ export async function dispatchMembershipRewardNotices(
     if (
       !source || !validId(source.id) || source.status !== "active" ||
       source.features?.membership !== true ||
-      !Number.isFinite(started) || tenantExpired(source, started)
+      !Number.isFinite(started) || tenantNotStarted(source, started) || tenantExpired(source, started)
     ) return result;
     tenantId = source.id;
   } catch {

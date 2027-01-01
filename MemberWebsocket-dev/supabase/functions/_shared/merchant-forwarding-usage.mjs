@@ -10,15 +10,16 @@ function safeQuota(value){
   return {unlimited:false,available:value.available,reserved:value.reserved};
  return null;
 }
-export async function readMerchantForwardingUsage({db,verified,tenantId,projectUrl,expiresAt}){
+export async function readMerchantForwardingUsage({db,verified,tenantId,projectUrl,expiresAt,startsAt=undefined}){
  if(verified!==true||typeof tenantId!=='string'||!tenantIdPattern.test(tenantId))return null;
  // Old/non-TEST deployments retain the authoritative usage term alone.
- const fallback=validExpiry(expiresAt)?{expiresAt,forwardingQuota:null}:null;
+ const start=typeof startsAt==='string'&&validExpiry(startsAt)?{startsAt}:{};
+ const fallback=validExpiry(expiresAt)?{...start,expiresAt,forwardingQuota:null}:null;
  if(projectUrl!==testProject)return fallback;
  try{
   const result=await db.rpc('platform_mobilerun_merchant_usage',{p_tenant:tenantId});
   if(!result.error&&result.data&&validExpiry(result.data.expiresAt))
-   return {expiresAt:result.data.expiresAt,forwardingQuota:safeQuota(result.data.forwardingQuota)};
+   return {...start,expiresAt:result.data.expiresAt,forwardingQuota:safeQuota(result.data.forwardingQuota)};
  }catch{/* An unavailable optional summary does not block the management workspace. */}
  return fallback;
 }
