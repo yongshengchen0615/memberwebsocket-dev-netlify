@@ -89,6 +89,7 @@
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('exclusive-labels', '20261226-1');
       browserAsset.searchParams.set('technician-order','20270101-2');
+      browserAsset.searchParams.set('technician-452', '20270101-1');
       browserAsset.searchParams.set('operator-roster', '20261214-1');
       browserAsset.searchParams.set('technician-scheduling-access', '20261214-1');
       browserAsset.searchParams.set('technician-shared-editor', '20261216-2');

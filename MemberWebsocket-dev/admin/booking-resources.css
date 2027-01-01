@@ -1070,3 +1070,51 @@ div.booking-admin-technician-row-main { cursor: default; }
     width: calc(100% - 24px);
   }
 }
+
+/* Shop rules and individual appointments share the existing editor sizing. */
+.booking-admin-leave-policy [data-leave-saved],
+.booking-admin-leave-policy [data-leave-legacy],
+#bookingAdminTechnicianAvailabilityBody .technician-grant {
+  padding: .75rem;
+  border-inline-start: 3px solid var(--theme-accent);
+  border-radius: .45rem;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+  overflow-wrap: anywhere;
+}
+.booking-admin-leave-row select,
+#bookingAdminTechnicianAvailabilityBody :is([data-parameters],.technician-early) input:not([type="checkbox"]) {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding-inline: .5rem;
+  box-sizing: border-box;
+  border-radius: .6rem;
+  border: 1px solid var(--theme-border-strong);
+  color: var(--theme-text);
+  background: var(--theme-surface-raised);
+  font: inherit;
+  font-size: max(1rem, 16px);
+}
+#bookingAdminTechnicianAvailabilityBody [hidden] { display: none !important; }
+#bookingAdminTechnicianAvailabilityBody :is([data-parameters],.technician-early,.technician-grant) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#bookingAdminTechnicianAvailabilityBody :is([data-parameters],.technician-early) small {
+  line-height: 1.5;
+  color: var(--theme-text-muted);
+}
+#bookingAdminTechnicianAvailabilityBody :is(.technician-early label:first-child,[data-inherited-buffer]) {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 44px;
+}
+#bookingAdminTechnicianAvailabilityBody [data-parameters] input[type="checkbox"] {
+  flex: 0 0 20px;
+  min-height: 20px;
+  height: 20px;
+}
+#bookingAdminTechnicianAvailabilityBody .technician-grant p { margin: .5rem 0 0; }

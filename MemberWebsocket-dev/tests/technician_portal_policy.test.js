@@ -415,3 +415,134 @@ test('AC-IDLE-FLP-TECH-IDENTITY-GATE: provider-verified scoped identity conflict
  mismatch=false;res=await handle(memberWrite('technician.bootstrap',{portalIdle:marker}));assert.equal(res.status,401);assert.equal((await res.json()).error.code,'PORTAL_IDLE_EXPIRED');assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,0);
  expired=false;res=await handle(memberWrite('technician.bootstrap',{portalIdle:{...marker,key:'b'.repeat(64)}}));assert.equal(res.status,200);assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,1);
 });
+
+test('AC452: operator permission for technician parameters needs explicit opt-in',async()=>{
+ const {validOperatorActionGrants,assertOperatorAction}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const {businessBootstrap}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const parameters='booking.technician-parameters';
+ const caps=(details,enabled=true)=>businessBootstrap({},{features:{booking:true,technician:enabled},operatorActionGrants:details}).operatorCapabilities;
+ assert.equal(validOperatorActionGrants([parameters],{booking:true}),true);
+ assert.equal(validOperatorActionGrants([parameters],{booking:false}),false);
+ for(const grants of [undefined,null,[],['booking.roster'],['booking.technician-review','booking.technician-profile','booking.technician-services']])
+   assert.equal(caps(grants).technicianParameters,false);
+ assert.equal(caps([parameters],false).technicianParameters,false);
+ assert.equal(caps([parameters]).technicianParameters,true);
+ assert.equal(caps([parameters]).technicianRoster,false);
+ assert.equal(caps([parameters]).technicianReview,false);
+ assert.throws(()=>assertOperatorAction([parameters],'booking-group-api','admin.booking.resources.technician.save',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+});
+
+test('AC452: technician settings forward exact version, work allowance, separate limits and single leave grant',async()=>{
+ const {technicianAdmin,technicianSetupInput}=await imports();
+ const base={technicianId:techId,expectedVersion:'a'.repeat(64)};
+ const hours={workStartTime:'09:00',workEndTime:'19:00',vacationDates:[]};
+ const calls=[];
+ const save=(operation,fields)=>technicianAdmin({tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),encryptionKey:()=>key,
+  body:{action:'platform.technician.availability.'+operation,...base,...fields},
+  db:{rpc:async(name,args)=>{calls.push([name,args]);return {data:{version:'a'.repeat(64)}};}},
+  fetchImpl:async()=>assert.fail('schedule edits never call LINE')});
+ for (const earlyBookingMinutes of [0,1,30,180]){
+  const setup={...hours,earlyBookingMinutes};
+  assert.equal(technicianSetupInput(setup),null);
+  await assert.rejects(save('schedule.save',setup),e=>e.status===400);
+  await save('parameters.save',{earlyBookingMinutes,bookingBufferMinutes:0,maxEndOverrunMinutes:0});
+  assert.equal(calls.at(-1)[1].p_body.earlyBookingMinutes,earlyBookingMinutes);
+ }
+ for (const earlyBookingMinutes of [-1,181,0.5,NaN,null,'0']){
+   assert.equal(technicianSetupInput({...hours,earlyBookingMinutes}),null);
+   await assert.rejects(save('parameters.save',{earlyBookingMinutes,bookingBufferMinutes:0,maxEndOverrunMinutes:0}),e=>e.status===400);
+ }
+ await save('parameters.save',{earlyBookingMinutes:15,maxEndOverrunMinutes:20});
+ assert.deepEqual(calls.at(-1)[1].p_body,{expectedVersion:base.expectedVersion,earlyBookingMinutes:15,maxEndOverrunMinutes:20});
+ calls.length=0;
+ for(const invalid of [{bookingBufferMinutes:121,maxEndOverrunMinutes:0},{bookingBufferMinutes:0,maxEndOverrunMinutes:181},
+  {bookingBufferMinutes:0},{bookingBufferMinutes:-1,maxEndOverrunMinutes:0},{bookingBufferMinutes:null,maxEndOverrunMinutes:0}])
+  await assert.rejects(save('parameters.save',invalid),e=>e.status===400);
+ for(const temporaryEditVersion of [-1,null,1.5,'1',undefined])
+  await assert.rejects(save('vacation.grant',{temporaryEditVersion}),e=>e.status===400);
+ assert.equal(calls.length,0);
+ await save('parameters.save',{workStartTime:'06:00',bookingBufferMinutes:0,maxEndOverrunMinutes:180});
+ await save('vacation.grant',{temporaryEditVersion:0,grants:10});
+ assert.deepEqual(calls.map(([rpc,x])=>[rpc,x.p_action,x.p_body]),[
+  ['platform_admin_technician_availability','parameters.save',{expectedVersion:base.expectedVersion,bookingBufferMinutes:0,maxEndOverrunMinutes:180}],
+  ['platform_admin_technician_availability','vacation.grant',{expectedVersion:base.expectedVersion,temporaryEditVersion:0}]]);
+});
+
+test('AC452-04: live leave updates recheck the linked technician, idle session and merchant on every signal',async()=>{
+ const {createTechnicianHandler}=await imports();
+ const calls=[],listeners=[];
+ let linked=true,active=true,expiresAtMs=Date.now()+120000,revision=7,detached=0;
+ const handle=createTechnicianHandler({
+  allowedOrigins:new Set([origin]),encryptionKey:()=>key,
+  verifyIdentity:async()=>({...identity,expiresAtMs}),
+  listenLeave(topic,callbacks){listeners.push({topic,callbacks});return ()=>{detached++;};},
+  db:{rpc:async(name,args)=>{
+   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,false);return {data:true};}
+   if(name==='platform_technician_public')return {data:{...context,portalIdleMinutes:15}};
+   calls.push([name,args]);
+   if(name==='platform_portal_idle_session')return {data:active};
+   assert.equal(name,'platform_technician_request');
+   assert.equal(args.p_action,'bootstrap');
+   assert.equal(args.p_tenant_id,tenantId);
+   assert.equal(args.p_actor,lineUserId);
+   return {data:{application:{status:'approved',linked},schedule:{},leavePolicy:{revision},vacations:[{reason:'private'}]}};
+  }},
+ });
+ const watch=(action='technician.leave.watch',extra={})=>handle(memberWrite(action,{
+   portalIdle:{key:'d'.repeat(64),operation:'check'},...extra,
+ }));
+ const initial=await watch('technician.bootstrap');
+ assert.equal(initial.status,200);
+ assert.equal((await initial.json()).data.leaveWatch,true);
+ for(const operation of ['touch','end','begin']){
+   assert.equal((await watch(undefined,{portalIdle:{key:'d'.repeat(64),operation}})).status,400);
+ }
+ assert.equal(listeners.length,0);
+ const response=await watch(undefined,{business:'shop-a',tenantId:techId,topic:'frontdesk-alert:'+'a'.repeat(64)});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('content-type'),/^application\/x-ndjson/);
+ const expected=require('node:crypto').createHash('sha256').update(tenantId).digest('hex');
+ assert.equal(listeners[0].topic,'technician-leave:'+expected);
+ const reader=response.body.getReader();
+ const next=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value));
+ const {callbacks}=listeners[0];
+ revision++;
+ callbacks.ready();
+ assert.deepEqual(await next(),{type:'revision',revision:8});
+ revision++;
+ callbacks.change({data:{revision:120}});
+ assert.deepEqual(await next(),{type:'revision',revision:9});
+ linked=false;
+ callbacks.change();
+ assert.deepEqual(await next(),{type:'revoked',status:403});
+ assert.equal((await reader.read()).done,true);
+ assert.equal(detached,1);
+ assert.equal((await watch()).status,403);
+ assert.equal(listeners.length,1);
+ linked=true;
+ const more=await watch();
+ const last=more.body.getReader();
+ active=false;
+ listeners[1].callbacks.ready();
+ assert.equal(JSON.parse(new TextDecoder().decode((await last.read()).value)).status,401);
+ assert.equal(detached,2);
+ active=true;
+ await (await watch()).body.cancel();
+ assert.equal(detached,3);
+ expiresAtMs=Date.now()-1;
+ assert.equal((await watch()).status,401);
+ assert.equal(listeners.length,3);
+ const checks=calls.filter(([name])=>name==='platform_portal_idle_session');
+ assert.ok(checks.length>=8);
+ assert.ok(checks.every(([,a])=>a.p_operation==='check'&&a.p_tenant_id===tenantId&&a.p_actor===lineUserId));
+});
+
+test('AC452-04: technician and frontdesk private channels cannot subscribe to each other',async()=>{
+ const {createFrontdeskBroadcastListener,createTechnicianLeaveListener}=await import('../supabase/functions/_shared/frontdesk-alert-broadcast.mjs');
+ const tech='technician-leave:'+'a'.repeat(64);
+ const desk='frontdesk-alert:'+'a'.repeat(64);
+ assert.throws(()=>createFrontdeskBroadcastListener({})(tech,{}),/Invalid private/);
+ const listen=createTechnicianLeaveListener({});
+ assert.throws(()=>listen(desk,{}),/Invalid private/);
+ assert.throws(()=>listen('technician-leave:shop-a',{}),/Invalid private/);
+});

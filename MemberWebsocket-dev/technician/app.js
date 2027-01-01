@@ -52,12 +52,16 @@
     ['maxEndOverrunMinutes', byId('maxEndOverrunMinutes'), '最多超過結束工作時間', 180],
   ];
   const leaveForm = byId('vacationForm');
-  const leaveCalendar = byId('vacationCalendar');
+  const leaveEdit = byId('vacationEdit');
+  const leaveView = byId('vacationView');
   const selectedDates = new Map();
   const maxSelectedDates = 62;
   const tpeDay = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Taipei', year:'numeric', month:'2-digit', day:'2-digit'});
   const monthTitle = new Intl.DateTimeFormat('zh-Hant-TW', {timeZone:'UTC', year:'numeric', month:'long'});
-  let leaveMonth = '';
+  let editingLeave = false;
+  let monthReady = false;
+  let blockedDates = new Set();
+  let fullDates = new Set();
   let config;
   let endpoint;
   let idToken = '';
@@ -261,87 +265,99 @@
     return isoDay(value);
   }
 
-  function syncVacationControls() {
-    const today = todayTaipei();
-    const last = shiftDate(today, 730);
-    const canView = !busy && !unknownWrite && canEdit(state);
+  function technicalLeaveLimit(today) {
+    const original = shiftDate(today,730);
     const policy = state?.leavePolicy;
-    const canSelect = canView && policy?.editingOpen !== false;
-    const rule = byId('vacationPolicyStatus');
-    if (rule) {
-      const opens = policy?.nextOpening?.replace('T',' ');
-      rule.textContent = policy?.editingOpen === false
-        ? (opens ? '目前未開放排休。下次開放：' + opens + '（台灣時間）。' : '目前未開放排休，仍可查看已排休假。')
-        : (policy?.latestDate ? '可新增休假至 ' + policy.latestDate + '。' : '');
-      rule.hidden = !rule.textContent;
+    return policy?.enabled === true && policy.latestDate > original ? policy.latestDate : original;
+  }
+
+  function shiftLabel(start, end) {
+    const from = shortTime(start), to = shortTime(end);
+    return from && to && from !== to ? from + '–' + (to < from ? '隔日 ' : '') + to : '';
+  }
+
+  function temporaryEdit(policy) {
+    return policy?.temporaryEditOpen === true && Number.isSafeInteger(policy.temporaryEditVersion);
+  }
+
+  function renderLeavePolicy() {
+    const policy = state?.leavePolicy;
+    // The schedule editor can offer merchant defaults even when no shift has been assigned.
+    const shift = policy && Object.hasOwn(policy, 'shift')
+      ? shiftLabel(policy.shift?.startTime, policy.shift?.endTime)
+      : shiftLabel(state?.schedule?.workStartTime, state?.schedule?.workEndTime);
+    byId('shiftHours').textContent = shift ? '上班時段　' + shift + '（台灣時間）' : '尚未設定上班時段';
+    const list = byId('vacationRules');
+    list.replaceChildren();
+    const add = text => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      list.append(li);
+    };
+    const status = byId('vacationPolicyStatus');
+    const opens = policy?.nextOpening?.replace('T',' ');
+    status.hidden = false;
+    status.textContent = typeof policy?.editingOpen !== 'boolean' ? '無法確認排休設定，請重新整理。'
+      : !policy.editingOpen ? '目前未開放排休。' + (opens ? '下次開放：' + opens + '（台灣時間）。' : '仍可查看已排休假。')
+      : policy.enabled === false ? '商家未啟用額外排休限制。有預約的日期仍不可排休。'
+      : policy.latestDate ? '可新增休假至 ' + policy.latestDate + '。' : '目前開放自行排休。有預約的日期不可排休。';
+    if (policy && policy.enabled !== false) {
+      if (!policy.editingOpen && policy.latestDate) add('可新增休假至 ' + policy.latestDate + '。');
+      if (policy.restrictWindows && Array.isArray(policy.windows)) {
+        for (const item of policy.windows) {
+          if (item?.opensAt && item?.closesAt) add('自行排休時段（台灣時間） ' + item.opensAt.replace('T',' ') + ' 至 ' + item.closesAt.replace('T',' '));
+        }
+      }
+      for (const rule of Array.isArray(policy.shiftQuotas) ? policy.shiftQuotas : []) {
+        const time = shiftLabel(rule.startTime, rule.endTime);
+        if (time && shift === time && Number.isInteger(rule.maxPeople)) add(time + ' 每日最多 ' + rule.maxPeople + ' 人休假');
+      }
     }
-    byId('vacationPreviousMonth').disabled = !canView || !leaveMonth || leaveMonth.slice(0, 7) <= today.slice(0, 7);
-    byId('vacationNextMonth').disabled = !canView || !leaveMonth || leaveMonth.slice(0, 7) >= last.slice(0, 7);
-    byId('vacationClearSelection').disabled = !canSelect || !selectedDates.size;
-    byId('saveVacation').disabled = !canSelect || !selectedDates.size ||
+    list.hidden = !list.childElementCount;
+    const grant = byId('vacationGrant');
+    grant.hidden = !temporaryEdit(policy);
+    grant.textContent = grant.hidden ? '' : '已開放一次臨時改假，可調整管理端排定的休假。需符合排休規則，成功儲存一批異動後即收回。';
+  }
+
+  const vacationAt = day => state?.vacations?.find(v => v?.startDate <= day && day <= v.endDate);
+  function managedVacation(vacation) {
+    if (vacation?.source === 'admin') return temporaryEdit(state?.leavePolicy) ? '' : '管理端設定';
+    if (vacation?.source === 'legacy' || vacation?.canRemove === false) return '舊休假・請由管理端處理';
+    return '';
+  }
+
+  function canDraftLeave() {
+    return !busy && !leaveStale && !unknownWrite && !agendaUncertain && canEdit(state) && state.leavePolicy?.editingOpen === true;
+  }
+
+  function syncVacationControls() {
+    const canSelect = canDraftLeave();
+    leaveEdit.disabled = leaveView.disabled = busy || !canEdit(state);
+    leaveEdit.setAttribute('aria-pressed',String(editingLeave));
+    leaveView.setAttribute('aria-pressed',String(!editingLeave));
+    dayGrid.dataset.editing = String(editingLeave);
+    byId('bookingDayDetail').hidden = editingLeave;
+    leaveForm.hidden = !editingLeave;
+    byId('vacationClearSelection').disabled = busy || !selectedDates.size;
+    byId('saveVacation').disabled = !editingLeave || !canSelect || !monthReady || !selectedDates.size ||
       !/^[a-f0-9]{64}$/.test(state?.version || '');
     const adding = [...selectedDates.values()].filter(Boolean).length;
     byId('vacationSelection').textContent = selectedDates.size
       ? '待新增 ' + adding + ' 天，待取消 ' + (selectedDates.size - adding) + ' 天（含其他月份）'
       : '尚未選擇日期';
-    for (const button of leaveCalendar.querySelectorAll('button[data-vacation-date]'))
-      button.disabled = !canSelect || button.dataset.unavailable === 'true';
-  }
-
-  function managedVacation(vacation) {
-    if (vacation?.source === 'admin') return '管理端設定';
-    if (vacation?.source === 'legacy' || vacation?.canRemove === false) return '舊休假・請由管理端處理';
-    return '';
-  }
-
-  function paintVacationCalendar(vacations) {
-    const today = todayTaipei();
-    const last = shiftDate(today, 730);
-    const fromMonth = today.slice(0, 7) + '-01';
-    if (!leaveMonth || leaveMonth < fromMonth) leaveMonth = fromMonth;
-    const month = dayUtc(leaveMonth);
-    byId('vacationMonthLabel').textContent = monthTitle.format(month);
-    const covering = day => vacations.find(v => v?.startDate <= day && day <= v?.endDate);
-    for (const [day, desired] of selectedDates) {
-      const vacation = covering(day);
-      if (day < today || day > last || (desired && state?.leavePolicy?.latestDate && day > state.leavePolicy.latestDate) || managedVacation(vacation) || Boolean(vacation) === desired) selectedDates.delete(day);
+    if (editingLeave) {
+      for (const button of dayGrid.querySelectorAll('button[data-vacation-date]')) {
+        const locked = !canSelect || !monthReady || button.dataset.unavailable === 'true';
+        if (button.disabled !== locked) button.disabled = locked;
+      }
     }
-    const cells = Array.from({length:month.getUTCDay()}, () => {
-      const blank = document.createElement('span');
-      blank.setAttribute('aria-hidden', 'true');
-      return blank;
-    });
-    const next = monthAfter(leaveMonth, 1);
-    for (let day = leaveMonth; day < next; day = shiftDate(day, 1)) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.vacationDate = day;
-      const vacation = covering(day);
-      const managed = managedVacation(vacation);
-      const change = selectedDates.get(day);
-      button.dataset.saved = String(Boolean(vacation));
-      button.dataset.managed = String(Boolean(managed));
-      if (change !== undefined) button.dataset.change = change ? 'add' : 'remove';
-      const beyondPolicy = !vacation && !!state?.leavePolicy?.latestDate && day > state.leavePolicy.latestDate;
-      button.dataset.unavailable = String(Boolean(managed) || day < today || day > last || beyondPolicy);
-      button.setAttribute('aria-label', day + (beyondPolicy ? '（超出可排休日期）' : managed ? '（' + managed + '，不可移除）'
-        : change === true ? '（待新增休假）' : change === false ? '（待取消休假）'
-          : vacation ? '（已儲存休假）' : ''));
-      button.setAttribute('aria-pressed', String(change ?? Boolean(vacation)));
-      if (day === today) button.setAttribute('aria-current','date');
-      button.textContent = String(Number(day.slice(8)));
-      cells.push(button);
-    }
-    const focused = leaveCalendar.contains(document.activeElement) ? document.activeElement.dataset.vacationDate : '';
-    leaveCalendar.replaceChildren(...cells);
-    syncVacationControls();
-    if (focused) leaveCalendar.querySelector('[data-vacation-date="' + focused + '"]')?.focus({preventScroll:true});
   }
 
   function resetVacationDraft() {
     selectedDates.clear();
-    leaveMonth = '';
-    leaveCalendar.replaceChildren();
+    editingLeave = false;
+    byId('shiftHours').textContent = byId('vacationPolicyStatus').textContent = byId('vacationGrant').textContent = '';
+    byId('vacationRules').replaceChildren();
     leaveForm.reset();
   }
 
@@ -352,6 +368,7 @@
   }
 
   function resetPrivate() {
+    stopLeaveWatch();
     state = null;
     chatConsent.checked = false;
     chatDraft.hidden = true;
@@ -393,6 +410,7 @@
     byId('applicationBadge').textContent = label;
     byId('applicationBadge').dataset.status = current;
     const approved = canEdit(data);
+    reconcileLeaveWatch();
     byId('applicationDescription').textContent = current === 'approved' && !approved
       ? '尚未分配技師資料，請聯絡商家管理員。完成分配後才能編輯工作時間及休假。'
       : canReapply(data)
@@ -427,13 +445,19 @@
       for (const [key, input, , max] of scheduleMinuteFields) input.value = projectedScheduleMinutes(data.schedule, key, max);
     }
     syncEarlyBookingControls();
-    const vacations = Array.isArray(data.vacations) ? data.vacations : [];
-    paintVacationCalendar(vacations);
-    if (!agendaMonth) {
-      agendaMonth = todayTaipei().slice(0,7)+'-01';
-      paintBookingCalendar();
-      void loadBookingMonth();
+    renderLeavePolicy();
+    if (agendaDay && !byId('bookingDayShift').hidden) renderDayShift(agendaDay);
+    const firstMonth = !agendaMonth;
+    if (firstMonth) agendaMonth = todayTaipei().slice(0,7)+'-01';
+    const today = todayTaipei();
+    const last = technicalLeaveLimit(today);
+    for (const [day, desired] of selectedDates) {
+      const vacation = vacationAt(day);
+      if (day < today || (desired && (day > last || (data.leavePolicy?.latestDate && day > data.leavePolicy.latestDate))) ||
+          managedVacation(vacation) || Boolean(vacation) === desired) selectedDates.delete(day);
     }
+    paintBookingCalendar();
+    if (firstMonth) void loadBookingMonth();
     setBusy(busy);
   }
 
@@ -447,17 +471,21 @@
     bookingConfirm.disabled = bookingBusy || agendaUncertain || !completion?.ready
       || (completion.kind === 'noShow' && !confirmation.checked);
     byId('bookingCompletionCancel').disabled = bookingBusy;
+    if (pendingLeaveRevision !== null && !busy && !bookingBusy) queueMicrotask(drainLeaveRevision);
   }
 
   function paintBookingCalendar(focusDay = '') {
     const month = dayUtc(agendaMonth);
     const today = todayTaipei();
+    const lastAllowed = technicalLeaveLimit(today);
     const dates = Array.from({length:month.getUTCDay()}, () => {
       const blank = document.createElement('span');
       blank.setAttribute('aria-hidden','true');
       return blank;
     });
     byId('bookingCalendarMonth').textContent = monthTitle.format(month);
+    byId('bookingCalendarPrevious').setAttribute('aria-label',editingLeave ? '上一個月' : '預約日曆前一月');
+    byId('bookingCalendarNext').setAttribute('aria-label',editingLeave ? '下一個月' : '預約日曆後一月');
     byId('bookingCalendarPrevious').disabled = agendaMonth <= '1900-01-01';
     byId('bookingCalendarNext').disabled = agendaMonth >= '9999-12-01';
     const last = new Date(month.getUTCFullYear(),month.getUTCMonth()+1,0).getDate();
@@ -467,28 +495,60 @@
       button.type = 'button';
       button.dataset.bookingDate = day;
       button.textContent = String(n);
-      setBookingDateMarker(button);
-      button.setAttribute('aria-pressed',String(agendaDay===day));
+      button.dataset.vacationDate = day;
+      setBookingDateMarker(button,today,lastAllowed);
       if (day===today) button.setAttribute('aria-current','date');
       dates.push(button);
     }
     dayGrid.replaceChildren(...dates);
+    syncVacationControls();
     if (focusDay) dayGrid.querySelector('[data-booking-date="' + focusDay + '"]')?.focus({preventScroll:true});
   }
 
-  function setBookingDateMarker(button) {
+  function setBookingDateMarker(button, today, last) {
     const day = button.dataset.bookingDate;
+    const vacation = vacationAt(day);
+    const managed = managedVacation(vacation);
+    const change = selectedDates.get(day);
     const booked = bookedDates.has(day);
+    // Shortening the calendar horizon cannot strand a previously saved, removable day.
+    const beyond = !vacation && (day > last || (state?.leavePolicy?.latestDate && day > state.leavePolicy.latestDate));
+    const conflict = !vacation && (booked || blockedDates.has(day) || fullDates.has(day));
+    const reason = managed ? managed + '，不可移除' : beyond ? '超出可排休日期' :
+      conflict ? (booked ? '有預約，不可排休' : blockedDates.has(day) ? '不可排休' : '本班休假已額滿') : '';
     button.toggleAttribute('data-booked',booked);
-    button.setAttribute('aria-label',booked ? day+'，有預約' : day);
+    button.dataset.saved = String(Boolean(vacation));
+    button.dataset.managed = String(Boolean(managed));
+    if (change !== undefined) button.dataset.change = change ? 'add' : 'remove';
+    else delete button.dataset.change;
+    button.dataset.unavailable = String(Boolean(reason) || day < today);
+    const label = (editingLeave && reason) || (change === true ? '待新增休假' : change === false ? '待取消休假'
+      : vacation ? '已儲存休假' : '');
+    button.setAttribute('aria-label', day + (label ? '（' + label + '）' : '') + (booked && !editingLeave ? '，有預約' : ''));
+    button.setAttribute('aria-pressed', String(editingLeave ? change ?? Boolean(vacation) : agendaDay===day));
+    button.title = label || (booked ? '有預約' : '');
+  }
+
+  function updateMonthMarkers() {
+    const today = todayTaipei(), last = technicalLeaveLimit(today);
+    // Viewing needs only the changed markers. Leave mode also accounts for non-public blocks and quota.
+    for (const button of dayGrid.querySelectorAll('[data-booking-date]')) {
+      if (editingLeave || button.hasAttribute('data-booked') !== bookedDates.has(button.dataset.bookingDate) ||
+          button.dataset.change !== undefined) setBookingDateMarker(button,today,last);
+    }
+    syncVacationControls();
   }
 
   function clearBookingMonth() {
     monthReader?.abort();
     monthReader = null;
+    monthReady = false;
     bookedDates.clear();
-    for (const button of dayGrid.querySelectorAll('[data-booking-date]')) setBookingDateMarker(button);
+    blockedDates.clear();
+    fullDates.clear();
+    updateMonthMarkers();
     monthStatus.textContent = '';
+    byId('bookingMonthRetry').hidden = true;
   }
 
   async function loadBookingMonth() {
@@ -503,15 +563,30 @@
       if (monthReader !== reader || !canEdit(state) || agendaMonth !== month) return;
       const last = new Date(dayUtc(month).getUTCFullYear(),dayUtc(month).getUTCMonth()+1,0).getDate();
       const valid = new Set(Array.from({length:last},(_,index)=>month.slice(0,8)+String(index+1).padStart(2,'0')));
-      if (data?.month !== month || !Array.isArray(data.dates) || data.dates.length > last ||
-          !data.dates.every(date=>valid.has(date))) throw asError('本月預約日期資料不完整。');
+      const datesValid = value => Array.isArray(value) && value.length <= last && value.every(date=>valid.has(date));
+      if (data?.month !== month || !datesValid(data.dates)) throw asError('本月預約日期資料不完整。');
       bookedDates = new Set(data.dates);
-      for (const button of dayGrid.querySelectorAll('[data-booking-date]')) setBookingDateMarker(button);
-      monthStatus.textContent = '';
+      if (!datesValid(data.blockedDates) || !datesValid(data.fullDates)) {
+        updateMonthMarkers();
+        throw asError('尚未取得排休名額。');
+      }
+      blockedDates = new Set(data.blockedDates);
+      fullDates = new Set(data.fullDates);
+      monthReady = true;
+      let removed = false;
+      for (const [date,add] of selectedDates) {
+        if (add && (bookedDates.has(date) || blockedDates.has(date) || fullDates.has(date))) {
+          selectedDates.delete(date);
+          removed = true;
+        }
+      }
+      updateMonthMarkers();
+      monthStatus.textContent = removed ? '已移除無法排休的日期，請核對剩餘選擇。' : '';
     } catch (error) {
       if (monthReader !== reader) return;
       if (error.denied) { fail(error); return; }
-      monthStatus.textContent = '無法標示本月的預約日期。你仍可選擇日期查看。';
+      byId('bookingMonthRetry').hidden = false;
+      monthStatus.textContent = '無法確認本月排休狀態，請重新讀取。仍可查看當日預約。';
     } finally {
       if (monthReader === reader) monthReader = null;
     }
@@ -526,6 +601,8 @@
     dayRetry.hidden = true;
     dayManual.hidden = true;
     dayManualText.value = '';
+    byId('bookingDayShift').hidden = true;
+    byId('bookingDayShift').textContent = '';
     dayList.replaceChildren();
     if (resetSelection) {
       clearBookingMonth();
@@ -554,7 +631,7 @@
         if (!a || !time(a.startAt) || !time(a.endAt) || !Array.isArray(a.items) || a.items.some(x=>typeof x!=='string'))
           throw asError('當日預約資料不完整，請重試。');
         const items = a.items.map(agendaLine).filter(Boolean).join('、');
-        details.push(displayBookingTime(a.startAt)+' 至 '+displayBookingTime(a.endAt)+(items?'｜'+items:''));
+        details.push({startAt:a.startAt,endAt:a.endAt,items});
         participants.push({
           position:Number.isSafeInteger(a.position) && a.position > 0 ? a.position : index + 1,
           gender:a.gender,
@@ -570,9 +647,15 @@
       const clipboard = globalThis.BookingCopyText.formatClipboard({
         bookingDate:starts.slice(0,10),startTime:starts.slice(11,16),name,partySize,participants,
       },{includePhone:false});
-      return {heading:'【'+dayLabels[row.status]+'】'+name,details,
+      return {name,status:row.status,details,
         clipboard:row.status==='pending'?'【登記預約申請・待確認】\n'+clipboard:clipboard};
     });
+  }
+
+  function renderDayShift(day) {
+    const shift = byId('bookingDayShift');
+    shift.textContent = day + '　' + (vacationAt(day) ? '已排休' : byId('shiftHours').textContent);
+    shift.hidden = false;
   }
 
   async function loadBookingDay(day, {focus = false} = {}) {
@@ -580,6 +663,7 @@
     clearBookingDay();
     agendaDay = day;
     if (focus) paintBookingCalendar(day);
+    renderDayShift(day);
     const read = new AbortController();
     dayReader = read;
     dayStatus.textContent = day+'｜正在載入當日預約…';
@@ -588,18 +672,17 @@
       const data = await request('technician.booking.day',{date:day},false,read.signal);
       if (dayReader !== read || !canEdit(state)) return;
       const rows = dayBookingContent(data,day);
+      if (!bookedDates.has(day) && rows.some(row => row.status !== 'cancelled')) {
+        bookedDates.add(day);
+        if (selectedDates.get(day)) {
+          selectedDates.delete(day);
+          paintBookingCalendar();
+          monthStatus.textContent = '已移除有預約的休假選擇。';
+        } else updateMonthMarkers();
+      }
       const list = document.createDocumentFragment();
       for (const row of rows) {
-        const card = document.createElement('li');
-        const title = document.createElement('strong');
-        title.textContent = row.heading;
-        card.append(title);
-        for (const detail of row.details) {
-          const line = document.createElement('p');
-          line.textContent = detail;
-          card.append(line);
-        }
-        list.append(card);
+        list.append(bookingCard(row.name,row.status,row.details));
       }
       dayList.replaceChildren(list);
       dayStatus.textContent = day+(rows.length ? '｜共 '+rows.length+' 筆預約。' : '｜沒有預約。');
@@ -631,7 +714,14 @@
 
   dayGrid.addEventListener('click',event=>{
     const button = event.target.closest('[data-booking-date]');
-    if (button && dayGrid.contains(button)) void loadBookingDay(button.dataset.bookingDate,{focus:true});
+    if (!button || !dayGrid.contains(button) || button.disabled) return;
+    if (!editingLeave) return void loadBookingDay(button.dataset.bookingDate,{focus:true});
+    if (!canDraftLeave() || !monthReady || button.dataset.unavailable === 'true') return;
+    const day = button.dataset.bookingDate;
+    if (selectedDates.has(day)) selectedDates.delete(day);
+    else if (selectedDates.size < maxSelectedDates) selectedDates.set(day, button.dataset.saved !== 'true');
+    else { setStatus('每次最多儲存 ' + maxSelectedDates + ' 天，可先儲存這批日期。', true); return; }
+    paintBookingCalendar(day);
   });
   byId('bookingCalendarPrevious').addEventListener('click',()=>moveBookingCalendar(-1));
   byId('bookingCalendarNext').addEventListener('click',()=>moveBookingCalendar(1));
@@ -686,18 +776,34 @@
     return typeof value === 'string' ? value.replace('T',' ').slice(0,16) : '';
   }
 
-  function appendBooking(row) {
-    const li = document.createElement('li');
-    const name = document.createElement('strong');
-    name.textContent = row.bookingName || '會員';
-    li.append(name);
-    for (const assignment of Array.isArray(row.assignments) ? row.assignments : []) {
-      const detail = document.createElement('p');
+  function bookingCard(name, status, assignments) {
+    const card = document.createElement('li');
+    card.className = 'booking-assignment';
+    const heading = document.createElement('strong');
+    const badge = document.createElement('span');
+    badge.dataset.status = status;
+    badge.className = 'booking-state';
+    badge.textContent = '【' + dayLabels[status] + '】';
+    heading.append(badge,document.createTextNode(name || '會員'));
+    card.append(heading);
+    for (const assignment of assignments) {
+      const line = document.createElement('dl');
+      const items = assignment.items;
       const timing = displayBookingTime(assignment.startAt) + ' 至 ' + displayBookingTime(assignment.endAt);
-      const items = Array.isArray(assignment.items) ? assignment.items.join('、') : '';
-      detail.textContent = items ? timing + '｜' + items : timing;
-      li.append(detail);
+      for (const [key,value] of [['時間',timing],['項目',Array.isArray(items) ? items.join('、') : items]]) {
+        const label = document.createElement('dt');
+        label.textContent = key;
+        const content = document.createElement('dd');
+        content.textContent = value || '未記錄';
+        line.append(label,content);
+      }
+      card.append(line);
     }
+    return card;
+  }
+
+  function appendBooking(row) {
+    const li = bookingCard(row.bookingName,selectedBookingStatus,Array.isArray(row.assignments) ? row.assignments : []);
     if (selectedBookingStatus === 'confirmed' && row.canComplete === true) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -916,6 +1022,13 @@
   }
   function fail(error) {
     if (error.denied) {
+      // A separate month/day request can observe revocation before an
+      // in-flight revision reload completes. Retire both generations.
+      if (state?.leaveWatch === true && !lifecycle.signal.aborted) {
+        epoch++;
+        lifecycle.abort();
+        setBusy(false);
+      }
       idleSession?.stop();
       idToken = '';
       unknownWrite = null;
@@ -930,6 +1043,177 @@
        byId('workEndTime').value !== shortTime(state.schedule?.workEndTime) ||
        scheduleMinuteFields.some(([key, input, , max]) => input.value !== projectedScheduleMinutes(state.schedule, key, max) || input.validity.badInput) ||
        (earlyToggle.checked ? (earlyInput.value === '' ? NaN : Number(earlyInput.value)) : 0) !== Number(state.schedule?.earlyBookingMinutes || 0)));
+  }
+
+  // Only an authenticated bootstrap can replace the policy. The stream is
+  // an invalidation hint and never supplies settings, dates or permissions.
+  const leaveSyncStatus = byId('vacationSyncStatus');
+  const validRevision = value => Number.isSafeInteger(value) && value >= 0;
+  let leaveConnection = null, leaveRetry = null, leaveFailures = 0;
+  let pendingLeaveRevision = null, leaveStale = false;
+
+  function showLeaveSync(message = '') {
+    leaveSyncStatus.textContent = message;
+    leaveSyncStatus.hidden = !message;
+  }
+
+  function stopLeaveWatch(suspend = false) {
+    const link = leaveConnection;
+    leaveConnection = null;
+    link?.abort();
+    if (leaveRetry !== null) window.clearTimeout(leaveRetry);
+    leaveRetry = null;
+    leaveFailures = 0;
+    pendingLeaveRevision = null;
+    if (!suspend) leaveStale = false;
+    showLeaveSync(leaveStale ? '無法確認新的排休設定，請重新整理。' : '');
+  }
+
+  function watchEligible() {
+    return idToken && canEdit(state) && state.leaveWatch === true && validRevision(state.leavePolicy?.revision)
+      && !document.hidden && navigator.onLine !== false && business === readBusiness(new URL(location.href));
+  }
+
+  // Only an explicit idle error can put the page back into the existing
+  // user-driven return flow. A malformed 401 is still an access denial.
+  async function leaveDenialCode(reader) {
+    const decoder = new TextDecoder('utf-8',{fatal:true});
+    let bytes = 0, text = '';
+    try {
+      for (;;) {
+        const {done,value} = await reader.read();
+        if (done) return JSON.parse(text+decoder.decode())?.error?.code;
+        bytes += value.length;
+        if (bytes > 4096) return;
+        text += decoder.decode(value,{stream:true});
+      }
+    } catch { /* The status alone is sufficient to revoke access. */ }
+  }
+
+  function revokeLeaveWatch(status, code) {
+    if (status === 401 && (code === 'PORTAL_IDLE_REQUIRED' || code === 'PORTAL_IDLE_EXPIRED')) {
+      if (idleSession) idleSession.expire();
+      else expireTechnicianIdle();
+      return;
+    }
+    // A bootstrap or save started before the denial must not restore this session.
+    epoch++;
+    lifecycle.abort();
+    fail(asError('技師資格或登入狀態已變更，請重新登入。', {denied:true}));
+    setBusy(false);
+  }
+
+  function drainLeaveRevision() {
+    if (pendingLeaveRevision === null || busy || bookingBusy || bookingDialog.open ||
+        agendaUncertain || unknownWrite || !watchEligible()) return;
+    pendingLeaveRevision = null;
+    void reload({background:true});
+  }
+
+  function acceptLeaveRevision(revision) {
+    if (state.leavePolicy.revision === revision) return;
+    pendingLeaveRevision = revision;
+    leaveStale = true;
+    syncVacationControls();
+    showLeaveSync(unknownWrite || agendaUncertain ? '排休設定已變更，請先重新整理確認上一筆操作。' :
+      '排休設定已變更，正在確認最新資料。');
+    drainLeaveRevision();
+  }
+
+  function reconcileLeaveWatch() {
+    if (!watchEligible()) { stopLeaveWatch(); return; }
+    if (pendingLeaveRevision === state.leavePolicy.revision) pendingLeaveRevision = null;
+    if (pendingLeaveRevision === null) {
+      leaveStale = false;
+      if (leaveFailures < 6) showLeaveSync();
+    }
+    if (!leaveConnection && leaveRetry === null && !leaveFailures) void openLeaveWatch();
+  }
+
+  async function openLeaveWatch() {
+    if (!watchEligible() || leaveConnection) return;
+    const proof = idleSession?.payload('check');
+    if (idleSession && proof?.operation !== 'check') return;
+    const link = new AbortController();
+    leaveConnection = link;
+    const current = () => leaveConnection === link && watchEligible();
+    const timeout = AbortSignal.timeout(105000);
+    const abort = () => link.abort();
+    timeout.addEventListener('abort',abort,{once:true});
+    const started = Date.now();
+    let reader, received = false, normalEnd = false;
+    const cancel = () => { void reader?.cancel().catch(()=>{}); };
+    try {
+      const response = await fetch(endpoint,{
+        method:'POST', cache:'no-store', credentials:'omit', redirect:'error', signal:link.signal,
+        headers:{'Content-Type':'application/json', apikey:config.supabasePublishableKey},
+        body:JSON.stringify({action:'technician.leave.watch', business, idToken, ...(proof?{portalIdle:proof}:{})}),
+      });
+      if (!current() || !response.ok || !response.body ||
+          !/^application\/x-ndjson(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '')) {
+        if (current() && (response.status === 401 || response.status === 403)) {
+          let code;
+          if (response.status === 401 && response.body &&
+              /^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '')) {
+            reader = response.body.getReader();
+            link.signal.addEventListener('abort',cancel,{once:true});
+            code = await leaveDenialCode(reader);
+          }
+          if (current()) revokeLeaveWatch(response.status,code);
+        }
+        if (!reader) await response.body?.cancel();
+        return;
+      }
+      reader = response.body.getReader();
+      link.signal.addEventListener('abort',cancel,{once:true});
+      const decoder = new TextDecoder('utf-8',{fatal:true});
+      let text = '';
+      while (current() && !link.signal.aborted) {
+        const {done,value} = await reader.read();
+        if (!current() || link.signal.aborted) return;
+        if (done) {
+          normalEnd = received && !text && Date.now()-started >= 80000;
+          return;
+        }
+        text += decoder.decode(value,{stream:true});
+        let end;
+        while ((end = text.indexOf('\n')) !== -1) {
+          if (end > 256 || !current()) return;
+          const frame = JSON.parse(text.slice(0,end));
+          text = text.slice(end+1);
+          if (frame?.type === 'revoked' && [401,403].includes(frame.status)) {
+            revokeLeaveWatch(frame.status,frame.code);
+            return;
+          }
+          if (frame?.type !== 'revision' || !validRevision(frame.revision)) return;
+          received = true;
+          if (!leaveStale) showLeaveSync();
+          acceptLeaveRevision(frame.revision);
+        }
+        if (text.length > 256) return;
+      }
+    } catch { /* Transport errors are recoverable, never an empty policy. */ }
+    finally {
+      timeout.removeEventListener('abort',abort);
+      link.signal.removeEventListener('abort',cancel);
+      cancel();
+      reader?.releaseLock();
+      if (leaveConnection === link) {
+        leaveConnection = null;
+        if (normalEnd) {
+          leaveFailures = 0;
+          void openLeaveWatch();
+        } else if (watchEligible()) {
+          if (++leaveFailures < 6) {
+            // timer-policy: recovery; reason=bounded reconnect after an interrupted private leave stream; cleanup=stopLeaveWatch on hide, offline, pagehide or revocation; test=tests/integration/portal_idle_technician_ui.cjs
+            leaveRetry = window.setTimeout(() => {
+              leaveRetry = null;
+              void openLeaveWatch();
+            }, 1000 * 2 ** (leaveFailures - 1));
+          } else showLeaveSync('排休設定自動更新已暫停，請重新整理。');
+        }
+      }
+    }
   }
 
   async function reload({ background = false } = {}) {
@@ -948,7 +1232,8 @@
       const data = await request('technician.bootstrap');
       if (epoch !== marker || readGeneration!==reentryGeneration) return;
       const refreshBookingMonth = Boolean(agendaMonth);
-      const draftChanged=(workDraft||leaveDraft)&&canEdit(data)&&data.version!==previousVersion;
+      const grantChanged=state?.leavePolicy?.temporaryEditVersion!==data.leavePolicy?.temporaryEditVersion;
+      const draftChanged=(workDraft||leaveDraft)&&canEdit(data)&&(data.version!==previousVersion||grantChanged);
       // Never carry an unsaved schedule into a changed server version or
       // newly linked roster; unchanged authorized drafts stay untouched.
       if(draftChanged)resetVacationDraft();
@@ -965,6 +1250,14 @@
       else if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
       return true;
     } catch (error) {
+      if (epoch === marker && readGeneration === reentryGeneration && !error.denied &&
+          (background || leaveStale) && watchEligible()) {
+        leaveStale = true;
+        showLeaveSync('無法確認新的排休設定，請重新整理。');
+        // Suspension stopped the old connection. Even if this bootstrap
+        // failed, a new stream can reauthorize and signal the next change.
+        if (!leaveConnection && leaveRetry === null && !leaveFailures) void openLeaveWatch();
+      }
       if (epoch === marker && readGeneration===reentryGeneration && agendaDay && !error.denied && !dayReader) {
         dayStatus.textContent = agendaDay+'｜無法重新確認資格，請重試。';
         dayRetry.hidden = false;
@@ -1053,6 +1346,7 @@
         leaveForm.reset();
       }
       render(newest, { keepWorkDraft: action === 'technician.vacation.save' });
+      if (action === 'technician.schedule.save' || action === 'technician.vacation.save') void loadBookingMonth();
       setStatus(success);
       if (action === 'technician.apply' && newest?.applicationSubmitted === true && newest.application?.status === 'pending') {
         const message = applicationReceiptText(newest.applicationPageTitle);
@@ -1104,7 +1398,7 @@
     setBusy(true);
     setStatus('正在確認商家入口…');
     try {
-      if (!business) throw asError('找不到有效的商家入口。請從商家的 LINE 官方帳號開啟技師連結。');
+      if (!business || business !== readBusiness(new URL(location.href))) throw asError('找不到有效的商家入口。請從商家的 LINE 官方帳號開啟技師連結。');
       const settings = await loadConfig();
       if (epoch !== marker) return;
       ({ config, endpoint } = settings);
@@ -1169,11 +1463,12 @@
     const resolvingUnknownWrite = Boolean(unknownWrite);
     if (!resolvingUnknownWrite && (workChanged || leaveNotSaved) &&
         !window.confirm('重新整理會捨棄未儲存的工作時間與休假表單。確定繼續？')) return;
+    if (leaveRetry === null) leaveFailures = 0;
     if (idToken) void reload().then(updated => {
       if (updated !== true || !canEdit(state)) return;
       if (!resolvingUnknownWrite) selectedDates.clear();
       if (!selectedDates.size) leaveForm.reset();
-      paintVacationCalendar(currentVacations());
+      paintBookingCalendar();
     });
     else void start();
   });
@@ -1204,29 +1499,20 @@
       }
       minuteFields[key] = Number(input.value);
     }
-    void mutate('technician.schedule.save', { workStartTime, workEndTime, ...earlyField, ...minuteFields }, '工作時間已儲存。');
+    void mutate('technician.schedule.save', { workStartTime, workEndTime, ...earlyField, ...minuteFields, expectedVersion: state.version }, '工作時間已儲存。');
   });
-  const currentVacations = () => Array.isArray(state?.vacations) ? state.vacations : [];
-  for (const [id, step] of [['vacationPreviousMonth',-1],['vacationNextMonth',1]]) {
-    byId(id).addEventListener('click', () => {
-      if (busy || unknownWrite || !canEdit(state) || byId(id).disabled) return;
-      leaveMonth = monthAfter(leaveMonth, step);
-      paintVacationCalendar(currentVacations());
+  byId('bookingMonthRetry').addEventListener('click', () => void loadBookingMonth());
+  for (const button of [leaveEdit, leaveView]) {
+    button.addEventListener('click', () => {
+      if (busy || !canEdit(state)) return;
+      editingLeave = button === leaveEdit;
+      paintBookingCalendar();
     });
   }
-  leaveCalendar.addEventListener('click', event => {
-    const button = event.target.closest('button[data-vacation-date]');
-    if (!button || button.disabled || busy || unknownWrite || !canEdit(state)) return;
-    const day = button.dataset.vacationDate;
-    if (selectedDates.has(day)) selectedDates.delete(day);
-    else if (selectedDates.size < maxSelectedDates) selectedDates.set(day, button.dataset.saved !== 'true');
-    else { setStatus('每次最多儲存 ' + maxSelectedDates + ' 天，可先儲存這批日期。', true); return; }
-    paintVacationCalendar(currentVacations());
-  });
   byId('vacationClearSelection').addEventListener('click', () => {
     if (busy || unknownWrite || !canEdit(state)) return;
     selectedDates.clear();
-    paintVacationCalendar(currentVacations());
+    paintBookingCalendar();
   });
   leaveForm.addEventListener('submit', event => {
     event.preventDefault();
@@ -1234,20 +1520,29 @@
     const changes = [...selectedDates].sort(([a], [b]) => a.localeCompare(b));
     const addDates = changes.filter(([, desired]) => desired).map(([day]) => day);
     const removeDates = changes.filter(([, desired]) => !desired).map(([day]) => day);
-    void mutate('technician.vacation.save', { addDates, removeDates, expectedVersion: state.version },
+    const policy = state.leavePolicy;
+    void mutate('technician.vacation.save', { addDates, removeDates, expectedVersion: state.version,
+      ...(temporaryEdit(policy) ? {temporaryEditVersion:policy.temporaryEditVersion} : {}) },
       '已儲存 ' + changes.length + ' 天休假異動。');
   });
   const reconcileForeground=()=>{
     if(document.visibilityState!=='visible'||navigator.onLine===false||!idToken)return;
+    // A booking list or save may still be in flight after a brief suspension.
+    // Resume the stream even when reload must defer to that operation.
+    if ((busy || bookingBusy) && watchEligible() && !leaveConnection && leaveRetry === null && !leaveFailures)
+      void openLeaveWatch();
     // Even an approved technician with no open agenda can lose access while
     // suspended. Existing reload guards coalesce overlapping resume events.
     void reload({background:true});
   };
   document.addEventListener('visibilitychange',event=>{
-    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
+    if(document.visibilityState==='hidden'){stopLeaveWatch(true);reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
     else {resumeIdleWithoutSession(idleWasHidden||event?.isTrusted);idleWasHidden=false;reconcileForeground();}
   });
-  window.addEventListener('offline',()=>{reentryGeneration++;});
+  window.addEventListener('offline',()=>{stopLeaveWatch(true);reentryGeneration++;});
+  window.addEventListener('popstate',()=>{
+    if (readBusiness(new URL(location.href)) !== business) revokeLeaveWatch();
+  });
   window.addEventListener('online',()=>{resumeIdleWithoutSession();reconcileForeground();});
   window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
   window.addEventListener('focus',event=>{resumeIdleWithoutSession(idleWasBlurred||event?.isTrusted);idleWasBlurred=false;});

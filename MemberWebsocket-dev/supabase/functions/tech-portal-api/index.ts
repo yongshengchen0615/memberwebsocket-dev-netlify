@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
+import { createTechnicianLeaveListener } from '../_shared/frontdesk-alert-broadcast.mjs';
 import { createTechnicianHandler } from '../_shared/technician-handler.mjs';
 import { scheduleBookingNotificationWake } from '../_shared/booking-notification-wake.mjs';
 import { resolvePlatformEncryptionKey } from '../_shared/platform-key.mjs';
@@ -11,7 +12,7 @@ const allowedOrigins=new Set([
   'https://develop--memberwebsocket-dev-netlify.netlify.app',
   ...env('ALLOWED_ORIGINS').split(',').map(s=>s.trim()).filter(Boolean),
 ]);
-Deno.serve(createTechnicianHandler({db,allowedOrigins,
+Deno.serve(createTechnicianHandler({db,allowedOrigins,listenLeave:createTechnicianLeaveListener(db),
   wakeCompletion:async (tenantId:string,response:Response)=>{
     const runtime=(globalThis as {EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;
     await scheduleBookingNotificationWake({

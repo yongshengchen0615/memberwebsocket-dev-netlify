@@ -394,6 +394,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readTechnician=readTechnicianLine||['platform.technician.leave-policy.get','platform.technician.availability.get'].includes(body.action);
         const discardTechnicianVacation=body.action==='platform.technician.availability.vacation.discard-draft';
         const writeTechnician=discardTechnicianVacation||writeTechnicianLine||writeTechnicianLifecycle||writeTechnicianReview||['platform.technician.leave-policy.save','platform.technician.availability.schedule.save',
+          'platform.technician.availability.parameters.save','platform.technician.availability.vacation.grant',
           'platform.technician.availability.vacation.add','platform.technician.availability.vacation.save',
           'platform.technician.availability.vacation.remove','platform.technician.availability.vacation.month-confirm'].includes(body.action);
         const ticketRules=new Map([
@@ -1549,7 +1550,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           }
           if(readTechnician||writeTechnician){
             const technicianOps={
-              'platform_admin_technician_availability':['get','schedule.save','vacation.add','vacation.save','vacation.remove','vacation.month-confirm'],
+              'platform_admin_technician_availability':['get','schedule.save','parameters.save','vacation.grant','vacation.add','vacation.save','vacation.remove','vacation.month-confirm'],
             };
             let reviewNotice;
             const bridge={rpc:async(name,args)=>{
@@ -1795,6 +1796,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','商家功能設定已更新，請重新開啟。');
             }
             const data=panels.reduce((prev,panel)=>({...prev,...panel,stats:{...prev.stats,...panel.stats}}),native.data);
+            if(tenant.settingsOnly!==true&&tenant.features?.booking===true&&tenant.features.technician!==false){
+              data.operatorCapabilities={...data.operatorCapabilities,technicianParameters:true};
+            }
             if(membershipRewardsEnabled&&tenant.settingsOnly!==true&&tenant.features?.membership===true&&f?.membership===true){
               data.operatorCapabilities={...data.operatorCapabilities,
                 membershipSettings:{...data.operatorCapabilities?.membershipSettings,rewards:true},
@@ -2680,6 +2684,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
            'platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-roster.save',
            'platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get',
            'platform.root.merchant-entry.technician-schedule.schedule.save','platform.root.merchant-entry.technician-schedule.vacation.save',
+           'platform.root.merchant-entry.technician-schedule.parameters.save','platform.root.merchant-entry.technician-schedule.vacation.grant',
            'platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.frontdesk-share.save'].includes(body.action)) {
         // Root settings use only platform-verified LINE. Do not add these
         // to applicantAction or accept actor/tenant IDs from the caller.
@@ -2958,13 +2963,24 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(typeof body.expectedVersion!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersion))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入技師的班表或休假。');
             params.p_version=body.expectedVersion;
-            params.p_body=command==='schedule.save'
-              ? {workStartTime:body.workStartTime,workEndTime:body.workEndTime}
-              : {addDates:body.addDates,removeDates:body.removeDates};
+            if(command==='parameters.save'){
+              params.p_body={maxEndOverrunMinutes:body.maxEndOverrunMinutes,
+                ...(Object.hasOwn(body,'bookingBufferMinutes')?{bookingBufferMinutes:body.bookingBufferMinutes}:{}),
+                ...(body.earlyBookingMinutes!==undefined?{earlyBookingMinutes:body.earlyBookingMinutes}:{})};
+            }else if(command==='vacation.grant'){
+              params.p_body={temporaryEditVersion:body.temporaryEditVersion};
+            }else if(command==='schedule.save'){
+              params.p_body={workStartTime:body.workStartTime,workEndTime:body.workEndTime};
+            }else{
+              params.p_body={addDates:body.addDates,removeDates:body.removeDates};
+            }
           }
           const r=await db.rpc('platform_root_merchant_technician_schedule',params);
           if(r.error){
             for(const [code,status,message] of [
+              ['TECHNICIAN_SCHEDULE_REQUIRED',409,'請先建立這位技師的工作時間，再儲存預約參數。'],
+              ['TECHNICIAN_LEAVE_QUOTA_EXCEEDED',409,'這個上班時段的排休人數已滿。'],
+              ['TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED',409,'更改工作時間後，已排休的日期會超過排休上限。'],
               ['TECHNICIAN_BOOKING_CONFLICT',409,'班表或休假與已存在的預約衝突。'],
               ['TECHNICIAN_VACATION_OVERLAP',409,'此休假與已設定的休假重疊。'],
               ['TECHNICIAN_NOT_FOUND',404,'找不到這位技師。'],

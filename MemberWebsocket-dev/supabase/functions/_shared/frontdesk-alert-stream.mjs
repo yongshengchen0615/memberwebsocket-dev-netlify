@@ -7,6 +7,14 @@ const idleDenialCodes = new Set(['FRONTDESK_IDLE_EXPIRED','PORTAL_IDLE_REQUIRED'
 // Transport callbacks are private server hints. Only an authorized read can
 // produce a frame, and hints never become an empty snapshot on failure.
 export function frontdeskAlertStream({ subscribe, snapshot, signal, baseline, publishChanges = true }) {
+ const frame = alertSnapshot => ({ type: 'snapshot', alertSnapshot });
+ return privateChangeStream({ subscribe, signal, baseline: baseline && frame(baseline), publishChanges,
+  snapshot: async () => frame(frontdeskAlertProjection(await snapshot())) });
+}
+
+// This helper never receives the contents of a Broadcast event. Every
+// endpoint supplies its own authorized projection and narrow topic adapter.
+export function privateChangeStream({ subscribe, snapshot, signal, baseline = null, publishChanges = true }) {
  let controller, unsubscribe = null;
  let closed = false, ready = false, reading = false, queued = false;
 
@@ -31,12 +39,12 @@ export function frontdeskAlertStream({ subscribe, snapshot, signal, baseline, pu
   if (reading) { queued = true; return; }
   reading = true;
   try {
-   const result = frontdeskAlertProjection(await snapshot());
+   const result = await snapshot();
    if (closed || !publishChanges) return;
    // A backgrounded or disconnected consumer must not grow a frame queue.
    // Reconnecting reads a fresh complete snapshot rather than replaying frames.
    if (controller.desiredSize <= 0) { finish(true); return; }
-   controller.enqueue(encoder.encode(JSON.stringify({ type: 'snapshot', alertSnapshot: result }) + '\n'));
+   controller.enqueue(encoder.encode(JSON.stringify(result) + '\n'));
   } catch (error) {
    finish(true, [401, 403].includes(error?.status) ? { type: 'revoked', status: error.status,
     ...(error.status===401 && idleDenialCodes.has(error.code) ? {code:error.code} : {}) } : { type: 'retry' });
@@ -50,7 +58,7 @@ export function frontdeskAlertStream({ subscribe, snapshot, signal, baseline, pu
   start(streamController) {
    controller = streamController;
    if (signal.aborted) { finish(true); return; }
-   if (baseline) controller.enqueue(encoder.encode(JSON.stringify({ type: 'snapshot', alertSnapshot: baseline }) + '\n'));
+   if (baseline) controller.enqueue(encoder.encode(JSON.stringify(baseline) + '\n'));
    signal.addEventListener('abort', abort, { once: true });
    try {
     const detach = subscribe({
@@ -72,7 +80,15 @@ const privateTopic = /^frontdesk-(?:alert|access):[a-f0-9]{64}$/;
 
 // At most one upstream subscription per authorized tenant in each worker.
 // Topic values come from the authorized server adapter, not from request JSON.
-export function createFrontdeskAlertFanout({ open, maxTopics = 16, maxReaders = 48 }) {
+export function createFrontdeskAlertFanout(options) {
+ return privateFanout(privateTopic, options);
+}
+
+export function createTechnicianLeaveFanout(options) {
+ return privateFanout(/^technician-leave:[a-f0-9]{64}$/, options);
+}
+
+function privateFanout(topicPattern, { open, maxTopics = 16, maxReaders = 48 }) {
  const topics = new Map();
  let readerCount = 0;
  function remove(topic, entry, notify) {
@@ -85,7 +101,7 @@ export function createFrontdeskAlertFanout({ open, maxTopics = 16, maxReaders = 
   if (notify) for (const listener of listeners) listener.closed();
  }
  return (topic, listener) => {
-  if (typeof topic !== 'string' || !privateTopic.test(topic)) throw Error('Invalid private alert topic');
+  if (typeof topic !== 'string' || !topicPattern.test(topic)) throw Error('Invalid private alert topic');
   let entry = topics.get(topic);
   if (readerCount >= maxReaders || (!entry && topics.size >= maxTopics)) throw Error('Frontdesk alert capacity');
   const fresh = !entry;
