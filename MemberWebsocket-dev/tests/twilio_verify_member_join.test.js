@@ -829,3 +829,16 @@ test('AC518: a changed phone checks current preferences before OTP and SQL still
   assert.equal((await joining.call('user.member.profile.save',{...join,otpCode:'123456',preferredTechnicianIds:[id]})).status,200);
   assert.equal(joinCalls.includes('member_technician_choices'),false);
 });
+
+test('AC518: final join explains removed preferences after consent with and without OTP',async()=>{
+  const id=crypto.randomUUID(),hidden=crypto.randomUUID();
+  for(const required of [true,false])for(const ids of [[id],[id,hidden],[]]){
+    const h=harness({required});
+    h.member.preferred_technician_ids=ids.length?[id]:[];
+    const result=await h.call('user.member.profile.save',{...join,otpCode:'123456',preferredTechnicianIds:ids});
+    assert.equal(result.status,200);
+    assert.equal(result.body.data.joinTechniciansAdjusted===true,ids.length===2);
+    assert.equal(result.body.data.profile.profileComplete,true);
+    assert.equal(JSON.stringify(result.body.data).includes(hidden),false);
+  }
+});

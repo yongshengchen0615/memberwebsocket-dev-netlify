@@ -271,7 +271,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    if(name==='platform_member_platinum_exchange')return control().rpc(name,{
     p_tenant_id:current.id,p_actor:params?.p_actor,p_member_id:params?.p_member_id,p_input:params?.p_input,
    });
-   if(name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'){
+   if(name==='platform_admin_member_join_technicians'||name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
     return control().rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,
@@ -613,6 +613,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     // tenant state and action authorization were already verified above.
     const adminIdentityOnly=name==='api'&&[
      'admin.platinum.get','admin.platinum.save','admin.platinum.confirm',
+     'admin.member-join-technicians.get','admin.member-join-technicians.save',
      'admin.bootstrap','admin.summary','admin.sync.status','admin.membership-rewards.get','admin.membership-rewards.save',
      'admin.session.claim','admin.session.logout','admin.session.status','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);

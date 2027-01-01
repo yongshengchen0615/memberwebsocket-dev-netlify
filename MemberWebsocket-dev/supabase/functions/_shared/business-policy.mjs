@@ -22,6 +22,7 @@ function primaryFeatures(action,body={}) {
  if(['admin.bootstrap','admin.session.claim','admin.session.logout','admin.session.status','admin.summary','public.status','session.status'].includes(action)
    || /^user\.[a-z]+\.session\.(claim|status|logout)$/.test(action))return [];
  if(action==='admin.settings.copy')return [({card:'points',pointcard:'points',point_card:'points',ticket:'points',event:'events',event_ticket:'events',calendar:'calendar',calendar_item:'calendar',fixed:'events',fixed_ticket:'events'})[body.kind]||'integrations'];
+ if(action==='admin.member-join-technicians.get'||action==='admin.member-join-technicians.save')return ['membership','booking'];
  if(action==='admin.membership-rewards.get')return ['membership'];
  if(action==='admin.membership-rewards.save')return body.setting?.points?['membership','points']:['membership'];
  if(action==='admin.member-grants.add')return [...new Set([...(body.points?.length||body.cardId?['points']:[]),...(Number(body.serviceTime?.minutes||body.serviceMinutes||body.serviceTimeMinutes)>0?['membership']:[])])];
@@ -138,6 +139,7 @@ export function businessBootstrap(data,context){
    memberGrantOptions:{points:memberPointsGrant,serviceTime:memberTimeGrant,byService:memberPointsGrant&&memberTimeGrant&&f.booking===true},
    pointsActions:{manage:f.points===true&&has('points.manage'),grant:f.points===true&&has('points.grant')},
    membershipSettings:{
+    ...(f.membership===true&&f.booking===true&&has('membership.manage')?{joinTechnicians:true}:{}),
     ...(membershipRewardsEnabled&&f.membership===true&&has('membership.manage')?{rewards:true}:{}),
     tiers:f.membership===true&&(has('membership.tiers')||has('membership.manage')),
     terms:f.membership===true&&(has('membership.terms')||has('membership.manage'))

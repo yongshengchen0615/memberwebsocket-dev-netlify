@@ -107,6 +107,7 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   calls.push({path:url.pathname,headers,body});
   const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
   if(url.pathname.endsWith('/platform_admin_platinum_exchange')||url.pathname.endsWith('/platform_member_platinum_exchange'))return reply({enabled:false});
+  if(url.pathname.endsWith('/platform_admin_member_join_technicians'))return reply({technicians:[],enabled:false,version:0,alreadyApplied:false});
   if(url.pathname.endsWith('/platform_admin_membership_reward_settings'))return reply({settings:[],alreadyApplied:false});
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(body.p_slug==='merchant-b'||body.p_actor===ownerB?b:latestA);
@@ -146,6 +147,20 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   const rewardArgs=rewardCalls[0].body;
   assert(rewardArgs.p_tenant_id===a.id&&rewardArgs.p_actor===ownerA&&rewardArgs.p_grant_version===null);
   assert(Number.isFinite(Date.parse(rewardArgs.p_issued_at))&&Object.keys(rewardArgs.p_input).length===0);
+  const joinSettings=businessHandler('api',async()=>{
+   const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{autoRefreshToken:false,persistSession:false}});
+   const denied=await db.rpc('platform_admin_member_join_technicians',{p_actor:ownerB,p_input:{}});
+   assert(denied.error?.message==='ADMIN_REQUIRED');
+   const result=await db.rpc('platform_admin_member_join_technicians',{
+    p_actor:ownerA,p_tenant_id:b.id,p_grant_version:77,p_issued_at:'unverified',p_input:{},
+   });
+   assert(!result.error);
+   return Response.json({ok:true,data:result.data});
+  });
+  assert((await joinSettings(request('merchant-a','admin.member-join-technicians.get'))).status===200);
+  const joinCalls=calls.filter(call=>call.path.endsWith('/platform_admin_member_join_technicians'));
+  assert(joinCalls.length===1&&joinCalls[0].body.p_tenant_id===a.id&&joinCalls[0].body.p_actor===ownerA);
+  assert(joinCalls[0].body.p_grant_version===null&&Number.isFinite(Date.parse(joinCalls[0].body.p_issued_at)));
   // AC450 control RPCs use the current tenant even when extra fields are
   // provided by an internal caller. Only the verified admin can configure.
   const platinum=businessHandler('api',async()=>{

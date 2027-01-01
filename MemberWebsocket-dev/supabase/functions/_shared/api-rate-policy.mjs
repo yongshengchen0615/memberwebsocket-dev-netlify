@@ -9,7 +9,7 @@ const SENSITIVE_WRITES = new Set([
   'admin.member-tiers.save', 'admin.terms.activate', 'admin.settings.copy',
   'admin.stamps.add', 'admin.service_minutes.add',
   'admin.platinum.save', 'admin.platinum.confirm', 'user.pointcard.platinum.exchange',
-  'admin.membership-rewards.save', 'admin.member-grants.add', 'admin.service-grants.add',
+  'admin.member-join-technicians.save', 'admin.membership-rewards.save', 'admin.member-grants.add', 'admin.service-grants.add',
   'admin.booking.status.complete', 'admin.booking.completed.correct',
   'admin.booking.receipt.register',
   'user.pointcard.ticket.redeem', 'user.event.ticket.redeem',

@@ -210,11 +210,19 @@ async function preferenceChoices(s: SupabaseClient, member: any, view: unknown) 
         view === "profile-edit" && member.membership_status === "active")) return undefined;
   if (!preferencesAvailable()) return undefined;
   try {
-    const { data, error } = await s.rpc("member_technician_choices", { p_actor: member.line_user_id });
+    const { data, error } = await s.rpc("member_technician_choices", { p_actor: member.line_user_id, p_joining: view === "first-screen" });
     return !error && Array.isArray(data) ? data : undefined;
   } catch {
     return undefined;
   }
+}
+
+// Return a notice only. A hidden, inactive or foreign ID never leaves the
+// service, and a stale selection cannot require resubmitting enrollment.
+async function joinedProfile(s: SupabaseClient, member: any, requested: unknown) {
+  const saved = new Set(member.preferred_technician_ids || []);
+  const adjusted = Array.isArray(requested) && requested.some(id => !saved.has(String(id).toLowerCase()));
+  return { profile: await profileFor(s, member), ...(adjusted ? { joinTechniciansAdjusted: true } : {}) };
 }
 
 function preferenceInput(body: Json, joining: boolean): string[] | undefined {
@@ -804,7 +812,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
           }
           await throwTermsOperationError(supabase, member, committed.error);
         }
-        return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, committed.data) } });
+        return response(origin, { ok: true, status: 200, data: await joinedProfile(supabase, committed.data, body.preferredTechnicianIds) });
       }
       // Temporary rollback to the pre-OA enforcement join flow (2026-10-22).
       // LINE ID token, current terms consent and the atomic membership RPC remain mandatory.
@@ -824,7 +832,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (joined.error) await throwTermsOperationError(supabase, member, joined.error);
       const refreshed = await supabase.from("members").select("*").eq("id", member.id).single();
       if (refreshed.error) throw new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法讀取。");
-      return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, refreshed.data) } });
+      return response(origin, { ok: true, status: 200, data: await joinedProfile(supabase, refreshed.data, body.preferredTechnicianIds) });
     }
     // Active profile modifications are one confirmation: all fields share
     // one cooldown, one reason and one DB transaction. Validate eligibility
