@@ -2326,7 +2326,7 @@
       select.replaceChildren(new Option('請選擇技師',''),...technicianRows.map(row=>new Option(row.name+(row.pendingActivation?'（預存）':''),row.technicianId)));
       select.value=value;select.disabled=select.options.length<=1;syncActions();
     }
-    const draftRoster={allowed:()=>root.isConnected&&root.open&&parked(),
+    const draftRoster={get rows(){return technicianRows;},allowed:()=>root.isConnected&&root.open&&parked(),
       reload:()=>{loaded=false;return loadRoster();},saved:row=>{
       const i=technicianRows.findIndex(t=>t.technicianId===row.technicianId);
       if(i<0)technicianRows.push(row);else technicianRows[i]=row;
@@ -2355,7 +2355,7 @@
         const data=await window.NativeAdminWorkbench.request('admin.booking.resources.bootstrap',{});
         if(revision!==requestRevision||generation!==window.BusinessContext?.generation||!parked())return;
         technicianRows=(Array.isArray(data.technicians)?data.technicians:[])
-          .filter(row=>typeof row?.technicianId==='string'&&typeof row?.name==='string');
+          .filter(row=>typeof row?.technicianId==='string'&&typeof row?.name==='string').sort(sortTechnicians);
         services=Array.isArray(data.services)?data.services:[];
         loaded=true;
         const restoreFocus=document.activeElement===retry;
@@ -2772,7 +2772,9 @@
   }
 
   function sortTechnicians(a, b) {
-    return (Number(a?.sortOrder) || 0) - (Number(b?.sortOrder) || 0) || String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-Hant-TW');
+    return (Number(a?.sortOrder) || 0) - (Number(b?.sortOrder) || 0)
+      || (Number(a?.pendingOrdinal) || 0) - (Number(b?.pendingOrdinal) || 0)
+      || String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-Hant-TW');
   }
 
   function setButtonBusy(button, busy, fallbackText) {

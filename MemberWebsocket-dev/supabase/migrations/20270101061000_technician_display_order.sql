@@ -9,9 +9,12 @@ BEGIN
  EXECUTE format('LOCK TABLE %I.booking_technicians IN SHARE ROW EXCLUSIVE MODE',t.runtime_schema);
  EXECUTE format('SELECT max(sort_order) FROM %I.booking_technicians WHERE removed_at IS NULL',t.runtime_schema) INTO last_order;
  IF parked THEN
-  SELECT greatest(last_order,max(d.sort_order)) INTO last_order
+  -- Drafts can extend the last slot. Neither compact nor version live rows here.
+  SELECT greatest(last_order,max(d.sort_order+coalesce(d.append_rank,0))) INTO last_order
    FROM platform_private.root_technician_roster_drafts d WHERE d.tenant_id=t.id;
- ELSIF last_order>=9999 THEN
+  RETURN greatest(last_order,-1)+1;
+ END IF;
+ IF last_order>=9999 THEN
   -- Legacy orders allowed 9999. Keep equal keys tied and their existing secondary order.
   EXECUTE format($sql$
    WITH ranked AS (
@@ -56,6 +59,53 @@ BEGIN
  END LOOP;
 END $catalog_append$;
 
+-- Keep the existing 0..9999 profile contract. Only new profiles staged beyond
+-- 9999 carry this private position. Editing a draft never rewrites its rank.
+ALTER TABLE platform_private.root_technician_roster_drafts
+ ADD COLUMN IF NOT EXISTS append_rank integer CHECK
+  (append_rank IS NULL OR (append_rank>0 AND sort_order=9999 AND base_version IS NULL));
+
+DO $draft_append$
+DECLARE fn regprocedure; src text; needle text; replacement text;
+BEGIN
+ FOR fn,needle,replacement IN SELECT * FROM (VALUES
+  ('platform_private.save_root_closed_technician_roster(platform_private.tenants,text,timestamptz,uuid,timestamptz,jsonb)'::regprocedure,
+    $old$OR jsonb_typeof(profile->'sortOrder') IS DISTINCT FROM 'number' OR coalesce(profile->>'sortOrder','') !~ '^(0|[1-9][0-9]{0,3})$'$old$,
+    $new$OR ((tech IS NOT NULL OR profile ? 'sortOrder') AND
+      (jsonb_typeof(profile->'sortOrder') IS DISTINCT FROM 'number' OR coalesce(profile->>'sortOrder','') !~ '^(0|[1-9][0-9]{0,3})$'))$new$),
+  ('platform_private.save_root_closed_technician_roster(platform_private.tenants,text,timestamptz,uuid,timestamptz,jsonb)'::regprocedure,
+    $old$ELSE tech:=gen_random_uuid(); END IF;$old$,
+    $new$ IF draft.append_rank IS NOT NULL THEN seq:=9999; END IF;
+ ELSE tech:=gen_random_uuid(); seq:=coalesce(seq,platform_private.next_technician_order(t,true)); END IF;$new$),
+  ('platform_private.save_root_closed_technician_roster(platform_private.tenants,text,timestamptz,uuid,timestamptz,jsonb)'::regprocedure,
+    $old$sort_order,active,service_ids,actor)
+  VALUES(t.id,tech,v,caption,gender,seq,enabled,allowed,actor)$old$,
+    $new$sort_order,active,service_ids,actor,append_rank)
+  VALUES(t.id,tech,v,caption,gender,least(seq,9999),enabled,allowed,actor,CASE WHEN seq>9999 THEN seq-9999 END)$new$),
+  ('platform_private.root_technician_roster_draft_view(platform_private.root_technician_roster_drafts)'::regprocedure,
+    $old$'pendingActivation',true)$old$,
+    $new$'pendingActivation',true)
+  || CASE WHEN d.append_rank IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('pendingOrdinal',d.append_rank) END$new$),
+  ('public.platform_root_native_booking_settings(text,text,text,jsonb)'::regprocedure,
+    $old$ORDER BY (value->>'sortOrder')::integer,value->>'name',value->>'technicianId'$old$,
+    $new$ORDER BY (value->>'sortOrder')::integer,coalesce((value->>'pendingOrdinal')::integer,0),value->>'name',value->>'technicianId'$new$),
+  -- Resolve all base_version checks before compacting the live roster. The
+  -- activation trigger and the append run inside the same tenant transaction.
+  ('platform_private.activate_root_technician_roster_drafts()'::regprocedure,
+    $old$WHERE tenant_id=NEW.id ORDER BY technician_id LOOP$old$,
+    $new$WHERE tenant_id=NEW.id ORDER BY append_rank NULLS FIRST,technician_id LOOP$new$),
+  ('platform_private.activate_root_technician_roster_drafts()'::regprocedure,
+    $old$IF d.base_version IS NULL THEN$old$,
+    $new$IF d.base_version IS NULL THEN
+    IF d.append_rank IS NOT NULL THEN d.sort_order:=platform_private.next_technician_order(NEW,false); END IF;$new$)
+ ) changes(fn,needle,replacement) LOOP
+  src:=pg_get_functiondef(fn);
+  IF strpos(src,replacement)>0 THEN CONTINUE; END IF;
+  IF cardinality(string_to_array(src,needle))<>2 THEN RAISE EXCEPTION 'Unexpected technician source: %',fn; END IF;
+  EXECUTE replace(src,needle,replacement);
+ END LOOP;
+END $draft_append$;
+
 -- An unchanged legacy gender is not an edit to identity, gender or service coverage.
 -- Continue rejecting every insert and profile update without a valid gender.
 DO $patch$
@@ -76,14 +126,7 @@ BEGIN
   ('platform_private.root_native_technician_review_apply(platform_private.tenants,text,timestamptz,text,jsonb)'::regprocedure,
     $old$roster_sort:=coalesce((p_body->>'sortOrder')::integer,0);$old$,
     $new$roster_sort:=coalesce((p_body->>'sortOrder')::integer,
-    case when p_action='roster.create' then platform_private.next_technician_order(t,false) else 0 end);$new$),
-  ('platform_private.save_root_closed_technician_roster(platform_private.tenants,text,timestamptz,uuid,timestamptz,jsonb)'::regprocedure,
-    $old$OR jsonb_typeof(profile->'sortOrder') IS DISTINCT FROM 'number' OR coalesce(profile->>'sortOrder','') !~ '^(0|[1-9][0-9]{0,3})$'$old$,
-    $new$OR ((tech IS NOT NULL OR profile ? 'sortOrder') AND
-      (jsonb_typeof(profile->'sortOrder') IS DISTINCT FROM 'number' OR coalesce(profile->>'sortOrder','') !~ '^(0|[1-9][0-9]{0,3})$'))$new$),
-  ('platform_private.save_root_closed_technician_roster(platform_private.tenants,text,timestamptz,uuid,timestamptz,jsonb)'::regprocedure,
-    $old$ELSE tech:=gen_random_uuid(); END IF;$old$,
-    $new$ELSE tech:=gen_random_uuid(); seq:=coalesce(seq,platform_private.next_technician_order(t,true)); END IF;$new$)
+    case when p_action='roster.create' then platform_private.next_technician_order(t,false) else 0 end);$new$)
  ) changes(fn,needle,replacement) LOOP
   src:=pg_get_functiondef(fn);
   IF strpos(src,replacement)>0 THEN CONTINUE; END IF;

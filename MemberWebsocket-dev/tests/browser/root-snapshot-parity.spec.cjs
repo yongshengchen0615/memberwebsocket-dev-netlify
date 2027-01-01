@@ -42,6 +42,10 @@ for (const feature of ['technician-order', 'points', 'events', 'calendar', 'none
     let workStartTime='09:00';
     let resourceSettings={updatedAt:'2026-12-01T00:00:00Z',maxPartySize:2,primaryTechnicianId:'',requirePrimaryTechnician:false,allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:true};
     const liveTechnician={technicianId:'cccccccc-cccc-4ccc-accc-cccccccccccc',name:'原有技師',gender:'female',sortOrder:2,isActive:true,allowedServiceIds:[],updatedAt:'2026-12-01T00:00:00Z'};
+    if(feature==='closed-technicians'||prep){
+      liveTechnician.sortOrder=9999;
+      draftRow={...draftRow,sortOrder:9999,pendingOrdinal:1};
+    }
     let ordered=['10','37','50'].map((name,i)=>({...liveTechnician,name,sortOrder:i,
       technicianId:'cccccccc-cccc-4ccc-accc-ccccccccccc'+i}));
     if (live||revokeDraft) await page.clock.install();
@@ -97,7 +101,7 @@ for (const feature of ['technician-order', 'points', 'events', 'calendar', 'none
         return ok({settings:resourceSettings});
       }
       if(body.action==='admin.booking.resources.technician.save'){
-        draftRow={technicianId:body.technicianId,name:body.name,gender:body.gender,sortOrder:body.sortOrder,isActive:body.isActive,allowedServiceIds:body.allowedServiceIds,pendingActivation:true,updatedAt:'2026-12-02T00:00:00Z'};
+        draftRow={...draftRow,technicianId:body.technicianId,name:body.name,gender:body.gender,sortOrder:body.sortOrder,isActive:body.isActive,allowedServiceIds:body.allowedServiceIds,pendingActivation:true,updatedAt:'2026-12-02T00:00:00Z'};
         return ok({technician:draftRow});
       }
       if(body.action==='admin.booking.resources.technician.discard-draft'){
@@ -215,12 +219,29 @@ for (const feature of ['technician-order', 'points', 'events', 'calendar', 'none
       if(prep) {
         await expect(schedule).toBeVisible();
         await expect(page.locator('[data-technician-leave-policy]')).toBeVisible();
+        await schedule.click();
+        const panel=page.locator('[data-root-technician-scheduling]');
+        const select=panel.locator(':scope > label > select');
+        await select.selectOption(draftRow.technicianId);
+        await panel.locator('[data-closed-edit-profile]').click();
+        await page.locator('#bookingAdminTechnicianName').fill('合成班表技師');
+        page.once('dialog',dialog=>dialog.accept());
+        await page.locator('#bookingAdminSaveTechnicianButton').click();
+        await expect(panel.locator('[data-load-status]')).toContainText('已預存技師設定');
+        const writes=seen.filter(x=>x.action==='admin.booking.resources.technician.save');
+        expect(writes).toHaveLength(1);
+        expect(writes[0]).toMatchObject({technicianId:draftRow.technicianId,sortOrder:9999,name:'合成班表技師'});
+        expect(writes[0]).not.toHaveProperty('pendingOrdinal');
+        await expect(select.locator('option')).toHaveText(['請選擇技師','原有技師','合成班表技師（預存）']);
       } else {
         await expect(schedule).toBeHidden();
         await expect(page.locator('#bookingAdminTechniciansSubtab')).toBeVisible();
         await page.locator('#bookingAdminTechniciansSubtab').click();
         const edit=page.getByRole('button',{name:'修改技師 合成預存技師'});
         await expect(edit).toBeVisible();
+        const rosterNames=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row-main strong');
+        if(!revokeDraft)await expect(rosterNames).toHaveText(['原有技師','合成預存技師']);
+        await expect(page.locator('[data-technician-order-handle]')).toHaveCount(0);
         await expect(page.locator('[data-booking-admin-action="disable-technician"]')).toHaveCount(0);
         const rules=page.locator('#bookingAdminPartySizeForm');
         await expect(rules).toBeVisible();
@@ -254,6 +275,9 @@ for (const feature of ['technician-order', 'points', 'events', 'calendar', 'none
         const writes=seen.filter(x=>x.action==='admin.booking.resources.technician.save');
         expect(writes).toHaveLength(1);
         expect(writes[0]).toMatchObject({technicianId:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',expectedUpdatedAt:'2026-12-01T00:00:00Z',name:'合成技師改名'});
+        expect(writes[0].sortOrder).toBe(9999);
+        expect(writes[0]).not.toHaveProperty('pendingOrdinal');
+        await expect(rosterNames).toHaveText(['原有技師','合成技師改名']);
         expect(seen.some(x=>x.action==='platform.technician.roster.update')).toBe(false);
         await page.getByRole('button',{name:'修改技師 合成技師改名'}).click();
         const availability=page.locator('#bookingAdminTechnicianAvailability');

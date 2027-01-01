@@ -1057,6 +1057,64 @@ test('PG17 AC499-01/05: append, reorder, conflict, retry and live authority on t
   await admin(payload(elsewhere.slice().reverse()),'U'+'5'.repeat(32),otherGrant,other.id);
   assert.deepEqual((await roster(other.runtime_schema)).map(row=>row.fields),elsewhere.slice().reverse().map(row=>row.fields));
   assert.deepEqual(await names(),['68','50','10','停用','37','91','92']);
+
+  for(const maximum of [9999,9998])await t.test(`closed roster appends past ${maximum} without touching live profiles`,async()=>{
+    const feature=maximum===9999?'technician':'booking';
+    const toggle=`update platform_private.tenants set features=jsonb_set(features,'{${feature}}',$2::jsonb,true) where id=$1`;
+    const last=(await roster()).at(-1);
+    await db.query(`update ${s}.booking_technicians set sort_order=$2,updated_at=clock_timestamp() where id=$1`,[last.pair[0],maximum]);
+    await db.query(toggle,[shop.id,'false']);
+    const token=randomUUID().replaceAll('-','').repeat(2);
+    await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
+      values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,h.root,shop.id]);
+    const snapshot=await roster(),target=snapshot.at(-1);
+    const boot=async()=> (await call("select public.platform_root_native_booking_settings($1,$2,'admin.booking.resources.bootstrap','{}') result",
+      ['order-shop',token])).technicians;
+    const save=input=>call('select public.platform_root_native_roster_profile($1,$2,$3) result',['order-shop',token,input]);
+    const draft=(name,row)=>({requestId:randomUUID(),hash:'c'.repeat(64),isActive:false,
+      ...(row?{technicianId:row.technicianId,expectedUpdatedAt:row.updatedAt}:{}),
+      profile:{name,gender:'female',active:false,serviceIds:[],...(row?{sortOrder:row.sortOrder}:{})}});
+    const forged=draft('F'+maximum);
+    forged.profile.pendingOrdinal=1;
+    await assert.rejects(save(forged),/PLATFORM_INVALID_INPUT/);
+    const added=[];
+    // Names run backwards so falling back to a name or UUID tie-break cannot pass.
+    for(const prefix of ['Z','M','A']){
+      const input=draft(prefix+maximum),saved=await save(input);
+      assert.deepEqual(await save(input),saved);
+      assert.equal(saved.technician.sortOrder,9999);
+      assert.equal(saved.technician.pendingOrdinal??0,maximum+added.length+1-9999);
+      added.push(saved.technician);
+    }
+    const liveEdit=draft('L'+maximum,{technicianId:target.pair[0],updatedAt:target.pair[1],sortOrder:maximum});
+    assert.equal((await save(liveEdit)).technician.pendingActivation,true);
+    const edit=draft('Y'+maximum,added[1]),edited=await save(edit);
+    assert.deepEqual(await save(edit),edited);
+    assert.equal(edited.technician.pendingOrdinal,added[1].pendingOrdinal);
+    await assert.rejects(save({...edit,requestId:randomUUID()}),/PLATFORM_CONFLICT/);
+    await assert.rejects(save({...edit,hash:'9'.repeat(64)}),/PLATFORM_REQUEST_CONFLICT/);
+    const expected=[...snapshot.slice(0,-1).map(r=>r.name),'L'+maximum,'Z'+maximum,'Y'+maximum,'A'+maximum];
+    const staged=await boot();
+    assert.deepEqual(staged.map(row=>row.name),expected);
+    assert.deepEqual(await roster(),snapshot);
+    // A stale live edit must abort activation and preserve every draft, including the overflow.
+    await assert.rejects(db.transaction(async tx=>{
+      await tx.query(`update ${s}.booking_technicians set updated_at=updated_at+interval '1 second' where id=$1`,[target.pair[0]]);
+      await tx.query(toggle,[shop.id,'true']);
+    }),/TECHNICIAN_ROSTER_DRAFT_CONFLICT/);
+    assert.deepEqual(await boot(),staged);
+    assert.deepEqual(await roster(),snapshot);
+    await db.query(toggle,[shop.id,'true']);
+    const activated=await roster();
+    assert.deepEqual(activated.map(row=>row.name),expected);
+    assert.deepEqual(activated.map(row=>row.sort_order),expected.map((_,i)=>i));
+    assert.deepEqual(activated.slice(-3).map(row=>row.pair[0]),added.map(row=>row.technicianId));
+    assert.equal((await one('select count(*)::int n from platform_private.root_technician_roster_drafts where tenant_id=$1',[shop.id])).n,0);
+    for(const role of ['anon','authenticated','service_role']){
+      assert.equal((await one(`select has_column_privilege($1,'platform_private.root_technician_roster_drafts',
+        'append_rank','SELECT,INSERT,UPDATE') allowed`,[role])).allowed,false);
+    }
+  });
   for(const name of ['platform_admin_reorder_technicians','platform_root_reorder_technicians','apply_technician_order','next_technician_order']){
     assert.deepEqual(await one(`select has_function_privilege('anon',oid,'execute') a,
       has_function_privilege('authenticated',oid,'execute') u,has_function_privilege('service_role',oid,'execute') r

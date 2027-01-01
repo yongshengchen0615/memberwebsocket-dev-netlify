@@ -680,6 +680,13 @@ test('root settings title writes are explicit, versioned, audited and cannot inh
  }finally{await h.db.close();}
 });
 
+// These root-only fixtures omit operator RPCs. PG17 also checks the complete installation.
+async function installRootRosterAppend(db,read,through='END $draft_append$;'){
+ const sql=read('20270101061000_technician_display_order.sql'),end=sql.indexOf(through);
+ expect(end).toBeGreaterThan(0);
+ await db.exec(sql.slice(0,end+through.length));
+}
+
 test('root catalog, snapshot policy and technician scheduling remain merchant scoped',async({page})=>{
  test.setTimeout(45000);
  const h=await businessFixture(),requests=[];
@@ -699,8 +706,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   // exercises the same SQL together with provisioning, transfers and drafts.
   await h.db.exec(migration('20261229150500_friend_ticket_transfer_policy.sql')
     .match(/DO \$ticket_editor\$[\s\S]+?END \$ticket_editor\$;/)[0]);
-  const append=migration('20270101061000_technician_display_order.sql');
-  await h.db.exec(append.slice(0,append.indexOf('END $catalog_append$;')+'END $catalog_append$;'.length));
+  await installRootRosterAppend(h.db,migration,'END $catalog_append$;');
   const technicianPortal=migration('20261204161000_technician_line_portal.sql');
   const eventGuard=migration('20261205162100_event_ticket_type_issuance.sql')
     .match(/CREATE FUNCTION platform_private\.activity_ticket_type_enabled\([\s\S]+?\$\$;/)[0];
@@ -5984,6 +5990,7 @@ const runNativeBookingSettings=focused=>async({page})=>{
   // This fixture installs the root surface, not the regular operator RPCs.
   await h.db.exec(read('20261205164547_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
   await h.db.exec(read('20261205164548_root_admin_technician_initial_availability.sql').split('-- Native review pairing transaction.')[0]);
+  await installRootRosterAppend(h.db,read);
   await h.db.exec(read('20261211191734_booking_month_technician_leave_ready.sql').split('-- The existing, service-only calendar')[0]);
   const monthlySql=read('20261211191837_admin_confirm_no_leave_month.sql');
   await h.db.exec(monthlySql.split('-- The ordinary merchant route')[0]);
@@ -6977,6 +6984,7 @@ test('closed native technician roster preconfigures profiles without exposing or
   await h.db.exec(read('20261205164515_root_preconfigure_technician_schedules.sql').split('CREATE FUNCTION platform_private.root_closed_technician_schedule')[0]);
   await h.db.exec(read('20261205164516_root_preconfigure_technician_vacations.sql').split('CREATE FUNCTION platform_private.root_closed_technician_vacation_projection')[0]);
   await h.db.exec(read('20261205164522_root_discard_technician_profile_draft.sql'));
+  await installRootRosterAppend(h.db,read);
   const merchant='U'+'2'.repeat(32),first=await h.approve(merchant,'test-closed-native-roster');
   const other=await h.approve(merchant,'test-closed-native-roster-other');
   const schema='business_'+first.id.replaceAll('-','');
@@ -7001,7 +7009,7 @@ test('closed native technician roster preconfigures profiles without exposing or
   const profileView=()=>check('admin.booking.resources.bootstrap');
   const row=(await profileView()).technicians.find(t=>t.technicianId===technician);
   const write={technicianId:technician,expectedUpdatedAt:row.updatedAt,requestId:crypto.randomUUID(),name:'預存技師名稱',
-    sortOrder:4,gender:'female',allowedServiceIds:[service],isActive:true};
+    sortOrder:9999,gender:'female',allowedServiceIds:[service],isActive:true};
   const saved=await check('admin.booking.resources.technician.save',write);
   expect(saved.technician).toMatchObject({technicianId:technician,name:write.name,pendingActivation:true});
   expect(await check('admin.booking.resources.technician.save',write)).toEqual(saved);
@@ -7012,7 +7020,9 @@ test('closed native technician roster preconfigures profiles without exposing or
   expect(created.technician).toMatchObject({pendingActivation:true,name:create.name});
   expect(await check('admin.booking.resources.technician.save',create)).toEqual(created);
   expect((await profileView()).technicians).toEqual(expect.arrayContaining([saved.technician,created.technician]));
-  const discarded=await check('admin.booking.resources.technician.save',{...create,requestId:crypto.randomUUID(),name:'不發布的技師草稿'});
+  const discarded=await check('admin.booking.resources.technician.save',{...create,sortOrder:undefined,requestId:crypto.randomUUID(),name:'不發布的技師草稿'});
+  expect(discarded.technician).toMatchObject({sortOrder:9999,pendingOrdinal:1,pendingActivation:true});
+  expect((await profileView()).technicians.at(-1)).toEqual(discarded.technician);
   const discardAction='admin.booking.resources.technician.discard-draft';
   const discard={technicianId:discarded.technician.technicianId,expectedUpdatedAt:discarded.technician.updatedAt,requestId:crypto.randomUUID()};
   const hasDraftChildren=async id=>(await h.db.query(`SELECT
