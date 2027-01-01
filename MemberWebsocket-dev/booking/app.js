@@ -63,25 +63,50 @@
     else target.removeAttribute('aria-describedby');
     p.guideTarget=null;
   }
-  function refreshPracticeGuide(){
-    const p=state.nativePractice;
-    if(!p||!practiceValid())return;
+  // Read from the live originals. Calendar, participant, slot and ticket lists
+  // replace their children between steps, including during background refresh.
+  function practiceStep(p){
     const find=selector=>document.querySelector(selector);
     const active=selector=>{const node=find(selector);return node&&!node.hidden&&!node.classList.contains('hidden')?node:null;};
     const visible=selector=>{const node=active(selector);return node?.getClientRects().length?node:null;};
+    const controls=[],hints=[];
+    const allow=(selector,root=document)=>controls.push(...root.querySelectorAll(selector));
+    const show=(selector,root=document)=>hints.push(...root.querySelectorAll(selector));
+    // Never expose the page or the previous dialog through a nested dialog.
+    const modal=active('#bookingNoticeModal')||active('#bookingHolidayModal')||active('#bookingReceiptModal')||
+      active('#bookingBenefitModal')||active('#bookingConfirmModal')||active('#appointmentPanel')||active('#bookingDayModal');
     let target,anchor,text;
-    if(p.completed){
+    if(modal?.id==='bookingNoticeModal'){
+      target=find('#confirmBookingNoticeButton');anchor=target.closest('.booking-modal-actions');
+      text='請閱讀這次操作的提醒，按「確認」回到原步驟。';
+      controls.push(target);show('#bookingNoticeTitle,#bookingNoticeMessage');
+    }else if(modal?.id==='bookingHolidayModal'){
+      target=find('#closeBookingHolidayButton');anchor=target.closest('.booking-modal-heading');
+      text='當天無法預約，請關閉提示後重新選日期。';
+      controls.push(target);show('#bookingHolidayDate,#bookingHolidayWarning');
+    }else if(p.completed){
       target=active('#bookingBenefitModal')?els.bookingBenefitSubmitMessage:els.bookingConfirmMessage;
+      hints.push(target);
       text='教學完成：已模擬送出，沒有變更任何真實資料。可結束教學。';
     }else if(active('#bookingBenefitModal')){
       target=find('#bookingBenefits');
+      allow('#bookingBenefitsList input,#bookingBenefitsRetry,#bookingBenefitConditions summary,#useBookingBenefitsButton,#skipBookingBenefitsButton,#backToBookingReviewButton,#closeBookingBenefitButton');
+      show('#bookingBenefitsStatus,#bookingBenefitLimits,.booking-benefit-copy,#bookingBenefitConditionsList,#bookingBenefitSelectionStatus,#bookingBenefitSubmitMessage',modal);
       text='第8步：選擇適用優惠，核對後按原本的送出按鈕，或選擇「不使用優惠」。僅模擬送出。';
     }else if(active('#bookingConfirmModal')){
       target=els.confirmBookingButton;anchor=target.closest('.booking-modal-actions');
+      controls.push(target,els.closeBookingConfirmButton,els.cancelBookingConfirmButton);
+      hints.push(els.bookingConfirmSummary,els.bookingReminderConfirmSummary,els.bookingConfirmMessage);
       text='第7步：核對日期、服務、技師、時間及提醒，再按原本的確認按鈕，繼續優惠或模擬送出。';
     }else if(active('#bookingReceiptModal')){
       const receiptStep=window.BookingReceipts?.practiceGuideState?.();
       const capture=visible('#bookingReceiptCapture'),submit=visible('#bookingReceiptSubmit');
+      allow('#bookingReceiptClose,#bookingReceiptCancel');
+      show('#bookingReceiptMessage,#bookingReceiptPreviewWrap,#snapshotTicketSelectionSummary');
+      if(receiptStep!=='complete'){
+        allow('#bookingReceiptCapture,#bookingReceiptFile,#bookingReceiptRetake,#bookingReceiptRestore,#bookingReceiptDiscard,#bookingReceiptSubmit,#snapshotTicketChoices input');
+        show('.snapshot-ticket-copy,.booking-receipt-file-label',modal);
+      }
       if(receiptStep==='complete'){
         target=visible('#bookingReceiptMessage');text='教學完成：已模擬送出收據，沒有上傳資料、使用票券或發送通知。可結束教學。';
       }else if(submit&&!submit.disabled){
@@ -93,12 +118,32 @@
       }
     }else if(active('#bookingAccessiblePanel')){
       target=visible('#bookingSnapshotLocationRetry')||find('#bookingAccessibleUpload');
+      controls.push(target,find('#bookingAccessibleToggle'));
+      allow('#bookingAccessibleStatus button,#bookingAccessibleRefresh,#bookingSnapshotHistory button');
+      show('#bookingSnapshotLocationStatus,#bookingAccessibleStatus,#bookingSnapshotHistory [role="tabpanel"]');
       text='快照教學：依原畫面完成需要的模擬定位，再使用原按鈕拍攝收據；不讀取實際位置。';
     }else if(active('#appointmentPanel')){
+      allow('#closeAppointmentButton,#cancelEditBookingButton');
+      hints.push(els.formMessage,find('#selectedDateSummary'));
       const missing=window.BookingGroupUI?.practiceGuide?.();
+      const services='.service-category-trigger,.service-add-button,.selected-service-remove';
       if(missing){
         const card=find(`#participantCardList .participant-card[data-participant-index="${missing.index}"]`);
         const label=`第 ${missing.index+1} 位預約人`;
+        if(missing.index>0)allow('.participant-remove-button',modal);
+        if(card&&!card.open)allow('summary',card);
+        if(card?.open){
+          if(missing.field==='gender')allow('.participant-friend-field select,.participant-gender-field select',card);
+          if(missing.field==='technician'){
+            allow('.participant-technician-field select',card);
+            show('.participant-technician-field small',card);
+            if(missing.status==='unavailable')allow('.participant-friend-field select,.participant-gender-field select,.selected-service-remove',card);
+          }
+          if(missing.field==='service'||missing.status==='pending'){
+            allow(services+',.participant-technician-field select',card);
+            show('.service-choice-main,#serviceEmpty',card);
+          }
+        }
         if(missing.field==='technician'&&missing.reason){
           target=card?.open?card.querySelector('.participant-technician-field'):card;
           if(missing.status==='unavailable')text=`第3步：${label}${missing.reason}目前無法繼續此筆預約教學，可調整日期或預約條件。`;
@@ -121,33 +166,110 @@
           target=openOptions?.getClientRects().length?openOptions:field;
           text=mobileCategories&&target===field?`第4步：選擇服務，先點選${label}的項目類型展開，再按「增加」。`:`第4步：選擇服務，確認${label}的技師後，從原本項目按「增加」。`;
         }
-      }else if(!state.selectedSlot||els.submitBookingButton.disabled){
+      }else if(p.adjustServices){
+        const card=find('#participantCardList .participant-card[open]');
+        target=card?.querySelector('.service-picker-fieldset')||find('#participantCardList');
+        allow('.participant-card summary,.participant-remove-button',modal);
+        if(card){
+          allow(services+',.participant-technician-field select,.participant-friend-field select,.participant-gender-field select',card);
+          show('.service-choice-main,.selected-service-main',card);
+        }
+        text='調整這位預約人的技師或服務。完成後回到時段選擇。';
+      }else if(p.chooseSlot||!state.selectedSlot||els.submitBookingButton.disabled){
         target=els.slotGrid;
-        text='第5步：選擇時段。等待可預約時段載入，點選符合資格的時間；若沒有時段，請調整服務或日期。';
+        allow('#slotGrid .slot-button,#retryBookingSlotsButton,.participant-card[open] textarea,.participant-add-button,.participant-remove-button',modal);
+        hints.push(els.slotHint);
+        text='第5步：選擇時段。可先填寫個別備註或增加預約人。若沒有合適時段，請調整服務或日期。';
       }else{
         target=els.submitBookingButton;
+        controls.push(target,els.bookingReminderLeadHours);
+        hints.push(els.bookingReminderUnavailable);
         text='第6步：選擇需要的提醒（選填），確認服務與時間後按「確認預約內容」。';
       }
     }else if(active('#bookingDayModal')){
+      allow('#closeBookingDayButton,#startDayBookingButton,#retryBookingHistoryButton,#bookingList .booking-actions button,#bookingList summary',modal);
+      show('#bookingDayTitle,#bookingDayHint,#bookingHistoryStatus,#bookingManagementStatus,#bookingEmpty,.booking-item-top,#bookingDayHolidayNotice,#bookingDayOutOfRangeNotice',modal);
       const currentCancellation=p.cancelResultDate===state.historyDate&&visible('#bookingManagementStatus');
       const recordActions=els.bookingList.querySelector('button:not([disabled])');
       target=currentCancellation?els.bookingManagementStatus:recordActions?els.bookingList:(visible('#startDayBookingButton')||els.bookingList);
       text=currentCancellation?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇' + practiceActions + '預約；只操作畫面上可用的按鈕。';
+    }else if(p.path==='tier'){
+      target=find('[data-member-monthly-tier-widget]');
+      allow('summary,button[data-tier-key],[data-member-monthly-tier-reload]',target);
+      show('[data-member-monthly-tier-status],[data-member-monthly-tier-overview]',target);
+      text='展開本月優惠，選擇階級查看內容。完成後可返回選擇日期。';
+    }else if(p.path==='snapshot'){
+      target=find('#bookingAccessibleToggle');anchor=target.closest('.topbar');
+      controls.push(target);
+      text='請按原本的「開啟快照模式」，練習用範例收據登記。';
+    }else if(p.path==='filter'){
+      target=visible('#bookingDateTechnicianFilter')||find('.booking-date-pagination');
+      allow('#bookingDateTechnicianChoices input,#bookingDateTechnicianClear,#previousMonthButton,#nextMonthButton,#retryBookingDateListButton');
+      show('#bookingDateTechnicianChoices label,#bookingDateTechnicianLimit,#calendarMonthLabel,#bookingDateListStatus');
+      text='依上班技師或日期範圍篩選。完成後返回選擇日期。';
     }else{
-      target=visible('#calendarGrid')||visible('#bookingDateList')||visible('#bookingPendingLimitNotice')||visible('#bookingRestrictionNotice');text='第1步：選擇日期。點選可預約日期，開啟當天紀錄；再選擇要練習的功能。';
+      target=visible('#calendarGrid')||visible('#bookingDateList')||visible('#bookingPendingLimitNotice')||visible('#bookingRestrictionNotice');
+      allow('#calendarGrid button[data-date],#bookingPendingLimitRecords button[data-booking-record-date],#retryBookingDateListButton');
+      show('#bookingDateListStatus,#bookingPendingLimitTitle,#bookingRestrictionNotice');
+      text='第1步：選擇日期。點選可預約日期，開啟當天紀錄；再選擇要練習的功能。';
     }
-    anchor=anchor||target;
+    if(modal)allow('[data-native-practice-exit]',modal);
+    else{
+      controls.push(p.notice.querySelector('button'));
+      hints.push(p.notice);
+    }
+    if(!modal||modal.contains(p.guide)){
+      hints.push(p.guide);
+      allow('[data-booking-practice-path]',p.guide);
+    }
+    const selecting=!modal&&!active('#bookingAccessiblePanel');
+    if(selecting&&!p.path)controls.push(...p.paths);
+    // A label activates its own input too. Reveal the matching caption only.
+    for(const control of controls){
+      if(control?.matches('input:enabled,select:enabled,textarea:enabled'))hints.push(...control.labels);
+    }
+    return {target,anchor:anchor||target,text,controls,hints,selecting,modal,valid:practiceValid,internalChanges:[els.bookingDate]};
+  }
+
+  function practicePath(p,path,label){
+    const button=document.createElement('button');
+    button.type='button';button.className='button button-light';button.dataset.bookingPracticePath=path;
+    button.textContent=label;
+    button.addEventListener('click',()=>{
+      if(p!==state.nativePractice||!practiceValid()||!button.isConnected)return;
+      if(path==='time')p.chooseSlot=true;
+      else if(path==='services'||path==='slots')p.adjustServices=path==='services';
+      else p.path=path==='dates'?'':path;
+      refreshPracticeGuide();
+    });
+    return button;
+  }
+
+  function refreshPracticeGuide(){
+    const p=state.nativePractice;
+    if(!p||!practiceValid())return;
+    if(p.path==='snapshot'&&!document.getElementById('bookingAccessiblePanel').classList.contains('hidden'))p.path='';
+    const {target,anchor,text,selecting,modal}=practiceStep(p);
+    for(const button of p.paths){
+      const hidden=!selecting||Boolean(p.path);
+      if(button.hidden!==hidden)button.hidden=hidden;
+    }
+    if(p.adjustServices&&(modal?.id!=='appointmentPanel'||window.BookingGroupUI?.practiceGuide?.()))p.adjustServices=false;
     if(!target?.parentElement||!anchor?.parentElement){
       clearPracticeGuideTarget(p);p.guide.remove();return;
     }
-    const newStep=p.guide.textContent!==text||!p.guide.isConnected||p.guideTarget!==target;
+    const newStep=p.guideText!==text||!p.guide.isConnected||p.guideTarget!==target;
     if(p.guideTarget===target&&!newStep&&p.guide.nextElementSibling===anchor)return;
     clearPracticeGuideTarget(p);
     target.setAttribute('data-booking-practice-target','true');
     const descriptions=new Set((target.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean));
     descriptions.add(p.guide.id);
     target.setAttribute('aria-describedby',[...descriptions].join(' '));
-    p.guide.textContent=text;
+    p.guide.textContent=p.guideText=text;
+    if(selecting&&p.path)p.guide.append(practicePath(p,'dates','返回選日期'));
+    if(p.adjustServices)p.guide.append(practicePath(p,'slots','完成調整'));
+    else if(target===els.slotGrid)p.guide.append(practicePath(p,'services','調整服務'));
+    else if(target===els.submitBookingButton)p.guide.append(practicePath(p,'time','返回時段'));
     anchor.before(p.guide);
     p.guideTarget=target;
     // Navigate once when the actual step changes, not on every input or refresh.
@@ -157,14 +279,34 @@
   function startPracticeGuide(p){
     p.guide=document.createElement('p');p.guide.id='bookingPracticeGuide';p.guide.className='booking-practice-guide';p.guide.setAttribute('data-booking-practice-step','');p.guide.setAttribute('role','status');p.guide.setAttribute('aria-atomic','true');
     p.guideEvents=new AbortController();
+    p.paths=[];
+    // The default step is the calendar. Offer optional help beside its own
+    // original control only when that feature is available to this member.
+    for(const [selector,key,label] of [
+      ['#bookingAccessibleToggle:enabled','snapshot','改用快照'],
+      ['[data-member-monthly-tier-widget]','tier','查看本月優惠'],
+      ['#bookingDateTechnicianFilter,#previousMonthButton,#nextMonthButton','filter','調整可選日期']
+    ]){
+      const control=[...document.querySelectorAll(selector)].find(node=>node.getClientRects().length);
+      if(!control)continue;
+      const button=practicePath(p,key,label);
+      (control.closest('.topbar,.booking-date-pagination')||control).before(button);
+      p.paths.push(button);
+    }
     const follow=()=>queueMicrotask(()=>{if(state.nativePractice===p)refreshPracticeGuide();});
+    document.getElementById('confirmBookingNoticeButton')?.addEventListener('focus',follow,{signal:p.guideEvents.signal});
     for(const name of ['click','change','submit','toggle'])
       document.addEventListener(name,follow,{signal:p.guideEvents.signal});
-    for(const name of ['booking:date-selected','booking:history-date-selected','booking:history-closed','booking:selection-changed','booking:date-technicians-updated','booking:settings-updated','booking:edit','booking:benefits-changed','booking:bookings-rendered','booking:receipt-practice-changed'])
+    for(const name of ['booking:date-selected','booking:history-date-selected','booking:history-closed','booking:selection-changed','booking:date-technicians-updated','booking:settings-updated','booking:edit','booking:benefits-changed','booking:bookings-rendered','booking:receipt-practice-changed','booking:snapshot-location-state','booking:dates-ready','resize'])
       window.addEventListener(name,follow,{signal:p.guideEvents.signal});
-    if(state.nativePractice)refreshPracticeGuide();
+    if(state.nativePractice){
+      refreshPracticeGuide();
+      window.NativePagePractice.setSpotlight(p,()=>practiceStep(p));
+    }
   }
   function startNativePractice(scopeValid){
+    if(!window.NativePagePractice?.setSpotlight||!window.NativePagePractice?.clearSpotlight)return false;
+    if(document.querySelector('#bookingNoticeModal:not(.hidden),#bookingHolidayModal:not(.hidden)'))return false;
     if(state.nativePractice||typeof scopeValid!=='function'||!scopeValid()||!state.idToken||!state.data.today||state.submitting||state.pendingBookingWrite||state.cancellationWrites.size||state.editing||state.selectedSlot||state.selections.length||state.historyOpen||els.bookingDate.value||els.memberNote.value||state.reminderWanted!=='none'||(window.BookingBenefits?.selectionPayload?.()||[]).length||document.body.classList.contains('booking-accessible-mode')||document.body.hasAttribute('data-member-idle-locked')||els.bookingView.classList.contains('hidden')||window.BusinessContext?.allows?.('booking')===false||document.querySelector('#appointmentPanel:not(.hidden),#bookingDayModal:not(.hidden),#bookingReceiptModal:not(.hidden),#bookingConfirmModal:not(.hidden),#bookingBenefitModal:not(.hidden)'))return false;
     const group=window.BookingGroupUI?.capturePracticeDraft?.(),calendar=window.BookingCalendarPractice?.capture?.();
     if(!group||!calendar)return false;
@@ -174,7 +316,7 @@
     // Keep the exit visible in both original booking modes.
     els.bookingView.prepend(notice);
     const exits=[];
-    for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingBenefitModal','bookingReceiptModal']){
+    for(const id of ['appointmentPanel','bookingDayModal','bookingConfirmModal','bookingBenefitModal','bookingReceiptModal','bookingHolidayModal','bookingNoticeModal']){
       const modal=document.getElementById(id);if(!modal)continue;
       const button=exit.cloneNode(true);button.addEventListener('click',()=>stopNativePractice());button.setAttribute('data-native-practice-exit','');
       const container=modal.querySelector('.booking-selection-modal-heading,.booking-modal-heading,.booking-modal-header,.booking-benefit-modal-header,.booking-receipt-heading')||modal.firstElementChild;
@@ -188,6 +330,14 @@
   function stopNativePractice(restore=true){
     if(!state.nativePractice||state.nativePractice.ending)return;
     const p=state.nativePractice;p.ending=true;
+    window.NativePagePractice.clearSpotlight(p);
+    // An alert opened inside practice owns a return-focus callback into that draft.
+    const alert=document.querySelector('#bookingNoticeModal:not(.hidden)');
+    if(alert){
+      alert.classList.add('hidden');
+      alert.querySelector('#confirmBookingNoticeButton').onclick=null;
+    }
+    for(const button of p.paths)button.remove();
     p.guideEvents?.abort();clearPracticeGuideTarget(p);p.guide?.remove();
     const sameScope=restore&&p.scope===practiceScope()&&window.BusinessContext?.allows?.('booking')!==false&&!document.body.hasAttribute('data-member-idle-locked');
     window.BookingReceipts?.stopNativePractice?.();window.BookingAccessibility?.exitNativePractice?.();
@@ -1266,7 +1416,12 @@
         button.className = 'slot-button';
         button.textContent = `${slot.startAt?.slice(0, 10) !== bookingDate ? '隔日 ' : ''}${slot.startTime}–${slot.endTime}${slot.endAt?.slice(0, 10) !== bookingDate ? '（隔日結束）' : ''}`;
         button.setAttribute('aria-pressed', 'false');
-        button.addEventListener('click', () => { if (current()) selectSlot(button, slot); });
+        button.addEventListener('click', () => {
+          if (!current()) return;
+          // A stream may restore the old time before the member makes a choice.
+          if (state.nativePractice) state.nativePractice.chooseSlot = false;
+          selectSlot(button, slot);
+        });
         fragment.append(button);
         ++availableCount;
         if (!state.selectedSlot && slot.startTime === previouslySelected) restoreButton = [button, slot];
@@ -2296,7 +2451,7 @@
       window.BookingSystem.showNotice(onsiteEditMessage(), { title: '現場修改預約' });
       return;
     }
-    if(practice){practice.completed=false;els.confirmBookingButton.disabled=false;window.BookingGroupUI?.preparePracticeEdit?.(booking.bookingId);}
+    if(practice){practice.completed=false;practice.chooseSlot=true;els.confirmBookingButton.disabled=false;window.BookingGroupUI?.preparePracticeEdit?.(booking.bookingId);}
     state.editing = { bookingId: booking.bookingId, updatedAt: booking.updatedAt,
       originalDate: booking.bookingDate, originalStartTime: String(booking.startTime || ''),
       originalStartAt: booking.startAt, originalStatus: booking.status,
