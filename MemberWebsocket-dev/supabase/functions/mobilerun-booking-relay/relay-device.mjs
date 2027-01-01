@@ -119,7 +119,7 @@ function receiptLines(task){
   const reference=lines[1].match(/^reference: (TEST-[A-F0-9]{16})$/)?.[1],chat=lines[2].slice(6);
   return reference&&validRelayDestination(chat)?{chat,reference,outcome:'sent_observed'}:null;
 }
-const frontdeskHeader=/^預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/;
+const frontdeskHeader=/^(?:-----取消預約-----\n)?預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/;
 // Validate the complete clipboard format, not a success-looking fragment.
 // An ordinary relay never includes notes or a second original.
 function forwardingKind(body){
@@ -128,7 +128,7 @@ function forwardingKind(body){
   if(!heading)return null;
   const contents=body.slice(heading.length);
   const header=contents.match(frontdeskHeader)?.[0];
-  if(!header||/^預約識別碼[：:]/m.test(contents))return null;
+  if(!header?.startsWith('預約日期：')||/^預約識別碼[：:]/m.test(contents))return null;
   const [count,...guests]=contents.slice(header.length).split('\n\n');
   if(!guests.length||count!=='預約人數：'+guests.length+' 位')return null;
   if(!guests.every(block=>/^第(?:[一二三四五六七八九十]| [0-9]+ )位預約\n性別：(?:男|女|未填)\n預約項目：[^\n]+\n預約技師：[^\n]+$/.test(block)))return null;

@@ -121,7 +121,7 @@ for(const eventKind of ['created','cancelled'])test('AC-895-R5-RECEIPT authentic
   const changedKind=eventKind==='created'?body.replace(/^預約識別碼：.{10}\n\n/,'-----取消預約-----\n'):
     body.replace('-----取消預約-----\n','預約識別碼：abcdef1234\n\n');
   for(const malformed of [body.slice(0,body.indexOf('預約人：')),body.split('電話：')[0],body.split('預約技師：')[0],
-    body.replace('預約人數：1','預約人數：2'),body+'\n預約識別碼：abcdef1234',changedKind]){
+    body.replace('預約人數：1','預約人數：2'),body+'\n預約識別碼：abcdef1234',body.replace('預約日期：','-----取消預約-----\n預約日期：'),changedKind]){
     state.receipt={...good,task:good.task.replace(JSON.stringify(body),JSON.stringify(malformed))};
     assert.equal(await inspect(),'review');
   }
