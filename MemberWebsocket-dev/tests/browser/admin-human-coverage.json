@@ -1,5 +1,5 @@
 {
-  "monthlyTier446Review": "#446 會員月優惠唯讀顯示各階門檻、本人差額及八項設定範例。calendar/index.html 僅更新兩項共用資產版本。原 63 項功能和 236 個案例不變，另由 monthly_tier_threshold_446、member-monthly-thresholds-446 與 member-p2 核對五入口、撤權、長名稱、未設定專屬技師及好友雙向回饋。",
+  "monthlyTier446Review": "#446 會員月優惠唯讀顯示各階門檻、本人差額及八項設定範例。calendar/index.html 更新月優惠及會員讀取版本。跨月與授權變化由元件依綁定範圍共用讀取。原 63 項功能和 236 個案例不變，另由 monthly_tier_threshold_446、member-monthly-thresholds-446 與 member-p2 核對五入口、撤權、長名稱、未設定專屬技師及好友雙向回饋。",
   "bookingLookupTone456Review": "2027-01-01 #456 一般及受託商家保留 #513、#519 查詢、唯讀判定和確認範圍。AC456-LOOKUP 核對各筆既有狀態配色、長字、窄版按鈕、主題對比、手動離開焦點，以及唯讀混合時只確認符合條件的預約。",
   "line513ForwardOnlyReview": "12/31 #513：轉傳設定移除定時、第二機和一次性後端確認；舊設定不顯示，舊請求拒絕。保留人工跨入口搜尋和送出。覆核 mobilerun-legacy-contact.spec.cjs AC513-OFF、frontdesk-booking.spec.cjs AC513-ENTRIES 與 AC519。",
   "line513PendingReview": "2026-12-31 #513 櫃檯搜尋顯示未命中，送出後區分已確認、未確認和結果未明。frontdesk-booking.spec.cjs 的 AC513-SIGNAL 與 AC519 核對部分及零筆、單鍵確認、窄螢幕與同店櫃檯重驗。未新增管理員操作或變更授權。",
@@ -286,7 +286,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "70745d9b69a45f4667a4e23373b35accf66960bcd71fb435d56d4fec0279bbcc",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "991bdfd07de138f6aaa782fd83afbab90fd383804146e652f3d98f6a58078b33",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "4162e45b0ce1a8da9ca99cf89dc5bc73d2622d294518a6c3dbc7633e2a84e697",
+    "calendar/index.html": "c30051c4f2756be359246f1608b89285bcf01f0799e15d090c34e01fe8d05708",
     "calendar/app.js": "6a5b0e3dfe1679e2ab6b1344d4fea18afcb8caf3c67600c6161c6151c2bb237c",
     "supabase/functions/member-calendar-api/index.ts": "ce39ed9fc9c0ff32e5b59066a86496af25d9a32c037e72e4d7a3fb9f18459b55",
     "admin/calendar-navigation.js": "52bcc317e75e60289a3194f10bdc192a0d1ed9ca2c88d8374681e717398348b2",

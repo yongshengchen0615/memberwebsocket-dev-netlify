@@ -325,6 +325,7 @@ test('AC446-014: five entry points load the reviewed CSS and JS together, retain
     const assets=html.match(/monthly-tier-benefits\.(?:js|css)\?[^"]+/g);
     assert.equal(assets.length,2);
     for(const asset of assets)assert.match(asset,/&amp;tier-examples=20261230-1/);
+    if (surface !== 'booking') assert.match(html,/member-system\.js\?[^"]+&amp;tier-read=20270101-1/);
     assert.match(assets.find(x=>x.includes('.js?')),/tier-exit-refresh=20261227-2.*member-perks-title=20261230-1/);
   }
 });
@@ -515,3 +516,76 @@ test('AC446-023: a month change cannot initiate a read for another shop or a rev
     assert.equal(h.tabList().length,0);
   }
 });
+
+// Keep the production request and its pending-read map. Only the HTTP response
+// is controlled, so these tests distinguish widget reuse from transport reuse.
+function liveCatalogue(clock){
+  const h=harness(undefined,clock),reads=[];
+  Object.assign(h.config,{
+    supabaseFunctionUrl:h.config.supabaseUrl+'/functions/v1/api',supabasePublishableKey:'synthetic',
+    memberLiffId:'member',pointsLiffId:'points',calendarLiffId:'calendar',eventLiffId:'event',
+    grantedFeatures:{membership:true,points:true,events:true,calendar:true,booking:true}
+  });
+  const window={BusinessContext:h.window.BusinessContext,setTimeout,clearTimeout,addEventListener(){},removeEventListener(){}};
+  const document={addEventListener(){},removeEventListener(){},querySelector:()=>null,getElementById:()=>null};
+  function fetch(url,options){
+    return new Promise(resolve=>reads.push({
+      url,body:JSON.parse(options.body),
+      finish(data){resolve(Response.json({ok:true,data}));}
+    }));
+  }
+  vm.runInNewContext(fs.readFileSync(path.join(root,'member-system.js'),'utf8'),{
+    window,document,navigator:{},fetch,Date:clock,AbortController,URL,URLSearchParams
+  });
+  h.window.MemberSystem=window.MemberSystem;
+  return {...h,reads};
+}
+
+for(const surface of ['member','points','event','calendar']){
+  test('AC446-024: '+surface+' shares the same open read but does not join a pending December fetch in January',async()=>{
+    const clock=yearEndClock(),h=liveCatalogue(clock);
+    const old=h.bind(own(),surface);
+    h.toggle(false);h.toggle(true);
+    assert.equal(h.bind(own(),surface),old);
+    assert.equal(h.reads.length,1);
+    h.toggle(false);clock.advance(1);h.toggle(true);
+    const current=h.bind(own(),surface);
+    try{
+      assert.equal(h.reads.length,2);
+      assert.equal(h.reads[1].url,h.config.supabaseUrl+'/functions/v1/member-profile-api');
+      assert.deepEqual(h.reads[1].body,h.reads[0].body);
+      assert.equal(h.reads[1].body.action,'user.member.monthly-tier-benefits');
+      assert.equal(h.reads[1].body.clientType,surface);
+      h.reads[1].finish({month:'2027-01',tiers});
+      await current;
+      assert.equal(h.nodes['[data-member-monthly-tier-month]'].textContent,'2027 年 1 月');
+    }finally{
+      h.reads[0].finish({month:'2026-12',tiers:tiers.map(t=>({...t,label:'舊月份'}))});
+      await old;
+    }
+    assert.doesNotMatch(h.root.textContent,/舊月份/);
+    assert.equal(h.nodes['[data-member-monthly-tier-month]'].textContent,'2027 年 1 月');
+    h.toggle(false);h.toggle(true);
+    assert.equal(h.reads.length,2);
+  });
+
+  test('AC446-025: '+surface+' discards a pre-revocation fetch when only the booking grant changes',async()=>{
+    const h=liveCatalogue(yearEndClock());
+    const old=h.bind(own(),surface);
+    h.config.grantedFeatures={...h.config.grantedFeatures,booking:false};
+    h.window.dispatchEvent({type:'business:features-changed'});
+    const current=h.bind(own(),surface);
+    h.reads[0].finish({month:'2026-12',exclusiveTechnicianConfigured:true,
+      tiers:tiers.map(t=>({...t,privileges:{friendBookingBonusPercent:10}}))});
+    await old;
+    assert.equal(h.reads.length,2);
+    assert.equal(h.tabList().length,0);
+    assert.equal(h.nodes['[data-member-monthly-tier-overview]'].attributes['aria-busy'],'true');
+    h.reads[1].finish({month:'2026-12',bookingEnabled:false,
+      tiers:tiers.map(t=>({...t,privileges:{pointTicketsPerUse:2}}))});
+    await current;
+    assert.match(h.root.textContent,/集點卡券每日最多使用/);
+    assert.doesNotMatch(h.root.textContent,/回饋好友時數/);
+    assert.equal(h.reads.length,2);
+  });
+}
