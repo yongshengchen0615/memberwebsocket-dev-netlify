@@ -5249,7 +5249,11 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
     reset search_path;
   `);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101171500_test_scheduled_line_booking.sql'),'utf8'));
+  const instruction=(r,d=destination)=>query('select public.test_line_booking_reader_instruction($1,$2,$3) v',[r,tenant,d]);
+  const previous=await instruction(round);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101205000_test_line_booking_reader_v2.sql'),'utf8'));
   for(const role of ['anon','authenticated','service_role']){
+    assert.equal(await query("select has_function_privilege($1,'public.test_line_booking_reader_instruction(uuid,uuid,uuid)','EXECUTE') v",[role]),false);
     assert.equal(await query("select has_function_privilege($1,'public.test_request_line_booking_confirmation(uuid,uuid,uuid,uuid,timestamptz,timestamp,text,uuid)','EXECUTE') v",[role]),false);
     assert.equal(await query("select has_function_privilege($1,'public.test_line_booking_review(uuid,jsonb)','EXECUTE') v",[role]),role==='service_role');
     assert.equal(await query("select has_table_privilege($1,'platform_private.test_line_booking_requests','INSERT') v",[role]),false);
@@ -5273,9 +5277,16 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   await assert.rejects(a.request(crypto.randomUUID()));
   await assert.rejects(a.request(tenant,crypto.randomUUID()));
   await assert.rejects(a.request(tenant,destination,'123'));
-  const instruction=(r,d=destination)=>query('select public.test_line_booking_reader_instruction($1,$2,$3) v',[r,tenant,d]);
   const task=await instruction(round);
-  assert.match(task,/LINE 唯讀查驗/);
+  assert.notEqual(task,previous);
+  assert.equal(task.split('。')[0],previous.split('。')[0].replace('v1','v2'));
+  assert.match(task,/^LINE 唯讀查驗 v2，範圍 [0-9a-f]{64}。/);
+  for(const rule of ['每屏一次','70%～80%','可辨識的重疊','不為整理報告回捲','跨日','不限時間',
+    '十碼','分界前最近五筆','引用只涵蓋','取消','不補第六筆','禁止猜碼','不抄原單']){
+    assert.ok(task.includes(rule),rule);
+  }
+  assert.equal(await instruction(round),task);
+  await assert.rejects(instruction(null),/SCHEDULE_INVALID_ROUND/);
   assert.ok(task.includes('"fixture"')&&!task.includes(a.code));
   assert.notEqual(await instruction(crypto.randomUUID()),task);
   await assert.rejects(instruction(round,crypto.randomUUID()));

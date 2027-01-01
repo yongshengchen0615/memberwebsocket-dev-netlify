@@ -73,5 +73,6 @@ test('AC-004 TEST-only migration and worker are excluded from the production rel
     const plan=loadReleasePlan(resolve(__dirname,'../..'),stage);
     assert.equal(plan.functions.includes('scheduled-line-booking'),stage==='testing');
     assert.equal(plan.migrations.some(m=>m.filename.endsWith('_test_scheduled_line_booking.sql')),stage==='testing');
+    assert.equal(plan.migrations.some(m=>m.filename.endsWith('_test_line_booking_reader_v2.sql')),stage==='testing');
   }
 });

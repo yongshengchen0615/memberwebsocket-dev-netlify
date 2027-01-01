@@ -431,7 +431,8 @@
     "20261231053844_line513_forwarding_only.sql",
     "20270101012500_mobilerun_same_room_continuation.sql",
     "20270101021000_mobilerun_defer_unposted.sql",
-    "20270101171500_test_scheduled_line_booking.sql"],
+    "20270101171500_test_scheduled_line_booking.sql",
+    "20270101205000_test_line_booking_reader_v2.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay", "scheduled-line-booking"],
   "functions": [
     "api",
