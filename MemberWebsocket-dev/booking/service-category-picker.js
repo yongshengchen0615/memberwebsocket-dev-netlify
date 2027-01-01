@@ -19,6 +19,9 @@
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
       }
+      // During native booking practice the visible guide owns scrolling to
+      // the next mandatory control. A service re-render must not pull it back.
+      if (window.NativeBookingPractice?.valid?.()) return;
       const body = heading.closest('.booking-selection-modal-body, #bookingAdminCrudModal .booking-admin-modal-card, .frontdesk-edit-fields');
       if (body) {
         const offset = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;

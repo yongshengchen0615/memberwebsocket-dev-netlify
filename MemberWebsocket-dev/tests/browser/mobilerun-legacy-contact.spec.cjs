@@ -250,221 +250,26 @@ test('AC-895-R4-09 reject uncertain acknowledgement, retain draft on reload and 
  expect(await page.evaluate(()=>window.writes.length)).toBe(2);
 });
 
-test('AC-513-GRANT-03 one-time TEST authorization uses selected merchant and exact codes, not a confirmation button',async({page})=>{
- await page.setContent('<dialog id="relay"></dialog>');
- await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
- await page.evaluate(()=>{
-  window.relayCalls=[];
-  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
-   window.relayCalls.push({action,body});
-   if(action.endsWith('.authorize'))return {grantId:'70000000-0000-4000-8000-000000000abc',expiresAt:'2099-01-01T00:00:00Z',count:2};
-   return {mode:'dedicated',configured:true,names:['合成櫃檯'],epoch:'e1',revision:'r1',activation:{state:'active',enabled:true}};
-  },{id:'fixture-selected-shop',slug:'fixture-business',name:'測試商家'});
- });
- const button=page.getByRole('button',{name:'建立一次性授權'});
- await button.click();
- await expect(page.getByText('請填入聊天室及不重複的完整識別碼。')).toBeVisible();
- await page.getByLabel('已授權聊天室完整名稱').fill('合成櫃檯');
- const codeField=page.getByLabel('已核對的 10 碼預約識別碼（空格分隔）');
- await expect(page.locator('#relay textarea')).toHaveCount(0);
- await expect(codeField).toHaveAttribute('type','text');
- await codeField.fill('0123456789 0123456789');
- await button.click();
- await expect(page.getByText('請填入聊天室及不重複的完整識別碼。')).toBeVisible();
- expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.endsWith('.authorize')).length)).toBe(0);
- await codeField.fill('0123456789 a123456789');
- await button.click();
- await expect(page.getByText('70000000-0000-4000-8000-000000000abc')).toBeVisible();
- await expect(page.getByText(/尚未確認預約或發送通知/)).toBeVisible();
- expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.endsWith('.authorize')))).toEqual([{
-  action:'platform.root.mobilerun.llm-supervised.authorize',
-  body:{tenantId:'fixture-selected-shop',business:'fixture-business',room:'合成櫃檯',codes:['0123456789','a123456789']}
- }]);
- expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.includes('confirm')).length)).toBe(0);
-});
-
-test('AC-513-EXEC-03 explicit TEST batch uses same scope and displays a stopped uncertain result',async({page})=>{
- await page.setContent('<dialog id="relay"></dialog>');
- await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
- await page.evaluate(()=>{
-  window.relayCalls=[];
-  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
-   window.relayCalls.push({action,body});
-   if(action.endsWith('.execute'))return {results:[
-    {code:'0123456789',status:'confirmed',noticeQueued:true},{code:'a123456789',status:'unknown'}]};
-   return {mode:'dedicated',configured:true,names:['合成櫃檯'],epoch:'e1',revision:'r1',activation:{state:'active',enabled:true}};
-  },{id:'fixture-selected-shop',slug:'fixture-business',name:'測試商家'});
- });
- const execute=page.getByRole('button',{name:'授權並由後端確認與通知',exact:true});
- await execute.click();
- await expect(page.getByText('請填入聊天室及不重複的完整識別碼。')).toBeVisible();
- await page.getByLabel('已授權聊天室完整名稱').fill('合成櫃檯');
- await page.getByLabel('已核對的 10 碼預約識別碼（空格分隔）').fill('0123456789 a123456789');
- await execute.click();
- await expect(page.getByText(/已確認且通知已排入：1 筆/)).toBeVisible();
- await expect(page.getByText(/先核對實際預約與通知紀錄/)).toBeVisible();
- expect(await page.evaluate(()=>window.relayCalls.filter(x=>x.action.endsWith('.execute')))).toEqual([{
-  action:'platform.root.mobilerun.llm-supervised.execute',
-  body:{tenantId:'fixture-selected-shop',business:'fixture-business',room:'合成櫃檯',codes:['0123456789','a123456789']}
- }]);
- await expect(execute).toBeDisabled();
-});
-
-test('AC513-HOURLY-BROWSER configured recognition displays one global hourly switch, no extra authorization, and preserves room settings',async({page})=>{
- await page.setViewportSize({width:320,height:740});
- await page.setContent('<dialog id="relay"></dialog>');
- await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
- await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
- await page.evaluate(()=>{
-  window.relayCalls=[];let hourly={enabled:false,revision:'r-hour-1',intervalMinutes:60};
-  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
-   window.relayCalls.push({action,body});
-   if(action.endsWith('.hourly')){hourly={...hourly,enabled:body.enabled,revision:'r-hour-2'};return hourly;}
-   return {configured:true,mode:'dedicated',names:['合成既有聊天室'],revision:'r-route',epoch:'e-route',testDispatchAvailable:true,activation:{state:'active',enabled:true},llmHourly:hourly};
-  },{id:'fixture-selected-shop',name:'測試商家',slug:'fixture'});
- });
- const toggle=page.getByRole('checkbox',{name:'每小時開機辨識（全站）'});
- await expect(toggle).toBeVisible();
- await expect(toggle).not.toBeChecked();
- await expect(page.getByRole('heading',{name:'一次性後端確認授權（TEST）'})).toHaveCount(0);
- await toggle.check();
- await expect(toggle).toBeChecked();
- await expect(page.getByRole('textbox',{name:'聊天室 1',exact:true})).toHaveValue('合成既有聊天室');
- expect(await page.evaluate(()=>window.relayCalls)).toEqual([
-  {action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-selected-shop',includeQuota:true}},
-  {action:'platform.root.mobilerun.settings.hourly',body:{tenantId:'fixture-selected-shop',enabled:true,revision:'r-hour-1'}}
- ]);
-});
-
-async function openRecognition(page,windows=null,saveMode='ok'){
- await page.setContent('<dialog id="relay" class="root-mobilerun-settings"></dialog>');
- await page.addStyleTag({content:fs.readFileSync(path.join(root,'platform/platform.css'),'utf8')});
- await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
- await page.evaluate(({windows,saveMode})=>{
-  window.relayCalls=[];
-  let hourly={enabled:windows!==null,revision:'r1',intervalMinutes:60,windows};
-  const route={configured:true,mode:'dedicated',names:['合成聊天室'],revision:'route',epoch:'epoch',testDispatchAvailable:true,activation:{state:'active',enabled:true}};
-  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
-   window.relayCalls.push({action,body});
-   if(action.endsWith('.hourly')){
-    if(saveMode==='conflict')throw Error('設定已更新');
-    if(saveMode==='pending')await new Promise(resolve=>{window.finishSave=resolve;});
-    hourly={enabled:body.enabled,revision:'r2',intervalMinutes:60,windows:body.windows};
-    return saveMode==='mismatch'?{...hourly,windows:null}:hourly;
-   }
-   if(action.endsWith('.saveEnabled'))route.names=body.names;
-   return {...route,llmHourly:hourly};
-  },{id:'fixture-shop',name:'合成店',slug:'fixture'});
- },{windows,saveMode});
- const editor=page.locator('.mobilerun-hourly-section');
- const enabled=editor.getByRole('checkbox',{name:'定時開機辨識（全站）'});
- await expect(enabled).toBeVisible();
- return {editor,enabled,custom:editor.getByRole('radio',{name:'自訂時段'}),allDay:editor.getByRole('radio',{name:'全天每小時'}),
-  save:editor.getByRole('button',{name:'儲存辨識設定'}),add:editor.getByRole('button',{name:'新增時段'}),
-  preview:editor.getByLabel('每日查驗時間'),field:(n,label)=>editor.getByLabel('時段 '+n+' '+label,{exact:true})};
-}
-
-test('AC516 daily preview uses Taiwan time, half-open adjacent windows and one explicit save on mobile',async({page})=>{
- await page.setViewportSize({width:320,height:740});
- const {editor,enabled,custom,allDay,save,add,preview,field}=await openRecognition(page,null,'pending');
- await expect(allDay).toBeChecked();
- await expect(enabled).not.toBeChecked();
- await expect(save).toBeDisabled();
- await expect(editor).toContainText('台灣時間');
- await expect(editor).toContainText('不會定時開機');
- await expect(editor).toContainText('轉傳');
- await expect(page.getByRole('heading',{name:'一次性後端確認授權（TEST）'})).toHaveCount(0);
- await page.getByRole('button',{name:'新增聊天室'}).click();
- const room=page.getByRole('textbox',{name:'聊天室 2',exact:true});
- await room.fill('未儲存聊天室');
- await enabled.check();
- await custom.check();
- await expect(preview).toHaveText('09:00、10:00、11:00、12:00、13:00、14:00、15:00、16:00、17:00、18:00');
- await field(1,'結束時間').fill('13:00');
- await add.click();
- await field(2,'開始時間').fill('13:00');
- await field(2,'結束時間').fill('19:00');
- await field(2,'間隔小時').fill('2');
- await expect(preview).toHaveText('09:00、10:00、11:00、12:00、13:00、15:00、17:00');
- expect(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
- expect(await page.evaluate(()=>window.relayCalls)).toEqual([{action:'platform.root.mobilerun.settings.read',body:{tenantId:'fixture-shop',includeQuota:true}}]);
- await save.click();
- await expect(save).toBeDisabled();
- await expect(enabled).toBeDisabled();
- await expect(field(1,'開始時間')).toBeDisabled();
- await page.evaluate(()=>window.finishSave());
- await expect(editor).toContainText('已儲存');
- await expect(save).toBeDisabled();
- await expect(room).toHaveValue('未儲存聊天室');
- expect(await page.evaluate(()=>window.relayCalls.slice(1))).toEqual([{action:'platform.root.mobilerun.settings.hourly',body:{
-  tenantId:'fixture-shop',enabled:true,revision:'r1',windows:[{start:'09:00',end:'13:00',intervalHours:1},{start:'13:00',end:'19:00',intervalHours:2}]
- }}]);
- await page.getByRole('button',{name:'重新讀取'}).click();
- await expect(field(2,'間隔小時')).toHaveValue('2');
- await allDay.check();
- await enabled.uncheck();
- await save.click();
- expect(await page.evaluate(()=>window.relayCalls.at(-1).body)).toEqual({tenantId:'fixture-shop',enabled:false,revision:'r2',windows:null});
-});
-
-test('AC516 rejects invalid windows and midnight overlaps, allows touching endpoints and keeps input order',async({page})=>{
- const {editor,preview,save,field,add}=await openRecognition(page,[{start:'21:30',end:'03:30',intervalHours:2}]);
- await expect(preview).toHaveText('01:30、21:30、23:30');
- await expect(save).toBeDisabled();
- await add.click();
- await field(2,'開始時間').fill('02:00');
- await field(2,'結束時間').fill('09:30');
- await expect(editor).toContainText('重疊');
- await expect(save).toBeDisabled();
- await field(2,'開始時間').fill('09:30');
- await expect(editor).toContainText('不可相同');
- await expect(save).toBeDisabled();
- await field(2,'開始時間').fill('');
- await expect(save).toBeDisabled();
- await field(2,'開始時間').fill('03:30');
- for(const value of ['','0','1.5','25']){
-  await field(2,'間隔小時').fill(value);
-  await expect(save).toBeDisabled();
- }
- await field(2,'間隔小時').fill('3');
- await expect(preview).toHaveText('01:30、03:30、06:30、21:30、23:30');
- await add.click();
- await editor.getByRole('button',{name:'刪除時段 3'}).click();
- expect(await page.evaluate(()=>window.relayCalls.length)).toBe(1);
- await save.click();
- await expect(editor).toContainText('已儲存');
- expect(await page.evaluate(()=>window.relayCalls.at(-1).body.windows)).toEqual([
-  {start:'21:30',end:'03:30',intervalHours:2},{start:'03:30',end:'09:30',intervalHours:3}
- ]);
-});
-
-test('AC516 disabling preserves overnight hours and ignoring a late save after access is revoked prevents redisplay',async({page})=>{
- const windows=[{start:'22:00',end:'05:00',intervalHours:2}];
- const {enabled,save}=await openRecognition(page,windows,'pending');
- await enabled.uncheck();
- await save.click();
- await expect(enabled).toBeDisabled();
- await page.evaluate(()=>{window.RootMobilerunSettings.sync([],false);window.finishSave();});
- await expect(page.locator('#relay')).toBeHidden();
- await expect(page.locator('#relay')).toBeEmpty();
- expect(await page.evaluate(()=>window.relayCalls.slice(1))).toEqual([{action:'platform.root.mobilerun.settings.hourly',
-  body:{tenantId:'fixture-shop',enabled:false,revision:'r1',windows}}]);
-});
-
-for(const mode of ['conflict','mismatch']){
- test('AC516 '+mode+' requires reload, independent route save does not submit or discard an edited schedule',async({page})=>{
-  const {editor,save,field}=await openRecognition(page,[{start:'09:00',end:'19:00',intervalHours:1}],mode);
-  await field(1,'間隔小時').fill('4');
-  await page.getByRole('button',{name:'新增聊天室'}).click();
-  await page.getByRole('textbox',{name:'聊天室 2',exact:true}).fill('合成第二聊天室');
-  await page.getByRole('button',{name:'儲存轉傳設定'}).click();
-  await expect(field(1,'間隔小時')).toHaveValue('4');
-  expect(await page.evaluate(()=>window.relayCalls.map(x=>x.action.split('.').at(-1)))).toEqual(['read','saveEnabled']);
-  await save.click();
-  await expect(editor).toContainText('請重新讀取');
-  await expect(save).toBeDisabled();
-  await page.getByRole('button',{name:'重新讀取'}).click();
-  await expect(field(1,'間隔小時')).toBeEnabled();
-  await expect(field(1,'間隔小時')).toHaveValue(mode==='conflict'?'1':'4');
+for(const legacy of [false,true]){
+ test('AC513-OFF forwarding controls only, no recognition or automated desk, legacy='+legacy,async({page})=>{
+  await page.setViewportSize({width:320,height:740});
+  await page.setContent('<dialog id="relay"></dialog>');
+  await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+  await page.evaluate(legacy=>{
+   window.relayCalls=[];
+   window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+    window.relayCalls.push({action,body});
+    return {mode:'dedicated',configured:true,names:['合成櫃檯'],epoch:'e1',revision:'r1',
+     activation:{state:'active',enabled:true},testDispatchAvailable:true,
+     ...(legacy?{llmHourly:{enabled:true,revision:'old',windows:null},desk:{chat:'舊設定',menu:'選單',limit:3,revision:'old'}}:{})};
+   },{id:'fixture-selected-shop',slug:'fixture-business',name:'測試商家'});
+  },legacy);
+  const dialog=page.locator('#relay');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('input').filter({hasNot:page.locator('button')}).first()).toBeAttached();
+  await expect(dialog.locator('input[type=text]').first()).toHaveValue('合成櫃檯');
+  await expect(dialog).not.toContainText(/辨識|第二支手機|批次確認|授權並由後端|一次性後端|查驗回覆|櫃檯官方帳號|自動確認/);
+  await expect(dialog.locator('.mobilerun-hourly-section,.mobilerun-schedule')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.relayCalls.map(c=>c.action))).toEqual(['platform.root.mobilerun.settings.read']);
  });
 }

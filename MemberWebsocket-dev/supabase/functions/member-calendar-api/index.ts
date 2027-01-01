@@ -1,3 +1,5 @@
+import { usableDatesEnabled, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, calendarOfferTickets, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { birthdayMonth } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
@@ -119,13 +121,6 @@ function activityUsageLabels(item: CalendarItem, titles: Map<string,string>, com
   return result;
 }
 
-function birthdayMonth(value: unknown): number {
-  const birthday = asText(value, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return 0;
-  const month = Number(birthday.slice(5, 7));
-  return Number.isInteger(month) && month >= 1 && month <= 12 ? month : 0;
-}
-
 function normalizedTierKeys(item: CalendarItem): string[] {
   const keys = Array.isArray(item.allowedTierKeys)
     ? item.allowedTierKeys.filter((key) => TIER_KEYS.includes(String(key) as typeof TIER_KEYS[number]))
@@ -156,88 +151,6 @@ function parseIsoDate(value: unknown): Date | null {
     && date.getUTCDate() === Number(match[3])
     ? date
     : null;
-}
-
-function toIsoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function isManagedEventTicketCalendarItem(item: CalendarItem): boolean {
-  if (String(item.itemType || "") !== "event") return false;
-  try {
-    const url = new URL(String(item.linkUrl || ""), "https://calendar.invalid/");
-    return url.searchParams.get("source") === "event-ticket-calendar"
-      && Boolean(asText(url.searchParams.get("eventTicketId"), 120));
-  } catch {
-    return false;
-  }
-}
-
-function holidayDateSet(items: CalendarItem[]): Set<string> {
-  const dates = new Set<string>();
-  for (const item of items) {
-    if (String(item.itemType || "") !== "holiday") continue;
-    const status = String(item.status || "");
-    if (status && status !== "active") continue;
-    const start = parseIsoDate(item.startsOn);
-    const end = parseIsoDate(item.endsOn || item.startsOn);
-    if (!start || !end || end < start) continue;
-    const current = new Date(start);
-    let guard = 0;
-    while (current <= end && guard < 370) {
-      dates.add(toIsoDate(current));
-      current.setUTCDate(current.getUTCDate() + 1);
-      guard += 1;
-    }
-  }
-  return dates;
-}
-
-function splitManagedEventAroundHolidays(item: CalendarItem, holidays: Set<string>): CalendarItem[] {
-  // All member-visible events (including ticket-synced events) yield to holidays.
-  const managedEventTicket = isManagedEventTicketCalendarItem(item);
-  if (String(item.itemType || "") !== "event") return [item];
-  const start = parseIsoDate(item.startsOn);
-  const end = parseIsoDate(item.endsOn || item.startsOn);
-  if (!start || !end || end < start) return [item];
-
-  const segments: CalendarItem[] = [];
-  let segmentStart = "";
-  let segmentEnd = "";
-  const current = new Date(start);
-  let guard = 0;
-
-  const pushSegment = () => {
-    if (!segmentStart) return;
-    segments.push({
-      ...item,
-      startsOn: segmentStart,
-      endsOn: segmentEnd === segmentStart ? "" : segmentEnd,
-      ...(managedEventTicket ? { calendarDisplaySourceId: String(item.calendarItemId || "") } : {}),
-    });
-    segmentStart = "";
-    segmentEnd = "";
-  };
-
-  while (current <= end && guard < 370) {
-    const date = toIsoDate(current);
-    if (holidays.has(date)) {
-      pushSegment();
-    } else {
-      if (!segmentStart) segmentStart = date;
-      segmentEnd = date;
-    }
-    current.setUTCDate(current.getUTCDate() + 1);
-    guard += 1;
-  }
-  pushSegment();
-  return segments;
-}
-
-function applyCalendarDisplayRules(items: CalendarItem[]): CalendarItem[] {
-  const holidays = holidayDateSet(items);
-  if (!holidays.size) return items;
-  return items.flatMap((item) => splitManagedEventAroundHolidays(item, holidays));
 }
 
 function includesDate(item: CalendarItem, date: string): boolean {
@@ -301,10 +214,18 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     }
 
     const action = asText(body.action, 80);
-    if (!["user.calendar.bootstrap", "user.calendar.date.details"].includes(action)) {
+    const activityTab = action === 'user.event.member-activities';
+    if (!activityTab && !["user.calendar.bootstrap", "user.calendar.date.details"].includes(action)) {
       return reply(origin, { ok:false,status:404,error:{ code:"ACTION_NOT_FOUND",message:"不支援的會員日曆操作。" } }, 404);
     }
-    if (asText(body.clientType, 20) !== "calendar") {
+    if (activityTab) {
+      if (body.action !== action || body.clientType !== 'event')
+        return reply(origin, {ok:false,status:400,error:{code:"CLIENT_TYPE_MISMATCH",message:"請從優惠券入口開啟會員活動。"}},400);
+      const shop = businessContext();
+      if (!shop?.slug || body.business !== shop.slug || shop.features?.events !== true || shop.features?.calendar !== true)
+        return reply(origin, {ok:false,status:403,error:{code:"FEATURE_DISABLED",message:"此商家未開放優惠券與會員活動。"}},403);
+    }
+    if (!activityTab && asText(body.clientType, 20) !== "calendar") {
       return reply(origin, { ok:false,status:400,error:{ code:"CLIENT_TYPE_MISMATCH",message:"此入口無法執行這項操作，請使用正確的入口。" } }, 400);
     }
     if (!asText(body.idToken, 10_000) && !asText(body.testSessionToken, 200)) {
@@ -338,11 +259,12 @@ serveBusiness('member-calendar-api',async (request: Request) => {
           "required_service_match_mode", "required_service_groups", "min_booking_amount_mode",
           "min_booking_amount", "min_booking_service_ids", "min_booking_party_size", "max_booking_party_size",
           "created_at", "updated_at", "audience_type", "audience_month", "source_event_ticket_id",
+          ...(usableDatesEnabled ? ["usable_dates"] : []),
         ].join(","))
         .in("status", ["active", "targeted"])
         .order("starts_on", { ascending:true })
         .order("created_at", { ascending:true }),
-      db.from("event_tickets")
+      activityTab ? {data:[],error:null,count:0} : usableDatesEnabled ? calendarOfferTickets(db) : db.from("event_tickets")
         .select("id,event_ticket_id,allowed_tier_keys,visibility_policy")
         .eq("status", "active")
         .is("deleted_at", null)
@@ -352,12 +274,23 @@ serveBusiness('member-calendar-api',async (request: Request) => {
       db.from("membership_tier_settings").select("tier_key,style_key"),
       loadVisibilityPolicy(db),
     ]);
-    if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error) {
+    if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error ||
+        (usableDatesEnabled && eventTicketsResult.count !== eventTicketsResult.data?.length)) {
       return reply(origin, { ok:false,status:500,error:{ code:"DATABASE_ERROR",message:"營運日曆暫時無法讀取。" } }, 500);
     }
 
     const memberBirthdayMonth = birthdayMonth(profile.birthday);
     const rows = (result.data || []).filter((row:any) => {
+      // Keep holidays until the existing display rules have split the ranges.
+      if (activityTab && row.item_type !== 'holiday') {
+        if (row.item_type !== 'event' || row.source_event_ticket_id) return false;
+        if (row.link_url) {
+          try {
+            const link = new URL(row.link_url, 'https://calendar.invalid/');
+            if (link.searchParams.get('source') === 'event-ticket-calendar') return false;
+          } catch { return false; }
+        }
+      }
       const audienceType = asText(row.audience_type || "all", 30);
       if (row.status === "targeted" && audienceType !== "birthday_month") return false;
       if (audienceType !== "birthday_month") return row.status === "active";
@@ -370,28 +303,31 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     // An active event ticket alone must never publish an activity to the calendar.
     const serviceTitles = new Map<string,string>((bookingServicesResult.data||[]).map((row:any)=>[String(row.id),String(row.title||'已停用項目')]));
     const completeTypes = completeBookingServiceTypes(bookingServicesResult.data,bookingServicesResult.count);
-    const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
-    const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
-    const calendarEntries = rows.map((row: any) => {
-      const item = calendarClient(row, tierSettingsResult.data || []);
-      if (item.itemType !== 'event') return item;
+    const eventByUuid = new Map<string,Json>();
+    const eventByCode = new Map<string,Json>();
+    for (const ticket of eventTicketsResult.data || []) {
+      eventByUuid.set(String(ticket.id),ticket);
+      eventByCode.set(String(ticket.event_ticket_id),ticket);
+    }
+    const calendarEntries = rows.flatMap((row: any) => {
+      const source = usableDatesEnabled ? calendarOfferSource(row,eventByUuid,eventByCode) : row;
+      if (!source) return [];
+      const item = calendarClient(source, tierSettingsResult.data || []);
+      if (item.itemType !== 'event') return [item];
       item.usageConditionLabels=activityUsageLabels(item,serviceTitles,completeTypes);
-      let linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''));
-      if (!linkedTicket) {
-        try {
-          const link = new URL(String(row.link_url || ''), 'https://calendar.invalid/');
-          if (link.searchParams.get('source') === 'event-ticket-calendar')
-            linkedTicket = eventByCode.get(String(link.searchParams.get('eventTicketId') || ''));
-        } catch { /* No ticket association: preserve the saved activity visibility rules. */ }
-      }
-      return linkedTicket ? {
+      if (usableDatesEnabled) return calendarOfferPeriods(item,source.usable_dates);
+      const linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''))
+        || eventByCode.get(calendarTicketCode(row.link_url));
+      const ticketTierKeys = Array.isArray(linkedTicket?.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [];
+      const entry = linkedTicket ? {
         ...item,
-        accent: resolveOfferAccent(AUTO_ACCENT, linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
+        accent: resolveOfferAccent(AUTO_ACCENT, ticketTierKeys, tierSettingsResult.data || []),
         accentMode: 'lowest_tier',
-        tierStyleKey: ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(linkedTicket.allowed_tier_keys, tierSettingsResult.data || []) : 'platinum'),
-        allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
+        tierStyleKey: ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(ticketTierKeys, tierSettingsResult.data || []) : 'platinum'),
+        allowedTierKeys: ticketTierKeys,
         visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
       } : item;
+      return [entry];
     });
     let items = calendarEntries.map((item) => decorateTierEligibility(item, profile));
     // Keep the response shape for existing clients, but never synthesize
@@ -403,6 +339,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     };
     items=items.flatMap(visibility);
     items = applyCalendarDisplayRules(items);
+    if (activityTab) return reply(origin, {ok:true,status:200,data:{items:items.filter(item=>item.itemType === 'event')}},200);
 
     if (action === "user.calendar.date.details") {
       const date = asText(body.date, 10);

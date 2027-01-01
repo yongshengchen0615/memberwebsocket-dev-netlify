@@ -1427,11 +1427,11 @@
         for(const field of practice.querySelectorAll('[data-field]')){
           if(field.querySelector('[data-birthday-open]')){
             field.querySelector('[data-birthday-open]').click();
-            for(const [part,value] of [['year','1990'],['month','06'],['day','15']]){const select=field.querySelector('[data-date-part="'+part+'"]');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));}
+            for(const [part,value] of [['month','06'],['day','15']]){const select=field.querySelector('[data-date-part="'+part+'"]');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));}
             field.querySelector('[data-birthday-confirm]').click();continue;
           }
           const c=field.querySelector('input');
-          if(c){if(c.type==='checkbox')c.checked=true;else c.value={surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習確認資料修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';c.dispatchEvent(new Event('input',{bubbles:true}));}
+          if(c){if(c.type==='checkbox')c.checked=true;else c.value={surname:'王',phone:'0912000000',reason:'練習確認資料修改',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[field.dataset.field]||'sample';c.dispatchEvent(new Event('input',{bubbles:true}));}
           else if(field.querySelector('select')){const sel=field.querySelector('select');sel.selectedIndex=1;sel.dispatchEvent(new Event('change',{bubbles:true}));}
           else field.querySelector('button:not([hidden]):not(:disabled)')?.click();
         }
@@ -1691,7 +1691,7 @@
   async function memberProfileCase() {
     const data = state.bootstrap || await requestCore('user.member.bootstrap', {});
     const profile = data && data.profile || {};
-    const complete = Boolean(profile.memberCode && profile.profileComplete && profile.surname && ['mr', 'ms'].includes(String(profile.salutation || '')) && profile.birthday && profile.phone);
+    const complete = Boolean(profile.memberCode && profile.profileComplete && profile.surname && ['mr', 'ms'].includes(String(profile.salutation || '')) && profile.phone);
     const actual = {
       memberCodePresent: Boolean(profile.memberCode),
       profileComplete: Boolean(profile.profileComplete),
@@ -1701,8 +1701,8 @@
       tierPresent: Boolean(profile.tierKey && profile.tier)
     };
     return complete
-      ? pass('測試會員具備正式會員功能需要的完整個人資料。', { memberCodePresent: true, profileComplete: true, honorificComplete: true, birthdayPresent: true, phonePresent: true }, actual)
-      : fail('測試會員個人資料不完整，可能造成其他用戶端功能異常。', { memberCodePresent: true, profileComplete: true, honorificComplete: true, birthdayPresent: true, phonePresent: true }, actual);
+      ? pass('測試會員具備正式會員功能需要的完整個人資料。', { memberCodePresent: true, profileComplete: true, honorificComplete: true, phonePresent: true }, actual)
+      : fail('測試會員個人資料不完整，可能造成其他用戶端功能異常。', { memberCodePresent: true, profileComplete: true, honorificComplete: true, phonePresent: true }, actual);
   }
 
   async function waitForModalState(modal, shouldBeOpen, timeoutMs) {
@@ -2147,7 +2147,7 @@
         const modal = document.getElementById('allProfileEditModal');
         return modal && !modal.classList.contains('hidden') ? modal : null;
       }, 3000));
-      actual.fieldsPresent = ['allProfileSurname','allProfileSalutation','allProfileBirthday','allProfilePhone']
+      actual.fieldsPresent = ['allProfileSurname','allProfileSalutation','allProfileBirthdayMonth','allProfileBirthdayDay','allProfilePhone']
         .every(id => Boolean(document.getElementById(id)));
       actual.reasonRequired = document.getElementById('allProfileReason')?.required === true;
       if (actual.editorOpened) {
@@ -3414,7 +3414,7 @@
 
       setFieldValue(fields.surname, '測');
       setFieldValue(fields.salutation, 'mr');
-      setFieldValue(fields.birthday, '1990-01-15');
+      setFieldValue(fields.birthday, '01-15');
       setFieldValue(fields.country, '+886');
       setFieldValue(fields.phone, '0912345678');
       checkbox.checked = false;
@@ -3437,7 +3437,7 @@
     } finally {
       fields.surname.value = previous.surname;
       fields.salutation.value = previous.salutation;
-      fields.birthday.value = previous.birthday;
+      setFieldValue(fields.birthday, previous.birthday);
       fields.country.value = previous.country;
       fields.phone.value = previous.phone;
       checkbox.checked = previous.checked;

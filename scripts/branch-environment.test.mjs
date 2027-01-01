@@ -42,9 +42,9 @@ test('AC-007: the outer config.json is deleted and each scoped profile retains 3
   assert.equal(runtime.__environmentNotes,undefined,'authoring notes must not reach published client');
   assert.equal(runtime.supabaseUrl,'https://'+project+'.supabase.co');
   assert.equal(runtime.supabaseFunctionUrl,runtime.supabaseUrl+'/functions/v1/api');
-  assert.equal(Object.keys(runtime).length,branch==='master'?9:11);
+  assert.equal(Object.keys(runtime).length,branch==='master'?10:11);
   const {__environmentNotes,...profile}=source;
-  assert.deepEqual(runtime,branch==='master'?profile:{...profile,pricePublishing:true,mobilerunReplySettingsPreview:true});
+  assert.deepEqual(runtime,branch==='master'?{...profile,pricePublishing:true}:{...profile,pricePublishing:true,mobilerunReplySettingsPreview:true});
  }
 });
 
@@ -127,6 +127,17 @@ test('AC-001/002: complete bundles contain only their branch project including r
    const config=JSON.parse(readFileSync(path.join(output,'config.json'),'utf8'));
    assert.equal(config.supabaseUrl,'https://'+ref+'.supabase.co');
    assert.equal(config.__environmentNotes,undefined,'authoring notes must not leak to Netlify');
+   // AC511: the normal release must expose the same price editor and confirmed
+   // quotes as TEST without enabling the device relay or a preview API.
+   assert.equal(config.pricePublishing, true, branch);
+   assert.equal(config.mobilerunReplySettingsPreview, branch==='master' ? undefined : true);
+   assert.equal(config.bookingPreviewApis, undefined);
+   for (const page of ['admin', 'booking', 'member', 'points', 'event', 'calendar']) {
+     const html = readFileSync(path.join(output,page,'index.html'),'utf8');
+     const block = html.match(/<script id="memberwebsocket-public-config" type="application\/json">([^<]*)<\/script>/);
+     assert.ok(block, page);
+     assert.deepEqual(JSON.parse(block[1]), config, branch+' '+page);
+   }
    const bookingHtml=readFileSync(path.join(output,'booking/index.html'),'utf8');
    assert.equal(bookingHtml.includes('data-hide-member-edit="true"'),branch==='master','hide member edit only on production');
    assert.equal(bookingHtml.includes('可用的修改、取消'),branch!=='master','keep the action hint consistent');
@@ -228,7 +239,7 @@ test('AC-CONFIG-FOLDER-001: build never reads the outer legacy config.json',()=>
    cpSync(path.join(repo,name),path.join(fixture,name),{recursive:true,filter:p=>!p.split(path.sep).includes('node_modules')});
   writeFileSync(path.join(fixture,'MemberWebsocket-dev/config.json'),'NOT VALID JSON AND MUST NEVER BE READ');
   for(const [branch,context,expected] of [
-    ['master','production',environmentProfile('master')],
+    ['master','production',{...environmentProfile('master'),pricePublishing:true}],
     ['Integrated-Marketing-Platform','branch-deploy',{...environmentProfile('Integrated-Marketing-Platform'),pricePublishing:true,mobilerunReplySettingsPreview:true}]
   ]){
     const run=spawnSync(process.execPath,['scripts/build-site.mjs'],{

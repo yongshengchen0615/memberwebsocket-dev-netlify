@@ -100,6 +100,7 @@ for (const surface of ['booking','member','points','event']) {
     const release = new Promise(resolve=>{finish=resolve;});
     await isolate(page,calls,release);
     await page.setViewportSize({width:390,height:844});
+    if (scenario==='retry') await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
     await page.goto(site+'/'+surface+'/?business=fixture-shop');
     const launch = page.locator('#openMemberTour');
     const notice = page.locator(surface==='booking'?'#nativeBookingPracticeNotice':'#nativePagePracticeNotice');
@@ -124,6 +125,16 @@ for (const surface of ['booking','member','points','event']) {
     const expected = surface==='booking'?[true,true,true,false]:surface==='event'?[true,true]:[true,true,true];
     expect(await active(page,surface)).toEqual(expected);
     const general = widget.locator('button[data-tier-key="general"]');
+    if (surface!=='booking') {
+      await expect(general).toHaveAttribute('data-native-practice-target','true');
+      const hint=page.locator('#nativePracticeStep');
+      await expect(hint).toBeVisible();
+      expect(await hint.evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return box.left>=0 && box.right<=innerWidth && el.scrollWidth<=el.clientWidth;
+      })).toBe(true);
+    }
+    if(surface==='booking')await page.locator('[data-booking-practice-path="tier"]').click();
     await general.click();
     await expect(general).toHaveAttribute('aria-pressed','true');
     await details.nth(1).locator('summary').click();
@@ -136,6 +147,7 @@ for (const surface of ['booking','member','points','event']) {
       await expect(tabs).toHaveCount(0);
       await notice.getByRole('button',{name:'結束教學'}).click();
       await expect(notice).toHaveCount(0);
+      await expect(page.locator('[data-native-practice-target],#nativePracticeStep')).toHaveCount(0);
       expect(await active(page,surface)).toEqual(expected.map(()=>false));
       await expect(overview).toHaveAttribute('aria-busy','true');
     } finally { finish(scenario==='success'?200:503); }
@@ -160,6 +172,7 @@ for (const surface of ['booking','member','points','event']) {
     if (scenario==='restart') {
       await launch.click();
       await expect(notice).toBeVisible();
+      if(surface==='booking')await page.locator('[data-booking-practice-path="tier"]').click();
       expect(await active(page,surface)).toEqual(expected);
       await expect(tabs).toHaveCount(0);
     }

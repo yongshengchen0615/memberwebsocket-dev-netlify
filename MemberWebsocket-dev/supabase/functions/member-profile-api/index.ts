@@ -1,3 +1,4 @@
+import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { currentTaipeiMonth, monthlyTierBounds, buildMonthlyTierOverview, collectAllMonthlyRows } from '../_shared/monthly-tier-benefits.mjs';
 import { requireMemberOaBeforeActivation, memberOaGuidance, strictLineAccessToken } from '../_shared/member-oa-registration-gate.mjs';
@@ -90,7 +91,8 @@ async function ensureMember(supabase: SupabaseClient, identity: Identity): Promi
 }
 // Catalogue reads must never auto-register members or touch last_login_at.
 async function existingMemberForCatalogue(supabase: SupabaseClient, identity: Identity): Promise<any> {
-  const result = await supabase.from("members").select("*").eq("line_user_id", identity.lineUserId).maybeSingle();
+  // Only membership state and current terms-consent fields are needed here.
+  const result = await supabase.from("members").select("id,status,membership_status,is_test_account,joined_at,created_at").eq("line_user_id", identity.lineUserId).maybeSingle();
   if (result.error) throw new ApiError(503, "MEMBER_READ_UNAVAILABLE", "會員資料暫時無法讀取。");
   if (!result.data) throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先完成會員申請。");
   return result.data;
@@ -144,8 +146,8 @@ function ensureProfileEditable(member: any): void {
 }
 
 function memberProfileComplete(member: any): boolean {
-  return member.membership_status === "active" && Boolean(member.birthday
-    && isValidPhone(normalizePhone(member.phone)) && asText(member.surname,40)
+  return member.membership_status === "active" && Boolean(
+    isValidPhone(normalizePhone(member.phone)) && asText(member.surname,40)
     && ["mr","ms"].includes(asText(member.salutation,10).toLowerCase()));
 }
 async function profileFor(supabase: SupabaseClient, member: any, includeTierPresentations = false): Promise<Json> {
@@ -164,7 +166,7 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     referralRewardsEnabled: typeof businessContext !== "function" || !businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral"),
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
-    birthday: member.birthday || "",
+    birthday: memberBirthdayValue(member.birthday),
     phone: normalizePhone(member.phone) || member.phone || "",
     phoneVerified: Boolean(member.phone_verified_at && member.phone_verified_e164 === normalizePhone(member.phone)),
     phoneVerificationRequired: requirePhoneOtp(),
@@ -258,6 +260,18 @@ function phoneVerificationCountryCodes(): string[] {
     ? [...BIRD_DEFAULT_SMS_CODES] : ["+886"];
   return [...new Set(explicit.split(",").map(s => s.trim()).filter(code => KNOWN_PHONE_COUNTRY_CODES.has(code)))];
 }
+// Compare TEST's startup policy with the first authorized bootstrap in this
+// isolate. Only known categories and selector codes may reach the server log.
+let checkMemberSmsPolicy = env("SUPABASE_URL") === "https://bmwhojszsnxliekkhrka.supabase.co";
+function reportTestSmsPolicy(stage: "boot" | "bootstrap", required: boolean, codes: unknown) {
+  const configured = (env("PHONE_VERIFY_PROVIDER") || "twilio").toLowerCase();
+  const provider = configured === "bird" || configured === "twilio" ? configured : "other";
+  const source = env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") ? "explicit"
+    : env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES") ? "legacy" : "default";
+  const regions = Array.isArray(codes) ? BIRD_DEFAULT_SMS_CODES.filter(code => codes.includes(code)).join(",") || "none" : "absent";
+  console.info(`member_sms_policy_test_v1 ${stage} provider=${provider} source=${source} required=${required} regions=${regions}`);
+}
+if (checkMemberSmsPolicy) reportTestSmsPolicy("boot", requirePhoneOtp(), phoneVerificationCountryCodes());
 function checkSmsCountry(phone: string): void {
   const country = [...KNOWN_PHONE_COUNTRY_CODES].sort((a, b) => b.length - a.length).find(code => phone.startsWith(code));
   if (!country || !phoneVerificationCountryCodes().includes(country)) {
@@ -627,11 +641,16 @@ serveBusiness('member-profile-api',async (request: Request) => {
         ? await termsForMember(supabase, member) : initialConsent;
       const firstScreen = compactCandidate && profile.profileComplete === true && profile.membershipRequired === false && !consent.consentRequired;
       const base = { profile, phoneVerificationRequired: requirePhoneOtp(), consentRequired: consent.consentRequired };
-      return response(origin, { ok: true, status: 200, data: firstScreen ? base : {
+      const result = response(origin, { ok: true, status: 200, data: firstScreen ? base : {
         ...base, terms: consent.terms,
         memberOa: memberOaGuidance({ tenant: businessContext(), expectedChannelId: env("LINE_MEMBER_CHANNEL_ID") || "2010787602",
           member, verifiedBindingsJson: env("MEMBER_OA_VERIFIED_LINKS_JSON") }),
       } });
+      if (checkMemberSmsPolicy) {
+        checkMemberSmsPolicy = false;
+        reportTestSmsPolicy("bootstrap", base.phoneVerificationRequired, profile.phoneVerificationCountryCodes);
+      }
+      return result;
     }
     if (action === "user.member.phone.send") {
       if (member.membership_status === "active" && normalizePhone(body.phone) !== normalizePhone(member.phone)) ensureProfileEditable(member);
@@ -664,20 +683,14 @@ serveBusiness('member-profile-api',async (request: Request) => {
       throw new ApiError(400, "PROFILE_FIELDS_REQUIRED", "請提供要修改的會員資料。");
     }
 
-    const birthday = hasBirthday ? asText(body.birthday, 20) : asText(member.birthday, 20);
+    const currentBirthday = memberBirthdayValue(member.birthday);
+    const birthday = hasBirthday ? body.birthday : currentBirthday;
     const phone = hasPhone ? normalizePhone(body.phone) : normalizePhone(member.phone);
     const surname = hasSurname ? asText(body.surname, 40) : asText(member.surname, 40);
     const salutation = hasSalutation ? asText(body.salutation, 10).toLowerCase() : asText(member.salutation, 10).toLowerCase();
 
-    if (hasBirthday) {
-      const parsedBirthday = /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? new Date(`${birthday}T00:00:00Z`) : null;
-      const today = new Date();
-      const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-      if (!parsedBirthday || Number.isNaN(parsedBirthday.getTime())
-          || parsedBirthday.toISOString().slice(0, 10) !== birthday
-          || parsedBirthday.getTime() > todayUtc || birthday < "1900-01-01") {
-        throw new ApiError(400, "INVALID_BIRTHDAY", "請選擇正確的出生年月日，生日不可晚於今天。");
-      }
+    if (!isMemberBirthdayInput(birthday)) {
+      throw new ApiError(400, "INVALID_BIRTHDAY", "請選擇正確的生日月、日，或兩欄都留空。");
     }
     if (hasPhone && !isValidPhone(phone)) throw new ApiError(400, "INVALID_PHONE", "請選擇國碼並填寫正確的電話號碼。");
     const phoneChanged = hasPhone && phone !== normalizePhone(member.phone);
@@ -692,8 +705,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
     if (hasSalutation) { patch.salutation = salutation; profileFields.push("salutation"); }
 
     const mergedComplete = Boolean(
-      birthday
-      && isValidPhone(phone)
+      isValidPhone(phone)
       && surname
       && ["mr", "ms"].includes(salutation)
     );
@@ -747,7 +759,9 @@ serveBusiness('member-profile-api',async (request: Request) => {
     // Active profile modifications are one confirmation: all four fields share
     // one cooldown, one reason and one DB transaction. Validate eligibility
     // before consuming an SMS code; recheck under the database row lock.
-    const changed = (hasBirthday && birthday !== String(member.birthday || ""))
+    const sameBirthday = birthday === currentBirthday
+      || (birthday.length === 5 && birthday === currentBirthday.slice(-5));
+    const changed = (hasBirthday && !sameBirthday)
       || (hasPhone && phoneChanged)
       || (hasSurname && surname !== asText(member.surname, 40))
       || (hasSalutation && salutation !== asText(member.salutation, 10).toLowerCase());

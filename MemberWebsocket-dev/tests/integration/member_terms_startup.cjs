@@ -66,6 +66,7 @@ async function start(consentRequired, options = {}) {
         if (typeof options.bootstrapResult === 'function') return options.bootstrapResult(bootstrapCount);
         return { profile: currentProfile, terms, consentRequired };
       }
+      if (action === 'user.member.card.open' && options.cardOpenResult) return options.cardOpenResult();
       if (action === 'user.member.terms.accept') {
         if (typeof options.termsAcceptResult === 'function') return options.termsAcceptResult(payload);
         return { profile: currentProfile, terms };
@@ -74,6 +75,7 @@ async function start(consentRequired, options = {}) {
         if (typeof options.profileSaveResult === 'function') return options.profileSaveResult(payload);
         return { profile: { ...currentProfile, profileComplete: true, membershipRequired: false } };
       }
+      if (action === 'user.member.card.open' && options.recordCardOpen) return { recorded: true };
       if (action === 'user.member.phone.send' && options.phoneSendResult) return options.phoneSendResult(payload);
       if (action === 'user.member.oa.check' && options.oaCheck) return options.oaCheck();
       throw new Error(`Unexpected action: ${action}`);
@@ -83,6 +85,7 @@ async function start(consentRequired, options = {}) {
   if (options.asyncFeedback) w.AsyncActionFeedback = options.asyncFeedback;
   if (options.liff) w.liff = options.liff;
   w.eval(memberPhone);
+  w.eval(fs.readFileSync(path.join(root,'member/profile-birthday-edit.js'),'utf8'));
   if (options.loadProfileExtension) w.eval(profileExtension);
   if(options.loadTour){
     Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});
@@ -309,7 +312,7 @@ test('pending member submits terms through canonical app flow even with profile 
     const saves = calls.filter((call) => call.action === 'user.member.profile.save');
     assert.equal(saves.length, 1);
     assert.deepEqual(JSON.parse(JSON.stringify(saves[0].payload)), {
-      birthday: '1990-01-01',
+      birthday: '01-01',
       phone: '+886912345678',
       surname: '林',
       salutation: 'mr',
@@ -373,33 +376,83 @@ test('realtime member view transitions keep the actual manual tutorial reachable
  }finally{dom.window.close()}
 });
 
+for (const moveHint of [false,true]) test('AC961 signup invalid practice exit preserves only original descriptions, move hint='+moveHint,async()=>{
+ const profile={lineUserId:'DEMO-SIGNUP-GUIDE-CLEANUP',profileComplete:false,membershipRequired:true};
+ const {dom,w,calls}=await start(false,{profile,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile,terms,phoneVerificationRequired:true})});
+ try {
+  const d=w.document,el=id=>d.getElementById(id),surname=el('profileSurname');
+  await new Promise(resolve=>setTimeout(resolve,25));
+  surname.setAttribute('aria-describedby','profileFormMessage');
+  surname.value='草稿';
+  el('profileSetupView').querySelector('[data-user-tour-open]').click();
+  // A premature form submit cannot reach the underlying handler. The active
+  // surname field still reports its own guided validation on Enter.
+  const premature=new w.Event('submit',{bubbles:true,cancelable:true});
+  el('profileForm').dispatchEvent(premature);
+  assert.equal(premature.defaultPrevented,true);
+  assert.equal(el('profileInlineValidation'),null);
+  surname.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage memberTourDescription profileInlineValidation');
+  assert.equal(surname.getAttribute('aria-invalid'),'true');
+  if (moveHint) {
+   el('profileBirthdayPickerButton').click();
+   assert.equal(el('profileBirthdayMonth').dataset.nativePracticeTarget,'true');
+   assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage profileInlineValidation');
+  }
+  el('memberTourDismiss').click();
+  assert.equal(surname.getAttribute('aria-describedby'),'profileFormMessage');
+  assert.equal(surname.hasAttribute('aria-invalid'),false);
+  assert.equal(surname.value,'草稿');
+  assert.equal(d.querySelector('[aria-describedby~="memberTourDescription"]:not(#memberTourDialog),[data-native-practice-target],#profileInlineValidation'),null);
+  assert.deepEqual(calls.filter(call=>call.action!=='user.member.bootstrap'),[]);
+ } finally {dom.window.close();}
+});
+
 test('R3 native signup practice uses original birthday, phone, terms and submit without real SMS or profile save', async()=>{
  const pending={lineUserId:'DEMO-NATIVE-SIGNUP',profileComplete:false,membershipRequired:true};
  const {dom,w,calls}=await start(false,{profile:pending,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true})});
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
+ const target=()=>Array.from(d.querySelectorAll('[data-native-practice-target]'),el=>el.id);
  try{
   await tick();get('profileSurname').value='未送草稿';get('profileSalutation').value='ms';get('profilePhone').value='0912-345-678';get('profileBirthday').value='1990-01-01';
   const original=['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value);
   const beforeWrites=calls.filter(c=>c.action!=='user.member.bootstrap').length;
   get('profileSetupView').querySelector('[data-user-tour-open]').click();
+  assert.deepEqual(target(),['profileSurname']);
   assert.equal(Boolean(get('app').inert),false,'native form remains usable');assert.equal(get('memberPractice').hidden,true,'no replacement form');assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(get('memberTourDialog').classList.contains('hidden'),false);
   get('profileForm').requestSubmit();await tick();assert.equal(get('profileSetupView').classList.contains('hidden'),false,'incomplete fields may not finish practice');
   get('profileSurname').value='練習';get('profileSurname').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.deepEqual(target(),['profileSalutation']);
   get('profileSalutation').value='mr';get('profileSalutation').dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.deepEqual(target(),['profilePhone']);
+  assert.match(get('memberTourDescription').textContent,/生日可留白/);
   get('profileBirthdayPickerButton').click();assert.equal(get('profileBirthdayPickerModal').classList.contains('hidden'),false,'original picker opened');
-  assert.equal(get('confirmProfileBirthdayPicker').disabled,true);
-  for(const [id,value] of [['profileBirthdayYear','1991'],['profileBirthdayMonth','02'],['profileBirthdayDay','03']]){get(id).value=value;get(id).dispatchEvent(new w.Event('change',{bubbles:true}));}
-  get('confirmProfileBirthdayPicker').click();assert.equal(get('profileBirthday').value,'1991-02-03');
+  assert.deepEqual(target(),['profileBirthdayMonth']);
+  assert.equal(get('profileBirthdayDay').disabled,true);
+  assert.equal(get('confirmProfileBirthdayPicker').disabled,false,'empty birthday allowed');
+  for(const [id,value,next] of [['profileBirthdayMonth','02','profileBirthdayDay'],['profileBirthdayDay','03','confirmProfileBirthdayPicker']]){
+    get(id).value=value;
+    get(id).dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.deepEqual(target(),[next]);
+    assert.equal(get('confirmProfileBirthdayPicker').disabled,id==='profileBirthdayMonth');
+  }
+  get('confirmProfileBirthdayPicker').click();assert.equal(get('profileBirthday').value,'02-03');
+  assert.deepEqual(target(),['profilePhone']);
   get('profileCountryCode').value='+886';get('profilePhone').value='0912000000';get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.deepEqual(target(),['profilePhoneSendCodeButton']);
   get('profilePhoneSendCodeButton').click();await tick();assert.match(get('profilePhoneVerificationMessage').textContent,/模擬/);
+  assert.deepEqual(target(),['profilePhoneCode']);
   get('profilePhoneCode').value='000000';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));
   get('joinTermsAccepted').checked=true;get('joinTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));await tick();
   get('profileForm').requestSubmit();await tick();assert.doesNotMatch(get('memberTourTitle').textContent,/模擬加入完成/,'wrong practice OTP must not finish');
-  get('profilePhoneCode').value='123456';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));get('profileForm').requestSubmit();await tick();
+  get('profilePhoneCode').value='123456';get('profilePhoneCode').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.deepEqual(target(),['saveProfileButton']);get('profileForm').requestSubmit();await tick();
   assert.match(get('memberTourTitle').textContent,/模擬加入完成/);get('profileForm').requestSubmit();await tick();
   assert.equal(calls.filter(c=>c.action!=='user.member.bootstrap').length,beforeWrites,'no real SMS, profile or notification calls');
   assert.equal(get('memberView').classList.contains('hidden'),true,'no real join or navigation');
-  get('memberTourDismiss').click();assert.deepEqual(['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value),original);
+  assert.deepEqual(target(),['memberTourDismiss']);
+  get('memberTourDismiss').click();assert.deepEqual(target(),[]);
+  assert.deepEqual(['profileSurname','profileSalutation','profileBirthday','profileCountryCode','profilePhone','profilePhoneCode'].map(id=>get(id).value),original);
   assert.equal(get('profileSetupView').classList.contains('hidden'),false);assert.equal(get('memberTourDialog').classList.contains('hidden'),true);
  }finally{dom.window.close();}
 });
@@ -408,20 +461,25 @@ test('R3 native renewed terms practice exercises original checkbox and confirmat
  const member={lineUserId:'DEMO-NATIVE-TERMS',profileComplete:true,membershipRequired:false};
  const {dom,w,calls}=await start(true,{profile:member,loadTour:true,loadNativeSignup:true,bootstrapResult:()=>({profile:member,terms,consentRequired:true})});
  const d=w.document,get=id=>d.getElementById(id),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
+ const target=()=>Array.from(d.querySelectorAll('[data-native-practice-target]'),el=>el.id);
  try{
   await tick();const original=get('renewTermsAccepted').checked;get('termsRenewView').querySelector('[data-user-tour-open]').click();
+  assert.deepEqual(target(),['renewTermsAccepted']);
   assert.equal(Boolean(get('app').inert),false);assert.equal(get('memberPractice').hidden,true);assert.equal(get('memberTourDialog').getAttribute('role'),'region');assert.equal(get('memberTourDialog').classList.contains('hidden'),false);
   get('renewTermsForm').requestSubmit();await tick();assert.doesNotMatch(get('memberTourTitle').textContent,/模擬同意完成/);
-  get('renewTermsAccepted').checked=true;get('renewTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));get('renewTermsForm').requestSubmit();await tick();
+  get('renewTermsAccepted').checked=true;get('renewTermsAccepted').dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.deepEqual(target(),['renewTermsButton']);get('renewTermsForm').requestSubmit();await tick();
   assert.match(get('memberTourTitle').textContent,/模擬同意完成/);assert.equal(calls.filter(c=>c.action==='user.member.terms.accept').length,0);assert.equal(get('memberView').classList.contains('hidden'),true);
-  get('memberTourDismiss').click();assert.equal(get('renewTermsAccepted').checked,original);assert.equal(get('termsRenewView').classList.contains('hidden'),false);
+  assert.deepEqual(target(),['memberTourDismiss']);
+  get('memberTourDismiss').click();assert.deepEqual(target(),[]);
+  assert.equal(get('renewTermsAccepted').checked,original);assert.equal(get('termsRenewView').classList.contains('hidden'),false);
  }finally{dom.window.close();}
 });
 
 test('AC898-008: actual enrollment page prevents an unavailable SMS region, normalizes a legal phone, and preserves cooldown',{timeout:5000},async()=>{
  const completed=Promise.withResolvers();
  const asyncFeedback={begin(label){if(label==='正在發送手機驗證碼…')return ()=>completed.resolve();return ()=>{};}};
- const pending={profileComplete:false,membershipRequired:true,phoneVerificationCountryCodes:['+886','+86','+852','+853','+65','+60']};
+ const pending={profileComplete:false,membershipRequired:true,phoneVerificationCountryCodes:['+886','+86','+852','+65','+60']};
  const {dom,w,calls}=await start(false,{profile:pending,loadProfileExtension:true,
   bootstrapResult:()=>({profile:pending,terms,phoneVerificationRequired:true}),
   phoneSendResult:()=>({sent:true,retryAfterSeconds:120}),asyncFeedback});
@@ -430,8 +488,11 @@ test('AC898-008: actual enrollment page prevents an unavailable SMS region, norm
  const choose=(code,value)=>{get('profileCountryCode').value=code;get('profileCountryCode').dispatchEvent(new w.Event('change',{bubbles:true}));
   get('profilePhone').value=value;get('profilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));};
  try{
-  assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent,/未開放簡訊/);
-  choose('+81','09012345678');send.click();
+  assert.deepEqual(Array.from(get('profileCountryCode').options,o=>o.value),['+886','+86','+852','+853','+65','+60']);
+  assert.match(get('profileCountryCode').querySelector('option[value="+853"]').textContent,/未開放簡訊/);
+  choose('+853','61234567');send.click();
+  assert.match(get('profilePhoneVerificationMessage').textContent,/尚未開放/);
+  choose('+886','+819012345678');send.click();
   assert.match(get('profilePhoneVerificationMessage').textContent,/尚未開放/);
   assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,0);
   choose('+60','011-12345678');send.click();
@@ -470,7 +531,8 @@ test('AC444-001 first missing signup field returns focus and highlights its enti
   submit();expectError('profileSurname','.profile-field',/姓氏/);
   change('profileSurname','王');assert.notEqual(el('profileSurname').getAttribute('aria-invalid'),'true');
   submit();expectError('profileSalutation','.profile-field',/稱謂/);
-  change('profileSalutation','mr');submit();expectError('profileBirthdayPickerButton','.profile-field',/生日/);
+  change('profileSalutation','mr');submit();expectError('profilePhone','.profile-field',/電話號碼/);
+  change('profileBirthday','02-30');submit();expectError('profileBirthdayPickerButton','.profile-field',/生日/);
   assert.ok(el('profileBirthdayPickerButton').getAttribute('aria-describedby').includes('profileBirthdayHint'));
   change('profileBirthday','1990-01-15');submit();expectError('profilePhone','.profile-field',/電話號碼/);
   change('profilePhone','0912345678');submit();expectError('joinTermsAccepted','.terms-box',/同意會員條款/);
@@ -496,6 +558,138 @@ test('AC444-002 OTP signup focuses the usable action or phone when cooldown disa
  }finally{dom.window.close();}
 });
 
+const legacyMember = { ...profile, lineUserId:'first-member', phone:'+819012345678', phoneVerified:true,
+  phoneVerificationRequired:true, surname:'陳', salutation:'mr', birthday:'05-12' };
+const otherMember = { ...profile, lineUserId:'next-member', phone:'+886912345678', surname:'李', salutation:'ms' };
+async function startProfileEdit(t, options = {}) {
+  const fixture = await start(false, { profile:legacyMember, loadTour:true, loadNativeMember:true, loadProfileExtension:true, recordCardOpen:true, ...options });
+  const {w, dom} = fixture, get = id => w.document.getElementById(id);
+  t.after(() => dom.window.close());
+  const open = async () => { get('editAllProfileButton').click(); await new Promise(setImmediate); };
+  const submit = () => get('allProfileEditForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  const ready = profile => w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile}}));
+  return {...fixture,get,open,submit,ready};
+}
+
+function assertProfileCleared(get) {
+  assert.equal(get('allProfileStoredPhone').textContent,'');
+  assert.ok(get('allProfileLegacyContact').classList.contains('hidden'));
+  for (const id of ['Surname','Salutation','BirthdayMonth','BirthdayDay','Phone','Reason','OtpCode']) {
+    assert.equal(get('allProfile'+id).value,'',id);
+  }
+  assert.ok(get('saveAllProfileEditButton').disabled);
+}
+
+for (const mode of ['realtime','no phone','timeout']) test('AC457-009: switching member clears the previous draft before bootstrap, '+mode,async t=>{
+  const next = {...otherMember,phone:mode==='no phone'?'':otherMember.phone};
+  const pending = Promise.withResolvers();
+  const {w,get,open,calls,update,submit} = await startProfileEdit(t,{
+    bootstrapResult:n=>n<3?{profile:legacyMember,terms}:mode==='realtime'&&n===3?{profile:next,terms}:pending.promise
+  });
+  await open();
+  assert.equal(get('allProfileStoredPhone').textContent,legacyMember.phone);
+  get('allProfileReason').value='舊會員的修改草稿';
+  get('cancelAllProfileEditButton').click();
+  if (mode==='realtime') await update();
+  else w.dispatchEvent(new w.CustomEvent('member-profile-updated',{detail:{profile:next}}));
+  assert.equal(get('phoneEditInput').value,next.phone?'0912345678':'');
+  get('editAllProfileButton').click();
+  assert.ok(!get('allProfileEditModal').classList.contains('hidden'));
+  assertProfileCleared(get);
+  submit();
+  if(mode==='timeout') pending.reject(new Error('讀取逾時'));
+  else pending.resolve({profile:next,terms});
+  await new Promise(setImmediate);
+  if(mode==='timeout') assertProfileCleared(get);
+  else {
+    assert.equal(get('allProfileSurname').value,next.surname);
+    assert.equal(get('allProfilePhone').value,next.phone?'0912345678':'');
+    assert.equal(get('allProfileStoredPhone').textContent,'');
+  }
+  assert.ok(calls.every(c=>['user.member.bootstrap','user.member.card.open'].includes(c.action)));
+});
+
+for (const otp of [false,true]) test('AC457-013: same member keeps the latest contact after realtime refresh, SMS '+otp, async t=>{
+  let latest = {...legacyMember,phoneVerificationRequired:otp};
+  const {get,open,update,calls,submit} = await startProfileEdit(t,{
+    bootstrapResult:()=>({profile:latest,terms,phoneVerificationRequired:otp})
+  });
+  await open();
+  get('allProfileSurname').value='王';
+  get('allProfileReason').value='僅更新本人姓氏';
+  latest = {...latest,phone:'+447700900123'};
+  await update();
+  assert.equal(get('memberPhone').textContent,latest.phone);
+  assert.equal(get('allProfileStoredPhone').textContent,latest.phone);
+  assert.equal(get('allProfileSurname').value,'王');
+  submit();
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,0);
+  assert.equal(calls.find(c=>c.action==='user.member.profile.save')?.payload.phone,latest.phone);
+});
+
+for (const mode of ['member','access ended','shop','revoked']) test('AC457-010: invalidate an open draft on '+mode, async t=>{
+  const {w,get,open,ready,submit,calls} = await startProfileEdit(t);
+  await open();
+  get('allProfileSurname').value='王';
+  get('allProfileReason').value='僅更新本人姓氏';
+  ready({...legacyMember});
+  assert.equal(get('allProfileSurname').value,'王');
+  assert.equal(get('allProfileStoredPhone').textContent,legacyMember.phone);
+  if(mode==='member') ready(otherMember);
+  if(mode==='access ended') w.dispatchEvent(new w.Event('member:access-ended'));
+  if(mode==='shop') w.BusinessContext={slug:'new-shop',generation:1};
+  if(mode==='revoked') w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{membership:false}}}));
+  submit();
+  assert.ok(calls.every(c=>['user.member.bootstrap','user.member.card.open'].includes(c.action)));
+  assertProfileCleared(get);
+  assert.ok(get('allProfileEditModal').classList.contains('hidden'));
+});
+
+test('AC457-011: an earlier bootstrap cannot restore or unlock a later editor',async t=>{
+  const old = Promise.withResolvers(), fresh = Promise.withResolvers();
+  const {get,open,ready} = await startProfileEdit(t,{
+    bootstrapResult:n=>n===1?{profile:legacyMember,terms}:n===2?old.promise:fresh.promise
+  });
+  await open();
+  ready(otherMember);
+  await open();
+  old.resolve({profile:legacyMember});
+  await new Promise(setImmediate);
+  assertProfileCleared(get);
+  fresh.resolve({profile:otherMember});
+  await new Promise(setImmediate);
+  assert.equal(get('allProfileSurname').value,otherMember.surname);
+  assert.equal(get('saveAllProfileEditButton').disabled,false);
+});
+
+for (const mode of ['retain','reopen','failure']) test('AC457-012: cancelled OTP cannot reactivate on same number after '+mode,async t=>{
+  const pending = Promise.withResolvers();
+  const {w,get,open,calls,submit} = await startProfileEdit(t,{phoneSendResult:()=>pending.promise});
+  const enter = () => {
+    get('allProfileChangePhone').click();
+    get('allProfilePhone').value='0912234567';
+    get('allProfilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
+  };
+  await open();
+  enter();
+  get('allProfileSendCodeButton').click();
+  if(mode==='reopen'){get('cancelAllProfileEditButton').click();await open();}
+  else get('allProfileChangePhone').click();
+  enter();
+  if(mode==='failure') pending.reject(Object.assign(new Error('過時的失敗'),{code:'PHONE_VERIFY_COOLDOWN',details:{retryAfterSeconds:120}}));
+  else pending.resolve({sent:true,retryAfterSeconds:120});
+  await new Promise(setImmediate);
+  assert.equal(get('allProfileOtpMessage').textContent,'');
+  assert.equal(get('allProfileEditMessage').textContent,'');
+  assert.ok(w.MemberPhone.smsCooldownRemaining()>0);
+  get('allProfileOtpCode').value='123456';
+  get('allProfileReason').value='修改本人聯絡電話';
+  submit();
+  assert.match(get('allProfileEditMessage').textContent,/簡訊驗證/);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+  assert.equal(calls.filter(c=>c.action==='user.member.profile.save').length,0);
+});
+
 async function startRegionalPractice(required = true, codes = ['+886', '+86', '+852', '+853', '+65', '+60']) {
   const pending = { lineUserId: 'DEMO-NATIVE-REGIONS', profileComplete: false, membershipRequired: true, phoneVerificationCountryCodes: codes };
   const fixture = await start(false, {
@@ -508,21 +702,37 @@ async function startRegionalPractice(required = true, codes = ['+886', '+86', '+
     field.value = value;
     field.dispatchEvent(new w.Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   };
-  const open = () => {
+  const open = (withBirthday = true) => {
     get('profileSetupView').querySelector('[data-user-tour-open]').click();
     assert.equal(get('memberTourDialog').getAttribute('role'), 'region');
     assert.equal(get('memberPractice').hidden, true);
     enter('profileSurname', '練習');
     enter('profileSalutation', 'mr');
+    if (!withBirthday) return;
     get('profileBirthdayPickerButton').click();
-    enter('profileBirthdayYear', '1991');
     enter('profileBirthdayMonth', '02');
     enter('profileBirthdayDay', '03');
     get('confirmProfileBirthdayPicker').click();
-    assert.equal(get('profileBirthday').value, '1991-02-03');
+    assert.equal(get('profileBirthday').value, '02-03');
   };
   return { ...fixture, get, enter, open };
 }
+
+test('AC467-007: native signup practice can skip a birthday without bypassing terms or sending real requests', async () => {
+  const { dom, calls, get, enter, open } = await startRegionalPractice(false);
+  try {
+    open(false);
+    assert.equal(get('profileBirthday').value, '');
+    assert.equal(get('profilePhone').dataset.nativePracticeTarget, 'true');
+    enter('profilePhone', '0912000000');
+    get('profileForm').requestSubmit();
+    assert.doesNotMatch(get('memberTourTitle').textContent, /模擬加入完成/);
+    get('joinTermsAccepted').click();
+    get('profileForm').requestSubmit();
+    assert.match(get('memberTourTitle').textContent, /模擬加入完成/);
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
 
 test('R3-REGION-001: signup practice only simulates enabled mobile regions and clears codes on a number change', async () => {
   const { dom, w, calls, get, enter, open } = await startRegionalPractice();
@@ -532,8 +742,9 @@ test('R3-REGION-001: signup practice only simulates enabled mobile regions and c
     enter('profilePhoneCode', '678901');
     open();
     const send = get('profilePhoneSendCodeButton'), hint = get('profilePhoneVerificationMessage');
-    assert.match(get('profileCountryCode').querySelector('option[value="+81"]').textContent, /未開放簡訊/);
-    for (const [code, number, error] of [['+81', '09012345678', /尚未開放/], ['+886', '0223456789', /手機號碼/]]) {
+    assert.deepEqual(Array.from(get('profileCountryCode').options, o=>o.value), ['+886','+86','+852','+853','+65','+60']);
+    assert.doesNotMatch(get('profileCountryCode').textContent, /未開放簡訊/);
+    for (const [code, number, error] of [['+886', '+819012345678', /尚未開放/], ['+886', '0223456789', /手機號碼/]]) {
       enter('profileCountryCode', code);
       enter('profilePhone', number);
       send.click();
@@ -726,4 +937,305 @@ test('R3-SCOPE-005: a new SMS policy during signup ends simulation, clears stale
     assert.match(get('profileCountryCode').selectedOptions[0].textContent,/未開放/);
     assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
   } finally {dom.window.close();}
+});
+
+test('AC457-007: an open edit tracks the live SMS list without losing the draft or sending a code', async () => {
+  const current = { ...profile, lineUserId: 'region-test', phone: '+886912345678', surname: '林',
+    salutation: 'mr', phoneVerificationRequired: true, phoneVerificationCountryCodes: ['+886', '+852'] };
+  let latest = current;
+  const { dom, w, calls, update } = await start(false, {
+    profile: current, loadTour: true, loadNativeMember: true, loadProfileExtension: true, recordCardOpen: true,
+    bootstrapResult: () => ({ profile: latest, terms, phoneVerificationRequired: latest.phoneVerificationRequired }),
+  });
+  const get = id => w.document.getElementById(id);
+  try {
+    get('editAllProfileButton').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const country = get('allProfileCountryCode'), phone = get('allProfilePhone');
+    const label = () => country.querySelector('option[value="+852"]').textContent;
+    assert.equal(label(), '香港 +852');
+    get('allProfileSurname').value = '王';
+    country.value = '+852';
+    country.dispatchEvent(new w.Event('change'));
+    phone.value = '61234567';
+    phone.dispatchEvent(new w.Event('input'));
+    latest = { ...current, phoneVerificationCountryCodes: ['+886'] };
+    await update();
+    assert.equal(label(), '香港 +852（未開放簡訊）');
+    get('allProfileSendCodeButton').click();
+    assert.match(get('allProfileEditMessage').textContent, /未開放/);
+    latest = current;
+    await update();
+    assert.equal(label(), '香港 +852');
+    assert.equal(country.value, '+852');
+    assert.equal(phone.value, '61234567');
+    assert.equal(get('allProfileSurname').value, '王');
+    assert.deepEqual(calls.map(c => c.action), ['user.member.bootstrap', 'user.member.card.open',
+      'user.member.bootstrap', 'user.member.bootstrap', 'user.member.bootstrap']);
+  } finally { dom.window.close(); }
+});
+
+const legacyTourProfile={...profile,lineUserId:'sample-legacy',phone:'+819012345678',surname:'陳',salutation:'mr',phoneVerified:true,
+  phoneVerificationRequired:true,phoneVerificationCountryCodes:['+886']};
+
+test('AC961-457: a member with a legacy phone practices with an example and keeps the original number',async()=>{
+  const current={...legacyTourProfile};
+  const {dom,w,calls}=await start(false,{profile:current,loadTour:true,loadNativeMember:true,cardOpenResult:()=>({})});
+  const get=id=>w.document.getElementById(id);
+  try {
+    get('editAllProfileButton').click();
+    await new Promise(setImmediate);
+    assert.equal(get('allProfileStoredPhone').textContent,current.phone);
+    get('closeAllProfileEditButton').click();
+    get('openMemberTour').click();
+    assert.ok(get('nativePagePracticeNotice'));
+    const count=calls.length;
+    get('editAllProfileButton').click();
+    assert.equal(get('allProfileLegacyContact').classList.contains('hidden'),true);
+    assert.equal(get('allProfileStoredPhone').textContent,'');
+    assert.equal(get('allProfileCountryCode').value,'+886');
+    assert.equal(get('allProfilePhone').value,'0912000000');
+    get('allProfilePhone').value='0923000000';
+    get('allProfilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
+    get('allProfileSendCodeButton').click();
+    assert.match(get('allProfileOtpMessage').textContent,/123456/);
+    assert.equal(calls.length,count);
+    get('closeAllProfileEditButton').click();
+    get('nativePagePracticeNotice').querySelector('button').click();
+    get('editAllProfileButton').click();
+    await new Promise(setImmediate);
+    assert.equal(get('allProfileStoredPhone').textContent,current.phone);
+    assert.equal(get('allProfilePhoneFields').classList.contains('hidden'),true);
+    assert.equal(get('allProfileOtpCode').value,'');
+    assert.equal(calls.length,count+1);
+    assert.equal(calls.at(-1).action,'user.member.bootstrap');
+  }finally{dom.window.close();}
+});
+
+for (const source of ['profile','realtime']) test('AC961-457: the next member never sees the previous number after a '+source+' change during practice',async()=>{
+  const current={...legacyTourProfile};
+  const replacement={...profile,lineUserId:'other-member',phone:'+886912345678',surname:'李',salutation:'mr'};
+  const wait=Promise.withResolvers();
+  let data={profile:current,terms};
+  const {dom,w,calls,update}=await start(false,{profile:current,loadTour:true,loadNativeMember:true,
+    cardOpenResult:()=>({}),bootstrapResult:()=>data});
+  const get=id=>w.document.getElementById(id);
+  try {
+    get('editAllProfileButton').click();
+    await new Promise(setImmediate);
+    assert.equal(get('allProfileStoredPhone').textContent,current.phone);
+    get('closeAllProfileEditButton').click();
+    get('openMemberTour').click();
+    assert.ok(get('nativePagePracticeNotice'));
+    data={profile:replacement,terms};
+    if(source==='realtime') await update();
+    else w.dispatchEvent(new w.CustomEvent('member-profile-updated',{detail:{profile:replacement}}));
+    assert.equal(get('nativePagePracticeNotice'),null);
+    // The newly authorized member must be able to open the form safely even on a slow connection.
+    data=wait.promise;
+    get('editAllProfileButton').click();
+    assert.equal(get('allProfileEditModal').classList.contains('hidden'),false);
+    assert.equal(get('allProfileSurname').disabled,true);
+    assert.equal(get('allProfileStoredPhone').textContent,'');
+    assert.equal(get('allProfileLegacyContact').classList.contains('hidden'),true);
+    assert.deepEqual(calls.map(c=>c.action),['user.member.bootstrap','user.member.card.open',
+      ...Array(source==='realtime'?3:2).fill('user.member.bootstrap')]);
+    wait.resolve({profile:replacement,terms});
+    await new Promise(setImmediate);
+    assert.equal(get('allProfileSurname').value,'李');
+    assert.equal(get('allProfileStoredPhone').textContent,'');
+  }finally{w.dispatchEvent(new w.Event('pagehide'));wait.resolve({profile:replacement,terms});await new Promise(setImmediate);dom.window.close();}
+});
+
+for (const change of ['member switch','missing identity','access revocation']) test('AC961-008: same-view practice ends on '+change,async()=>{
+  const current={...profile,lineUserId:'first-member',phone:'+886912345678',surname:'陳',salutation:'mr',
+    phoneVerificationRequired:true,phoneVerificationCountryCodes:['+886']};
+  let active=current;
+  const {dom,w,calls,update}=await start(false,{profile:current,loadTour:true,loadNativeMember:true,
+    cardOpenResult:()=>({}),bootstrapResult:()=>({profile:active,terms})});
+  const get=id=>w.document.getElementById(id);
+  try {
+    get('openMemberTour').click();
+    get('editAllProfileButton').click();
+    get('allProfilePhone').value='0923000000';
+    get('allProfilePhone').dispatchEvent(new w.Event('input',{bubbles:true}));
+    get('allProfileSendCodeButton').click();
+    assert.match(get('allProfileOtpMessage').textContent,/123456/);
+    await update();
+    assert.ok(get('nativePagePracticeNotice'));
+    assert.equal(get('allProfilePhone').value,'0923000000');
+    if(change==='access revocation') w.dispatchEvent(new w.CustomEvent('member:access-ended'));
+    else {
+      active={...current,lineUserId:change==='member switch'?'next-member':'',surname:'李'};
+      await update();
+    }
+    assert.equal(get('nativePagePracticeNotice'),null);
+    assert.equal(get('allProfileEditModal').classList.contains('hidden'),true);
+    assert.equal(w.MemberNativeProfilePractice.active(),false);
+    assert.equal(get('allProfileOtpMessage').textContent,'');
+    assert.notEqual(get('allProfilePhone').value,'0923000000');
+    get('allProfileSendCodeButton').click();
+    get('allProfileEditForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    assert.deepEqual(calls.map(call=>call.action),['user.member.bootstrap','user.member.card.open','user.member.bootstrap',
+      ...(change==='access revocation'?[]:['user.member.bootstrap'])]);
+    get('openMemberTour').click();
+    assert.equal(Boolean(get('nativePagePracticeNotice')),change==='member switch');
+  }finally{w.dispatchEvent(new w.Event('pagehide'));dom.window.close();}
+});
+
+for (const mode of ['failed read','missing identity','same member','session ended','new session','other shop']) test('AC457-015: regrant rejects stale reads and requires a fresh profile, '+mode,async t=>{
+  const old = Promise.withResolvers(), fresh = Promise.withResolvers();
+  const active = {...legacyMember,status:'active'};
+  const {w,get,open,update,calls} = await startProfileEdit(t,{
+    config:{business:'fixture-shop',grantedFeatures:{membership:true}},
+    bootstrapResult:n=>n===2?old.promise:n===3?fresh.promise:{profile:active,terms}
+  });
+  const grant = membership=>w.dispatchEvent(new w.CustomEvent('business:features-changed',{detail:{features:{membership}}}));
+  const closed = () => {
+    assert.ok(get('editAllProfileButton').disabled);
+    assert.ok(get('allProfileEditModal').classList.contains('hidden'));
+    assertProfileCleared(get);
+  };
+  const late = update();
+  grant(false);
+  closed();
+  await assert.rejects(update(),/會員功能尚未開放/);
+  assert.equal(calls.filter(c=>c.action==='user.member.bootstrap').length,2);
+  grant(true);
+  closed();
+  old.resolve({profile:otherMember,terms});
+  await late;
+  closed();
+  const pending = update();
+  closed();
+  if(mode==='failed read'){
+    fresh.reject(Error('fixture unavailable'));
+    await assert.rejects(pending,/fixture unavailable/);
+  }else if(['missing identity','new session','other shop'].includes(mode)){
+    const previous = w.MemberSystem.getSession;
+    if(mode==='new session')w.MemberSystem.getSession=()=>({...previous(),idToken:'other-session'});
+    if(mode==='other shop')w.MemberSystem.getSession=()=>({...previous(),config:{business:'other-shop'}});
+    fresh.resolve({profile:mode==='missing identity'?{...active,lineUserId:''}:active,terms});
+    await assert.rejects(pending,/無法確認目前的會員資料/);
+    w.MemberSystem.getSession=previous;
+  }else{
+    if(mode==='session ended')w.dispatchEvent(new w.Event('member:access-ended'));
+    fresh.resolve({profile:active,terms});
+    await pending;
+  }
+  if(mode!=='same member'){
+    closed();
+    if(mode==='session ended')return;
+    await update();
+  }
+  assert.equal(get('editAllProfileButton').disabled,false);
+  await open();
+  assert.equal(get('allProfileStoredPhone').textContent,legacyMember.phone);
+  assert.equal(get('allProfileReason').value,'');
+  assert.ok(calls.every(c=>['user.member.bootstrap','user.member.card.open'].includes(c.action)));
+});
+
+const signupRegions = ['+886','+86','+852','+853','+65','+60'];
+async function signupPolicy(t, options={}) {
+  let regions=options.regions||['+886'],required=options.required!==false;
+  const pending={lineUserId:'policy-member',profileComplete:false,membershipRequired:true};
+  const {dom,w,calls}=await start(true,{profile:pending,loadProfileExtension:true,
+    bootstrapResult:()=>({profile:{...pending,phoneVerificationCountryCodes:regions,phoneVerificationRequired:required},
+      phoneVerificationRequired:required,terms,consentRequired:true}),
+    phoneSendResult:options.send||(()=>({sent:true})),profileSaveResult:options.save});
+  t.after(()=>dom.window.close());
+  const get=id=>w.document.getElementById(id);
+  const blocked=()=>Array.from(get('profileCountryCode').options).filter(o=>o.textContent.includes('未開放簡訊')).map(o=>o.value);
+  const accept=async()=>{get('joinTermsAccepted').click();await new Promise(setImmediate);};
+  const submit=async()=>{
+    get('profileForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+    await new Promise(setImmediate);
+  };
+  const fill=async(country,number)=>{
+    get('profileSurname').value='陳';get('profileSalutation').value='mr';get('profileBirthday').value='02-29';
+    get('profileCountryCode').value=country;get('profilePhone').value=number;
+    if(required){
+      get('profilePhoneSendCodeButton').click();await new Promise(setImmediate);
+      get('profilePhoneCode').value='123456';
+    }
+  };
+  return {get,calls,accept,submit,blocked,fill,setPolicy:(next,on=true)=>{regions=next;required=on;}};
+}
+
+test('AC457-017: checking consent before filling the form refreshes both opening and closing regions',async t=>{
+  const {get,calls,blocked,accept,setPolicy}=await signupPolicy(t);
+  assert.deepEqual(blocked(),signupRegions.slice(1));
+  setPolicy(signupRegions);await accept();
+  assert.deepEqual(blocked(),[]);
+  assert.ok(get('joinTermsAccepted').checked);
+  get('profileCountryCode').value='+852';get('profilePhone').value='61234567';
+  await accept();setPolicy(['+886']);await accept();
+  assert.deepEqual(blocked(),signupRegions.slice(1));
+  assert.equal(get('profileCountryCode').value,'+852');assert.equal(get('profilePhone').value,'61234567');
+  assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
+});
+
+for(const mode of ['expand','restrict','require SMS','recover stale terms'])test('AC457-018: signup preflight applies current SMS rules and preserves the draft, '+mode,async t=>{
+  const restrict=mode==='restrict',requireSms=mode==='require SMS',stale=mode==='recover stale terms';
+  let firstSave=true;
+  const {get,calls,blocked,accept,submit,fill,setPolicy}=await signupPolicy(t,{
+    regions:restrict?signupRegions:['+886'],required:!requireSms,
+    save:()=>{
+      if(stale&&firstSave){firstSave=false;setPolicy(signupRegions);throw Object.assign(Error('fixture stale terms'),{code:'TERMS_VERSION_STALE'});}
+      return {profile:{...profile,lineUserId:'policy-member'}};
+    }
+  });
+  await accept();
+  await fill(restrict?'+852':'+886',restrict?'61234567':'0912345678');
+  if(!stale)setPolicy(restrict?['+886']:signupRegions);
+  await submit();
+  const saves=calls.filter(c=>c.action==='user.member.profile.save');
+  assert.deepEqual(blocked(),restrict?signupRegions.slice(1):[]);
+  assert.equal(saves.length,restrict||requireSms?0:1);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,requireSms?0:1);
+  assert.equal(calls.filter(c=>c.action==='user.member.bootstrap').length,stale?4:3);
+  if(saves.length){
+    assert.equal(saves[0].payload.otpCode,'123456');
+    assert.equal(saves[0].payload.birthday,'02-29');
+  }
+  if(mode!=='expand'){
+    assert.equal(get('profileSurname').value,'陳');
+    assert.equal(get('profileBirthday').value,'02-29');
+    assert.equal(get('profilePhone').value,restrict?'61234567':'0912345678');
+    assert.equal(get('profilePhoneCode').value,stale?'123456':'');
+    assert.equal(get('profilePhoneVerification').classList.contains('hidden'),false);
+    assert.match(get('profileFormMessage').textContent,stale?/條款已更新/:restrict?/尚未開放/:/先發送/);
+  }
+  if(stale){
+    assert.equal(get('joinTermsAccepted').checked,false);
+    await accept();await submit();
+    assert.equal(calls.filter(c=>c.action==='user.member.profile.save').length,2);
+    assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
+    const retry=calls.findLast(c=>c.action==='user.member.profile.save');
+    assert.equal(retry.payload.otpCode,'123456');
+    assert.equal(retry.payload.birthday,'02-29');
+  }
+});
+
+test('AC457-019: incomplete terms refresh cannot silently drop a known SMS restriction',async t=>{
+  const {get,calls,blocked,accept,setPolicy}=await signupPolicy(t);
+  setPolicy(undefined);await accept();
+  assert.deepEqual(blocked(),signupRegions.slice(1));
+  assert.equal(get('joinTermsAccepted').checked,false);
+  setPolicy(signupRegions);await accept();
+  assert.deepEqual(blocked(),[]);
+  assert.equal(get('joinTermsAccepted').checked,true);
+  assert.deepEqual(calls.map(c=>c.action),Array(3).fill('user.member.bootstrap'));
+});
+
+test('AC457-020: delayed SMS confirmation cannot arm an ineligible number after the terms refresh',async t=>{
+  const pending=Promise.withResolvers();
+  const {get,calls,fill,accept,setPolicy}=await signupPolicy(t,{regions:signupRegions,send:()=>pending.promise});
+  await fill('+852','61234567');
+  setPolicy(['+886']);await accept();
+  pending.resolve({sent:true});await new Promise(setImmediate);
+  assert.equal(get('profilePhoneCode').value,'');
+  assert.doesNotMatch(get('profilePhoneVerificationMessage').textContent,/驗證碼已發送/);
+  assert.match(get('profilePhoneVerificationMessage').textContent,/設定已更新/);
+  assert.equal(calls.filter(c=>c.action==='user.member.phone.send').length,1);
 });

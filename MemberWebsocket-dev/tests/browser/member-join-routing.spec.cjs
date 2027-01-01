@@ -1,3 +1,4 @@
+const {spotlight}=require('./native-spotlight.cjs');
 const {test,expect}=require('playwright/test');
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');let server,base;
@@ -116,10 +117,16 @@ for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_
   await page.locator('#profileSetupView [data-user-tour-open]').click();
   await expect(page.locator('#memberTourDialog')).toHaveAttribute('role','region');
   await expect(page.locator('#memberPractice')).toBeHidden();
+  await spotlight(page,page.locator('#profileSurname'),page.locator('#saveProfileButton'));
   await page.locator('#profileSurname').fill('練習');await page.locator('#profileSalutation').selectOption('mr');
   await page.locator('#profileBirthdayPickerButton').click();await expect(page.locator('#profileBirthdayPickerModal')).toBeVisible();
-  await page.locator('#profileBirthdayYear').selectOption('1991');await page.locator('#profileBirthdayMonth').selectOption('02');await page.locator('#profileBirthdayDay').selectOption('03');
-  await page.locator('#confirmProfileBirthdayPicker').click();await page.locator('#profileCountryCode').selectOption('+886');await page.locator('#profilePhone').fill('0912000000');await page.locator('#joinTermsAccepted').check();
+  await spotlight(page,page.locator('#profileBirthdayMonth'));
+  await page.locator('#profileBirthdayMonth').selectOption('02');await page.locator('#profileBirthdayDay').selectOption('03');
+  await page.locator('#confirmProfileBirthdayPicker').click();await page.locator('#profileCountryCode').selectOption('+886');await page.locator('#profilePhone').fill('0912000000');
+  const consent=page.locator('label.terms-consent').filter({has:page.locator('#joinTermsAccepted')});
+  await spotlight(page,consent);
+  await consent.click();
+  await expect(page.locator('#joinTermsAccepted')).toBeChecked();
   if (fallback === 'practice-revoked-after-submit') {
     await page.locator('#saveProfileButton').click();
     await expect(page.locator('#memberTourTitle')).toHaveText('模擬加入完成');
@@ -147,7 +154,7 @@ for(const {environment,surface,fallback,practice} of journeys)test('MEMBER_JOIN_
   await page.locator('#saveProfileButton').click();await expect(page).toHaveURL(start);
   expect(calls.filter(c=>['user.member.profile.save','user.member.phone.send','user.member.terms.accept'].includes(c.action))).toHaveLength(0);
   expect(nativeLaunches).toEqual([]);expect(await page.evaluate(()=>sessionStorage.getItem('member-join-return:v1'))).toBe(savedReturn);
-  await page.locator('#memberTourDismiss').click();await expect(page.locator('#profileSurname')).toHaveValue('原草稿');await expect(page.locator('#memberTourDialog')).toBeHidden();
+  await page.locator('#memberTourDismiss').click();await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);await expect(page.locator('#profileSurname')).toHaveValue('原草稿');await expect(page.locator('#memberTourDialog')).toBeHidden();
   expect(await lateSync()).toEqual([]);
  }
 

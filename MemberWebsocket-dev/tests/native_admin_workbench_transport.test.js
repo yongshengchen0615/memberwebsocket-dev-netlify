@@ -218,3 +218,18 @@ test('native booking settlement never retries or mistakes a gateway timeout for 
     assert.equal(sends, 1);
   }
 });
+
+test('#449 native reward settings distinguish read failure from an ambiguous write', async () => {
+  const calls = [];
+  const { api } = await fixture(async (_url, { body }) => {
+    calls.push(JSON.parse(body));
+    if (calls.length === 1) throw new Error('Synthetic network loss');
+    return Response.json({ ok: false, error: { code: 'GATEWAY' } }, { status: 503 });
+  });
+  await assert.rejects(api.request('admin.membership-rewards.get', {}), { code: 'NETWORK_ERROR' });
+  await assert.rejects(api.request('admin.membership-rewards.save', { requestId: 'qa-id', business: 'other' }),
+    { code: 'API_RESPONSE_UNCERTAIN' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].business, business);
+  assert.equal(calls[1].requestId, 'qa-id');
+});

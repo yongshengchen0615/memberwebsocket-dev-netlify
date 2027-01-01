@@ -431,6 +431,7 @@ html[data-theme="dark"] .frontdesk-page .frontdesk-modal-backdrop{
 .frontdesk-booking-pages{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:16px 0}
 
 #frontdeskBookingView:not([hidden]) { display: block; min-height: 44px; margin-block: .5rem 1rem; }
+#frontdeskBookingView:disabled { opacity: 1; cursor: not-allowed; border: 2px dashed var(--fd-muted); color: var(--fd-text); -webkit-text-fill-color: currentColor; background-color: var(--theme-surface-muted,var(--fd-card)); }
 .frontdesk-edit-dialog {
  box-sizing: border-box; width: min(94vw, 40rem); max-height: 88dvh;
  padding: 0; border: 1px solid var(--theme-border-strong,#bdc9c2);
@@ -524,3 +525,21 @@ html[data-theme="dark"] .frontdesk-page [data-booking-tone="no_show"] {
  color:var(--booking-tone-ink);
 }
 .frontdesk-page .frontdesk-original-booking[data-booking-tone] p {color:inherit}
+
+.frontdesk-code-search,.frontdesk-code-results{box-sizing:border-box;padding:16px;border:1px solid var(--fd-border);border-radius:16px;color:var(--fd-text);background:var(--fd-card)}
+.frontdesk-code-search[hidden],.frontdesk-code-results button[hidden],.frontdesk-code-results:not([open]){display:none}
+.frontdesk-code-search{margin:0 0 16px}
+.frontdesk-code-search label{display:block;font-weight:700}
+.frontdesk-code-search span,.frontdesk-code-results small{display:block;color:var(--fd-muted);font-size:.9rem}
+.frontdesk-code-search div,.frontdesk-code-results footer{display:flex;align-items:center;gap:10px;margin-top:10px}
+.frontdesk-code-search input{min-width:0;min-height:44px;flex:1;width:100%;padding:10px;border:1px solid var(--fd-border);border-radius:10px;background:var(--fd-bg);color:var(--fd-text);font:16px monospace}
+.frontdesk-code-search p:empty{display:none}
+.frontdesk-code-results{width:min(92vw,460px);max-height:85vh;max-height:85dvh;overflow:auto;overflow-wrap:anywhere}
+.frontdesk-code-results::backdrop{background:rgb(8 22 30 / 55%)}
+.frontdesk-code-results h2{font-size:1.2rem;margin:0}
+.frontdesk-code-results p{margin:8px 0}
+.frontdesk-code-results article{padding:10px 0;border-top:1px solid var(--fd-border)}
+.frontdesk-code-results footer{position:sticky;bottom:0;padding:6px 0;background:var(--fd-card);flex-wrap:wrap}
+.frontdesk-code-search button,.frontdesk-code-results button{min-height:44px;width:auto}
+#frontdeskCodeConfirm{flex:1;padding:10px;border:0;border-radius:10px;background:var(--fd-primary);color:var(--fd-on-primary,#fff);font-weight:700}
+.frontdesk-code-label{font-size:.94rem;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

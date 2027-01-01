@@ -1,3 +1,6 @@
+import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
+import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, calendarOfferTickets, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
+import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
 import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
@@ -78,6 +81,8 @@ const WRITE_ACTIONS = new Set([
   "admin.service_minutes.add",
   "admin.member-grants.add",
   "admin.service-grants.add",
+  "admin.platinum.save", "admin.platinum.confirm", "user.pointcard.platinum.exchange",
+  "admin.membership-rewards.save",
   "admin.grant-message-presets.save",
   "user.pointcard.ticket.redeem",
   "user.pointcard.snapshot-ticket.cancel",
@@ -245,6 +250,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["EMPTY_GRANT",400,"EMPTY_GRANT","所選服務未設定可發放的點數或會員服務時間。"],
     ["INVALID_SERVICE_MINUTES",400,"INVALID_SERVICE_MINUTES","服務時間必須是 1–1440 分鐘。"],
     ["INVALID_TIER_SETTINGS",400,"INVALID_TIER_SETTINGS","會員等級門檻設定不合法。"],
+    ["INVALID_TIER_PRIVILEGES",400,"INVALID_TIER_PRIVILEGES","請確認會員階級特權的有效範圍。"],
     ["INVALID_CARD_ORDERS",400,"INVALID_CARD_ORDERS","集點卡排序資料不合法。"],
     ["INVALID_REQUIRED_SERVICE_IDS",400,"INVALID_REQUIRED_SERVICE_IDS","票券指定的預約項目無效，請重新選擇。"],
     ["INVALID_REQUIRED_SERVICE_GROUPS",400,"INVALID_REQUIRED_SERVICE_GROUPS","票券預約組合無效，請重新設定。"],
@@ -283,6 +289,7 @@ function clientTypeForAction(action: string): ClientType {
   const sync = /^user\.(member|points|event|calendar|booking)\.sync\.status$/.exec(action);
   if (sync) return sync[1] as ClientType;
   if (action.startsWith("user.pointcard.booking-selections.")) return "points";
+  if (action === "user.pointcard.platinum.exchange") return "points";
   if (action === "user.pointcard.snapshot-ticket.cancel") return "points";
   if (action.startsWith("user.event.booking-selections.")) return "event";
   if (action === "user.event.snapshot-ticket.cancel") return "event";
@@ -293,6 +300,7 @@ function clientTypeForAction(action: string): ClientType {
   if (presence) return presence.clientType;
   if (action === "user.member.bootstrap" || action === "user.member.profile.save" || action === "user.member.terms.accept") return "member";
   if (action === "user.pointcard.bootstrap" || action === "user.pointcard.detail" || action.startsWith("user.pointcard.ticket.")) return "points";
+  if (action === "user.event.member-activities") return "event";
   if (action === "user.event.bootstrap" || action === "user.event.ticket.detail" || action.startsWith("user.event.ticket.")) return "event";
   if (action === "user.calendar.bootstrap" || action === "user.calendar.date.details") return "calendar";
   if (action === "user.booking.benefits" || action === "user.booking.event-ticket.claim") return "booking";
@@ -568,7 +576,11 @@ async function ensureMember(supabase: SupabaseClient, identity: { lineUserId: st
 
 async function requireJoinedMember(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string; pictureUrl?: string }): Promise<any> {
   const member = await ensureMember(supabase,identity);
-  if (member.membership_status !== "active") throw new ApiError(403,"MEMBERSHIP_REQUIRED","請先完成會員加入後再使用此功能。");
+  return checkedMembership(supabase,member);
+}
+
+async function checkedMembership(supabase: SupabaseClient, member: any): Promise<any> {
+  if (member?.membership_status !== "active") throw new ApiError(403,"MEMBERSHIP_REQUIRED","請先完成會員加入後再使用此功能。");
   if (member.status !== "active") throw new ApiError(403,"MEMBER_DISABLED","此會員目前已停用。");
   if (!(await hasCurrentTermsConsent(supabase, member.id))) throw new ApiError(403, "TERMS_RECONSENT_REQUIRED", "請先至會員卡同意新版條款。");
   return member;
@@ -630,12 +642,12 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
     memberCode: member.member_code,
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
-    birthday: member.birthday || "",
+    birthday: memberBirthdayValue(member.birthday),
     phone: member.phone || "",
     surname,
     salutation,
     salutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
-    profileComplete: member.membership_status === "active" && Boolean(member.birthday && member.phone && surname && ["mr","ms"].includes(salutation)),
+    profileComplete: member.membership_status === "active" && Boolean(member.phone && surname && ["mr","ms"].includes(salutation)),
     membershipRequired: member.membership_status !== "active",
     serviceMinutesTotal,
     tierKey: current.tier_key,
@@ -723,7 +735,7 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
       memberCode: member.member_code,
       status: member.status,
       membershipStatus: member.membership_status,
-      birthday: member.birthday || "",
+      birthday: memberBirthdayValue(member.birthday),
       phone: member.phone || "",
       surname: member.surname || "",
       salutation: member.salutation || "",
@@ -1131,6 +1143,32 @@ function pointTicketClient(row: any, cardId = "", reservedForBooking = false): J
   };
 }
 
+function platinumFailure(error: {message?:string}): ApiError {
+  const code=String(error.message||'');
+  const errors:Record<string,[number,string]>={
+    INVALID_PLATINUM_EXCHANGE:[400,'請確認兌換規則、卡片、分鐘與點數。'],
+    BUSINESS_FORBIDDEN:[403,'商家權限已變更，請重新登入。'],
+    OPERATOR_ACTION_FORBIDDEN:[403,'目前沒有管理白金時數兌換的權限。'],
+    ADMIN_REQUIRED:[403,'此操作需要管理員權限。'],
+    MEMBER_NOT_AVAILABLE:[403,'請使用本人的有效會員身分。'],
+    PLATINUM_ONLY:[403,'此功能開放給白金會員。'],
+    PLATINUM_DISABLED:[409,'店家已暫停時數兌換。'],
+    PLATINUM_CARD_UNAVAILABLE:[409,'這張集點卡已無法兌換，請重新選擇。'],
+    PLATINUM_WEEKLY_LIMIT:[409,'本週剩餘額度不足，請下週再來。'],
+    PLATINUM_MINUTES_SHORT:[409,'可兌換時間不足，請重新查看餘額。'],
+    PLATFORM_CONFLICT:[409,'資料已變更，請重新讀取後確認。'],
+    PLATFORM_REQUEST_CONFLICT:[409,'這筆操作的內容已變更，請重新核對。'],
+  };
+  if(Object.hasOwn(errors,code))return new ApiError(errors[code][0],code,errors[code][1]);
+  return new ApiError(503,'API_RESPONSE_UNCERTAIN','無法確認結果，請重新讀取後核對。');
+}
+
+function validExchangeTerms(data:any):boolean {
+  return data?.enabled===true && [data.version,data.minutes,data.points,data.weeklyLimit].every(
+    n=>Number.isSafeInteger(n)&&n>0) && data.weeklyLimit>=data.points && Array.isArray(data.cards)
+    && data.cards.every((card:any)=>typeof card?.cardId==='string'&&typeof card?.title==='string');
+}
+
 async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Json> {
   const [profile,settings,bookingSelections,snapshotReceipts] = await Promise.all([
     profileFor(supabase,member),
@@ -1274,12 +1312,29 @@ async function pointBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     result: row.result || null,
     occurredAt: row.used_at || row.updated_at,
   }));
-  return { profile, cards, cardDetails, history, historyTotal: history.length, bookingSelections };
+  const snapshot:Json={ profile, cards, cardDetails, history, historyTotal: history.length, bookingSelections };
+  const scope=typeof businessContext==='function'?businessContext():null;
+  if(profile.tierKey==='platinum'&&scope?.features?.membership===true&&scope.features.booking===true
+     &&scope.features.points===true&&scope.entitlements?.membershipTierEnabled!==false
+     &&Array.isArray(scope.entitlements?.membershipTiers)&&scope.entitlements.membershipTiers.includes('platinum')){
+    // This optional wallet must never hide a member's existing point cards.
+    try {
+      const {data,error}=await supabase.rpc('platform_member_platinum_exchange',{
+        p_actor:member.line_user_id,p_member_id:member.id,p_input:{},
+      });
+      if(!error&&validExchangeTerms(data)&&[data.count,data.remainingPoints,data.availableMinutes,data.missingMinutes,
+        data.adjustmentMinutes].every(n=>Number.isSafeInteger(n)&&n>=0))snapshot.platinumExchange=data;
+    } catch {
+      return snapshot;
+    }
+  }
+  return snapshot;
 }
 
 function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount = 0, accentTierSettings: any[] = []): Json {
   return {
     eventTicketId: row.event_ticket_id,
+    ...(admin && mayEditOfferDates(true) ? adminOfferDates(row,true) : {}),
     title: row.title,
     ticketType: row.ticket_type,
     description: row.description || "",
@@ -1528,6 +1583,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   const visibilityPolicy = await loadVisibilityPolicy(supabase);
   const offers = (eventRows || []).flatMap((row:any) => {
     const ownedClaims = claimsByEvent.get(String(row.id)) || [];
+    const outsideUsableDates = row.usable_dates != null && usableDatesEnabled &&
+      (!Array.isArray(row.usable_dates) || !row.usable_dates.includes(today));
     return (ownedClaims.length ? ownedClaims : [null]).flatMap((claimRow:any) => {
     const gift = claimRow ? receivedGiftsByClaim.get(String(claimRow.claim_id)) : null;
     const receivedAsGift = Boolean(gift);
@@ -1556,6 +1613,18 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const soldOut = Number(row.quota || 0) > 0 && (usedCounts.get(row.id)||0) >= Number(row.quota);
     const reservedForBooking = Boolean(claimRow && reservedEventClaimIds.has(String(claimRow.claim_id || "")));
     const pendingSnapshots = claimRow ? pendingSnapshotsByClaim.get(String(claimRow.claim_id || "")) || [] : [];
+    const options = claimRow && !claimExpired ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] : null;
+    const bookingOptionsForClaim = Array.isArray(options) ? options : [];
+    // The RPC appends no-booking only for direct-use tickets. A real booking
+    // can coexist in the list, but cannot stand in for today's direct option.
+    const bookingOptionsByDay = usableDatesEnabled && row.usable_dates != null
+      ? bookingOptionsForClaim.filter((option:any) => option?.bookingId === "no-booking"
+        ? !outsideUsableDates
+        : Boolean(option?.bookingId && option?.bookingDate && Array.isArray(row.usable_dates)
+          && row.usable_dates.includes(option.bookingDate)))
+      : bookingOptionsForClaim;
+    const directUseDateBlocked = outsideUsableDates && bookingOptionsForClaim.some((option:any) => option?.bookingId === "no-booking") &&
+      claim?.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut;
     return [{
       ticket,
       claim,
@@ -1564,9 +1633,11 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       tierEligible,
       locked:receivedAsGift || administratorIssued ? false : visibility.locked, lockReason:receivedAsGift || administratorIssued ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
       canClaim: false,
-      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && (bookingOptions.data as any)?.event?.[claimRow.claim_id]?.length),
-      eligibleBookings: claimRow && !claimExpired ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] || [] : [],
-      usageDisabledReason: claimExpired ? "這張票券已超過獲得後使用期限。" : soldOut ? "本活動使用名額已額滿；未使用的票券會保留在帳戶中。" : "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
+      canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && bookingOptionsByDay.length && !directUseDateBlocked),
+      eligibleBookings:bookingOptionsByDay,
+      ...(directUseDateBlocked ? {directUseDateBlocked} : {}),
+      usageDisabledReason: directUseDateBlocked ? "今天非指定使用日，暫時無法直接使用這張票券。"
+        : claimExpired ? "這張票券已超過獲得後使用期限。" : soldOut ? "本活動使用名額已額滿；未使用的票券會保留在帳戶中。" : "請先有管理員已確認、尚未完成且符合票券項目條件的預約。",
       reservedForBooking,
       pendingSnapshot: pendingSnapshots[0] || null,
       pendingSnapshots,
@@ -1631,8 +1702,9 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   return { profile, offers, usedTickets:ticketHistory, usedTicketCount:ticketHistory.length, bookingSelections };
 }
 
-function calendarClient(row: any, accentTierSettings: any[] = []): Json {
+function calendarClient(row: any, accentTierSettings: any[] = [], admin = false): Json {
   return {
+    ...(admin && mayEditOfferDates(false) ? adminOfferDates(row,false) : {}),
     calendarItemId: row.calendar_item_id,
     title: row.title,
     itemType: row.item_type,
@@ -1670,7 +1742,27 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
   if (error) throw mapDatabaseError(error);
   const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event')
     ? await (sharedTierSettings || tierSettings(supabase)) : [];
-  return (data || []).map((row:any) => calendarClient(row,accentTierSettings));
+  if (!activeOnly || !usableDatesEnabled) {
+    return (data || []).map((row:any) => calendarClient(row,accentTierSettings,!activeOnly));
+  }
+  // Legacy direct API clients need the same date boundaries as the calendar
+  // Edge. Only a calendar with ticket mirrors needs this single batched read.
+  const rows = data || [];
+  const byId = new Map(), byCode = new Map();
+  if (rows.some((row:any) => row.source_event_ticket_id || calendarTicketCode(row.link_url))) {
+    const tickets = await calendarOfferTickets(supabase);
+    if (tickets.error) throw mapDatabaseError(tickets.error);
+    if (tickets.count !== tickets.data?.length) throw new ApiError(503,"DATABASE_ERROR","無法確認活動可使用日期。");
+    for (const ticket of tickets.data || []) {
+      byId.set(ticket.id,ticket);
+      byCode.set(ticket.event_ticket_id,ticket);
+    }
+  }
+  const periods = rows.flatMap((row:any) => {
+    const source = calendarOfferSource(row,byId,byCode);
+    return source ? calendarOfferPeriods(calendarClient(source,accentTierSettings),source.usable_dates) : [];
+  });
+  return applyCalendarDisplayRules(periods);
 }
 
 async function summaryStats(supabase: SupabaseClient): Promise<Json> {
@@ -1679,7 +1771,9 @@ async function summaryStats(supabase: SupabaseClient): Promise<Json> {
 }
 
 async function emitRealtime(supabase: SupabaseClient, action: string): Promise<void> {
-  if (!WRITE_ACTIONS.has(action)) return;
+  // These RPCs already publish their own scope changes in the transaction.
+  if (action === 'user.pointcard.platinum.exchange' || action === 'admin.platinum.save' || action === 'admin.platinum.confirm') return;
+  if (!WRITE_ACTIONS.has(action) || action === "admin.membership-rewards.save") return;
   const presence = presenceActionInfo(action);
   if (presence) {
     if (presence.event === "heartbeat") return;
@@ -2040,8 +2134,36 @@ async function saveTicketTemplate(supabase: SupabaseClient, actor: string, body:
   return { ticket: mapTicketTemplate(row) };
 }
 
+// The runtime has already intersected merchant and operator grants. A
+// date editor also needs access to this merchant's designated leave calendar.
+function mayEditOfferDates(ticket: boolean): boolean {
+  const business = typeof businessContext === 'function' ? businessContext() : null;
+  const feature = ticket ? 'events' : 'calendar';
+  const grants = business?.operatorActionGrants;
+  return offerDateWritesEnabled && Boolean(business?.slug) && business?.features?.[feature] === true
+    && business?.features?.booking === true && business?.features?.technician !== false
+    && (grants == null || (Array.isArray(grants) && grants.includes(feature+'.manage')));
+}
+
+function checkOfferDates(input: Json, ticket: boolean, version: unknown) {
+  if (!Object.hasOwn(input, 'usableDates')) return;
+  if (!mayEditOfferDates(ticket)) throw new ApiError(403,'OFFER_DATES_DISABLED','尚未開放指定可使用日期。');
+  if (!validOfferDates(input,ticket)) throw new ApiError(400,'INVALID_OFFER_DATES','請確認活動期間和可使用日期。');
+  if ((ticket ? input.eventTicketId : input.calendarItemId) && !asText(version,100))
+    throw new ApiError(409,'CONFLICT','請重新載入最新設定後再儲存可使用日期。');
+}
+
+function offerWriteError(error: {message?: string}): ApiError {
+  if (error.message === 'PLATFORM_INVALID_INPUT')
+    return new ApiError(400,'INVALID_OFFER_DATES','請確認活動期間與最新排休，再選擇可使用日期。');
+  if (error.message === 'PLATFORM_FEATURE_DISABLED')
+    return new ApiError(403,'OFFER_DATES_DISABLED','目前無法設定指定日期，請重新載入。');
+  return mapDatabaseError(error);
+}
+
 async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Json): Promise<Json> {
   const input = body.eventTicket && typeof body.eventTicket === "object" ? body.eventTicket as Json : {};
+  checkOfferDates(input,true,body.expectedUpdatedAt);
   const id = asText(input.eventTicketId,100);
   const ticketType = asText(input.ticketType,20);
   if (!["coupon","lottery","referral","membership_join"].includes(ticketType)) throw new ApiError(400,"INVALID_TICKET_TYPE","票券類型不合法。");
@@ -2115,6 +2237,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   const payload = {
     title: requireText(input.title,"活動票券名稱",100),
     ticket_type: ticketType,
+    ...(Object.hasOwn(input,"usableDates") ? {usable_dates:input.usableDates} : {}),
     description: requireText(input.description,"票券說明",240),
     usage_method: requireText(input.usageMethod,"使用方式",120),
     usage_instructions: requireText(input.usageInstructions,"使用說明",500),
@@ -2178,7 +2301,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     const update = supabase.from("event_tickets").update(payload).eq("id",current.data.id);
     const result = await (expected ? update.eq("updated_at",expected) : update).select("*").single();
     if (result.error?.code === "PGRST116") throw new ApiError(409,"CONFLICT","活動票券已被其他管理者更新，請重新整理。");
-    if (result.error) throw mapDatabaseError(result.error);
+    if (result.error) throw offerWriteError(result.error);
     row = result.data;
   } else {
     const result = await supabase.from("event_tickets").insert({
@@ -2186,7 +2309,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
       ...payload,
       created_by: actor,
     }).select("*").single();
-    if (result.error) throw mapDatabaseError(result.error);
+    if (result.error) throw offerWriteError(result.error);
     row = result.data;
   }
   const claims = await supabase.from("event_ticket_claims").select("*",{ count:"exact",head:true }).eq("event_ticket_id",row.id);
@@ -2591,18 +2714,20 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       throw new ApiError(403, "MEMBER_PROFILE_CONFIRMATION_REQUIRED",
         "請由會員卡使用「一次修改會員資料」，再次修改需間隔 14 天並填寫原因。");
     }
-    const birthday = asText(body.birthday,20);
+    const birthday = body.birthday === undefined ? "" : body.birthday;
     const phone = asText(body.phone,30).replace(/[()\s-]/g,"");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請填寫正確的生日。");
+    if (!isMemberBirthdayInput(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請選擇正確的生日月、日，或兩欄都留空。");
     if (!/^\+?\d{8,15}$/.test(phone)) throw new ApiError(400,"INVALID_PHONE","請填寫正確的電話。");
     if (member.membership_status !== "active") {
       if (body.accepted !== true) throw new ApiError(400,"TERMS_CONSENT_REQUIRED","請閱讀並勾選同意會員條款。");
       // Rollback to pre-OA-enforcement join behavior; verified LINE identity and terms remain required.
     }
-    const joined = await supabase.rpc("accept_membership_terms",{
-      p_line_user_id:identity.lineUserId,p_terms_id:body.termsId,p_version:body.termsVersion,
-      p_accepted:body.accepted === true,p_birthday:birthday,p_phone:phone,
-      p_surname:asText(body.surname,40),p_salutation:asText(body.salutation,10),
+    const joined = await supabase.rpc("accept_membership_terms_api", {
+      p_payload: {
+        lineUserId:identity.lineUserId,termsId:body.termsId,termsVersion:body.termsVersion,
+        accepted:body.accepted === true,birthday,phone,
+        surname:asText(body.surname,40),salutation:asText(body.salutation,10),
+      },
     });
     if (joined.error) throw mapDatabaseError(joined.error);
     // The canonical consent transaction already saved the complete profile.
@@ -2680,6 +2805,17 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   if (action.startsWith("user.pointcard.")) {
     const member = await requireJoinedMember(supabase,identity);
     if (action === "user.pointcard.bootstrap") return await pointBootstrap(supabase,member);
+    if (action === 'user.pointcard.platinum.exchange') {
+      const {requestId,cardId,expectedCount,expectedVersion}=body;
+      const {data,error}=await supabase.rpc('platform_member_platinum_exchange',{
+        p_actor:identity.lineUserId,p_member_id:member.id,p_input:{requestId,cardId,expectedCount,expectedVersion},
+      });
+      if(error)throw platinumFailure(error);
+      if(!data||typeof requestId!=='string'||data.requestId!==requestId.toLowerCase()||data.cardId!==cardId||
+         typeof data.alreadyApplied!=='boolean'||![data.points,data.minutes].every(n=>Number.isSafeInteger(n)&&n>0))
+        throw platinumFailure({});
+      return data;
+    }
     if (action === "user.pointcard.detail") {
       const snapshot = await pointBootstrap(supabase,member);
       const cardId = asText(body.cardId,100);
@@ -2717,9 +2853,29 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     }
   }
 
+  if (action === "user.event.member-activities") {
+    // Only a verified event client can request the profile behind this tab.
+    // Never call eventBootstrap here: it can issue tickets.
+    const shop = businessContext();
+    if (!shop?.slug || body.business !== shop.slug || shop.features?.events !== true || shop.features?.calendar !== true)
+      throw new ApiError(403,"FEATURE_DISABLED","此商家未開放優惠券與會員活動。");
+    // A tab switch must not provision a membership or update login metadata.
+    const {data,error} = await supabase.from("members")
+      .select("id,line_user_id,status,membership_status,birthday").eq("line_user_id",identity.lineUserId).maybeSingle();
+    if (error) throw mapDatabaseError(error);
+    const member = await checkedMembership(supabase,data);
+    const {lineUserId,birthday,tierKey} = await profileFor(supabase,member,tierSettings(supabase,"profile"));
+    return {profile:{lineUserId,birthday,tierKey}};
+  }
   if (action.startsWith("user.event.")) {
     const member = await requireJoinedMember(supabase,identity);
-    if (action === "user.event.bootstrap") return await eventBootstrap(supabase,member);
+    if (action === "user.event.bootstrap") {
+      const result = await eventBootstrap(supabase,member);
+      const shop = typeof businessContext === 'function' ? businessContext() : null;
+      if (shop?.slug && body.business === shop.slug && shop.features?.events === true && shop.features?.calendar === true)
+        result.memberActivitiesAvailable = true;
+      return result;
+    }
     if (action === "user.event.ticket.detail") {
       const snapshot:any = await eventBootstrap(supabase,member);
       const eventTicketId = asText(body.eventTicketId,100);
@@ -2774,7 +2930,14 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       calendarItems(supabase,true,undefined,settings),
     ]);
     const policy=await loadVisibilityPolicy(supabase);
-    const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy,(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
+    const tiersEnabled = typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false;
+    const visibleItems = items.flatMap((item:any) => {
+      if (item.itemType === 'holiday') return [item];
+      const visibility = tierVisibility(item.allowedTierKeys,profile.tierKey,
+        usableDatesEnabled && ['eligible_only','higher_preview'].includes(item.visibilityPolicy)
+          ? item.visibilityPolicy : policy,tiersEnabled);
+      return visibility.visible ? [{...item,...visibility}] : [];
+    });
     if (action === "user.calendar.bootstrap") return { profile,items:visibleItems };
     const date = asText(body.date,20);
     return { profile,items:visibleItems.filter((item:any) => item.startsOn <= date && (item.endsOn || item.startsOn) >= date) };
@@ -2782,6 +2945,36 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","目前不支援此操作，請重新整理後再試。");
   const admin = await authorizeAdmin(supabase,identity);
+  if(action==='admin.platinum.get'||action==='admin.platinum.save'||action==='admin.platinum.confirm'){
+    const {requestId,expectedVersion,offset}=body;
+    const writing=action!=='admin.platinum.get';
+    if(writing&&(typeof requestId!=='string'||!requestId||!Number.isSafeInteger(expectedVersion)))
+      throw platinumFailure({message:'INVALID_PLATINUM_EXCHANGE'});
+    const p_input=action==='admin.platinum.get'?(offset===undefined?{}:{offset}):
+      {requestId,expectedVersion,...(action==='admin.platinum.save'?{setting:body.setting}:{payment:body.payment})};
+    const {data,error}=await supabase.rpc('platform_admin_platinum_exchange',{p_actor:identity.lineUserId,p_input});
+    if(error)throw platinumFailure(error);
+    if(typeof data?.enabled!=='boolean'||!Number.isSafeInteger(data.version)||!Array.isArray(data.cards)
+       ||!Array.isArray(data.cardIds)||!Array.isArray(data.pending)||typeof data.alreadyApplied!=='boolean'
+       ||(writing&&data.requestId!==String(requestId).toLowerCase())
+       ||(data.enabled&&!validExchangeTerms(data))||(action==='admin.platinum.save'&&
+         (!Number.isSafeInteger(expectedVersion)||data.version<=Number(expectedVersion)
+          ||(!data.alreadyApplied&&data.enabled!==(body.setting as Json)?.enabled))))
+      throw platinumFailure({});
+    return data;
+  }
+  if(action==='admin.membership-rewards.get'||action==='admin.membership-rewards.save'){
+    try{
+      const p_input=membershipRewardInput({...body,action},businessContext()?.features);
+      const result=await supabase.rpc('platform_admin_membership_reward_settings',{p_actor:identity.lineUserId,p_input});
+      const settings=membershipRewardResult(result,p_input);
+      if(!settings)throw mapDatabaseError(result.error);
+      return settings;
+    }catch(error){
+      if(error instanceof PlatformError)throw new ApiError(error.status,error.code,error.message);
+      throw error;
+    }
+  }
   if(action==='admin.member-event-tickets.catalog'||action==='admin.member-event-tickets.issue'){
     const issue=action==='admin.member-event-tickets.issue';
     const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2820,6 +3013,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       tickets:cardData.tickets,
       eventTickets,
       calendarItems:calendar,
+      ...(mayEditOfferDates(true) || mayEditOfferDates(false) ? {usableDatesEnabled} : {}),
       messagePresets,
       bookingServices,
       bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],
@@ -2940,9 +3134,9 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       bookingServiceOptions(supabase),
       summaryStats(supabase),
     ]);
-    return { eventTickets,bookingServices,bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],stats };
+    return { ...(mayEditOfferDates(true) ? {usableDatesEnabled} : {}),eventTickets,bookingServices,bookingServiceTypes:[...new Set(bookingServices.map((service) => service.serviceType).filter(Boolean))],stats };
   }
-  if (action === "admin.calendar-items.list") return { calendarItems:await calendarItems(supabase,false) };
+  if (action === "admin.calendar-items.list") return { ...(mayEditOfferDates(false) ? {usableDatesEnabled} : {}),calendarItems:await calendarItems(supabase,false) };
   if (action === "admin.summary") return { stats:await summaryStats(supabase) };
   if (action === "admin.integration-overview") return await adminIntegrationOverview(supabase);
 
@@ -3034,7 +3228,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const totals = await serviceMinutesForMembers(supabase,[updated.data.id]);
     const minutes = totals.get(updated.data.id) || 0;
     const tier = tierForMinutes(settings,minutes);
-    return { member:{ lineUserId:updated.data.line_user_id,displayName:updated.data.display_name,memberCode:updated.data.member_code,status:updated.data.status,membershipStatus:updated.data.membership_status,birthday:updated.data.birthday || "",phone:updated.data.phone || "",surname:updated.data.surname || "",salutation:updated.data.salutation || "",isTestAccount:updated.data.is_test_account === true,testAccountSequence:updated.data.test_account_sequence || null,joinedAt:updated.data.joined_at || updated.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:updated.data.updated_at } };
+    return { member:{ lineUserId:updated.data.line_user_id,displayName:updated.data.display_name,memberCode:updated.data.member_code,status:updated.data.status,membershipStatus:updated.data.membership_status,birthday:memberBirthdayValue(updated.data.birthday),phone:updated.data.phone || "",surname:updated.data.surname || "",salutation:updated.data.salutation || "",isTestAccount:updated.data.is_test_account === true,testAccountSequence:updated.data.test_account_sequence || null,joinedAt:updated.data.joined_at || updated.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:updated.data.updated_at } };
   }
 
   if (action === "admin.member-tiers.save") {
@@ -3137,7 +3331,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
           serviceGroups:(groups:unknown)=>normalizeRequiredServiceGroups(supabase,groups),
         }});
       const tiers=await tierSettings(supabase);
-      if(!event)return {calendarItem:calendarClient(row,tiers),unchanged};
+      if(!event)return {calendarItem:calendarClient(row,tiers,true),unchanged};
       const counts=await supabase.from('event_ticket_claims').select('*',{count:'exact',head:true}).eq('event_ticket_id',row.id);
       if(counts.error)throw mapDatabaseError(counts.error);
       return {eventTicket:eventTicketClient(row,counts.count||0,true,0,tiers),unchanged};
@@ -3164,7 +3358,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return { deleted:true,eventTicketId,preservedClaimCount:claims.count || 0 };
   }
 
-async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json): Promise<Json> {
+async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json, version: unknown): Promise<Json> {
+  checkOfferDates(item,false,version);
   if (item.itemType === 'event') item.accent = AUTO_ACCENT;
   else if (item.accent !== undefined) requireAccent(item.accent);
   // Preserve saved conditions if an older calendar editor changes unrelated metadata.
@@ -3194,9 +3389,9 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
   if (action === "admin.calendar-items.save") {
     const item = body.calendarItem && typeof body.calendarItem === "object" && !Array.isArray(body.calendarItem)
       ? {...(body.calendarItem as Json),bonusPointsEnabled:false,bonusPoints:0} : {};
-    const normalized = await normalizeCalendarUsageRules(supabase,item);
+    const normalized = await normalizeCalendarUsageRules(supabase,item,body.expectedUpdatedAt);
     const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:[{ action:"save",calendarItem:normalized,expectedUpdatedAt:body.expectedUpdatedAt || "" }] });
-    if (rpc.error) throw mapDatabaseError(rpc.error);
+    if (rpc.error) throw offerWriteError(rpc.error);
     const id = String((rpc.data as any[])?.[0]?.calendarItemId || "");
     return { calendarItem:(await calendarItems(supabase,false,id))[0] || null };
   }
@@ -3208,12 +3403,19 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
   }
   if (action === "admin.calendar-items.batch") {
     if (!Array.isArray(body.calendarItemOperations)) throw new ApiError(400,"INVALID_CALENDAR_BATCH","日曆批次操作格式不正確。");
+    // The legacy RPC also accepts flat records and operation aliases. New
+    // date selections must use the canonical save shape validated below.
+    for (const op of body.calendarItemOperations) {
+      if (Object.hasOwn(op ?? {},'usableDates') ||
+          (Object.hasOwn(op?.calendarItem ?? {},'usableDates') && op.action !== 'save'))
+        throw new ApiError(400,'INVALID_CALENDAR_BATCH','請使用新版會員活動編輯器設定可使用日期。');
+    }
     const operations = await Promise.all((body.calendarItemOperations as any[]).map(async (operation:any) =>
       operation?.action === "save" && operation.calendarItem && typeof operation.calendarItem === "object" && !Array.isArray(operation.calendarItem)
-        ? {...operation,calendarItem:await normalizeCalendarUsageRules(supabase,{...operation.calendarItem,bonusPointsEnabled:false,bonusPoints:0})}
+        ? {...operation,calendarItem:await normalizeCalendarUsageRules(supabase,{...operation.calendarItem,bonusPointsEnabled:false,bonusPoints:0},operation.expectedUpdatedAt)}
         : operation));
     const rpc = await supabase.rpc("apply_calendar_batch",{ p_actor_line_user_id:identity.lineUserId,p_operations:operations });
-    if (rpc.error) throw mapDatabaseError(rpc.error);
+    if (rpc.error) throw offerWriteError(rpc.error);
     return { operations:rpc.data || [],calendarItems:await calendarItems(supabase,false) };
   }
 
@@ -3337,7 +3539,7 @@ async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json)
     }
 
     return {
-      member:{ lineUserId,displayName:memberRow.data.display_name,memberCode:memberRow.data.member_code,status:memberRow.data.status,membershipStatus:memberRow.data.membership_status,birthday:memberRow.data.birthday || "",phone:memberRow.data.phone || "",surname:memberRow.data.surname || "",salutation:memberRow.data.salutation || "",isTestAccount,testAccountSequence:memberRow.data.test_account_sequence || null,joinedAt:memberRow.data.joined_at || memberRow.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:memberRow.data.updated_at },
+      member:{ lineUserId,displayName:memberRow.data.display_name,memberCode:memberRow.data.member_code,status:memberRow.data.status,membershipStatus:memberRow.data.membership_status,birthday:memberBirthdayValue(memberRow.data.birthday),phone:memberRow.data.phone || "",surname:memberRow.data.surname || "",salutation:memberRow.data.salutation || "",isTestAccount,testAccountSequence:memberRow.data.test_account_sequence || null,joinedAt:memberRow.data.joined_at || memberRow.data.created_at,serviceMinutesTotal:minutes,tierKey:tier.tier_key,tier:tier.tier_label,tierStyleKey:tier.style_key,updatedAt:memberRow.data.updated_at },
       notification,
       ...(serviceGrantRpc ? { grant:grantResult } : {}),
     };
@@ -3362,6 +3564,8 @@ async function handleRequest(request: Request): Promise<Response> {
     const testSessionToken = asText(body.testSessionToken,200);
     if (!action) throw new ApiError(400,"INVALID_ACTION","無法辨識此操作，請重新整理後再試。");
     const clientType = clientTypeForAction(action);
+    if (action === "user.event.member-activities" && (body.action !== action || body.clientType !== "event"))
+      throw new ApiError(400,"CLIENT_TYPE_MISMATCH","請從優惠券入口開啟會員活動。");
     if (requestedClientType && requestedClientType !== clientType) throw new ApiError(400,"CLIENT_TYPE_MISMATCH","此入口無法執行這項操作，請使用正確的入口。");
     if (!idToken && !(testSessionToken && clientType !== "admin")) throw new ApiError(401,"AUTH_REQUIRED","需要 LINE 登入。");
 

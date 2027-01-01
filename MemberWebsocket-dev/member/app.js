@@ -15,7 +15,7 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     window.MemberSystem.bindDialogKeyboard();
-    ['app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'retryButton', 'profileSetupView', 'profileForm', 'profileSurname', 'profileSalutation', 'profileBirthday', 'profileBirthdayDisplay', 'profileBirthdayPickerButton', 'profileBirthdayPickerModal', 'profileBirthdayPickerTitle', 'closeProfileBirthdayPicker', 'cancelProfileBirthdayPicker', 'confirmProfileBirthdayPicker', 'profileBirthdayPickerMessage', 'profileBirthdayYear', 'profileBirthdayMonth', 'profileBirthdayDay', 'profileCountryCode', 'profilePhone', 'profilePhoneVerification', 'profilePhoneSendCodeButton', 'profilePhoneCode', 'profilePhoneVerificationMessage', 'profileFormMessage', 'joinTermsSummary', 'joinTermsTitle', 'joinTermsBody', 'joinTermsAccepted', 'termsRenewView', 'renewTermsForm', 'renewTermsSummary', 'renewTermsTitle', 'renewTermsBody', 'renewTermsAccepted', 'renewTermsMessage', 'renewTermsButton', 'saveProfileButton', 'refreshProfileButton', 'memberView', 'memberPass', 'brandName', 'displayName', 'memberStatus', 'memberInitial', 'memberName', 'memberTier', 'joinedAt', 'memberBirthday', 'memberPhone', 'membershipProgress'].forEach((id) => { els[id] = document.getElementById(id); });
+    ['app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'retryButton', 'profileSetupView', 'profileForm', 'profileSurname', 'profileSalutation', 'profileBirthday', 'profileBirthdayDisplay', 'profileBirthdayPickerButton', 'profileBirthdayPickerModal', 'profileBirthdayPickerTitle', 'closeProfileBirthdayPicker', 'cancelProfileBirthdayPicker', 'confirmProfileBirthdayPicker', 'profileBirthdayPickerMessage', 'profileBirthdayMonth', 'profileBirthdayDay', 'profileCountryCode', 'profilePhone', 'profilePhoneVerification', 'profilePhoneSendCodeButton', 'profilePhoneCode', 'profilePhoneVerificationMessage', 'profileFormMessage', 'joinTermsSummary', 'joinTermsTitle', 'joinTermsBody', 'joinTermsAccepted', 'termsRenewView', 'renewTermsForm', 'renewTermsSummary', 'renewTermsTitle', 'renewTermsBody', 'renewTermsAccepted', 'renewTermsMessage', 'renewTermsButton', 'saveProfileButton', 'refreshProfileButton', 'memberView', 'memberPass', 'brandName', 'displayName', 'memberStatus', 'memberInitial', 'memberName', 'memberTier', 'joinedAt', 'memberBirthday', 'memberPhone', 'membershipProgress'].forEach((id) => { els[id] = document.getElementById(id); });
     els.retryButton.addEventListener('click', () => window.location.reload());
     els.refreshProfileButton.addEventListener('click', () => window.location.reload());
     els.profileForm.addEventListener('submit', saveProfile);
@@ -33,15 +33,15 @@
       if (nativeSignupPractice) { renderNativeSignupGuide(); return; }
       if (!signupScopeExpired && els.renewTermsAccepted.checked) void verifyTermsSelection('renew');
     });
-    prepareBirthdayPicker();
+    state.birthdayPicker.fields = window.MemberBirthday.picker(
+      els.profileBirthdayMonth, els.profileBirthdayDay, els.profileBirthdayPickerMessage,
+      value => { els.confirmProfileBirthdayPicker.disabled = value === null; }
+    );
     els.profileBirthdayPickerButton.addEventListener('click', openBirthdayPicker);
     els.closeProfileBirthdayPicker.addEventListener('click', closeBirthdayPicker);
     els.cancelProfileBirthdayPicker.addEventListener('click', closeBirthdayPicker);
     els.confirmProfileBirthdayPicker.addEventListener('click', confirmBirthdayPicker);
     els.profileBirthdayPickerModal.addEventListener('click', (event) => { if (event.target === els.profileBirthdayPickerModal) closeBirthdayPicker(); });
-    els.profileBirthdayYear.addEventListener('change', () => { syncBirthdayDayOptions(); updateBirthdayPickerState(); });
-    els.profileBirthdayMonth.addEventListener('change', () => { syncBirthdayDayOptions(); updateBirthdayPickerState(); });
-    els.profileBirthdayDay.addEventListener('change', updateBirthdayPickerState);
     els.profileBirthday.addEventListener('input', updateBirthdayInputDisplay);
     els.profileBirthday.addEventListener('change', updateBirthdayInputDisplay);
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeBirthdayPicker(); });
@@ -194,16 +194,49 @@
     }
   }
 
+  function smsPolicy() {
+    const codes = state.profile?.phoneVerificationCountryCodes;
+    return JSON.stringify([state.phoneVerificationRequired, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
+  }
+
   function showStartupView(view) {
     setView(view);
     startupMark('view-' + view);
     showStartupDiagnostics();
     const config = state.config, idToken = state.idToken;
+    // Public discovery can reopen this tab before the authorized profile arrives.
+    // Keep the old card hidden and invalidate reads even across a same-user regrant.
+    const business = config.business;
+    const canRestore = () => {
+      const session = window.MemberSystem.getSession?.('member');
+      return Boolean(idToken) && session?.idToken === idToken && session.config?.business === business &&
+        config.business === business && (window.BusinessContext?.slug || business) === business &&
+        window.BusinessContext?.allows?.('membership') !== false;
+    };
+    let grant = { allowed: true, pending: false };
+    window.addEventListener('business:features-changed', event => {
+      const membership = event.detail?.features?.membership;
+      if (membership === false) {
+        grant = { allowed: false, pending: true };
+        els.memberView.classList.add('hidden');
+      } else if (membership === true) grant.allowed = true;
+    });
+    window.addEventListener('member:access-ended', () => { signupScopeExpired = true; }, { once: true });
     const update = async () => {
       if (signupScopeExpired) return;
-      const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      const current = grant;
+      if (!current.allowed || (current.pending && !canRestore())) throw Error('會員功能尚未開放。');
+      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap');
+      if (current !== grant || signupScopeExpired) return;
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
-      if (!profile || signupScopeExpired) return;
+      if (current.pending && (!canRestore() || profile?.status !== 'active' ||
+          typeof profile.lineUserId !== 'string' || !profile.lineUserId.trim() ||
+          typeof profile.profileComplete !== 'boolean' || typeof profile.membershipRequired !== 'boolean')) {
+        throw Error('無法確認目前的會員資料。');
+      }
+      if (!profile) return;
+      const previousPolicy = smsPolicy();
+      const contactChanged = state.profile?.lineUserId !== profile.lineUserId || state.profile?.phone !== profile.phone;
       state.profile = profile;
       state.phoneVerificationRequired = latest.phoneVerificationRequired === true;
       nativeSignupPractice?.checkScope();
@@ -213,21 +246,24 @@
       if (latest.consentRequired && profile.profileComplete) {
         const changed = els.termsRenewView.classList.contains('hidden');
         setView('termsRenew');
-        if (changed) announceTourReady(profile);
+        if (changed || current.pending) announceTourReady(profile);
+        current.pending = false;
         return;
       }
       if (!profile.profileComplete || profile.membershipRequired) {
-        if (!els.memberView.classList.contains('hidden')) {
+        if (current.pending || !els.memberView.classList.contains('hidden')) {
           setView('profileSetup');
           announceTourReady(profile);
         }
+        current.pending = false;
         return;
       }
-      if (await returnAfterJoin(profile)) return;
+      if (await returnAfterJoin(profile) || current !== grant || signupScopeExpired) return;
       const changed = els.memberView.classList.contains('hidden');
       renderProfile(profile);
       setView('member');
-      if (changed) announceTourReady(profile);
+      if (changed || current.pending || contactChanged || previousPolicy !== smsPolicy()) announceTourReady(profile);
+      current.pending = false;
     };
     // Subscribe regardless of the initial view so later authorization and
     // membership changes render even while setup or new terms are open.
@@ -345,7 +381,7 @@
     const honorificName = surname && salutationLabel ? `${surname}${salutationLabel}` : surname || salutationLabel;
     const honorificDisplay = document.getElementById('memberHonorificName');
     if (honorificDisplay) honorificDisplay.textContent = honorificName || '未填寫';
-    els.memberBirthday.textContent = String(profile.birthday || '未填寫');
+    els.memberBirthday.textContent = window.MemberBirthday.format(profile.birthday) || '未填寫';
     els.memberPhone.textContent = (window.BookingContactPhone?.format(profile.phone) ?? String(profile.phone || '').trim()) || '未填寫';
     window.MembershipProgress.render(els.membershipProgress, profile);
     els.membershipProgress.hidden=!tierEnabled;
@@ -418,13 +454,9 @@
     const messages=[els.profileFormMessage,els.profilePhoneVerificationMessage,els.renewTermsMessage].map(el=>({el,text:el.textContent,className:el.className}));
     const details=[...form.querySelectorAll('details')].map(el=>({el,open:el.open}));
     const initialTerms = state.terms;
-    const smsPolicy = () => {
-      const codes = state.profile?.phoneVerificationCountryCodes;
-      return JSON.stringify([state.phoneVerificationRequired, Array.isArray(codes) ? [...new Set(codes)].sort() : null]);
-    };
     const initialPolicy = smsPolicy();
     const practice = {
-      kind, completed:false, otpSentTo:'', birthdayConfirmed:false, cleanup:[],
+      kind, completed:false, otpSentTo:'', cleanup:[],
       valid: () => nativeSignupPractice === practice && scopeValid() && sameDraftScope()
         && !view.classList.contains('hidden') && !document.body.hasAttribute('data-member-idle-locked')
         && sameTermsVersion(initialTerms, state.terms),
@@ -434,6 +466,7 @@
     const listen=(el,type,fn,options)=>{el.addEventListener(type,fn,options);practice.cleanup.push(()=>el.removeEventListener(type,fn,options));};
     const stop=(restore, accessEnded=false)=>{
       if(nativeSignupPractice!==practice)return;
+      window.NativePagePractice?.markPracticeTarget?.(practice,null);
       nativeSignupPractice=null;practice.cleanup.forEach(fn=>fn());
       clearJoinFieldError();
       if(hint.parentNode!==originalParent)originalParent.insertBefore(hint,originalNext?.parentNode===originalParent?originalNext:null);
@@ -496,6 +529,12 @@
     for(const type of ['click','submit','auxclick','drop'])listen(window,type,guard,true);
     listen(window,'keydown',e=>{if(e.key==='Escape'&&(!signup||els.profileBirthdayPickerModal.classList.contains('hidden'))){e.preventDefault();e.stopImmediatePropagation();stop(true);}},true);
     listen(dismiss,'click',()=>stop(true));
+    if(signup)listen(els.profileSurname,'keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing&&!els.profileSurname.value.trim()){
+        event.preventDefault();
+        showJoinFieldError(els.profileSurname,'請填寫姓氏。');
+      }
+    });
     listen(view,'input',renderNativeSignupGuide);listen(view,'change',renderNativeSignupGuide);
     for(const type of ['business:features-changed','pagehide'])listen(window,type,()=>stop(false));
     listen(window,'member:access-ended',()=>stop(false,true));
@@ -536,16 +575,55 @@
     const practice=nativeSignupPractice;if(!practice)return;
     const get=id=>document.getElementById(id);
     const phoneHint = practice.kind === 'memberSetup' && signupPracticePhoneHint();
-    let title,description;
-    if(practice.completed){title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';}
-    else if(practice.kind==='memberTerms'){title='閱讀並同意新版條款';description='使用原本條款與勾選按鈕，讀完後按原「同意並繼續」。';}
-    else if(!String(get('profileSurname').value||'').trim()||!get('profileSalutation').value){title='填寫姓氏及稱謂';description='在原欄位輸入練習姓氏並選擇稱謂。';}
-    else if(!practice.birthdayConfirmed){title='選擇生日';description='使用原生日選擇器，完成必要年月日。';}
-    else if(phoneHint){title='輸入練習手機';description=phoneHint;}
-    else if(state.phoneVerificationRequired&&!practice.otpSentTo){title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';}
-    else if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456'){title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';}
-    else if(!els.joinTermsAccepted.checked){title='閱讀會員條款';description='閱讀原條款並勾選同意。';}
-    else{title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';}
+    let target,title,description;
+    if (practice.completed) {
+      target=get('memberTourDismiss');
+      title=practice.kind==='memberSetup'?'模擬加入完成':'模擬同意完成';
+      description='沒有建立會員、發送簡訊、記錄同意或跳轉頁面。關閉後恢復原資料。';
+    } else if (practice.kind==='memberTerms') {
+      target=els.renewTermsAccepted.checked?els.renewTermsButton:els.renewTermsAccepted;
+      title='閱讀並同意新版條款';
+      description=els.renewTermsAccepted.checked?'按「同意並繼續」模擬完成。':'讀完條款後，勾選同意。';
+    } else if (!els.profileBirthdayPickerModal.classList.contains('hidden')) {
+      target=!els.profileBirthdayMonth.value ? els.profileBirthdayMonth
+        : els.confirmProfileBirthdayPicker.disabled ? els.profileBirthdayDay : els.confirmProfileBirthdayPicker;
+      title='生日（選填）';
+      description=els.profileBirthdayPickerMessage.textContent || (els.profileBirthdayMonth.value
+        ? '按「完成」套用練習月日。' : '可選擇月份和日期，或保留「不填寫」並按「完成」。');
+    } else if (!els.profileSurname.value.trim() || !els.profileSalutation.value) {
+      target=els.profileSurname.value.trim()?els.profileSalutation:els.profileSurname;
+      title='填寫姓氏及稱謂';
+      description=target===els.profileSurname?'輸入練習姓氏，例如「林」。':'選擇練習用的稱謂。';
+    } else if (phoneHint) {
+      const allowed=state.profile?.phoneVerificationCountryCodes;
+      target=state.phoneVerificationRequired && Array.isArray(allowed) && !allowed.includes(els.profileCountryCode.value)
+        ? els.profileCountryCode : els.profilePhone;
+      title='輸入練習手機';description=(els.profileBirthday.value ? '' : '生日可留白或選擇月日。')+phoneHint;
+    } else if (state.phoneVerificationRequired && !practice.otpSentTo) {
+      target=els.profilePhoneSendCodeButton;
+      title='模擬發送驗證碼';description='按「模擬發送驗證碼」練習，不會發真簡訊。';
+    } else if (state.phoneVerificationRequired && els.profilePhoneCode.value.trim()!=='123456') {
+      target=els.profilePhoneCode;
+      title='輸入練習驗證碼';description='請在原驗證碼欄輸入 123456。';
+    } else if (!els.joinTermsAccepted.checked) {
+      target=els.joinTermsAccepted;
+      title='閱讀會員條款';description='核對聯絡電話，閱讀原條款並勾選同意。';
+    } else {
+      target=els.saveProfileButton;
+      title='核對並送出';description='核對資料後按原加入會員按鈕，將顯示模擬結果。';
+    }
+    if(practice.kind==='memberSetup'){
+      const dialog=get('memberTourDialog');
+      if(!els.profileBirthdayPickerModal.classList.contains('hidden')){
+        if(!els.profileBirthdayPickerModal.contains(dialog))els.profileBirthdayPickerTitle.after(dialog);
+      }else if(dialog.nextElementSibling!==els.profileForm)els.profileForm.before(dialog);
+      if(phoneHint&&els.profilePhone.value.trim()){
+        const phone=window.MemberPhone?.compose(els.profileCountryCode.value,els.profilePhone.value);
+        const warning=state.phoneVerificationRequired && phone && window.MemberPhone?.smsValidationMessage?.(phone,state.profile?.phoneVerificationCountryCodes);
+        if(warning)showPhoneVerificationMessage(warning);
+      }
+    }
+    window.NativePagePractice?.markPracticeTarget?.(practice,target);
     get('memberTourTitle').textContent=title;get('memberTourDescription').textContent='教學模式・'+description;get('memberTourProgress').textContent='使用教學';
   }
 
@@ -554,6 +632,12 @@
   }
 
   function renderPhoneVerificationControls() {
+    if (!nativeSignupPractice && state.phoneOtpSentTo && (!state.phoneVerificationRequired ||
+        window.MemberPhone?.smsValidationMessage?.(state.phoneOtpSentTo, state.profile?.phoneVerificationCountryCodes))) {
+      state.phoneOtpSentTo = '';
+      els.profilePhoneCode.value = '';
+      showPhoneVerificationMessage('簡訊驗證設定已更新，請重新確認手機號碼。');
+    }
     window.MemberPhone?.markSmsRegions?.(els.profileCountryCode, state.phoneVerificationRequired, state.profile?.phoneVerificationCountryCodes);
     els.profilePhoneVerification.classList.toggle('hidden', !state.phoneVerificationRequired);
     if (nativeSignupPractice?.kind === 'memberSetup') {
@@ -628,9 +712,18 @@
     } finally {
       finishFeedback?.();
       state.phoneOtpSending = false;
-      window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
-        state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
+      renderPhoneVerificationControls();
     }
+  }
+
+  function validJoinVerification(phone, practice) {
+    if (!state.phoneVerificationRequired) return true;
+    const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
+    if (smsError) showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
+    else if ((practice ? practice.otpSentTo : state.phoneOtpSentTo) !== phone) showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
+    else if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
+    else return true;
+    return false;
   }
 
   async function saveProfile(event) {
@@ -645,22 +738,18 @@
     const salutation=String(els.profileSalutation.value || '');
     if (!surname || surname.length>40) return showJoinFieldError(els.profileSurname,'請填寫姓氏。');
     if (!['mr','ms'].includes(salutation)) return showJoinFieldError(els.profileSalutation,'請選擇稱謂。');
-    const birthday = String(els.profileBirthday.value || '').trim();
-    const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return showJoinFieldError(els.profileBirthdayPickerButton,'請填寫正確的生日。');
-    if (!phone) return showJoinFieldError(els.profileCountryCode.value ? els.profilePhone : els.profileCountryCode,'請選擇國碼並填寫正確的電話號碼。');
-    if (state.phoneVerificationRequired) {
-      const smsError = window.MemberPhone?.smsValidationMessage?.(phone, state.profile?.phoneVerificationCountryCodes);
-      if (smsError) return showJoinFieldError(smsError.includes('尚未開放') ? els.profileCountryCode : els.profilePhone, smsError);
-      if ((practice?practice.otpSentTo:state.phoneOtpSentTo) !== phone) return showJoinFieldError(els.profilePhoneSendCodeButton,'請先發送此手機號碼的簡訊驗證碼。');
-      if (!/^[0-9]{6}$/.test(String(els.profilePhoneCode.value || '').trim())) {
-        return showJoinFieldError(els.profilePhoneCode,'請輸入收到的簡訊驗證碼。');
-      }
+    if (!els.profileBirthdayPickerModal.classList.contains('hidden')) {
+      els.profileBirthdayMonth.focus();
+      return;
     }
+    const birthday = window.MemberBirthday.normalize(els.profileBirthday.value);
+    const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
+    if (birthday === null) return showJoinFieldError(els.profileBirthdayPickerButton,'請選擇正確的生日月日，或清空月份。');
+    if (!phone) return showJoinFieldError(els.profileCountryCode.value ? els.profilePhone : els.profileCountryCode,'請選擇國碼並填寫正確的電話號碼。');
+    if (!validJoinVerification(phone, practice)) return;
     if (!state.terms) return showMessage('目前尚無有效會員條款，請稍後再試或聯繫管理員。');
     if (!els.joinTermsAccepted.checked) return showJoinFieldError(els.joinTermsAccepted,'請閱讀並勾選同意會員條款。');
     if(practice){
-      if(!practice.birthdayConfirmed)return showJoinFieldError(els.profileBirthdayPickerButton,'請使用原生日選擇器完成日期。');
       if(state.phoneVerificationRequired&&els.profilePhoneCode.value.trim()!=='123456')return showJoinFieldError(els.profilePhoneCode,'練習驗證碼不正確，請輸入 123456。');
       practice.completed=true;renderNativeSignupGuide();return;
     }
@@ -678,6 +767,8 @@
           : '目前尚無有效會員條款，請稍後再試或聯繫管理員。');
         return;
       }
+      // The terms preflight can also change the SMS requirements for this number.
+      if (signupScopeExpired || !validJoinVerification(phone)) return;
       const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
       if (await returnAfterJoin(state.profile)) return;
@@ -743,7 +834,20 @@
 
   async function fetchLatestTermsSnapshot() {
     const fresh = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
-    if (fresh?.profile && typeof fresh.profile === 'object') state.profile = fresh.profile;
+    if (!els.profileSetupView.classList.contains('hidden') && Array.isArray(state.profile?.phoneVerificationCountryCodes)
+        && !Array.isArray(fresh?.profile?.phoneVerificationCountryCodes)) {
+      throw new Error('目前無法確認簡訊驗證設定，請稍後再試。');
+    }
+    if (fresh?.profile && typeof fresh.profile === 'object' && !signupScopeExpired) {
+      const previous = smsPolicy();
+      state.profile = fresh.profile;
+      if (typeof fresh.phoneVerificationRequired === 'boolean') state.phoneVerificationRequired = fresh.phoneVerificationRequired;
+      // Redraw just the policy. Reapplying the full profile overwrites the applicant's draft.
+      if (previous !== smsPolicy()) {
+        nativeSignupPractice?.checkScope();
+        if (!signupScopeExpired) renderPhoneVerificationControls();
+      }
+    }
     return fresh || {};
   }
 
@@ -870,10 +974,13 @@
   function showUncertainSaveMessage() { showMessage('無法確認資料是否已儲存。請先重新整理確認；在確認前請勿再次送出。'); els.refreshProfileButton.classList.remove('hidden'); els.saveProfileButton.disabled = true; els.saveProfileButton.textContent = '請重新整理確認'; }
   function clearJoinFieldError() {
     if (!joinFieldError) return;
-    const {control,group,inline,oldDescription,oldInvalid}=joinFieldError;
+    const {control,group,inline,oldInvalid}=joinFieldError;
     group.classList.remove('join-field-invalid');
-    if (oldDescription === null) control.removeAttribute('aria-describedby');
-    else control.setAttribute('aria-describedby',oldDescription);
+    // A tutorial hint may have moved or closed since the error appeared.
+    // Remove only the validation message from the current list of descriptions.
+    const descriptions=(control.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id && id!==inline.id);
+    if (descriptions.length) control.setAttribute('aria-describedby',descriptions.join(' '));
+    else control.removeAttribute('aria-describedby');
     if (oldInvalid === null) control.removeAttribute('aria-invalid');
     else control.setAttribute('aria-invalid',oldInvalid);
     inline.remove();
@@ -901,34 +1008,19 @@
     control.setAttribute('aria-describedby',[oldDescription,inline.id].filter(Boolean).join(' '));
     control.setAttribute('aria-invalid','true');
     group.classList.add('join-field-invalid');
-    joinFieldError={control,group,inline,oldDescription,oldInvalid,message};
+    joinFieldError={control,group,inline,oldInvalid,message};
     control.focus({preventScroll:true});
     group.scrollIntoView?.({block:'center',inline:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
   function showMessage(message) { els.profileFormMessage.textContent = message; els.profileFormMessage.classList.remove('hidden'); }
   function hideMessage() { els.profileFormMessage.textContent = ''; els.profileFormMessage.classList.add('hidden'); if (!state.profileSaveLocked) els.refreshProfileButton.classList.add('hidden'); }
 
-  function prepareBirthdayPicker() {
-    const currentYear = new Date().getFullYear();
-    const yearOptions = [new Option('選擇年份', '')];
-    for (let year = currentYear; year >= 1900; year -= 1) yearOptions.push(new Option(`${year} 年`, String(year)));
-    const monthOptions = [new Option('選擇月份', '')];
-    for (let month = 1; month <= 12; month += 1) monthOptions.push(new Option(`${month} 月`, padDatePart(month)));
-    els.profileBirthdayYear.replaceChildren(...yearOptions);
-    els.profileBirthdayMonth.replaceChildren(...monthOptions);
-    syncBirthdayDayOptions();
-  }
-
   function openBirthdayPicker() {
     state.birthdayPicker.opener = document.activeElement;
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(els.profileBirthday.value || '').trim());
-    els.profileBirthdayYear.value = match ? match[1] : '';
-    els.profileBirthdayMonth.value = match ? match[2] : '';
-    syncBirthdayDayOptions();
-    els.profileBirthdayDay.value = match ? match[3] : '';
-    updateBirthdayPickerState();
+    state.birthdayPicker.fields.set(els.profileBirthday.value);
     els.profileBirthdayPickerModal.classList.remove('hidden');
-    els.profileBirthdayYear.focus();
+    els.profileBirthdayMonth.focus();
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function closeBirthdayPicker() {
@@ -936,51 +1028,22 @@
     els.profileBirthdayPickerModal.classList.add('hidden');
     if (state.birthdayPicker.opener instanceof HTMLElement && document.contains(state.birthdayPicker.opener)) state.birthdayPicker.opener.focus();
     state.birthdayPicker.opener = null;
-  }
-
-  function syncBirthdayDayOptions() {
-    const selectedDay = String(els.profileBirthdayDay.value || '');
-    const year = Number(els.profileBirthdayYear.value);
-    const month = Number(els.profileBirthdayMonth.value);
-    const maxDay = Number.isInteger(year) && year >= 1900 && month >= 1 && month <= 12 ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 31;
-    const dayOptions = [new Option('選擇日期', '')];
-    for (let day = 1; day <= maxDay; day += 1) dayOptions.push(new Option(`${day} 日`, padDatePart(day)));
-    els.profileBirthdayDay.replaceChildren(...dayOptions);
-    if (selectedDay && Number(selectedDay) <= maxDay) els.profileBirthdayDay.value = selectedDay;
-  }
-
-  function updateBirthdayPickerState() {
-    const year = Number(els.profileBirthdayYear.value);
-    const month = Number(els.profileBirthdayMonth.value);
-    const day = Number(els.profileBirthdayDay.value);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    const today = new Date();
-    const valid = Number.isInteger(year) && year >= 1900 && month >= 1 && month <= 12 && day >= 1 && day <= 31 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day && date.getTime() <= Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-    els.confirmProfileBirthdayPicker.disabled = !valid;
-    els.profileBirthdayPickerMessage.textContent = valid ? '日期已完整選擇，按「完成」套用。' : '請選擇完整的年月日。';
+    if (nativeSignupPractice) renderNativeSignupGuide();
   }
 
   function confirmBirthdayPicker() {
-    if (els.confirmProfileBirthdayPicker.disabled) return;
-    const value = `${els.profileBirthdayYear.value}-${els.profileBirthdayMonth.value}-${els.profileBirthdayDay.value}`;
+    const value = state.birthdayPicker.fields.read();
+    if (value === null || els.confirmProfileBirthdayPicker.disabled) return;
     els.profileBirthday.value = value;
-    if(nativeSignupPractice)nativeSignupPractice.birthdayConfirmed=true;
     els.profileBirthday.dispatchEvent(new Event('input', { bubbles: true }));
     closeBirthdayPicker();
   }
 
   function updateBirthdayInputDisplay() {
-    const value = String(els.profileBirthday.value || '').trim();
-    els.profileBirthdayDisplay.textContent = value ? formatBirthday(value) : '請選擇生日';
+    const value = window.MemberBirthday.format(els.profileBirthday.value);
+    els.profileBirthdayDisplay.textContent = value || '選擇月、日';
     els.profileBirthdayDisplay.classList.toggle('has-value', Boolean(value));
   }
-
-  function formatBirthday(value) {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    return match ? `${Number(match[1])}年${Number(match[2])}月${Number(match[3])}日` : value;
-  }
-
-  function padDatePart(value) { return String(value).padStart(2, '0'); }
 
   function safeTierStyle(value) { const styleKey = String(value || '').trim(); return MEMBER_TIER_STYLE_KEYS.includes(styleKey) ? styleKey : 'forest'; }
 

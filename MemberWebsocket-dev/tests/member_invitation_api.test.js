@@ -35,7 +35,8 @@ async function harness(endpoint,options={}){
  const environment={SUPABASE_URL:'https://synthetic.test',SUPABASE_SERVICE_ROLE_KEY:'synthetic',LINE_MEMBER_CHANNEL_ID:channel,
   MEMBER_OA_VERIFIED_LINKS_JSON:JSON.stringify([{tenantId:tenant.id,memberLoginChannelId:channel,memberOaId:'@shop-a'}])};
  const fetchImpl=async url=>{provider.push(String(url));if(String(url).includes('/verify'))return Response.json({client_id:channel,scope:'profile openid',expires_in:300});if(String(url).endsWith('/profile'))return Response.json({userId:user});return Response.json({friendFlag:options.friend!==false});};
- const context=vm.createContext({...invitations,...oa,requireMemberOaBeforeActivation:args=>oa.requireMemberOaBeforeActivation({...args,fetchImpl}),
+ const context=vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),...invitations,...oa,requireMemberOaBeforeActivation:args=>oa.requireMemberOaBeforeActivation({...args,fetchImpl}),
   businessEnv:key=>environment[key]||'',businessContext:()=>options.unscoped?null:activeTenant,serveBusiness:(_name,fn)=>{handler=fn;},createClient:()=>db,
   resolveUserTestIdentity:async()=>options.testSurface?{lineUserId:user,displayName:'Synthetic',surface:options.testSurface}:null,TestModeAuthError:class extends Error{},hasCurrentTermsConsent:async()=>options.consent!==false,
   verifyLineIdTokenContract:async args=>{if(args.idToken!=='verified')throw args.createError(401,'AUTH_INVALID','Invalid');return{lineUserId:user,displayName:'Synthetic'};},

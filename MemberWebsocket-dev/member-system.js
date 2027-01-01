@@ -41,9 +41,9 @@
   const READ_ACTIONS = new Set([
     'user.member.bootstrap', 'user.member.monthly-tier-benefits', 'user.member.oa.check',
     'user.pointcard.bootstrap', 'user.pointcard.detail', 'user.pointcard.booking-selections.detail',
-    'user.event.bootstrap', 'user.event.ticket.detail', 'user.event.booking-selections.detail',
+    'user.event.bootstrap', 'user.event.ticket.detail', 'user.event.booking-selections.detail', 'user.event.member-activities',
     'user.calendar.bootstrap', 'user.calendar.date.details', 'user.booking.benefits',
-    'admin.bootstrap', 'admin.terms.list', 'admin.members.list', 'admin.members.presence.list',
+    'admin.bootstrap', 'admin.terms.list', 'admin.platinum.get', 'admin.membership-rewards.get', 'admin.members.list', 'admin.members.presence.list',
     'admin.member-records.list', 'admin.pointcards.list', 'admin.event-tickets.list',
     'admin.calendar-items.list', 'admin.summary', 'admin.integration-overview',
     'admin.ticket-visibility.get', 'admin.service-grants.catalog', 'admin.service-grants.preview',
@@ -542,7 +542,8 @@
     if (clientType === 'member' && (action === 'user.member.bootstrap' || action === 'user.member.monthly-tier-benefits' || action === 'user.member.profile.save' || action === 'user.member.phone.send' || action === 'user.member.terms.accept' || action === 'user.member.card.open' || action === 'user.member.invitation.claim' || action === 'user.member.oa.check')) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-profile-api';
     }
-    if (clientType === 'calendar' && (action === 'user.calendar.bootstrap' || action === 'user.calendar.date.details')) {
+    if ((clientType === 'event' && action === 'user.event.member-activities') ||
+        (clientType === 'calendar' && (action === 'user.calendar.bootstrap' || action === 'user.calendar.date.details'))) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-calendar-api';
     }
     return String(config.supabaseFunctionUrl || '').trim();
@@ -819,7 +820,8 @@
           if (typeof current.revision !== 'string' || current.revision.length > 120) throw Error('INVALID_SYNC_REVISION');
           const observedDeadline = sessionDataDeadlines.get(active);
           if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
-          const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending;
+          const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending
+            || (clientType === 'member' && config.grantedFeatures?.membership === false);
           if (changed) {
             if (clientType !== 'admin') await window.BusinessContext?.refresh?.(active.config);
             if (stale()) return;
@@ -840,6 +842,16 @@
           emitRealtimeEvent('member-system:sync-metrics', {clientType,transport:'authenticated-revision',durationMs:Date.now()-started,changed,probes,refreshes});
         } catch (error) {
           if (!stale() && error?.code === 'FEATURE_DISABLED' && clientType !== 'admin') {
+            // A signed denial takes effect even if public discovery fails.
+            // Reopening can return the same revision as before revocation.
+            if (clientType === 'event' && active === sessions.get(clientType)) {
+              revision = undefined;
+              window.BusinessContext?.suspendEvent?.(active.config);
+            }
+            if (clientType === 'member' && active === sessions.get(clientType)) {
+              revision = undefined;
+              window.BusinessContext?.suspendMember?.(active.config);
+            }
             try { await window.BusinessContext?.refresh?.(active.config); } catch (_) {}
           }
           if (!stale()) {

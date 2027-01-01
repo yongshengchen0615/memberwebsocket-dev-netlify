@@ -148,13 +148,41 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt});
    if(name==='platform_finish_member_join_admin_notice')
      return control().rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt,p_result:params?.p_result});
+   // The private reward outbox accepts only a scoped receipt and its lease.
+   // Recipient, channel and credited reward are read from the control plane.
+   if(name==='platform_claim_membership_reward_notices')
+     return control().rpc(name,{p_tenant_id:current.id,p_limit:params?.p_limit});
+   if(name==='platform_read_membership_reward_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_receipt:params?.p_receipt,p_attempt:params?.p_attempt});
+   if(name==='platform_finish_membership_reward_notice')
+     return control().rpc(name,{p_tenant_id:current.id,p_receipt:params?.p_receipt,p_attempt:params?.p_attempt,p_result:params?.p_result});
    if(name==='platform_notification_delivery_recipient'){
      const adminRoute=current.module_line?.booking?.notifications?.admin;
      if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
        return Promise.resolve({data:null,error:null});
-     return control().rpc(name,{
+     const db=control();
+     const recipient=db.rpc(name,{
        p_tenant_id:current.id,p_actor:params.p_actor,
        p_messaging_channel_id:adminRoute.channelId
+     });
+     if(!Object.hasOwn(params,'p_first_attempt_at'))return recipient;
+     // Only the outbox worker supplies this timestamp. Resolve the current
+     // destination first, then check its verified binding. Never redirect a
+     // prior attempt to a replacement, even under the same management login.
+     const first=params.p_first_attempt_at;
+     if(typeof first!=='string'||!Number.isFinite(Date.parse(first)))return Promise.resolve({data:null,error:null});
+     return recipient.then(async result=>{
+       if(result.error||!result.data?.recipientId)return result;
+       const status=await db.rpc('platform_notification_recipient_status',{
+         p_tenant_id:current.id,p_actor:params.p_actor,p_issued_at:first
+       });
+       if(status.error)return {data:null,error:status.error};
+       const binding=status.data;
+       // Postgres timestamps can have finer precision than JS milliseconds.
+       // On a tie the binding may have changed after the original send.
+       return binding?.bound===true&&binding.messagingChannelId===adminRoute.channelId&&
+         typeof binding.verifiedAt==='string'&&Date.parse(binding.verifiedAt)<Date.parse(first)
+         ?result:{data:null,error:null};
      });
    }
    if(name==='platform_technician_booking_delivery'||name==='platform_admin_technician_edit_delivery'||name==='platform_admin_technician_cancel_delivery'){
@@ -231,6 +259,16 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_line_user_id:params?.p_line_user_id,p_event_id:params?.p_event_id,p_request_id:params?.p_request_id,
        p_notify_line:params?.p_notify_line===true,
      }:{})});
+   }
+   if(name==='platform_member_platinum_exchange')return control().rpc(name,{
+    p_tenant_id:current.id,p_actor:params?.p_actor,p_member_id:params?.p_member_id,p_input:params?.p_input,
+   });
+   if(name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,
+     p_issued_at:current.verifiedAdmin.issuedAt,p_grant_version:current.operatorGrantVersion??current.ownerAdminGrantVersion??null,
+     p_input:params?.p_input});
    }
    if(name==='platform_admin_patch_technician'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
@@ -566,12 +604,13 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     // merchant Messaging/notification credentials. Identity, Owner qualification,
     // tenant state and action authorization were already verified above.
     const adminIdentityOnly=name==='api'&&[
-     'admin.bootstrap','admin.summary','admin.sync.status',
+     'admin.platinum.get','admin.platinum.save','admin.platinum.confirm',
+     'admin.bootstrap','admin.summary','admin.sync.status','admin.membership-rewards.get','admin.membership-rewards.save',
      'admin.session.claim','admin.session.logout','admin.session.status','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);
     const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
    const memberTechnicianIdentityOnly=name==='booking-admin-api'&&['admin.booking.member-technicians.get','admin.booking.member-technicians.save'].includes(action);
-   const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly||memberTechnicianIdentityOnly
+   const identityOnly=action==='user.pointcard.platinum.exchange'||sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly||memberTechnicianIdentityOnly
      ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
    await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));

@@ -53,6 +53,7 @@
     if (name === 'booking-panel-core.js') {
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('activity-exclusive-calendar', '20261226-1');
+      browserAsset.searchParams.set('friend-reward-labels', '20261228-1');
       browserAsset.searchParams.set('companion-correction', '20261227-1');
       browserAsset.searchParams.set('line-copy-link', '20261212-1');
       browserAsset.searchParams.set('booking-tone', '20261227-1');

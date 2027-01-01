@@ -1,3 +1,4 @@
+const {spotlight}=require('./native-spotlight.cjs');
 const { test, expect } = require('playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -314,15 +315,18 @@ for (const width of [320,390,1280]) test('R3 calendar teaching operates original
   await expect(page.locator('#memberTourDialog')).toBeVisible();
   expect(await page.locator('#app').evaluate(el=>el.inert)).toBe(false);
   await expect(page.locator('#memberPractice')).toBeHidden();
+  await expect(page.locator('[data-native-practice-target]')).toHaveId('nextMonthButton');
   await page.locator('#nextMonthButton').click();
   await expect(month).toHaveText(start);
   await page.locator('#previousMonthButton').click();
   await expect(month).toHaveText(draft);
+  await expect(page.locator('[data-native-practice-target]')).toHaveId('todayButton');
   await page.locator('#todayButton').click();
   await expect(month).toHaveText(start);
   await page.locator('[data-calendar-date="2026-12-12"]').click();
   await expect(page.locator('#calendarDetailModal')).toBeVisible();
   await expect(page.locator('#calendarDetailModal #memberTourDialog')).toBeVisible();
+  await expect(page.locator('[data-native-practice-target]')).toHaveId('closeCalendarDetailButton');
   const originalUrl=page.url();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -337,8 +341,10 @@ for (const width of [320,390,1280]) test('R3 calendar teaching operates original
   await page.locator('#closeCalendarDetailButton').click();
   await expect(page.locator('#calendarDetailModal #memberTourDialog')).toHaveCount(0);
   await expect(page.locator('#memberTourDialog')).toBeVisible();
+  await expect(page.locator('[data-native-practice-target]')).toHaveId('memberTourNext');
   await page.locator('#memberTourNext').click();
   await expect(page.locator('#memberTourDialog')).toBeHidden();
+  await expect(page.locator('[data-native-practice-target]')).toHaveCount(0);
   await expect(month).toHaveText(draft);
   await page.locator('#nextMonthButton').click();
   await expect(month).toHaveText(start);
@@ -498,4 +504,86 @@ test('R3 calendar: refreshing under a different member exits the original detail
   await expect(page.locator('#memberTourDialog')).toBeHidden();
   await expect(page.locator('#calendarGrid [data-calendar-date]')).toHaveCount(0);
   await expectPracticeDetailCleared(page);
+});
+
+test('R4 spotlight follows original calendar controls, nested scrolling, touch and monthly navigation',async({page})=>{
+ await open(page,'mixed',true);await page.locator('#closeCalendarDetailButton').click();
+ const next=page.locator('#nextMonthButton'),previous=page.locator('#previousMonthButton');
+ await page.locator('#openMemberTour').click();
+ const shade=page.locator('[data-practice-spotlight]');
+ const blocked=await previous.evaluate(node=>{
+  const calls=[];
+  for(const type of ['pointerdown','touchstart','mousedown','click','keydown'])node.addEventListener(type,()=>calls.push(type),{once:true});
+  return window.outsidePracticeEvents=calls;
+ });
+ expect(blocked).toEqual([]);
+ await previous.click();
+ if(await page.evaluate(()=>navigator.maxTouchPoints>0))await previous.tap();
+ await previous.focus();
+ expect(await previous.evaluate(n=>n===document.activeElement)).toBe(false);
+ expect(await page.evaluate(()=>outsidePracticeEvents)).toEqual([]);
+ await spotlight(page,next,previous);
+ // Pinch zoom changes the visual viewport without resizing the layout.
+ if(page.context().browser()?.browserType().name()==='chromium'){
+  const cdp=await page.context().newCDPSession(page);
+  try{
+   await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1.5});
+   await expect.poll(()=>page.evaluate(()=>visualViewport.scale)).toBeGreaterThan(1);
+   await next.evaluate(el=>el.scrollIntoView({block:'center',inline:'center'}));
+   await spotlight(page,next);
+   await expect.poll(()=>page.evaluate(()=>{
+    const {offsetLeft:x,offsetTop:y,width,height}=visualViewport;
+    const holes=[...document.querySelectorAll('[data-practice-hole]')];
+    return holes.length>0 && holes.every(hole=>{
+     const n=k=>Number(hole.getAttribute(k));
+     return n('x')>=x-1 && n('x')+n('width')<=x+width+1 &&
+       n('y')>=y-1 && n('y')+n('height')<=y+height+1;
+    });
+   })).toBe(true);
+  }finally{
+   await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});
+   await cdp.detach();
+  }
+ }
+ await page.setViewportSize({width:620,height:540});
+ await spotlight(page,next,previous);
+ await expect(next).toHaveAttribute('data-native-practice-target','true');
+ await next.click();
+ await expect(previous).toHaveAttribute('data-native-practice-target','true');
+ await spotlight(page,previous,next);
+ await previous.click();await page.locator('#todayButton').click();
+ await page.locator('[data-calendar-date="2026-12-12"]').click();
+ await expect(page.locator('#closeCalendarDetailButton')).toHaveAttribute('data-native-practice-target','true');
+ await page.keyboard.press('Escape');await expect(shade).toHaveCount(0);
+ await expect(page.locator('#openMemberTour')).toBeFocused();await previous.click();
+ expect(await page.evaluate(()=>outsidePracticeEvents)).toContain('click');
+});
+
+test('R4 spotlight returns focus once to the refreshed date without enabling it on completion',async({page})=>{
+ const original=await startDatePractice(page,'mixed');
+ const day=page.locator('[data-calendar-date="2026-12-12"]');
+ const finish=page.locator('#memberTourNext');
+ await day.click();
+ await refreshPracticeItems(page,[{...locked,title:'教學更新後的活動'}]);
+ await page.locator('#closeCalendarDetailButton').click();
+ await expect(day).toBeFocused();
+ await expect(finish).toHaveAttribute('data-native-practice-target','true');
+ await day.evaluate(button=>{
+  window.dayOperations=[];
+  for(const type of ['click','keydown','touchstart','pointerdown','focus'])button.addEventListener(type,()=>dayOperations.push(type));
+ });
+ await page.keyboard.press('Enter');
+ await page.keyboard.press('Space');
+ await day.click();
+ if(await page.evaluate(()=>navigator.maxTouchPoints>0))await day.tap();
+ await expect(page.locator('#calendarDetailModal')).toBeHidden();
+ await expect(day).toBeFocused();
+ await page.keyboard.press('Tab');
+ await expect(finish).toBeFocused();
+ await spotlight(page,finish,day);
+ expect(await page.evaluate(()=>dayOperations)).toEqual([]);
+ await finish.click();
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
+ await expect(page.locator('#openMemberTour')).toBeFocused();
+ await expect(page.locator('#monthTitle')).toHaveText(original);
 });

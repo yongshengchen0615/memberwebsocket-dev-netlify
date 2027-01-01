@@ -84,6 +84,9 @@ export function previewMemberRuntime(config, env) {
   // Local/unknown builds keep existing source-config semantics.
   if (!project) return canonical;
   const selected = loadDeploymentProfile(project);
+  // Use the existing price ledger on both released sites. Device relay
+  // settings still belong exclusively to the Integrated branch.
+  if (branch === 'master') return { ...selected, pricePublishing: true };
   return branch === 'Integrated-Marketing-Platform'
     ? { ...selected, pricePublishing: true, mobilerunReplySettingsPreview: true } : selected;
 }

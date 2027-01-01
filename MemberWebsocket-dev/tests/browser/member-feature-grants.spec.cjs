@@ -147,3 +147,97 @@ test('AC-MEMBER-003: MemberSystem updates member cross-module links on revision 
  await expect(page.locator('#pointsLink')).toBeVisible();await expect(page.locator('#eventsLink')).toBeHidden();
  await page.evaluate(()=>stopSync());
 });
+
+for(const sameRevision of [true,false])test('AC457-014: regrant restores real profile and native practice after authenticated reads, same revision '+sameRevision,async({page})=>{
+ const calls=[],errors=[];
+ const profile={lineUserId:'synthetic-member',status:'active',profileComplete:true,membershipRequired:false,
+  surname:'陳',salutation:'mr',birthday:'05-12',phone:'+819012345678',phoneVerificationRequired:true,phoneVerificationCountryCodes:['+886']};
+ let membership=true,revision='1',hold;
+ const sync=()=>page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ const reads=action=>calls.filter(c=>c.action===action).length;
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.route('https://**',route=>route.abort());
+ await page.route(base+'/member/?*',route=>route.fulfill({path:path.join(root,'member/index.html')}));
+ await page.route('**/config/config.json',route=>route.fulfill({json:{supabaseUrl:'https://fixture.supabase.co',
+  supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'fixture'}}));
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
+  body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic'};"}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const body=route.request().postDataJSON();calls.push(body);
+  if(body.action==='platform.business.public')return route.fulfill({json:{ok:true,data:{business:'merchant-a',name:'QA',
+   features:{membership,points:true},line:{memberLiffId:'2010787602-Merchant'}}}});
+  if(body.action==='user.member.sync.status'&&!membership)return route.fulfill({status:403,json:{ok:false,error:{code:'FEATURE_DISABLED',message:'未開通'}}});
+  if(body.action==='user.member.bootstrap'&&hold)await hold.promise;
+  return route.fulfill({json:{ok:true,data:{revision,state:'claimed',profile,phoneVerificationRequired:true}}});
+ });
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/member/?business=merchant-a');
+ const edit=page.locator('#editAllProfileButton'),view=page.locator('#memberView'),reason=page.locator('#allProfileReason');
+ await expect(view).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>window.MemberSystem.getRealtimeStatus('member'))).toBe('SUBSCRIBED');
+ await expect(edit).toBeEnabled();
+ // This merchant has tier benefits. The first step must block editing
+ // until the user explicitly skips benefits or completes the tier tour.
+ const reachProfile=async()=>{
+  const skip=page.locator('[data-skip-practice-tier]');
+  await expect(page.locator('[data-practice-spotlight]')).toBeVisible();
+  await expect(skip).toHaveText('略過優惠');
+  await edit.click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  await expect(edit).not.toBeFocused();
+  await skip.click();
+  await expect(edit).toHaveAttribute('data-native-practice-target','true');
+ };
+ if(!sameRevision){
+  await page.locator('#openMemberTour').click();
+  await reachProfile();
+ }
+ await edit.click();
+ await expect(page.locator('#allProfileSurname')).toHaveValue(sameRevision?'陳':'示例');
+ if(!sameRevision){
+  await page.locator('#allProfileSurname').fill('林');
+  await expect(reason).toHaveAttribute('data-native-practice-target','true');
+ }
+ await reason.fill('暫存的舊資料');
+ await expect(reason).toHaveValue('暫存的舊資料');
+ membership=false;
+ await sync();
+ await expect.poll(()=>page.evaluate(()=>window.MemberSystem.getRealtimeStatus('member'))).toBe('CHANNEL_ERROR');
+ await expect(view).toBeHidden();
+ await expect(edit).toBeDisabled();
+ await expect(reason).toHaveValue('');
+ await expect(page.locator('#allProfileStoredPhone')).toHaveText('');
+ await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
+ const previous=reads('user.member.bootstrap');
+ membership=true;
+ if(!sameRevision)revision='2';
+ hold=Promise.withResolvers();
+ try{
+  await sync();
+  await expect.poll(()=>reads('user.member.bootstrap')).toBe(previous+1);
+  await expect(view).toBeHidden();
+  await expect(edit).toBeDisabled();
+ }finally{hold.resolve();hold=null;}
+ await expect(view).toBeVisible();
+ await expect(edit).toBeEnabled();
+ await page.locator('#openMemberTour').click();
+ await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await reachProfile();
+ await edit.click();
+ await expect(page.locator('#allProfileSurname')).toHaveAttribute('data-native-practice-target','true');
+ await expect(page.locator('#allProfileSurname')).toHaveValue('示例');
+ await expect(reason).toHaveValue('');
+ await page.locator('#closeAllProfileEditButton').click();
+ await page.locator('#nativePagePracticeNotice button').click();
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
+ expect(reads('user.member.bootstrap')).toBe(previous+1);
+ await edit.click();
+ await expect(page.locator('#allProfileStoredPhone')).toHaveText(profile.phone);
+ await expect(reason).toHaveValue('');
+ expect(reads('user.member.card.open')).toBe(1);
+ expect(reads('user.member.profile.save')+reads('user.member.phone.send')).toBe(0);
+ expect(calls.filter(c=>['user.member.bootstrap','user.member.sync.status'].includes(c.action))
+  .every(c=>c.business==='merchant-a'&&c.idToken==='synthetic')).toBe(true);
+ expect(errors).toEqual([]);
+});

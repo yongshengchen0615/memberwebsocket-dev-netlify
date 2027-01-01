@@ -143,6 +143,7 @@ function harness(options = {}) {
     return new Response(JSON.stringify({ status: request.body.get('Code') === verifiedCode ? 'approved' : 'pending' }), { status: 200 });
   }
   const context = vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),
     Deno: {
       serve(callback) { handler = callback; },
       env: {
@@ -175,7 +176,7 @@ function harness(options = {}) {
     fetch: mockTwilioFetch,
     btoa: (s) => Buffer.from(s).toString('base64'),
     URLSearchParams, AbortSignal, TextEncoder, crypto: require('node:crypto').webcrypto,
-    Date, Response, console,
+    Date, Response, console: options.logger || console,
   });
   vm.runInContext(stripTypeScriptTypes(source), context);
   async function call(action, payload = {}) {
@@ -699,6 +700,51 @@ test('AC898-011: adjacent Malaysia data/VoIP prefix is not broadened by the 0159
   const h=harness({provider:'bird'});
   assert.equal((await h.call('user.member.phone.send',{phone:'+601546012345'})).body.error.code,'PHONE_MOBILE_REQUIRED');
   assert.equal(h.requests.length,0);
+});
+
+test('AC467: birthday is optional with OTP and malformed input never consumes a code', async () => {
+  const h = harness();
+  const rejected = await h.call('user.member.profile.save', {...join, birthday:'04-31',otpCode:'123456'});
+  assert.equal(rejected.body.error.code,'INVALID_BIRTHDAY');
+  assert.equal(h.requests.length,0);
+  const unverified=await h.call('user.member.profile.save', {...join, birthday:''});
+  assert.equal(unverified.body.error.code,'PHONE_OTP_REQUIRED');
+  const activated=await h.call('user.member.profile.save',{...join,birthday:'',otpCode:'123456'});
+  assert.equal(activated.body.data.profile.profileComplete,true);
+  assert.equal(activated.body.data.profile.birthday,'');
+  assert.equal(activated.body.data.profile.phoneVerified,true);
+});
+
+test('AC898-010: only TEST reports effective regional switches at startup and on the first authorized bootstrap without member, key or raw configuration data', async () => {
+  const endpoint = 'https://bmwhojszsnxliekkhrka.supabase.co';
+  const all = ['+886', '+86', '+852', '+853', '+65', '+60'];
+  for (const [env, provider, origin, enabled, required = true] of [
+    [{}, 'bird', 'default', all],
+    [{ PHONE_VERIFY_PROVIDER: '' }, 'twilio', 'default', ['+886']],
+    [{ TWILIO_VERIFY_ALLOWED_COUNTRY_CODES: ' +886 ,+886' }, 'bird', 'legacy', ['+886']],
+    [{ PHONE_VERIFY_ALLOWED_COUNTRY_CODES: ' +60 , +852 ,+852, +81,private-extra', TWILIO_VERIFY_ALLOWED_COUNTRY_CODES: '+886' }, 'bird', 'explicit', ['+852', '+60']],
+    [{ PHONE_VERIFY_PROVIDER: ' private-provider ', PHONE_VERIFY_ALLOWED_COUNTRY_CODES: 'private-extra' }, 'other', 'explicit', []],
+    [{ PHONE_VERIFY_REQUIRED: 'false' }, 'bird', 'default', all, false],
+  ]) {
+    const messages = [];
+    const h = harness({provider:'bird', env:{SUPABASE_URL:endpoint,...env}, logger:{info:(...args)=>messages.push(args)}});
+    const expected = `provider=${provider} source=${origin} required=${required} regions=${enabled.join(',') || 'none'}`;
+    assert.deepEqual(messages, [[`member_sms_policy_test_v1 boot ${expected}`]]);
+    const result = await h.call('user.member.bootstrap');
+    assert.equal(result.status,200);
+    assert.deepEqual(all.filter(code=>result.body.data.profile.phoneVerificationCountryCodes.includes(code)),enabled);
+    assert.equal(result.body.data.phoneVerificationRequired, required);
+    await h.call('user.member.bootstrap');
+    assert.deepEqual(messages, [[`member_sms_policy_test_v1 boot ${expected}`], [`member_sms_policy_test_v1 bootstrap ${expected}`]]);
+    assert.equal(h.requests.length,0);
+    assert.equal(h.cooldownReservations.length,0);
+  }
+  for(const url of ['https://another.invalid',endpoint+'.invalid','']) {
+    const messages=[];
+    const h=harness({provider:'bird',env:{SUPABASE_URL:url},logger:{info:(...args)=>messages.push(args)}});
+    await h.call('user.member.bootstrap');
+    assert.deepEqual(messages,[]);
+  }
 });
 
 test('511 production Bird retains the existing Taiwan scope until the owner explicitly configures other regions', async () => {
