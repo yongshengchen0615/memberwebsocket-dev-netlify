@@ -18,6 +18,51 @@ function completed(task,id,owner,device){
     task.terminal===true&&task.succeeded===true&&task.status==='completed');
 }
 
+function fields(value,names){
+  return value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===names.length&&
+    names.every(name=>Object.hasOwn(value,name));
+}
+function distinctSubset(list,codes){
+  return Array.isArray(list)&&list.length<=codes.length&&new Set(list).size===list.length&&
+    list.every(value=>codes.includes(value));
+}
+// A booking is counted by code, not by its number of replies. Reconstruct
+// positions from the two ordered lists, validating the entire room first.
+function resolveReply(result,code){
+  const {codes,replies,excluded,historyStart}=result;
+  requireProof(Array.isArray(codes)&&codes.length>0&&codes.length<=5&&new Set(codes).size===codes.length&&
+    codes.every(value=>typeof value==='string'&&/^[0-9a-f]{10}$/.test(value))&&
+    typeof historyStart==='boolean'&&(codes.length===5||historyStart)&&
+    distinctSubset(excluded,codes)&&Array.isArray(replies));
+  const index=codes.indexOf(code);
+  requireProof(index>=0&&!excluded.includes(code));
+  const covered=new Set();
+  let originalIndex=index+1,last=0,matched,boundary=false;
+  for(const [i,reply] of replies.entries()){
+    requireProof(fields(reply,['position','incoming','positive','kind','targets','phrase']));
+    const {position,kind,targets,phrase}=reply;
+    // Remove all previous replies from the 1-based position to count
+    // originals strictly before it. Equal-minute bubbles remain distinct.
+    const before=position-i-1;
+    requireProof(Number.isSafeInteger(position)&&position>last&&before>0&&before<=codes.length&&
+      reply.incoming===true&&reply.positive===true&&
+      ['確認預約','已登記','預約成功','已幫您預約'].includes(phrase));
+    const preceding=codes.slice(0,before);
+    requireProof(distinctSubset(targets,preceding)&&(
+      (kind==='batch'&&targets.length===0)||(kind==='quote'&&targets.length===1)||
+      (kind==='specified'&&targets.length>0)));
+    if(kind==='batch')boundary=true;
+    const scope=kind==='batch'?preceding:targets;
+    for(const target of scope)covered.add(target);
+    if(scope.includes(code))matched={kind,phrase,replyIndex:position};
+    if(before<=index)originalIndex++;
+    last=position;
+  }
+  // A newer, uncovered booking cannot consume a slot in a general batch.
+  requireProof(matched&&(!boundary||covered.size===codes.length));
+  return {...matched,originalIndex};
+}
+
 export function readEvidence(task,order,owner,device,now){
   completed(task,order.reader,owner,device);
   requireProof(typeof order.instruction==='string'&&order.instruction.length>0&&task.task===order.instruction);
@@ -26,38 +71,10 @@ export function readEvidence(task,order,owner,device,now){
     created>=now-30*60000&&finished>=now-10*60000&&order.source!==order.reader&&
     timestamp(order.sentAfter)<=created);
   const result=task.output;
-  requireProof(validRelayDestination(order.chat)&&result?.chat===order.chat&&result.unique===true&&
-    result.complete===true&&Array.isArray(result.items)&&result.items.length<=5&&
-    (result.items.length===5||result.historyStart===true));
-  // Only the code is extracted from an original. Its time slot is verified
-  // against the actual outgoing task in checkSource, never supplied by OCR.
-  const codes=new Set();
-  let last=0;
-  for(const item of result.items){
-    requireProof(typeof item?.code==='string'&&/^[0-9a-f]{10}$/.test(item.code)&&!codes.has(item.code)&&
-      Number.isSafeInteger(item.originalIndex)&&item.originalIndex>last);
-    codes.add(item.code);
-    last=item.originalIndex;
-  }
-  const row=result.items.find(item=>item.code===order.code);
-  requireProof(row&&row.incoming===true&&row.positive===true&&row.excluded===false);
-  requireProof(!('start' in row||'originalAt' in row||'replyAt' in row));
-  requireProof(Number.isSafeInteger(row.replyIndex)&&row.replyIndex>row.originalIndex&&
-    !result.items.some(item=>item.originalIndex===row.replyIndex));
-  requireProof(['確認預約','已登記','預約成功','已幫您預約'].includes(row.phrase));
-  requireProof((row.kind==='batch'&&row.target==='')||
-    (['quote','specified'].includes(row.kind)&&row.target===order.code));
-  // A single reply cannot be both a general boundary and a quoted reply.
-  for(const other of result.items){
-    if(other===row||other.replyIndex!==row.replyIndex)continue;
-    requireProof(row.kind!=='quote'&&other.kind===row.kind&&other.phrase===row.phrase&&
-      other.incoming===true&&other.originalIndex<row.replyIndex&&
-      other.target===(row.kind==='batch'?'':other.code));
-  }
-  // Observation window from the verified task, not claimed chat timestamps.
-  return {kind:row.kind,phrase:row.phrase,
-    readerStartedAt:new Date(created).toISOString(),readerFinishedAt:new Date(finished).toISOString(),
-    originalIndex:row.originalIndex,replyIndex:row.replyIndex};
+  requireProof(fields(result,['chat','unique','complete','historyStart','codes','replies','excluded'])&&
+    validRelayDestination(order.chat)&&result.chat===order.chat&&result.unique===true&&result.complete===true);
+  return {...resolveReply(result,order.code),
+    readerStartedAt:new Date(created).toISOString(),readerFinishedAt:new Date(finished).toISOString()};
 }
 
 export function checkSource(task,order,owner,device){
