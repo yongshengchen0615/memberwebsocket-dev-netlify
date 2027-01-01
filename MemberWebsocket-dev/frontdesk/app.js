@@ -176,6 +176,10 @@
    const updated=codeDone;
    resetCodeSearch();
    if(updated&&idToken&&!busy)refresh.click();
+   // The request lock blurred the opener. Restore it only on manual dismissal.
+   if(!updated&&!codeForm.hidden&&!bookingPickerBlocked()&&
+      (document.activeElement===document.body||codeDialog.contains(document.activeElement)))
+    codeSubmit.focus({preventScroll:true});
   };
   document.getElementById('frontdeskCodeClose').onclick=()=>{if(!busy)codeDialog.close();};
   codeForm.onsubmit=async event=>{
@@ -205,6 +209,7 @@
     codeRows.replaceChildren();
     for(const b of rows){
      const item=node('article');
+     markBookingTone(item,b);
      item.append(node('strong','預約識別碼 '+b.bookingCode),node('small',(readOnly(b)?readLabels[b.status]:'待確認')+' · '+String(b.bookingDate||b.startAt||'').slice(0,10)+' '+(b.startTime||'')));
      codeRows.append(item);
     }

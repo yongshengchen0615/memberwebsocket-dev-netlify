@@ -229,10 +229,10 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await page.addScriptTag({url:base+'/member/monthly-tier-benefits.js'});
     await page.evaluate(surface=>{
       const tiers=[
-        {key:'general',label:'一般會員',styleKey:'forest',offers:[{kind:'ticket',title:'一般級券',startsOn:'2026-11-01',endsOn:'2026-11-30'}]},
-        {key:'silver',label:'銀級會員',styleKey:'lavender',privileges:{maxOnlineBookingDays:30},offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-15',endsOn:'2026-11-15'}]},
-        {key:'gold',label:'金級會員',styleKey:'cherry',offers:[]},
-        {key:'platinum',label:'白金會員',styleKey:'ocean',offers:[{kind:'ticket',title:'白金優惠',startsOn:'2026-11-03',endsOn:'2026-11-30'}]}
+        {key:'general',requiredServiceMinutes:0,label:'一般會員',styleKey:'forest',offers:[{kind:'ticket',title:'一般級券',startsOn:'2026-11-01',endsOn:'2026-11-30'}]},
+        {key:'silver',requiredServiceMinutes:600,label:'銀級會員',styleKey:'lavender',privileges:{maxOnlineBookingDays:30},offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-15',endsOn:'2026-11-15'}]},
+        {key:'gold',requiredServiceMinutes:1800,label:'金級會員',styleKey:'cherry',offers:[]},
+        {key:'platinum',requiredServiceMinutes:3600,label:'白金會員',styleKey:'ocean',offers:[{kind:'ticket',title:'白金優惠',startsOn:'2026-11-03',endsOn:'2026-11-30'}]}
       ];
       window.__tierRequests=[];
       const config={supabaseUrl:location.origin,business:'QA'};
@@ -252,7 +252,9 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
       return window.MemberMonthlyTierBenefits.bind(
         document.querySelector('[data-member-monthly-tier-widget]'),
         config,'qa-id-token',
-        {lineUserId:'QA-A',tierKey:'silver',status:'active',profileComplete:true,membershipRequired:false},
+        {lineUserId:'QA-A',tierKey:'silver',status:'active',profileComplete:true,membershipRequired:false,
+          tierProgress:{currentRequiredServiceMinutes:600,nextTierKey:'gold',nextTierLabel:'金級會員',
+            nextRequiredServiceMinutes:1800,serviceMinutesTotal:1710,remainingServiceMinutes:90}},
         surface
       );
     },surface);
@@ -310,6 +312,10 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await expect(title).toBeVisible();
     await expect(widget).not.toContainText('階級特權');
     await expect(widget.locator('.member-monthly-privilege-value')).toHaveText('30 天');
+    await expect(widget.locator('.member-monthly-tab-threshold')).toHaveText(['門檻 0 分鐘','門檻 10 小時','門檻 30 小時','門檻 60 小時']);
+    await expect(widget.locator('.member-monthly-tab-progress')).toHaveText('距 金級會員 還差 1 小時 30 分鐘');
+    await expect(widget.locator('.member-monthly-tier-progress')).toHaveText('距 金級會員 還差 1 小時 30 分鐘');
+    await expect(widget.locator('.member-monthly-privilege-explanation > summary')).toHaveAccessibleName('最遠線上預約：查看說明');
     expect(await title.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth)).toBe(true);
     const palette = await widget.evaluate(node=>{
       const rgb=str=>[...String(str).matchAll(/\d+(?:\.\d+)?/g)].slice(0,3).map(m=>Number(m[0]));
