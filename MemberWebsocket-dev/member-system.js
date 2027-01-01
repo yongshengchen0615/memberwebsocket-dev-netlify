@@ -621,6 +621,8 @@
           const error = clientError(data && data.error && data.error.code || 'API_ERROR', data && data.error && data.error.message || '資料服務拒絕此請求。');
           error.status = Number(data && data.status || fetched.response.status || 0);
           error.details = data && data.error && data.error.details || null;
+          if (error.code === 'TENANT_NOT_STARTED' && error.status === 403 && clientType !== 'admin' &&
+              startingSession && startingSession.idToken === idToken) window.BusinessContext?.suspendWindow?.(config);
           if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(error.code)) {
             const current = sessions.get(clientType);
             const currentScope = current && JSON.stringify([current.config.supabaseUrl, current.config.supabaseFunctionUrl,
@@ -824,6 +826,7 @@
           const observedDeadline = sessionDataDeadlines.get(active);
           if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
           const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending
+            || (clientType !== 'admin' && window.BusinessContext?.awaitingStart === true)
             || (clientType === 'member' && config.grantedFeatures?.membership === false);
           if (changed) {
             if (clientType !== 'admin') await window.BusinessContext?.refresh?.(active.config);

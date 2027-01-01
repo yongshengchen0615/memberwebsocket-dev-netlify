@@ -33,6 +33,7 @@
  const original=window.fetch.bind(window);
  const memberSurface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[location.pathname.split('/')[1]];
  let grants=null,businessGeneration=0,pageBrand=null,eventHold=null;
+ let awaitingStart=false;
  const configs=new Set();
  const originalAdminLiff=new WeakMap();
  const pendingPublic=new Map();
@@ -65,6 +66,7 @@
   });
   mark('#memberView,#pointsView,#eventView,#calendarView,#bookingView',[memberSurface]);
   mark('[role="dialog"]',[memberSurface]);
+  if(memberSurface==='membership')mark('#profileSetupView,#termsRenewView',['membership']);
   mark('#membershipProgress',['membership']);
   mark('#friendsPanel,#bookingFriendsModal',['membership']);
   mark('#bookingBenefits',['points','events','calendar'],true);
@@ -81,10 +83,10 @@
    }catch{}
   }
  }
- function applyFeatures(features){
+ function applyFeatures(features,invalidate=false){
   if(!memberSurface)return;
   const next=Object.fromEntries(['membership','points','events','calendar','booking'].map(key=>[key,features?.[key]===true]));
-  if(memberSurface==='membership'&&grants?.membership&&!next.membership){
+  if(invalidate||(memberSurface==='membership'&&grants?.membership&&!next.membership)){
    // A later regrant must not share an in-flight read with the old editor.
    businessGeneration++;
    publicStates.clear();
@@ -97,6 +99,25 @@
   }
   if(changed)gate();
   if(changed&&memberSurface&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features:{...next}}}));
+ }
+ // A signed denial affects every member surface for this merchant. In-flight
+ // reads cannot restore it, even if the next revision is unchanged.
+ function suspendWindow(config){
+  if(awaitingStart||!memberSurface||!slug||config?.business!==slug||!configs.has(config))return;
+  awaitingStart=true;
+  if(memberSurface==='events')eventHold={config,authorized:false};
+  applyFeatures({},true);
+  if(document.body&&document.createElement){
+   const status=document.createElement('p');
+   status.id='businessWindowStatus';status.className='state-view';status.setAttribute('role','alert');
+   status.textContent='此商家尚未到使用開始時間。開始後將重新確認使用資格。';
+   document.body.prepend(status);
+  }
+ }
+ function clearWindowStatus(){
+  if(!awaitingStart)return;
+  awaitingStart=false;
+  document.getElementById?.('businessWindowStatus')?.remove();
  }
  function suspendMember(config){
   if(memberSurface!=='membership'||!slug||config?.business!==slug||!configs.has(config))return;
@@ -222,7 +243,11 @@
   }
   if(!refresh&&!grants)resetPageTitle();
   const {response,body,sequence,requestedSlug,generation,state}=await readPublic(config,refresh);
-  if(!response.ok||body?.ok!==true)throw Object.assign(Error(body?.error?.message||'無法取得商家設定。'),{code:body?.error?.code||'BUSINESS_UNAVAILABLE'});
+  if(!response.ok||body?.ok!==true){
+   if(refresh&&response.status===403&&body?.error?.code==='TENANT_NOT_STARTED'&&
+      requestedSlug===slug&&generation===businessGeneration&&sequence>=state.latestSequence)suspendWindow(config);
+   throw Object.assign(Error(body?.error?.message||'無法取得商家設定。'),{code:body?.error?.code||'BUSINESS_UNAVAILABLE'});
+  }
   if(body.data?.business!==requestedSlug)throw Error('商家設定不一致。');
   if(requestedSlug!==slug||generation!==businessGeneration)throw Error('商家入口已變更。');
   if(sequence>state.latestSequence){state.latestSequence=sequence;state.latest=body.data;}
@@ -258,6 +283,7 @@
   }
   updatePageTitle(config);
   applySiteVersionVisibility(data.clientVersionVisibility?.[surface]===false?'hidden':'visible');
+  clearWindowStatus();
   if(eventHold){
    // Public discovery alone cannot restore a previously displayed wallet.
    eventHold.authorized=eventHold.config===config&&data.features?.events===true;
@@ -302,7 +328,7 @@
   return typeof id==='string'&&/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(id)&&
     typeof channel==='string'&&/^\d{5,30}$/.test(channel)&&id.startsWith(channel+'-')?id:null;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendMember,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendWindow,get awaitingStart(){return awaitingStart;},suspendMember,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');clearWindowStatus();slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

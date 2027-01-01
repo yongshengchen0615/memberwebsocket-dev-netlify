@@ -660,6 +660,8 @@
       if (explicitFailure) {
         const apiError = data && data.error || {};
         const apiErrorCode = String(apiError.code || 'API_ERROR');
+        if (apiErrorCode === 'TENANT_NOT_STARTED' && response.status === 403 && body.clientType !== 'admin' &&
+            startingSession && startingSession.idToken === body.idToken) window.BusinessContext?.suspendWindow?.(config);
         const error = clientError(apiErrorCode, String(apiError.message || `${serviceLabel}暫時無法完成操作。`), apiError.details || null);
         if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(apiErrorCode)) {
           const current = authenticatedSession;
@@ -712,7 +714,8 @@
             {action:targetScope==='admin'?'admin.sync.status':'user.booking.sync.status',clientType:targetScope==='admin'?'admin':'booking',idToken:session.idToken,business:config.business},'同步服務',{write:false});
           if(stale())return;
           if(typeof current.revision!=='string'||current.revision.length>120)throw Error('INVALID_SYNC_REVISION');
-          if(revision!==current.revision||resumed||dataDay!==day()){
+          if(revision!==current.revision||resumed||dataDay!==day()||
+             (targetScope==='member'&&window.BusinessContext?.awaitingStart===true)){
             if(targetScope==='member')await window.BusinessContext?.refresh?.(config);
             if(stale())return;
             refreshing=true;

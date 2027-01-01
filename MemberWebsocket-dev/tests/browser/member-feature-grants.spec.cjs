@@ -12,9 +12,10 @@ test.beforeAll(async()=>{
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;
 });
 test.afterAll(async()=>new Promise(r=>server.close(r)));
+const notStarted={status:403,json:{ok:false,error:{code:'TENANT_NOT_STARTED',message:'此商家尚未到使用開始時間。'}}};
 const items=[{kind:'points',id:'R',selectionId:'P',selectable:true,title:'合成集點券',cardId:'C',pointCost:1,pointBalance:10},
  {kind:'event',id:'E',selectionId:'E',selectable:true,title:'合成活動券'}];
-for(const width of [390,1280])test(`AC-MEMBER-001..004_${width}: real booking revision updates grants, open snapshot dialog and stale selections`,async({page},info)=>{
+for(const [width,scheduled] of [[390,false],[1280,false],[390,true]])test(`${scheduled?'AC-493-05 ':''}AC-MEMBER-001..004_${width}: real booking revision updates grants, open snapshot dialog and stale selections`,async({page},info)=>{
  let features={booking:true,membership:true,points:true,events:true,calendar:true},revision='1';const calls=[],errors=[];
  let syncProbes=0,releaseInitialProbe;
  const initialProbeGate=new Promise(resolve=>{releaseInitialProbe=resolve;});
@@ -23,6 +24,7 @@ for(const width of [390,1280])test(`AC-MEMBER-001..004_${width}: real booking re
  await page.route('https://fixture.supabase.co/**',async route=>{
   if(!route.request().url().startsWith('https://fixture.supabase.co/'))return route.abort();
   const body=route.request().postDataJSON();calls.push(body);
+  if(scheduled&&!features.booking&&(body.action==='platform.business.public'||body.action.endsWith('.sync.status')))return route.fulfill(notStarted);
   if(body.action==='platform.business.public')return route.fulfill({json:{ok:true,data:{business:'merchant-a',name:'QA',features,line:{}}}});
   if(body.action.endsWith('.sync.status')&&++syncProbes===1)await initialProbeGate;
   if(body.action.endsWith('.sync.status')&&!features.booking)return route.fulfill({status:403,json:{ok:false,error:{code:'FEATURE_DISABLED',message:'未開通'}}});
@@ -95,9 +97,17 @@ for(const width of [390,1280])test(`AC-MEMBER-001..004_${width}: real booking re
  await expect.poll(()=>page.evaluate(()=>window.completedBookingSyncs)).toBe(5);
  await expect(page.locator('#bookingAccessibleToggle')).toBeVisible();
  await expect(page.locator('#bookingAccessibleToggle')).toHaveAttribute('aria-pressed','false');
- features={points:true};revision='6';await page.clock.runFor(30001);
+ features={points:true};if(!scheduled)revision='6';await page.clock.runFor(30001);
  await expect(page.locator('#bookingView')).toBeHidden();await expect(page.locator('#bookingReceiptModal')).toBeHidden();
  expect(await page.locator('#memberNote').inputValue()).toBe('保留的預約草稿');
+ if(scheduled){
+  await expect(page.locator('#bookingView')).toHaveAttribute('inert','');
+  await expect(page.locator('#businessWindowStatus')).toContainText('尚未到使用開始時間');
+  features={booking:true,calendar:true};await page.clock.runFor(60001);
+  await expect.poll(()=>page.evaluate(()=>window.completedBookingSyncs)).toBe(6);
+  await expect(page.locator('#businessWindowStatus')).toHaveCount(0);
+  await expect(page.locator('#bookingView')).toBeVisible();
+ }
  await page.evaluate(()=>stopSync());
  expect(calls.filter(b=>b.action==='platform.business.public').every(b=>b.business==='merchant-a')).toBe(true);
  expect(calls.filter(b=>b.action==='platform.business.public').slice(1).every(b=>!b.feature)).toBe(true);
@@ -148,7 +158,7 @@ test('AC-MEMBER-003: MemberSystem updates member cross-module links on revision 
  await page.evaluate(()=>stopSync());
 });
 
-for(const sameRevision of [true,false])test('AC457-014: regrant restores real profile and native practice after authenticated reads, same revision '+sameRevision,async({page})=>{
+for(const [sameRevision,scheduled] of [[true,false],[false,false],[true,true]])test((scheduled?'AC-493-06 ':'')+'AC457-014: regrant restores real profile and native practice after authenticated reads, same revision '+sameRevision,async({page})=>{
  const calls=[],errors=[];
  const profile={lineUserId:'synthetic-member',status:'active',profileComplete:true,membershipRequired:false,
   surname:'陳',salutation:'mr',birthday:'05-12',phone:'+819012345678',phoneVerificationRequired:true,phoneVerificationCountryCodes:['+886']};
@@ -164,6 +174,7 @@ for(const sameRevision of [true,false])test('AC457-014: regrant restores real pr
   body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic'};"}));
  await page.route('https://fixture.supabase.co/**',async route=>{
   const body=route.request().postDataJSON();calls.push(body);
+  if(scheduled&&!membership&&['user.member.sync.status','platform.business.public'].includes(body.action))return route.fulfill(notStarted);
   if(body.action==='platform.business.public')return route.fulfill({json:{ok:true,data:{business:'merchant-a',name:'QA',
    features:{membership,points:true},line:{memberLiffId:'2010787602-Merchant'}}}});
   if(body.action==='user.member.sync.status'&&!membership)return route.fulfill({status:403,json:{ok:false,error:{code:'FEATURE_DISABLED',message:'未開通'}}});
@@ -204,6 +215,7 @@ for(const sameRevision of [true,false])test('AC457-014: regrant restores real pr
  await sync();
  await expect.poll(()=>page.evaluate(()=>window.MemberSystem.getRealtimeStatus('member'))).toBe('CHANNEL_ERROR');
  await expect(view).toBeHidden();
+ if(scheduled)await expect(page.locator('#businessWindowStatus')).toContainText('尚未到使用開始時間');
  await expect(edit).toBeDisabled();
  await expect(reason).toHaveValue('');
  await expect(page.locator('#allProfileStoredPhone')).toHaveText('');
@@ -220,6 +232,7 @@ for(const sameRevision of [true,false])test('AC457-014: regrant restores real pr
   await expect(edit).toBeDisabled();
  }finally{hold.resolve();hold=null;}
  await expect(view).toBeVisible();
+ if(scheduled)await expect(page.locator('#businessWindowStatus')).toHaveCount(0);
  await expect(edit).toBeEnabled();
  await page.locator('#openMemberTour').click();
  await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
