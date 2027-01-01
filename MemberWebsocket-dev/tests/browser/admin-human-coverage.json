@@ -286,7 +286,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "70745d9b69a45f4667a4e23373b35accf66960bcd71fb435d56d4fec0279bbcc",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "991bdfd07de138f6aaa782fd83afbab90fd383804146e652f3d98f6a58078b33",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "c30051c4f2756be359246f1608b89285bcf01f0799e15d090c34e01fe8d05708",
+    "calendar/index.html": "bc7210c064c040b6c9607c96754cbf86126effc0e011fe8123ea98db1678c6aa",
     "calendar/app.js": "6a5b0e3dfe1679e2ab6b1344d4fea18afcb8caf3c67600c6161c6151c2bb237c",
     "supabase/functions/member-calendar-api/index.ts": "ce39ed9fc9c0ff32e5b59066a86496af25d9a32c037e72e4d7a3fb9f18459b55",
     "admin/calendar-navigation.js": "52bcc317e75e60289a3194f10bdc192a0d1ed9ca2c88d8374681e717398348b2",

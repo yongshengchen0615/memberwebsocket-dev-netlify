@@ -324,7 +324,7 @@ test('AC446-014: five entry points load the reviewed CSS and JS together, retain
     const html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8');
     const assets=html.match(/monthly-tier-benefits\.(?:js|css)\?[^"]+/g);
     assert.equal(assets.length,2);
-    for(const asset of assets)assert.match(asset,/&amp;tier-examples=20261230-1/);
+    for(const asset of assets)assert.match(asset,/&amp;tier-examples=20270101-2/);
     if (surface !== 'booking') assert.match(html,/member-system\.js\?[^"]+&amp;tier-read=20270101-1/);
     assert.match(assets.find(x=>x.includes('.js?')),/tier-exit-refresh=20261227-2.*member-perks-title=20261230-1/);
   }
