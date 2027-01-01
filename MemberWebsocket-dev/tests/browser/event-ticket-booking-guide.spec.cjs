@@ -1,3 +1,4 @@
+const {spotlight}=require('./native-spotlight.cjs');
 const { test, expect } = require('playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -371,6 +372,7 @@ test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemp
  await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
  await expect(page.locator('#memberPractice')).toBeHidden();
  await check('[data-member-monthly-tier-widget] > summary');
+ await spotlight(page,current,page.locator('#eventList [data-ticket-action="transfer"]').first());
  await current.click();
  await check('button[data-tier-key="silver"]');
  await current.click();
@@ -378,6 +380,7 @@ test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemp
  const card=title=>page.locator('#eventList .event-ticket').filter({hasText:title});
  await card('教學轉贈券').locator('[data-ticket-action="transfer"]').click();
  await check('#ticketTransferFriendSelect');
+ await spotlight(page,current,page.locator('#ticketTransferButton'));
  await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
  await check('#ticketTransferButton');
  page.once('dialog',d=>d.accept());
@@ -399,6 +402,10 @@ test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemp
  await check('.ticket-reservation-summary');
  await page.locator('.ticket-reservation-summary').click();
  await expect(current).toHaveClass(/ticket-reservation-cancel/);
+ await spotlight(page,current,card('教學定位券').locator('[data-ticket-action="use"]'));
+ await card('教學定位券').locator('[data-ticket-action="use"]').click();
+ await expect(page.locator('#ticketModal')).toBeHidden();
+ await step.getByRole('button',{name:'返回選券'}).click();
  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
  await card('教學定位券').locator('[data-ticket-action="use"]').click();
  await expect(page.locator('#ticketModal')).toBeVisible();
@@ -419,12 +426,14 @@ test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemp
 test('R3 genuine event tutorial access revocation clears open practice and stale control cannot send',async({page})=>{
  await page.goto(base+'/event/?nativePractice=1&nativeEntry');await expect(page.locator('#eventView')).toBeVisible();
  await page.locator('#openMemberTour').click();
+ await page.locator('[data-skip-practice-tier]').click();
  const card=page.locator('#eventList .event-ticket').filter({hasText:'教學轉贈券'});
  await card.locator('[data-ticket-action="transfer"]').evaluate(button=>window.qaStalePracticeEventButton=button);
  await card.locator('[data-ticket-action="transfer"]').click();
  await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
  await page.evaluate(()=>{window.dispatchEvent(new CustomEvent('member:access-ended',{detail:{code:'MEMBER_IDLE_EXPIRED'}}));window.qaStalePracticeEventButton.click();document.getElementById('ticketTransferButton').click();});
  await expect(page.locator('#ticketModal')).toBeHidden();await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
 });
 
@@ -452,6 +461,7 @@ test('R3 genuine event booking choice remains separate from the original draft a
  const choice=page.locator('[data-ticket-booking-choice] select');
  await bind.click();await choice.selectOption(original);await page.locator('#closeTicketModal').click();
  await page.locator('#openMemberTour').click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await page.locator('[data-skip-practice-tier]').click();
  await bind.click();await expect(choice).toHaveValue('');await expect(page.locator('#ticketModalAction')).toBeDisabled();
  await choice.selectOption(practice);await expect(page.locator('#ticketModalAction')).toBeEnabled();
  await page.keyboard.press('Escape');await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);

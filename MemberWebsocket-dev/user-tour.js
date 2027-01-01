@@ -148,6 +148,303 @@
     }
   }
 
+  // Native practice is a set of original controls, never a whole card or form.
+  // Keep the visual holes and the capture guard on the same live step.
+  let spotlight=null;
+  const svgNode=(tag,attributes={})=>{
+    const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [name,value] of Object.entries(attributes))node.setAttribute(name,String(value));
+    return node;
+  };
+  function clearSpotlight(owner) {
+    const s=spotlight;
+    if(!s||s.owner!==owner)return;
+    spotlight=null;
+    s.events.abort();
+    s.mutations.disconnect();
+    s.resize?.disconnect();
+    s.layer.remove();
+  }
+  function stepControls(s) {
+    const state=s.read();
+    if (!state || (state.valid && !state.valid())) return {controls:[],hints:[]};
+    // A collapsed service group can hide an otherwise enabled button with
+    // CSS on an ancestor. Exclude it from both Tab order and activation.
+    const available=node=>visiblePracticeElement(node)&&!node.closest('[inert]')&&!node.matches(':disabled')&&
+      (node.checkVisibility?.() ?? (!document.documentElement.getClientRects().length || node.getClientRects().length>0));
+    const controls=[...new Set(state.controls || [])].filter(available);
+    // Passing a length check midway through typing should not steal focus.
+    // A covered input cannot acquire this exception by calling focus().
+    if (s.typing && document.activeElement===s.typing && available(s.typing) &&
+        !controls.includes(s.typing) && controls.some(n=>inDialog(n)===inDialog(s.typing))) controls.push(s.typing);
+    return {
+      controls,
+      hints:[...new Set(state.hints || [])].filter(visiblePracticeElement),
+      internalChanges:state.internalChanges
+    };
+  }
+  // Clip every hole to the viewport AND all enclosing scrollers. An offscreen
+  // field in a modal must never expose a control behind the edge of the modal.
+  function holeBox(node,bounds,clips) {
+    const box=node.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    let {left,top,right,bottom}=bounds;
+    for(let p=node.parentElement;p&&p!==document.body;p=p.parentElement) {
+      if (!clips.has(p)) {
+        const css=getComputedStyle(p);
+        const clipX=css.overflowX!=='visible',clipY=css.overflowY!=='visible';
+        const r=(clipX||clipY)&&p.getBoundingClientRect();
+        clips.set(p,r&&{clipX,clipY,x:r.left+p.clientLeft,y:r.top+p.clientTop,w:p.clientWidth,h:p.clientHeight});
+      }
+      const clip=clips.get(p);
+      if(clip?.clipX){left=Math.max(left,clip.x);right=Math.min(right,clip.x+clip.w);}
+      if(clip?.clipY){top=Math.max(top,clip.y);bottom=Math.min(bottom,clip.y+clip.h);}
+    }
+    if(box.right<=left||box.left>=right||box.bottom<=top||box.top>=bottom)return;
+    const x=Math.max(left,box.left-3),y=Math.max(top,box.top-3);
+    const width=Math.min(right,box.right+3)-x,height=Math.min(bottom,box.bottom+3)-y;
+    if(width>0&&height>0)return {x,y,width,height,rx:4};
+  }
+  function allowedLabel(label,controls) {
+    return label && controls.includes(label.control) &&
+      [...label.querySelectorAll('button,input,select,textarea,summary,a[href],[tabindex],[contenteditable="true"]')]
+        .every(node=>controls.includes(node));
+  }
+  function paintSpotlight(s) {
+    if(s!==spotlight||!window.document?.body)return;
+    const {controls,hints}=stepControls(s);
+    const modal=controls.find(n=>n.closest('dialog[open]'))?.closest('dialog[open]');
+    // A real showModal() dialog is above every document z-index. Use its own
+    // top layer while it is open, and return to the document on close.
+    const host=modal||document.body;
+    if(s.layer.parentNode!==host)host.append(s.layer);
+    // The browser forwards a label click to its control. Dim and block a
+    // shared label if it would also reveal a field for a different step.
+    const nodes=new Set([...controls,...hints]);
+    for(const control of controls)for(const label of control.labels||[]) {
+      if(allowedLabel(label,controls)&&visiblePracticeElement(label))nodes.add(label);
+    }
+    const targets=[...nodes];
+    if(s.resize&&(targets.length!==s.observed.length||targets.some((n,i)=>n!==s.observed[i]))){
+      s.resize.disconnect();
+      for(const node of nodes)s.resize.observe(node);
+      s.observed=targets;
+    }
+    const bounds=visibleViewportBounds(),clips=new Map(),holes=[];
+    for (const node of nodes) {
+      const box=holeBox(node,bounds,clips);
+      if(box)holes.push({...box,'data-practice-hole':controls.includes(node)?'control':'hint'});
+    }
+    const key=JSON.stringify(holes);
+    if (key!==s.geometry) {
+      s.geometry=key;
+      s.mask.replaceChildren(svgNode('rect',{width:'100%',height:'100%',fill:'white'}),
+        ...holes.map(box=>svgNode('rect',{...box,fill:'black'})));
+    }
+    if(!controls.includes(document.activeElement)&&document.activeElement!==document.body&&
+       document.activeElement!==s.returnedFocus&&!s.redirecting&&controls.length) {
+      // Avoid invoking a phone keyboard just by opening a guide.
+      const item=controls.find(n=>n.matches('button,summary'))||controls[0];
+      item.focus({preventScroll:true});
+    }
+  }
+  function setSpotlight(owner,read) {
+    if (spotlight?.owner===owner) {
+      spotlight.read=read;
+      paintSpotlight(spotlight);
+      return;
+    }
+    if(spotlight)clearSpotlight(spotlight.owner);
+    const layer=svgNode('svg',{'data-practice-spotlight':'','aria-hidden':'true',focusable:'false'});
+    const mask=svgNode('mask',{id:'nativePracticeWindow',maskUnits:'userSpaceOnUse',x:0,y:0,width:'100%',height:'100%'});
+    layer.append(mask,svgNode('rect',{width:'100%',height:'100%',mask:'url(#nativePracticeWindow)','data-practice-shade':''}));
+    const s={owner,read,layer,mask,events:new AbortController(),observed:[]};
+    spotlight=s;
+    const update=()=>paintSpotlight(s);
+    s.mutations=new MutationObserver(changes=>{
+      if(changes.some(m=>!layer.contains(m.target)))update();
+    });
+    s.mutations.observe(document.body,{attributes:true,childList:true,subtree:true,
+      attributeFilter:['class','style','hidden','disabled','open','aria-hidden','data-member-allowed','data-member-idle-locked']});
+    if(window.ResizeObserver)s.resize=new ResizeObserver(update);
+    const listen=(root,type)=>root?.addEventListener(type,update,{capture:true,passive:true,signal:s.events.signal});
+    for(const type of ['scroll','resize','transitionend','animationend'])listen(window,type);
+    for(const type of ['scroll','resize'])listen(window.visualViewport,type);
+    update();
+  }
+  function restrictPractice(event) {
+    const s=spotlight;
+    if(!s||!window.document?.body||event.target===window)return;
+    const target=event.target;
+    const {controls,internalChanges}=stepControls(s);
+    const stop=()=>{
+      if(event.cancelable)event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    if(event.type==='keydown'&&event.key==='Escape')return; // existing exit/back handler
+    if(event.type==='keydown'&&event.key==='Tab') {
+      stop();
+      const order=controls.filter(n=>n.tabIndex>=0);
+      if(!order.length)return;
+      const i=order.indexOf(document.activeElement);
+      order[(i<0?(event.shiftKey?order.length-1:0):(i+(event.shiftKey?-1:1)+order.length)%order.length)].focus();
+      return;
+    }
+    if(event.type==='submit'){
+      const submits=controls.filter(n=>n.type==='submit'&&n.form===target);
+      if(event.submitter?submits.includes(event.submitter):submits.length===1)return;
+      return stop();
+    }
+    if(!(target instanceof Element))return stop();
+    if(!event.isTrusted&&target.matches('input[type="hidden"]')&&
+      ((event.type==='change'&&internalChanges?.includes(target))||
+       (event.type==='input'&&s.owner.kind==='memberSetup'&&target.id==='profileBirthday')))return;
+    const owner=target.closest('button,input,textarea,select,summary,a[href],[role="button"],[contenteditable="true"]');
+    const label=target.closest('label');
+    if(event.type==='blur'){
+      if(s.returnedFocus===target)s.returnedFocus=null;
+      if(s.typing===target){s.typing=null;queueMicrotask(()=>paintSpotlight(s));}
+      return;
+    }
+    if(controls.includes(owner)||(!owner&&allowedLabel(label,controls))||
+      (!owner&&controls.some(node=>node===target||node.contains(target)))){
+      if(event.type==='input'&&target===document.activeElement&&target.matches('textarea,input:not([type="checkbox"]):not([type="radio"])'))s.typing=target;
+      return;
+    }
+    if(event.type==='focus'||event.type==='focusin'){
+      stop();
+      // The date dialog may return focus to its exact trigger once. It is
+      // still covered and absent from the activation list and Tab cycle.
+      if(s.owner.returnFocus===target){s.returnedFocus=target;return;}
+      if(!s.redirecting){
+        s.redirecting=true;
+        try{
+          if(controls.length)controls[0].focus({preventScroll:true});
+          else target.blur?.();
+        }finally{s.redirecting=false;}
+      }
+      return;
+    }
+    // Preserve native scroll and pinch gestures. No covered element receives
+    // touch handlers, synthesized clicks, text input or keyboard activation.
+    if(event.type.startsWith('touch'))return event.stopImmediatePropagation();
+    if(event.type==='keydown'&&['PageUp','PageDown','Home','End'].includes(event.key))return;
+    stop();
+  }
+  // Install before DOMContentLoaded adapters and their application listeners.
+  for(const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','touchmove',
+    'click','dblclick','auxclick','contextmenu','dragstart','drop','focus','focusin','blur','keydown','keypress',
+    'keyup','beforeinput','input','change','submit','paste','cut'])
+    window.addEventListener(type,restrictPractice,{capture:true,passive:type.startsWith('touch')});
+  window.addEventListener('pagehide',()=>{if(spotlight)clearSpotlight(spotlight.owner);});
+
+  const findControls=selector=>[...document.querySelectorAll(selector)];
+  const guideControl=id=>document.getElementById(id);
+  const inDialog=node=>node?.closest('dialog[open],[role="dialog"][aria-modal="true"]');
+  function formSpotlight(p) {
+    const target=p.guideTarget;
+    const controls=[target,guideControl('memberTourDismiss')];
+    const hints=[guideControl('memberTourDialog')];
+    const allow=selector=>controls.push(...findControls(selector));
+    const show=selector=>hints.push(...findControls(selector));
+    if(p.kind==='memberSetup'&&!p.completed) {
+      if(inDialog(target)?.id==='profileBirthdayPickerModal') {
+        allow('#profileBirthdayMonth,#profileBirthdayDay,#closeProfileBirthdayPicker,#cancelProfileBirthdayPicker,#confirmProfileBirthdayPicker');
+        show('#profileBirthdayPickerMessage');
+      } else if(target?.matches('#profileSurname,#profileSalutation')) {
+        allow('#profileSurname,#profileSalutation,#profileBirthdayPickerButton');
+      } else if(target?.matches('#profileCountryCode,#profilePhone,#profilePhoneSendCodeButton,#profilePhoneCode')) {
+        allow('#profileCountryCode,#profilePhone');
+        if(!p.otpSentTo)allow('#profileBirthdayPickerButton');
+        show('#profilePhoneVerificationMessage');
+      } else if(target?.matches('#joinTermsAccepted,#saveProfileButton')) {
+        allow('#joinTermsTitle,#joinTermsAccepted');
+        if(target.id==='joinTermsAccepted')allow('#profileCountryCode,#profilePhone');
+        show('#joinTermsBody,#joinTermsSummary');
+      }
+      show('#profileInlineValidation');
+    } else if(p.kind==='memberTerms'&&!p.completed) {
+      allow('#renewTermsTitle,#renewTermsAccepted');
+      show('#renewTermsBody,#renewTermsSummary');
+    } else if(p.dialog) {
+      // All available dates are equivalent choices in the date-selection step.
+      if(p.step===3)allow('#calendarGrid [data-calendar-date]');
+      if(p.step===4) {
+        allow('#calendarDetailItems a');
+        show('#calendarDetailDate,#calendarDetailTitle,#calendarDetailItems');
+      }
+    }
+    return {controls,hints,valid:p.valid};
+  }
+
+  function pageSpotlight(p) {
+    const target=p.guideTarget;
+    const dialog=findControls('#memberFriendsModal[open],#allProfileEditModal,#pointTransferModal,#ticketBatchModal,#ticketModal')
+      .find(visiblePracticeElement);
+    const controls=[],hints=[p.step];
+    const allow=selector=>controls.push(...findControls(selector));
+    const show=selector=>hints.push(...findControls(selector));
+    if(!dialog) {
+      controls.push(p.hint.querySelector('button'),p.skip,p.back);
+      hints.push(p.hint);
+      if(target?.matches('[role="tabpanel"]'))hints.push(target);
+      else controls.push(target);
+      if(target?.closest('[data-member-monthly-tier-widget]')) {
+        allow('[data-member-monthly-tier-tabs] button, [data-member-monthly-tier-reload], .member-monthly-privilege-explanation > summary');
+        show('.member-monthly-privilege-explanation[open] > :not(summary)');
+      } else if(p.surface==='points' && target?.matches('#pointTransferButton,[data-ticket-select],.ticket-reservation-summary,.ticket-reservation-cancel,.ticket-overview-use')) {
+        if(target.matches('.ticket-overview-use'))allow('[data-ticket-select]');
+        else if(!target.matches('.ticket-reservation-cancel'))allow('#pointTransferButton,[data-ticket-select],.ticket-reservation-disclosure > summary');
+      } else if(p.surface==='event' && target?.matches('[data-ticket-action="use"],[data-ticket-action="bind-booking"],[data-ticket-action="transfer"]')) {
+        allow('#eventList [data-ticket-action="use"],#eventList [data-ticket-action="bind-booking"],#eventList [data-ticket-action="transfer"]');
+      } else if(p.surface==='member'&&p.done.has('friends')) {
+        allow('#openMemberFriends');
+      }
+    } else {
+      controls.push(p.exit);
+      if(dialog.contains(target))controls.push(target);
+      if(dialog.id==='allProfileEditModal') {
+        allow('#closeAllProfileEditButton,#cancelAllProfileEditButton');
+        show('#allProfileEditMessage,#allProfileOtpMessage,#allProfileBirthdayMessage');
+        const field=window.MemberNativeProfilePractice?.practiceStep?.()?.[0];
+        if(field)controls.push(guideControl(field));
+        if(['allProfileSurname','allProfileSalutation','allProfileReason'].includes(field))
+          allow('#allProfileSurname,#allProfileSalutation,#allProfileBirthdayMonth,#allProfileBirthdayDay,#allProfileCountryCode,#allProfilePhone');
+        if(field==='allProfileBirthdayDay')allow('#allProfileBirthdayMonth');
+        if(['allProfilePhone','allProfileOtpCode','allProfileSendCodeButton'].includes(field))allow('#allProfileCountryCode,#allProfilePhone');
+      }
+      if(dialog.id==='memberFriendsModal') {
+        allow('#memberFriendsModal .member-referral-close');
+        show('#friendStatus,#memberFriendListStatus');
+        if(target?.matches('#friendLookupSubmit'))allow('#friendLookupCode');
+        if(target?.matches('[data-operation]'))allow('#memberFriendList [data-operation]');
+      }
+      if(dialog.id==='pointTransferModal') {
+        const picker=guideControl('pointTransferFriendPicker')?.closest('.qr-scan-dialog-overlay');
+        if(picker) {
+          allow('.qr-scan-dialog-close,#pointTransferFriendCancel,#pointTransferFriendSelect');
+          if(picker.contains(target))controls.push(target);
+          show('#pointTransferFriendStatus');
+          return {controls,hints,valid:()=>nativePageValid(p)};
+        }
+        allow('#pointTransferClose');
+        show('#pointTransferMessage,#pointTransferFriendStatus,#pointTransferReceiver,#pointTransferBalanceHint');
+        if(target?.matches('#pointTransferMemberCode'))allow('#pointTransferChooseFriend');
+        if(target?.matches('#pointTransferAmount,#pointTransferLookup,#pointTransferSubmit'))
+          allow('#pointTransferAmount,#pointTransferManual');
+      }
+      if(dialog.id==='ticketBatchModal') {
+        allow('.ticket-batch-cancel');
+        show('[data-batch-message],[data-batch-title],[data-live-location-status]');
+      }
+      if(dialog.id==='ticketModal') {
+        allow('#closeTicketModal');
+        show('#ticketModalTitle,#ticketModalMessage,#ticketTransferStatus,#ticketModalLocationStatus,#ticketModalResult');
+      }
+    }
+    return {controls,hints,valid:()=>nativePageValid(p)};
+  }
+
   let nativePage = null;
   // One page-scoped practice lifetime. Closing an original sub-dialog does not
   // silently return that page to live operations. Existing upload/SMS/booking
@@ -158,6 +455,7 @@
   function stopNativePage(restore=true) {
     const session=nativePage;if(!session||session.ending)return;
     session.ending=true;
+    clearSpotlight(session);
     const same=restore&&nativePageValid(session);
     session.observer?.disconnect();
     session.events.abort();
@@ -188,7 +486,7 @@
   // fills a field or authorizes an action. Skip unavailable controls on redraw.
   function nativeStep(session) {
     const visible=selector=>Array.from(document.querySelectorAll(selector)).find(el=>
-      !el.disabled && visiblePracticeElement(el) && el.getClientRects().length);
+      !el.disabled && visiblePracticeElement(el) && el.checkVisibility?.()!==false);
     const first=(...choices)=>choices.find(([target])=>target);
     const {surface,adapters,done}=session;
     const [primary,secondary]=adapters.map(adapter=>adapter.api.active());
@@ -250,11 +548,16 @@
     const reservation=[tickets && visible('.ticket-reservation-disclosure:not([open]) > summary'),
       '展開預約使用明細，查看這張票券的預約及快照狀態。'];
     const tier=window.MemberMonthlyTierBenefits && visible('[data-member-monthly-tier-widget] > summary');
+    if(tier && tier.parentElement.open && done.has('tier')&&!done.has('tierDetails')){
+      const detail=visible('.member-monthly-privilege-explanation > summary');
+      if(detail)return [detail,'展開本月禮遇說明或重新載入。閱讀後按「繼續教學」。'];
+    }
     if (tier && !done.has('tier')) {
       if (!tier.parentElement.open) return [tier,'展開本月階級優惠，查看本店目前提供的內容。'];
       const tab=visible('[data-member-monthly-tier-tabs] [data-tier-key][aria-pressed="false"]');
       if (tab) return [tab,'選擇其他階級，比較當月的票券和活動。'];
       if (visible('[data-member-monthly-tier-tabs] [aria-pressed="true"]')) done.add('tier');
+      else return [visible('[data-member-monthly-tier-reload]')||tier,'等待本月階級優惠載入，或按「略過優惠」。'];
     }
     if (surface==='member') {
       const edit=[primary && visible('#editAllProfileButton'),'開啟修改會員資料，在原欄位練習修改示例。'];
@@ -265,7 +568,7 @@
     }
     if (surface==='points') {
       return first(
-        [primary && !done.has('pointTransferClose') && visible('#pointTransferButton'),'查看這張卡的可用點數，按「點數轉贈」練習轉給好友。'],
+        [primary && !done.has('pointTransferClose') && visible('#pointTransferButton'),'核對可用點數，按「點數轉贈」練習轉給好友。若有可用票券，也可選擇練習使用票券。'],
         [secondary && !done.has('redeem') && visible('[data-ticket-select]'),'勾選可使用的票券，查看所需點數。'],
         reservation,[visible('#ticketHistoryDisclosure:not([open]) > summary'),'展開票券使用紀錄，查看已經使用過的票券。']);
     }
@@ -277,7 +580,7 @@
       return [visible('#memberOfferTabs [role="tab"][aria-selected="false"]'),'點選「會員活動」，查看活動內容與參加條件。'];
     }
     return first(
-      [primary && !done.has('use') && visible('#eventList [data-ticket-action="use"], #eventList [data-ticket-action="bind-booking"]'),'開啟可用票券，依使用條件練習核對或綁定預約。'],
+      [primary && !done.has('use') && visible('#eventList [data-ticket-action="use"], #eventList [data-ticket-action="bind-booking"]'),'選擇可用票券，依使用條件練習核對、綁定預約或轉贈。'],
       [primary && !done.has('transfer') && visible('#eventList [data-ticket-action="transfer"]'),'點選轉贈，練習選擇收件好友。'],
       reservation,[primary && visible('#usedTicketHistoryDisclosure:not([open]) > summary'),'展開使用紀錄，查看已使用票券的日期和內容。'],
       [primary && visible('.event-history-button, #eventList [data-ticket-action="details"]'),'開啟票券詳情，查看發放條件、使用期限與紀錄。']);
@@ -287,6 +590,7 @@
   // Share only the marker. Leave pre-existing validation descriptions intact.
   function markPracticeTarget(session,target,descriptionId='memberTourDescription') {
     const previous=session.guideTarget;
+    if(!target&&session!==nativePage)clearSpotlight(session);
     if (previous===target && target?.isConnected) return;
     if (previous) {
       previous.removeAttribute('data-native-practice-target');
@@ -300,6 +604,7 @@
     session.guideDescription=null;
     if (!target?.isConnected || target.disabled || !visiblePracticeElement(target)) return;
     session.guideTarget=target;
+    if(session!==nativePage)setSpotlight(session,()=>formSpotlight(session));
     target.dataset.nativePracticeTarget='true';
     const existing=target.getAttribute('aria-describedby')||'';
     if (!existing.split(/\s+/).includes(descriptionId)) {
@@ -313,7 +618,7 @@
     session.step.remove();
   }
 
-  const practiceIntro='請依照外框旁的提示操作。所有結果皆為模擬，不會送出真實資料。';
+  const practiceIntro='請操作亮起的原頁面控制項。所有結果皆為模擬，不會送出真實資料。';
   function showNativeStep(session) {
     if (nativePage!==session || session.ending || !nativePageValid(session)) return;
     if (session.surface==='event') {
@@ -337,9 +642,17 @@
     const text=copy || (session.done.size?'已練習目前可用的操作。可重看或結束教學，原資料不會變更。'
       :'目前沒有可練習的操作。請確認會員資格與本店開放的功能，或結束教學。');
     const place=anchor || hint.querySelector('button');
-    if (session.guideTarget===(target||null) && step.textContent===text && step.nextElementSibling===place) return;
+    const dialog=inDialog(target);
+    const tier=target?.closest('[data-member-monthly-tier-widget]');
+    if (session.guideTarget===(target||null) && step.firstChild?.nodeValue===text && step.nextElementSibling===place) return;
     clearNativeStep(session);
     step.textContent=text;
+    if(dialog)step.append(session.exit);
+    if(target?.matches('.ticket-reservation-cancel'))step.append(session.back);
+    if(tier){
+      session.skip.textContent=session.done.has('tier')?'繼續教學':'略過優惠';
+      step.append(session.skip);
+    }
     place.before(step);
     markPracticeTarget(session,target,step.id);
   }
@@ -367,6 +680,21 @@
     const events=new AbortController();
     const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,exit);
     const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,step,events,done:new Set(),adapters,refreshing:false,ending:false,tierView:captureNativeTierView(ui.view),originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
+    session.exit=exit.cloneNode(true);
+    session.exit.addEventListener('click',()=>stopNativePage());
+    session.back=exit.cloneNode(true);
+    session.back.textContent='返回選券';
+    session.back.addEventListener('click',()=>{
+      const disclosure=session.guideTarget?.closest('.ticket-reservation-disclosure');
+      if(disclosure)disclosure.open=false;
+      for(const action of ['transfer','use','bind-booking','pointTransferClose'])session.done.delete(action);
+      showNativeStep(session);
+    });
+    session.skip=exit.cloneNode(true);
+    session.skip.dataset.skipPracticeTier='';
+    session.skip.addEventListener('click',()=>{
+      session.done.add('tier');session.done.add('tierDetails');showNativeStep(session);
+    });
     ui.view.prepend(hint);
     for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));
     const update=()=>{
@@ -388,6 +716,7 @@
       document.addEventListener(type,follow,{capture:true,signal:events.signal});
     title.tabIndex=-1;title.focus({preventScroll:true});
     update();
+    if(nativePage===session)setSpotlight(session,()=>pageSpotlight(session));
     return true;
   }
   function guardNativePage(event) {
@@ -395,7 +724,7 @@
     const target=event.target instanceof Element?event.target:null;
     const block=()=>{if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();};
     if(!nativePageValid(session)){block();stopNativePage(false);return;}
-    if(session.hint.contains(target))return;
+    if(session.hint.contains(target)||session.step.contains(target))return;
     if(target?.closest('#copyMemberIdentityCode,#pointTransferCopyOwnCode')){block();session.hint.querySelector('[data-native-copy-feedback]')?.remove();const result=document.createElement('p');result.dataset.nativeCopyFeedback='';result.setAttribute('role','status');result.textContent='模擬複製完成（沒有複製真實會員編號）';session.hint.append(result);return;}
     if(!target||session.refreshing||event.type==='drop'||event.type==='auxclick'||target.closest('a[href],#logoutButton,#retryButton,#joinMemberButton,[hidden],.hidden'))return block();
     // If eligibility changes between sub-dialogs, do not invoke its real handler.
@@ -404,7 +733,7 @@
     if(event.type==='click')trackNativeTierView(session.tierView,target);
   }
   window.NativePagePractice=Object.freeze({
-    active:()=>Boolean(nativePage),refresh:refreshNativePage,markPracticeTarget,
+    active:()=>Boolean(nativePage),refresh:refreshNativePage,markPracticeTarget,setSpotlight,clearSpotlight,
     captureTierView:captureNativeTierView,trackTierView:trackNativeTierView,restoreTierView:restoreNativeTierView,
   });
 

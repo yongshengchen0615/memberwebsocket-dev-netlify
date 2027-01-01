@@ -1,3 +1,4 @@
+const {spotlight}=require('./native-spotlight.cjs');
 const { test, expect } = require('playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -512,6 +513,8 @@ test('R3 genuine member 使用教學 entry practices profile OTP then friends wi
  const friends=page.locator('#memberFriendsModal');
  await expect(friends).toBeVisible();
  await check('#friendLookupCode');
+ await expect(friends.locator('[data-practice-spotlight]')).toHaveCount(1);
+ await spotlight(page,friends.locator('#friendLookupCode'),friends.locator('#friendLookupSubmit'));
  await expect(friends.locator('#memberFriendListStatus')).toContainText('教學');
  await friends.locator('#friendLookupCode').fill('PRACTICE-NEW');
  await friends.locator('#friendLookupCode').press('Enter');
@@ -736,4 +739,35 @@ test('AC457-008: cached markup without retention controls preserves an unlisted 
   expect(calls.map(c => c.action)).toEqual(['user.member.bootstrap', 'user.member.profile.save']);
   expect(calls[1].payload.phone).toBe('+393331234567');
   expect(calls[1].payload.otpCode).toBeUndefined();
+});
+
+test('R4 spotlight locks unrelated controls on the original member page and in the profile dialog',async({page})=>{
+ await page.route('https://**',route=>route.abort());
+ await page.goto(base+'/member/?regions&nativeEntry');
+ const launch=page.locator('#openMemberTour'),edit=page.locator('#editAllProfileButton');
+ const shade=page.locator('[data-practice-spotlight]');
+ await expect(edit).toBeEnabled();await launch.click();
+ await expect(edit).toHaveAttribute('data-native-practice-target','true');
+ const friends=page.locator('#openMemberFriends');
+ await friends.scrollIntoViewIfNeeded();
+ await friends.focus();
+ expect(await friends.evaluate(button=>button===document.activeElement),'covered control must reject keyboard focus').toBe(false);
+ await friends.click();
+ await expect(page.locator('#memberFriendsModal')).not.toBeVisible();
+ await spotlight(page,edit,friends);
+ await edit.click();
+ const later=page.locator('#allProfileReason');
+ await expect(page.locator('#allProfileSurname')).toHaveAttribute('data-native-practice-target','true');
+ await spotlight(page,page.locator('#allProfileSurname'),later);
+ await later.focus();
+ expect(await later.evaluate(n=>n===document.activeElement)).toBe(false);
+ await page.keyboard.press('Tab');
+ expect(await page.evaluate(()=>['allProfileSurname','allProfileSalutation','allProfileBirthdayMonth','allProfileBirthdayDay','allProfilePhone','allProfileCountryCode','closeAllProfileEditButton','cancelAllProfileEditButton'].includes(document.activeElement.id))).toBe(true);
+ await page.locator('#allProfileSurname').fill('練習修改');
+ await expect(later).toHaveAttribute('data-native-practice-target','true');
+ await later.pressSequentially('示範填寫原因');
+ await expect(later).toHaveValue('示範填寫原因');
+ await expect(page.locator('#saveAllProfileEditButton')).toHaveAttribute('data-native-practice-target','true');
+ await page.keyboard.press('Escape');await expect(shade).toHaveCount(0);
+ await expect(launch).toBeFocused();expect(await page.evaluate(()=>memberQaCalls)).toEqual([]);
 });

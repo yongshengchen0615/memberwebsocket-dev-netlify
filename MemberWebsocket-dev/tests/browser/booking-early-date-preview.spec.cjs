@@ -1908,6 +1908,17 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
 for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-reload','edit-slot-restored','edit-slot-changed','edit-slot-expired','edit-draft-changed','edit-exit'])test('R3 original booking history '+operation+' is simulated without mutating the reservation',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const practiceTicket=operation.startsWith('edit-')?{remaining:1,requested:gate()}:null;
+ // Simulate an already queued slot callback independently of a covered click.
+ if(operation==='edit-slot-changed')await page.addInitScript(()=>{
+  const listen=HTMLButtonElement.prototype.addEventListener;
+  HTMLButtonElement.prototype.addEventListener=function(type,listener,...options){
+   if(type==='click'&&this.matches('.slot-button')&&this.textContent.startsWith('13:00')){
+    window.fixtureDeferredSlotChange=()=>listener.call(this);
+    HTMLButtonElement.prototype.addEventListener=listen;
+   }
+   return listen.call(this,type,listener,...options);
+  };
+ });
  const h=await fixture(page,{nativePractice:true,nativeHistory:true,lazyHistory:true,slotStreaming:true,optionalPrimary:true,benefitGrant:true,practiceTicket});
  const writes=()=>h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|member\.request/.test(x.action));
  try{
@@ -1962,7 +1973,12 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
       await expect(page.locator('#slotGrid .selected')).toHaveText('14:00');
      }
     }
-    if(operation==='edit-slot-changed')await page.locator('#slotGrid .slot-button').first().evaluate(button=>button.click());
+    if(operation==='edit-slot-changed'){
+     await page.locator('#slotGrid .slot-button').first().evaluate(button=>button.click());
+     await expect(page.locator('#slotGrid .selected')).toHaveText('14:00');
+     await expect(page.locator('#slotGrid .selected')).toHaveAttribute('data-confirm-time','14:00–14:40');
+     await page.evaluate(()=>fixtureDeferredSlotChange());
+    }
     if(operation==='edit-slot-expired')practiceTicket.serverNow=h.open+'T14:00:00+08:00';
     if(operation==='edit-exit'){
      const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.request().postDataJSON()?.view==='day-history');
@@ -1976,7 +1992,12 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      return;
     }
     const note=page.locator('[data-participant-note="0"]');
-    if(operation==='edit-draft-changed')await note.evaluate(el=>{el.value='新版草稿';el.dispatchEvent(new Event('input',{bubbles:true}));});
+    if(operation==='edit-draft-changed'){
+     await note.evaluate(el=>{el.value='新版草稿';el.dispatchEvent(new Event('input',{bubbles:true}));});
+     expect(await page.evaluate(()=>BookingGroupUI.notesSnapshot()[0])).toBe('只改教學備註');
+     // A restored draft may still arrive during the review without user input.
+     await page.evaluate(()=>BookingGroupUI.restorePracticeDraft({participantNotes:['新版草稿']},true));
+    }
     practiceTicket.pending.release();
     if(operation==='edit-draft-changed'){
      await expect(result).toContainText('預約內容已變更');
@@ -1990,7 +2011,9 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      await expect(note).toHaveValue('只改教學備註');
      if(operation==='edit-slot-changed'){
       await expect(page.locator('#slotGrid .selected')).toHaveText('13:00');
+      await expect(page.locator('#slotGrid .selected')).toHaveAttribute('data-confirm-time','13:00–13:40');
       await page.locator('#backToBookingReviewButton').click();await page.locator('#closeBookingConfirmButton').click();
+      await page.locator('[data-booking-practice-path="time"]').click();
       await page.locator('#slotGrid .slot-button').first().click();
       await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
       await skip.click();await expect(result).toContainText('模擬修改預約完成');
@@ -2032,6 +2055,7 @@ for(const required of [false,true])test('R3 native snapshot '+(required?'mandato
   h.hold.release();
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
   await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('[data-booking-practice-path="snapshot"]').click();
   await page.locator('#bookingAccessibleToggle').click();
   await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();
   const upload=page.locator('#bookingAccessibleUpload');
@@ -2205,6 +2229,21 @@ test('R3 narrow booking tutorial highlights the current real controls and keeps 
   await step('.participant-card[data-participant-index="0"] .service-picker-fieldset','選擇服務');
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
   await step('.participant-card[data-participant-index="0"] .service-picker-fieldset','選擇服務');
+  // AC961-R4: only the parent uses display:none. Tab must skip each concealed
+  // child and a queued click must not start a service or issue a slot read.
+  const triggers=first.locator('#servicePicker .service-category-trigger');
+  const concealed=first.locator('#servicePicker .service-add-button').first();
+  await expect(concealed).toBeHidden();
+  await triggers.first().focus();await page.keyboard.press('Tab');
+  const moved=await triggers.nth(1).evaluate(button=>document.activeElement===button);
+  const ignored=await concealed.evaluate(button=>{
+   let handled=false;
+   button.addEventListener('click',()=>{handled=true;},{once:true});
+   button.click();
+   return !handled;
+  });
+  expect({moved,ignored}).toEqual({moved:true,ignored:true});
+  expect(await page.evaluate(()=>fixtureSlotStreams.length)).toBe(0);
   await first.getByRole('button',{name:'腳底（1）',exact:true}).click();
   await step('.participant-card[data-participant-index="0"] [data-service-category-open="true"] .service-picker','增加');
   await expect(page.locator('#submitBookingButton')).toBeDisabled();
@@ -2237,6 +2276,7 @@ test('R3 genuine booking practice restores original opened monthly tier choice w
   await widget.locator('summary').click();const general=widget.locator('button[data-tier-key="general"]'),silver=widget.locator('button[data-tier-key="silver"]');
   await expect(general).toHaveAttribute('aria-pressed','true');await silver.click();await expect(silver).toHaveAttribute('aria-pressed','true');
   await launch.click();await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
+  await page.locator('[data-booking-practice-path="tier"]').click();
   await general.click();await expect(general).toHaveAttribute('aria-pressed','true');await widget.locator('summary').click();await expect(widget).toHaveJSProperty('open',false);
   await page.locator('#nativeBookingPracticeNotice').getByRole('button',{name:'結束教學'}).click();
   await expect(widget).toHaveJSProperty('open',true);await expect(silver).toHaveAttribute('aria-pressed','true');await expect(launch).toBeFocused();
@@ -2254,6 +2294,7 @@ test('R3+AC447 native snapshot respects zero remaining ticket allowance while re
  try{
   h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
   await page.locator('#openMemberTour').click();await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
+  await page.locator('[data-booking-practice-path="snapshot"]').click();
   await page.locator('#bookingAccessibleToggle').click();await page.locator('#bookingAccessibleUpload').click();
   const modal=page.locator('#bookingReceiptModal');await expect(modal).toBeVisible();
   await expect(modal.locator('[data-snapshot-id="fixture-snapshot-points"]')).toBeDisabled();
@@ -2289,6 +2330,7 @@ test('AC961-505: leaving practice after changing month restores the scoped multi
   await expect(day(h.open)).toHaveCount(0);
   await expect(day(h.secondOpen)).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('[data-booking-practice-path="filter"]').click();
   await page.locator('#bookingDateTechnicianClear').click();
   const nextRoster=page.waitForResponse(res=>{
    const r=res.request();
@@ -2316,6 +2358,7 @@ test('AC961-505: leaving practice respects a revised roster and reduced party si
   await choices.locator('input[value="tech-all"]').check();
   await choices.locator('input[value="tech-body"]').check();
   await expect.poll(()=>page.evaluate(()=>window.NativeBookingPractice?.start(()=>true))).toBe(true);
+  await page.locator('[data-booking-practice-path="filter"]').click();
   await page.locator('#bookingDateTechnicianClear').click();
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:settings-updated',{detail:{
    technicians:[{technicianId:'tech-body',name:'指壓技師',isActive:true},{technicianId:'tech-foot',name:'腳底技師',isActive:true}],
@@ -2346,10 +2389,12 @@ for(const mode of ['single','multiple','optional'])test('AC961-505: original boo
   await expect(page.locator('#nativeBookingPracticeNotice')).toBeVisible();
   await expect(page.locator('#memberPractice')).toBeHidden();
   if(multiple){
+   await page.locator('[data-booking-practice-path="filter"]').click();
    const choices=page.locator('#bookingDateTechnicianChoices');
    await choices.locator('input[value="tech-all"]').check();
    await choices.locator('input[value="tech-body"]').check();
    await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toHaveCount(0);
+   await page.locator('[data-booking-practice-path="dates"]').click();
   }
   const date=multiple?h.secondOpen:h.open;
   await page.locator('#calendarGrid [data-date="'+date+'"]').click();
@@ -2392,4 +2437,134 @@ for(const mode of ['single','multiple','optional'])test('AC961-505: original boo
   await expect(page.locator('#bookingDate')).toHaveValue('');
   expect(writes()).toEqual([]);
  }finally{h.hold.release();h.snapshotHold.release();h.historyHold.release();}
+});
+
+for(const [width,theme] of [[375,'dark'],[768,'light'],[1280,'dark']])test.describe('AC961-R4 booking '+width,()=>{
+ test.use({viewport:{width,height:780},hasTouch:true,colorScheme:theme,
+  ...(width<768?{isMobile:true,userAgent:'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Line/14.1.0'}:{})});
+ test('only current native controls accept pointer, touch and keyboard',async({page})=>{
+ await page.addInitScript(value=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=value),theme);
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,nativeSnapshot:{required:false},snapshotGrant:true});
+ const mask=page.locator('[data-practice-spotlight]');
+ const guide=page.locator('[data-booking-practice-step]');
+ const launch=page.locator('#openMemberTour'),toggle=page.locator('#bookingAccessibleToggle');
+ const day=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+ const writes=()=>h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action));
+ const inOpening=async(control,allowed)=>{
+  await control.scrollIntoViewIfNeeded();
+  await expect.poll(()=>control.evaluate(el=>{
+   const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+   return [...document.querySelectorAll('[data-practice-hole="control"]')].some(hole=>{
+    const edge=key=>Number(hole.getAttribute(key));
+    return x>=edge('x')&&x<=edge('x')+edge('width')&&y>=edge('y')&&y<=edge('y')+edge('height');
+   });
+  })).toBe(allowed);
+ };
+ const blocked=async control=>{
+  await inOpening(control,false);
+  const rect=await control.boundingBox();
+  const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+  await page.mouse.click(x,y);
+  await page.touchscreen.tap(x,y);
+  await control.evaluate(el=>{el.focus();el.click();});
+  await expect(control).not.toBeFocused();
+ };
+ try{
+  h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await launch.click();await expect(guide).toContainText('選擇日期');
+  await expect(toggle).toBeEnabled();
+  await page.evaluate(()=>{
+   window.fixtureOtherActions=[];
+   for(const selector of ['#bookingAccessibleToggle','#submitBookingButton','#bookingForm','.participant-add-button','#bookingReminderLeadHours']){
+    const element=document.querySelector(selector);
+    for(const type of ['click','pointerdown','touchstart','submit','focus'])element?.addEventListener(type,()=>window.fixtureOtherActions.push([selector,type]));
+   }
+  });
+  await blocked(toggle);
+  expect(await page.evaluate(()=>window.fixtureOtherActions)).toEqual([]);
+  await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
+  await expect(mask).toBeVisible();
+  await expect(mask.locator('[data-practice-shade]')).toHaveCSS('fill',/^rgba\(.+, 0\.[1-9]/);
+  await expect(mask.locator('[data-practice-hole="control"]').first()).toBeAttached();
+  await expect(mask.locator('[data-practice-hole="hint"]').first()).toBeAttached();
+  await page.evaluate(()=>{
+   document.querySelector('#submitBookingButton').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+   document.querySelector('#bookingForm').requestSubmit();
+   document.querySelector('#servicePicker button')?.click();
+  });
+  await expect(guide).toContainText('選擇日期');
+  expect(await page.evaluate(()=>window.fixtureOtherActions)).toEqual([]);
+  await inOpening(day,true);
+  await day.tap();
+  await expect(page.locator('#bookingDayModal')).toBeVisible();
+  await expect(guide).toContainText('新增、修改或取消');
+  const start=page.locator('#startDayBookingButton');
+  await inOpening(start,true);await start.focus();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(()=>Boolean(document.activeElement.closest('#bookingDayModal')))).toBe(true);
+  await page.keyboard.press('Shift+Tab');await expect(start).toBeFocused();
+  await page.keyboard.press('Enter');
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  await expect(guide).toContainText('選擇服務');
+  const note=first.locator('[data-participant-note="0"]');
+  await blocked(note);await blocked(page.locator('#bookingReminderLeadHours'));
+  await expect(guide).toContainText('選擇服務');
+  await expect(note).toHaveValue('');
+  await page.setViewportSize({width:width===375?768:375,height:670});
+  const service=first.getByRole('button',{name:'增加 腳底服務',exact:true});
+  if(!await service.isVisible())await first.locator('#servicePicker .service-category-trigger').first().tap();
+  await inOpening(service,true);await service.tap();await expect(guide).toContainText('選擇時段');
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
+  await page.evaluate(date=>{
+   const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);
+   stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});
+   stream.finish({totalDurationMinutes:40});
+  },h.open);
+  const slot=page.locator('#slotGrid .slot-button');
+  await inOpening(slot,true);await slot.tap();
+  await expect(guide).toContainText('提醒');
+  await page.locator('#submitBookingButton').tap();
+  await expect(guide).toContainText('核對');
+  await inOpening(page.locator('#cancelBookingConfirmButton'),true);
+  await page.locator('#cancelBookingConfirmButton').tap();
+  await expect(guide).toContainText('提醒');
+  if(width===375){
+   const back=page.locator('[data-booking-practice-path="time"]');
+   await expect(back).toBeVisible();
+   await back.tap();await expect(guide).toContainText('選擇時段');
+   await page.locator('#submitBookingButton').tap();
+   await expect(page.locator('#bookingConfirmModal')).toBeHidden();
+   await page.locator('[data-booking-practice-path="services"]').tap();
+   await expect(guide).toContainText('調整這位預約人');
+   await page.locator('[data-booking-practice-path="slots"]').tap();
+   await expect(guide).toContainText('選擇時段');
+   await slot.tap();await expect(guide).toContainText('提醒');
+  }
+  await page.locator('#submitBookingButton').tap();
+  await page.locator('#confirmBookingButton').tap();
+  await expect(guide).toContainText('教學完成');
+  await page.locator('#bookingConfirmModal [data-native-practice-exit]').tap();
+  await expect(mask).toHaveCount(0);await expect(guide).toHaveCount(0);
+  await expect(page.locator('#appointmentPanel')).toBeHidden();
+  await day.tap();await expect(page.locator('#bookingDayModal')).toBeVisible();
+  await page.locator('#closeBookingDayButton').click();
+  expect(writes()).toEqual([]);
+  expect(await page.evaluate(()=>qaPracticeDeviceCalls)).toEqual({gps:0,camera:0});
+ }finally{h.hold.release();h.historyHold.release();h.snapshotHold.release();}
+ });
+});
+
+test('AC961-R4 booking clears the active mask and event guards on access loss and pagehide',async({page})=>{
+ for(const reason of ['pagehide','member:access-ended']){
+  const h=await fixture(page,{optionalPrimary:true});
+  try{
+   h.hold.release();await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+   await page.locator('#openMemberTour').click();
+   await expect(page.locator('[data-practice-spotlight]')).toBeVisible();
+   await page.evaluate(name=>window.dispatchEvent(new Event(name)),reason);
+   await expect(page.locator('[data-practice-spotlight],#nativeBookingPracticeNotice,[data-booking-practice-target]')).toHaveCount(0);
+   expect(await page.evaluate(()=>NativeBookingPractice.active())).toBe(false);
+   expect(h.requests.filter(x=>/user\.booking\.(?:group\.)?(?:create|update|cancel)|user\.booking\.receipt\.(?:prepare|finalize|cancel)/.test(x.action))).toEqual([]);
+  }finally{h.hold.release();h.historyHold.release();h.snapshotHold.release();}
+ }
 });

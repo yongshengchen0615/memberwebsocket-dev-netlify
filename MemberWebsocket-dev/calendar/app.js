@@ -409,7 +409,14 @@
     els.calendarDetailModal.classList.add('hidden');
     const trigger = state.detailTrigger;
     state.detailTrigger = null;
-    if (restoreFocus && trigger && document.contains(trigger)) trigger.focus();
+    if (restoreFocus && trigger && document.contains(trigger)) {
+      // Return focus to this date even if live data has replaced its button.
+      // This one synchronous handoff must not re-enable date selection.
+      const practice = calendarPractice;
+      if (practice) practice.returnFocus = trigger;
+      try { trigger.focus(); }
+      finally { if (practice) practice.returnFocus = null; }
+    }
     advanceCalendarPractice('close');
   }
 

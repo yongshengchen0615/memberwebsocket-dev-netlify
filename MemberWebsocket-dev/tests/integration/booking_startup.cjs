@@ -8,7 +8,7 @@ const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 
 if (!process.argv.includes('--fixture')) {
-  for (const mode of ['success', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past', 'noshow-history-retry', 'noshow-history-link', 'noshow-history-link-older', 'noshow-history-link-rerender', 'noshow-history-link-no-frame', 'noshow-history-link-closed-frame', 'noshow-history-link-denied', 'noshow-history-link-normal']) {
+  for (const mode of ['success', 'AC961-R4', 'group-error', 'unauthorized', 'membership-required', 'noshow-history', 'noshow-history-past', 'noshow-history-retry', 'noshow-history-link', 'noshow-history-link-older', 'noshow-history-link-rerender', 'noshow-history-link-no-frame', 'noshow-history-link-closed-frame', 'noshow-history-link-denied', 'noshow-history-link-normal']) {
     test(`booking entrypoint remains usable (${mode})`, () => {
       const result = spawnSync(process.execPath, [__filename, '--fixture', mode], { encoding: 'utf8', timeout: 5000 });
       assert.equal(result.error, undefined, 'Booking observers must not starve the event loop');
@@ -105,7 +105,7 @@ async function fixture(mode) {
     calls.push(body.action || 'calendar');
     let data = {};
     if (body.action === 'member.list') data = { cancellationMode: 'approval', requests: [] };
-    if (body.action === 'user.booking.calendar' && mode === 'success') data = {
+    if (body.action === 'user.booking.calendar' && ['success','AC961-R4'].includes(mode)) data = {
       month: body.month, today: base.today, settings: base.settings, holidays: [], recordDates: [], occupiedDates: [],
     };
     if (body.action === 'user.member.bootstrap') data = { profile: { displayName: '測試', membershipRequired: mode === 'membership-required' } };
@@ -175,6 +175,45 @@ async function fixture(mode) {
     }
     await tick(600);
     assert.deepEqual(errors, []);
+    if(mode==='AC961-R4'){
+      const current=()=>w.document.querySelector('[data-practice-spotlight]');
+      const day=()=>el('calendarGrid').querySelector('button[data-date]');
+      const tier=w.document.querySelector('[data-member-monthly-tier-widget]');
+      const practice=w.NativeBookingPractice;
+      // jsdom has no layout. Only simulate the entries used for step placement.
+      for(const node of [el('calendarGrid'),el('startDayBookingButton'),tier])node.getClientRects=()=>[{}];
+      assert.equal(practice.start(()=>true),true);
+      assert.ok(current());
+      tier.querySelector('summary').click();
+      assert.equal(tier.open,false,'a covered disclosure must not expand');
+      day().click();
+      await nextTurn();
+      assert.equal(el('bookingDayModal').classList.contains('hidden'),false);
+      assert.equal(w.BookingSystem.showNotice('測試提醒'),true);
+      el('startDayBookingButton').click();
+      assert.ok(el('appointmentPanel').classList.contains('hidden'),'nested alert owns input');
+      el('confirmBookingNoticeButton').click();
+      el('startDayBookingButton').click();
+      await nextTurn();
+      assert.equal(el('appointmentPanel').classList.contains('hidden'),false);
+      w.BookingSystem.showNotice('另一個提醒');
+      el('bookingNoticeModal').querySelector('[data-native-practice-exit]').click();
+      assert.ok(el('bookingNoticeModal').classList.contains('hidden'),'exit closes the practice alert');
+      assert.equal(el('confirmBookingNoticeButton').onclick,null);
+      assert.equal(el('bookingDate').value,'');
+      assert.ok(el('appointmentPanel').classList.contains('hidden'));
+      assert.equal(current(),null);
+      assert.equal(w.document.querySelectorAll('[data-booking-practice-path],[data-native-practice-exit]').length,0);
+      tier.querySelector('summary').click();
+      assert.equal(tier.open,true,'exit restores normal native disclosures');
+      assert.equal(practice.start(()=>true),true);
+      w.dispatchEvent(new w.Event('business:features-changed'));
+      assert.equal(practice.active(),false);
+      assert.equal(current(),null);
+      assert.deepEqual(calls.filter(action=>/create|update|cancel|receipt.prepare|receipt.finalize/.test(action)),[]);
+      assert.deepEqual(errors,[]);
+      return;
+    }
     if(linkMode){
       const modal=el('bookingDayModal');
       if(mode==='noshow-history-link-denied'){

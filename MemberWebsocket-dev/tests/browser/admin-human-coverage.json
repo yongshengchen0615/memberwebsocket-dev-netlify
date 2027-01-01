@@ -1,5 +1,6 @@
 {
   "memberCopy514Review": "#514 會員日曆移除重述，保留日期、開放與適用資格、月份導覽和常態票券。calendar-date-offer-groups 核對限制活動與票券仍無操作入口，ui-layout 核對五頁亮暗版。管理端活動設定與權限不變。",
+  "nativeSpotlight961Review": "2026-12-30 #961 第四輪覆核原行事曆換月、今日、日期卡及詳情教學。calendar/index.html 調整共用教學資源版號與載入順序，教學期間只有當前操作與引導可點擊。calendar/app.js 關閉詳情後還焦至原日期，若日曆剛刷新則還給同日新按鈕，該日仍受遮罩限制。calendar-date-offer-groups.spec.cjs 驗證原頁觸控、焦點、捲動及退出，保留既有管理端功能、日曆編輯和權限旅程。",
   "line513ForwardOnlyReview": "12/31 #513：轉傳設定移除定時、第二機和一次性後端確認；舊設定不顯示，舊請求拒絕。保留人工跨入口搜尋和送出。覆核 mobilerun-legacy-contact.spec.cjs AC513-OFF、frontdesk-booking.spec.cjs AC513-ENTRIES 與 AC519。",
   "line513PendingReview": "2026-12-31 #513 櫃檯搜尋顯示未命中，送出後區分已確認、未確認和結果未明。frontdesk-booking.spec.cjs 的 AC513-SIGNAL 與 AC519 核對部分及零筆、單鍵確認、窄螢幕與同店櫃檯重驗。未新增管理員操作或變更授權。",
   "line519MobileReview": "2026-12-30 #513／#519 櫃檯核碼沿用原授權、查詢及確認。frontdesk-booking.spec.cjs 兩個 AC519 情境覆蓋窄螢幕十碼輸入、按鈕對比、精確查詢、同店同員工重新核權後僅保留文字、更換身分與降權清除。重新載入不沿用舊結果、不自動送出。管理端 63 項流程與 236 案例對應不變。",
@@ -285,8 +286,8 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "70745d9b69a45f4667a4e23373b35accf66960bcd71fb435d56d4fec0279bbcc",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "991bdfd07de138f6aaa782fd83afbab90fd383804146e652f3d98f6a58078b33",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "c56c4de6670e08a15df0f2eddffd335a9fa1e22f144ee35f135a60a18f99b0d4",
-    "calendar/app.js": "dc8f2ffa40891efbcd0e79a87fde2864b3f1b186e57afceb37f2440e090cf220",
+    "calendar/index.html": "0a52c310fbb8dcf773ff1406fcd417962a46605510123008454ef484d1826794",
+    "calendar/app.js": "a55f86a824cb9d2870a7140de20f3bb252f154cd2f2de7ad4321a2af0bc3d7ed",
     "supabase/functions/member-calendar-api/index.ts": "ce39ed9fc9c0ff32e5b59066a86496af25d9a32c037e72e4d7a3fb9f18459b55",
     "admin/calendar-navigation.js": "52bcc317e75e60289a3194f10bdc192a0d1ed9ca2c88d8374681e717398348b2",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
