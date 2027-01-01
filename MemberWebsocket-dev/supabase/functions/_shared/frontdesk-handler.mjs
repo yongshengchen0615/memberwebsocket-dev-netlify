@@ -58,14 +58,14 @@ export function createFrontdeskHandler({db,allowedOrigins,deskEnabled=false,veri
    let body;try{body=JSON.parse(new TextDecoder().decode(await readRequestBytes(request,16000)));}catch(error){throw new PlatformError(error.status||400,'INVALID_JSON','請求格式不正確。');}
    if(!body||Array.isArray(body)||!actions.has(body.action)||typeof body.business!=='string'||! /^[a-z][a-z0-9-]{2,39}$/.test(body.business))throw new PlatformError(400,'INVALID_ACTION','櫃檯入口或操作不正確。');
    if(['frontdesk.bookings','frontdesk.history'].includes(body.action)&&body.bookingId!==undefined&&!uuid.test(body.bookingId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預約識別碼不正確。');
-   const codeRequest=body.bookingCodes!==undefined||body.deskScan!==undefined;
+   if(body.deskScan!==undefined)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新搜尋預約。');
+   const codeRequest=body.bookingCodes!==undefined;
    if(codeRequest){
     const codes=body.bookingCodes,read=body.action==='frontdesk.bookings';
     if(!deskEnabled||!Array.isArray(codes)||!codes.length||codes.some(c=>typeof c!=='string'||!/^[a-f0-9]{10}$/.test(c))||
       new Set(codes).size!==codes.length||
-      (read?(body.cursor!==undefined||body.bookingId!==undefined||body.deskScan!==undefined):
-       (body.action!=='frontdesk.booking.update'||codes.length!==1||body.status!=='confirmed'||body.note!==undefined||
-        (body.deskScan!==undefined&&(typeof body.deskScan!=='string'||!uuid.test(body.deskScan))))))
+      (read?(body.cursor!==undefined||body.bookingId!==undefined):
+       (body.action!=='frontdesk.booking.update'||codes.length!==1||body.status!=='confirmed'||body.note!==undefined)))
      throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入不重複的完整十碼預約識別碼。');
    }
    const targetBusiness=body.targetBusiness;
@@ -185,7 +185,7 @@ export function createFrontdeskHandler({db,allowedOrigins,deskEnabled=false,veri
    }
    if(codeRequest){
     const data=await rpc('platform_frontdesk_code_request',{...staffIdentity,p_slug:targetBusiness??null,
-     p_action:actions.get(body.action),p_codes:body.bookingCodes,p_scan:body.deskScan??null,
+     p_action:actions.get(body.action),p_codes:body.bookingCodes,p_scan:null,
      p_body:body.action==='frontdesk.bookings'?null:input});
     const {dispatchTenantId,...projection}=data||{};
     if(body.action==='frontdesk.booking.update'&&typeof dispatchTenantId==='string'&&uuid.test(dispatchTenantId))
@@ -256,12 +256,6 @@ export function createFrontdeskHandler({db,allowedOrigins,deskEnabled=false,veri
       p_action:actions.get(body.action),p_body:editInput}):body.action==='frontdesk.notifications.set'
     ?await rpc('platform_frontdesk_notification_preference',{p_tenant_id:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_enabled:body.enabled})
     :await rpc(rejectionAction?'platform_frontdesk_rejection_request':'platform_frontdesk_request',{p_tenant_id:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_action:actions.get(body.action),p_body:input});
-   // Opening a rich menu for an automated visit cannot enroll a new
-   // staff member. Keep ordinary manual registration outside that visit.
-   if(deskEnabled&&body.action==='frontdesk.bootstrap'&&data&&!data.staff){
-    try{data.deskVisit=await rpc('platform_frontdesk_visit_pending',{p_source:context.id})!==false;}
-    catch{data.deskVisit=true;}
-   }
    // A booking-only refresh opts out; entering or explicitly refreshing
    // the staff page checks only this authorized, existing staff member.
    if(body.action==='frontdesk.bootstrap'&&body.includeSharedStores===true&&

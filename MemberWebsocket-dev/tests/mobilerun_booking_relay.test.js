@@ -576,7 +576,7 @@ test('AC-888 stale queued snapshot can stop only when fresh snapshot is drained,
  }
 });
 
-test('AC895-10: display ten characters of the same UUID with one empty line and retain the ordinary body',async()=>{
+test('AC895-10: display ten characters only on creation and retain the ordinary body',async()=>{
  const {formatRelayBooking}=await load();
  const replyReference='c7b8801d-5970-4fbe-a53d-77a82d019e61';
  const options={allowContact:true,ordinaryFormat:true,frontdeskFormat:true};
@@ -585,7 +585,9 @@ test('AC895-10: display ten characters of the same UUID with one empty line and 
  const cancelled=formatRelayBooking({...seed,replyReference,eventKind:'cancelled'},options);
  const prefix='預約識別碼：c7b8801d59\n\n';
  assert.equal(newMessage,prefix+ordinary);
- assert.equal(cancelled,'-----取消預約-----\n'+prefix+ordinary);
+ assert.equal(cancelled,'-----取消預約-----\n'+ordinary);
+ assert.doesNotMatch(cancelled,/預約識別碼|c7b8801d59|TEST-/);
+ assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference}),'-----取消預約-----\n'+formatRelayBooking(seed));
  assert.match(newMessage,/^預約識別碼：c7b8801d59\n\n預約日期：2026-12-24\n預約時間：08:30/);
  assert.ok(!newMessage.includes(replyReference)&&!cancelled.includes(replyReference));
  assert.match(newMessage,/預約人數：2 位\n\n第一位預約[\s\S]*預約技師：10\n\n第二位預約[\s\S]*預約技師：06$/);
@@ -599,7 +601,17 @@ test('AC895-10: display ten characters of the same UUID with one empty line and 
  assert.equal(formatRelayBooking({...seed,eventKind:'cancelled',replyReference:null},options),'-----取消預約-----\n'+ordinary,'historic cancellation preserves header');
 });
 
-test('AC895-11: submitted references require the frozen full UUID, exact short display, event header and spacing',async()=>{
+test('AC513-CANCEL: one guest receives the exact cancellation layout without an internal or display identifier',async()=>{
+ const {formatRelayBooking}=await load();
+ const booking={...seed,eventKind:'cancelled',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61',
+  name:'測試先生',bookingDate:'2027-01-03',startTime:'12:20',partySize:1,
+  participants:[{position:1,gender:'male',technicianName:'10',items:[{serviceTitle:'指壓2節',quantity:1}]}]};
+ const message=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ assert.equal(message,['-----取消預約-----','預約日期：2027-01-03','預約時間：12:20','預約人：測試先生',
+  '電話：0900000000','預約人數：1 位','','第一位預約','性別：男','預約項目：指壓2節','預約技師：10'].join('\n'));
+});
+
+test('AC895-11: submitted references require the frozen full UUID, event-specific display, header and spacing',async()=>{
  const {formatRelayBooking}=await load();
  const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const calls=[],ref='c7b8801d-5970-4fbe-a53d-77a82d019e61',other='d7b8801d59';
@@ -616,11 +628,20 @@ test('AC895-11: submitted references require the frozen full UUID, exact short d
   assert.equal(booking.replyReference,ref);
   assert.ok(!calls.at(-1).task.includes(ref));
   await assert.rejects(phone.submit({...entry,booking:{...booking,replyReference:code}},message),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+  if(eventKind==='cancelled'){
+   const header='-----取消預約-----\n',body=message.slice(header.length);
+   assert.equal(message,header+formatRelayBooking(seed,options));
+   assert.ok(!calls.at(-1).task.includes(code));
+   for(const invalid of [body,header+header+body,header+'\n'+body,header+prefix+body,
+     prefix+message,message+'\n預約識別碼：'+code,message+'\n預約識別碼:'+ref])
+    await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
+   continue;
+  }
   for(const invalid of [message.replace(code,other),message.replace(code,code.slice(0,8)),message.replace(code,ref),
     message.replace(prefix,prefix.trimEnd()+'\n'),message.replace(prefix,prefix+'\n'),
     message+'\n預約識別碼：'+code,message.replace(prefix,'')+'\n預約識別碼：'+code,message.replace(prefix,''),
     message.replace(prefix,prefix+'-----取消預約-----\n'),
-    eventKind==='created'?'-----取消預約-----\n'+message:message.replace('-----取消預約-----\n','')])
+    '-----取消預約-----\n'+message])
     await assert.rejects(phone.submit(entry,invalid),/RELAY_DESTINATION_OR_MESSAGE_INVALID/);
  }
  assert.equal(calls.length,2);
@@ -775,7 +796,7 @@ test('AC-895-R4-16 a new lease may serve a second shop after quarantine and only
 
 test('AC-895-R4-16 the Edge worker binds quarantine to its own lease and never rewrites a lost RPC response',async()=>{
  const {relayTick}=await load();
- const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/relay-device.mjs');
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
@@ -946,6 +967,52 @@ test('AC513-TERMINAL-WITNESS-01 only the already authenticated terminal GET prod
  }
 });
 
+test('AC513-RECEIPT: exact final fields can witness a prepared forward and its later GET, never a booking reply',async()=>{
+ const {formatRelayBooking,classifyRelayTask}=await load();
+ const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
+ const deviceId=crypto.randomUUID(),taskId=crypto.randomUUID(),ownerId='synthetic-org';
+ const booking={...seed,reference:'TEST-ABCD1234EF567890',eventKind:'created',replyReference:'c7b8801d-5970-4fbe-a53d-77a82d019e61'};
+ const entry={booking,ordinaryFormat:true,frontdeskFormat:true,destination:'合成櫃檯(測試)',reference:booking.reference,eventKind:'created'};
+ const body=formatRelayBooking(booking,{allowContact:true,ordinaryFormat:true,frontdeskFormat:true});
+ let submitted,read,posts=0;
+ const phone=mobilerunPhone({key:'synthetic',deviceId,sourceOwnerId:ownerId,authorizeDestination:async()=>true,fetchImpl:async(url,opts)=>{
+  if(opts.method==='POST'){posts++;submitted=JSON.parse(opts.body);return Response.json({id:taskId});}
+  assert.equal(opts.method,'GET');assert.ok(url.endsWith('/tasks/'+taskId));return Response.json({task:read});
+ }});
+ await phone.submit(entry,body,true);
+ const chat=entry.destination,reference=entry.reference;
+ const message='outcome: sent_observed\nreference: '+reference+'\nchat: '+chat;
+ const good={id:taskId,deviceId,ownerId,source:'api',status:'completed',terminal:true,succeeded:true,
+   task:submitted.task,createdAt:'2030-01-20T00:01:00Z',finishedAt:'2030-01-20T00:01:30Z',output:null,message};
+ const scope={taskId,ownerId,destination:chat,reference,replyReference:booking.replyReference,
+   bookingDate:booking.bookingDate,startTime:booking.startTime,jobCreatedAt:'2030-01-20T00:00:00Z',
+   terminalWitness:true,terminalObservedAt:'2030-01-20T00:02:00Z',jobSentAt:'2030-01-20T00:03:00Z'};
+ const verify=(s=scope)=>phone.readProviderSubmissionCorroboration(s,async()=>true);
+ for(const version of [message,message.replaceAll('\n','\r\n')+'\r\n']){
+  read={...good,message:version};
+  const result=await phone.inspect(taskId);
+  assert.equal(classifyRelayTask(entry,result),'sent');
+  assert.deepEqual(result.output,{outcome:'sent_observed',reference,chat});
+  assert.equal(result.terminalSource.displayCode,'c7b8801d59');
+  assert.equal((await verify()).messageSha256,result.terminalSource.messageSha256);
+  assert.equal(await verify({...scope,terminalWitness:false}),null);
+  assert.equal(classifyRelayTask({...entry,destination:chat+'二'},result),'review');
+  assert.equal(classifyRelayTask({...entry,reference:'TEST-1234567890ABCDEF'},result),'review');
+ }
+ for(const bad of [
+  {message:'log\n'+message},{message:message+'\nextra'},{message:message+'\nchat: '+chat},
+  {message:message.replace(reference,'TEST-1234567890ABCDEF')},{message:message+'二'},
+  {message:message.replace('sent_observed','uncertain')},{message:'已登記'},
+  {output:{}},{output:{outcome:'uncertain',reference,chat}},{ownerId:'other'},{source:'dashboard'},
+  {succeeded:false},{createdAt:'invalid'},{task:good.task+' extra'},{task:good.task.split('\n').slice(0,-1).join('\n')}
+ ]){
+  read={...good,...bad};const result=await phone.inspect(taskId);
+  assert.equal(classifyRelayTask(entry,result),'review');
+  assert.equal(result.terminalSource,undefined);assert.equal(await verify(),null);
+ }
+ assert.equal(posts,1);
+});
+
 test('AC513-LIVE-TIME-DIAGNOSTIC: terminal read exposes only closed source-proof failure categories',async()=>{
  const {formatRelayBooking}=await load();const {mobilerunPhone}=await import('../supabase/functions/mobilerun-booking-relay/phone.mjs');
  const deviceId='10000000-0000-4000-8000-000000000098',taskId='11111111-1111-4111-8111-111111111111',ownerId='synthetic-org';
@@ -1066,10 +1133,10 @@ test('AC513-SCAN-QUEUE-01 idle owned ready lane gives the leased scan runner a t
  const queue={acquire:async()=> 'lease',release:async()=>calls.push('release'),snapshot:async()=>({phase:'owned',enabled:true,queued:0,active:null,idleGraceElapsed:true})};
  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>assert.fail('scan has reserved this idle cycle')};
  const scanRunner={tick:async(s)=>{assert.equal(s.lease,'lease');calls.push('scan');return 'llm_scan_submitted';}};
- assert.equal(await relayTick({queue,phone,scanRunner}),'llm_scan_submitted');
+ assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner:{authorized:async l=>l==='lease'}}),'llm_scan_submitted');
  assert.deepEqual(calls,['scan','release']);
 });
-test('AC513-SCAN-QUEUE-02 after ordinary success retain owned phone for eligible future scan, not when absent',async()=>{
+test('AC513-SCAN-QUEUE-02 after ordinary success never ask for pending scans, even if eligible',async()=>{
  const {relayTick}=await load();
  for(const pending of [true,false]){
   const calls=[],active={id:'job',state:'running',taskId:'task',reference:'TEST-11223344',destination:'合成櫃檯'};
@@ -1078,13 +1145,13 @@ test('AC513-SCAN-QUEUE-02 after ordinary success retain owned phone for eligible
   const phone={status:async()=>({state:'ready',busy:false}),inspect:async()=>({verifiedTaskId:'task',terminal:true,status:'completed',output:{outcome:'sent_observed',reference:active.reference,chat:active.destination}}),
    stop:async()=>calls.push('stop')};
   const scanRunner={tick:async()=>assert.fail('ordinary receipt priority'),pending:async()=>{calls.push('eligible');return pending;}};
-  assert.equal(await relayTick({queue,phone,scanRunner}),pending?'llm_scan_ready':'reserve_stop');
-  assert.deepEqual(calls,pending?['sent','eligible','release']:['sent','eligible','reserve-stop','stop','release']);
+  assert.equal(await relayTick({queue,phone,scanRunner}),'reserve_stop');
+  assert.deepEqual(calls,['sent','reserve-stop','stop','release']);
  }
 });
 
 for(const eventKind of ['cancelled','created'])for(const race of ['busy','drained']){
- test('AC516-RELAY: '+eventKind+' receipt with '+race+' snapshot preserves eligible scans for the next lease',async()=>{
+ test('AC516-RELAY: '+eventKind+' receipt with '+race+' snapshot only forwards and drains',async()=>{
   const {relayTick}=await load();
   for(const mode of ['eligible','none','external']){
    const calls=[],entry={id:'job',state:'running',taskId:'task',reference:seed.reference,destination:'合成櫃檯',eventKind};
@@ -1105,102 +1172,14 @@ for(const eventKind of ['cancelled','created'])for(const race of ['busy','draine
     pending:async lease=>{calls.push('pending-'+lease);return mode!=='none';},
     tick:async({lease,device})=>{assert.equal(device.busy,false);calls.push('scan-'+lease);return 'llm_scan_submitted';}};
    const run=()=>relayTick({queue,phone,scanRunner,now:()=>0});
-   if(mode==='eligible'){
-    assert.equal(await run(),'llm_scan_ready');
-    assert.deepEqual(calls,['sent','pending-1','release-1']);
-    assert.equal(await run(),'llm_scan_submitted');
-    assert.deepEqual(calls,['sent','pending-1','release-1','scan-2','release-2']);
-   }else{
-    assert.equal(await run(),mode==='external'?'inspect':'reserve_stop');
-    assert.deepEqual(calls,mode==='external'?['sent','reserve','release-1']:['sent','pending-1','reserve','stop','release-1']);
-    assert.equal(statusReads,2,'stop still requires a fresh idle observation');
-   }
+   assert.equal(await run(),mode==='external'?'inspect':'reserve_stop');
+   assert.deepEqual(calls,mode==='external'?['sent','reserve','release-1']:['sent','reserve','stop','release-1']);
+   assert.equal(statusReads,2,'stop still requires a fresh idle observation');
   }
  });
 }
 
-test('AC513-SCAN-EDGE-01 authenticated enabled Edge worker dispatches existing notice service only after exact scan finish',async()=>{
- const {relayTick}=await load();
- const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
- const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
- const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
- const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
- const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
- const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
- const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
-  MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',
-  MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:'true',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
- const tenant=crypto.randomUUID(),lease=crypto.randomUUID(),scanId=crypto.randomUUID(),reference=crypto.randomUUID(),taskId=crypto.randomUUID();
- const replyText='已安排完成',replySha256=require('node:crypto').createHash('sha256').update(replyText).digest('hex');
- const row={scanId,chat:'合成櫃檯',reference,officialAccountId:null,conversationSha256:'b'.repeat(64),status:'running',taskId,remainingMs:44000,expiresAt:'2099-01-01T00:00:00.000Z'};
- const calls=[];let handle;
- const db={rpc:async(name,args)=>{
-  calls.push([name,{...args}]);
-  if(name==='mobilerun_relay_next_work')return {data:{tenantId:tenant}};
-  if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
-  if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',externalReadyOwner:false,enabled:true,queued:0,active:null}};
-  if(name==='mobilerun_llm_recovery_worker')return {data:args.p_action==='pending'?false:null};
-  if(name==='mobilerun_llm_room_worker'&&args.p_action==='take')return {data:{legacy:true}};
-  if(name==='mobilerun_llm_scan_worker'&&args.p_action==='scope')return {data:row};
-  if(name==='mobilerun_llm_scan_worker'&&args.p_action==='finish')return {data:true};
-  return {data:true};
- }};
- require('node:vm').runInNewContext(script,{
-  Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
-  MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
-  mobilerunPhone:()=>({status:async()=>({state:'ready',busy:false}),
-   observeConfiguredReplyCandidates:async()=>[{reference,replyText,source:'native_quote_preview'}],
-   inspectSemanticModel:async()=>({state:'completed',intent:'confirmed',bookingCode:reference.replaceAll('-','').slice(0,10),replySha256}),
-   verifyReplyConversationContinuity:async()=>({reference,replySha256,messageSha256:'a'.repeat(64),conversationSha256:'b'.repeat(64)})})
- });
- const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}});
- assert.equal((await handle(request)).status,204);
- const finish=calls.filter(([name,args])=>name==='mobilerun_llm_scan_worker'&&args.p_action==='finish');
- assert.deepEqual(finish,[['mobilerun_llm_scan_worker',{p_tenant:tenant,p_lease:lease,p_device:MOBILERUN_TEST_DEVICE_ID,p_action:'finish',p_scan:scanId,p_task:taskId,p_intent:'confirmed',p_reply_digest:replySha256,p_message_digest:'a'.repeat(64),p_conversation_digest:'b'.repeat(64)}]]);
- assert.deepEqual(calls.filter(([name])=>name==='platform_dispatch_booking'),[['platform_dispatch_booking',{p_tenant_id:tenant}]]);
- assert.ok(calls.indexOf(finish[0])<calls.findIndex(([name])=>name==='platform_dispatch_booking'));
-});
-
-test('AC519 signed ticks warm Phone 2 alongside Phone 1 only on the server handoff hint',async()=>{
- const base='../supabase/functions/mobilerun-booking-relay/';
- const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
- const {deskTick,DESK_DEVICE}=await import(base+'desk-worker.mjs');
- const source=require('node:fs').readFileSync(require('node:path').join(__dirname,base,'index.ts'),'utf8');
- const code=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
- for(const mode of ['both','ordinary','disabled','desk-error','unauthorized']){
-  const seen=[];
-  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture',
-   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'test-scheduler',MOBILERUN_RELAY_OWNER_ID:'fixture',
-   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:mode==='disabled'?'false':'true'};
-  const db={rpc:async(name,args)=>{
-   if(name==='mobilerun_relay_next_work')return {data:{tenantId:crypto.randomUUID(),deskPending:mode!=='ordinary'}};
-   assert.equal(name,'mobilerun_desk_worker');assert.equal(args.p_device,DESK_DEVICE);
-   seen.push(args.p_action);
-   if(args.p_action==='acquire'){
-    assert.equal(args.p_reason,'parallel');
-    return {data:{phase:'off',lease:'desk'}};
-   }
-   return {data:true};
-  }};
-  let handle;
-  require('node:vm').runInNewContext(code,{
-   Deno:{env:{get:k=>env[k]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,DESK_DEVICE,deskTick,createClient:()=>db,
-   createDirectLineReader:()=>({}),createLlmSourceCapture:()=>({}),createLlmScanRunner:()=>({}),createLlmPreparedRecovery:()=>({}),
-   relayTick:async({phone})=>seen.push(phone.deviceId),
-   mobilerunPhone:({deviceId})=>({deviceId,status:async()=>{
-    if(mode==='desk-error')throw Error('offline');
-    return {state:'stopped',busy:false};
-   },resume:async()=>seen.push(deviceId)})
-  });
-  const result=await handle(new Request('https://test.invalid/relay',{method:'POST',
-   headers:{'x-relay-worker':mode==='unauthorized'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}}));
-  assert.equal(result.status,mode==='unauthorized'?401:204);
-  assert.deepEqual(seen,mode==='unauthorized'?[]:mode==='both'?['acquire','start',DESK_DEVICE,'release',MOBILERUN_TEST_DEVICE_ID]:
-   mode==='desk-error'?['acquire','release',MOBILERUN_TEST_DEVICE_ID]:[MOBILERUN_TEST_DEVICE_ID]);
- }
-});
-
+// Live trigger paths were removed. Edge refusal and legacy callback coverage: mobilerun_forwarding_only.test.js.
 test('AC513-HOURLY-QUEUE-01 only a leased due hourly cycle can cold-boot without pending ordinary forwarding',async()=>{
  const {relayTick}=await load();
  for(const allowed of [true,false]){
@@ -1230,70 +1209,8 @@ test('AC513-HOURLY-QUEUE-03 externally ready phone is adopted only with live app
  const hourlyRunner={requested:true,scheduled:false,adopt:async()=>{calls.push('adopt');owned=true;return true;}};
  const scanRunner={tick:async()=>{calls.push('scan');return null;},pending:async()=>false};
  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'external_idle');
- assert.deepEqual(calls,['adopt','scan','external-release','release']);
+ assert.deepEqual(calls,['adopt','external-release','release']);
 });
-test('AC513-HOURLY-EDGE-01 enabled authenticated regular tick can boot only a server-selected due tenant; default gate never boots',async()=>{
- const {relayTick}=await load();
- const {createLlmScanRunner}=await import('../supabase/functions/mobilerun-booking-relay/scan-worker.mjs');
- const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
- const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
- const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
- const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
- const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
- for(const enabled of [false,true]){
-  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
-   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',
-   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:enabled?'true':'false',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
-  const tenant=crypto.randomUUID(),lease=crypto.randomUUID(),calls=[];let handle,resumes=0;
-  const db={rpc:async(name,args)=>{
-   calls.push([name,{...args}]);
-   if(name==='mobilerun_relay_next_work')return {data:null};
-   if(name==='mobilerun_llm_hourly_next_work')return {data:{tenantId:tenant,llmHourly:true,llmExternal:false}};
-   if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
-   if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'off',enabled:true,queued:0,active:null}};
-   return {data:true};
-  }};
-  require('node:vm').runInNewContext(script,{
-   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,relayTick,createLlmScanRunner,createLlmSourceCapture,createLlmPreparedRecovery,
-   mobilerunPhone:()=>({status:async()=>({state:'stopped',busy:false}),resume:async()=>{resumes++;}})
-  });
-  const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}});
-  assert.equal((await handle(request)).status,204);
-  assert.equal(resumes,enabled?1:0);
-  assert.equal(calls.filter(([name])=>name==='mobilerun_llm_hourly_next_work').length,enabled?1:0);
-  if(enabled)assert.ok(calls.some(([name,args])=>name==='mobilerun_llm_hourly_worker'&&args.p_action==='reserve'&&args.p_tenant===tenant&&args.p_device===MOBILERUN_TEST_DEVICE_ID&&args.p_lease===lease));
- }
-});
-
-test('AC513-EXHAUSTED-DIAGNOSTIC-EDGE only authenticated idle TEST tick may inspect one exhausted task without phone lifecycle',async()=>{
- const {createLlmExhaustedDiagnostic}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
- const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
- const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
- const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
- const row={jobId:crypto.randomUUID(),claimId:crypto.randomUUID(),taskId:crypto.randomUUID(),jobCreatedAt:'2026-12-28T17:19:00Z',jobSentAt:'2026-12-28T17:21:09Z'};
- for(const scenario of ['enabled','disabled','unauthorized']){
-  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
-   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',
-   MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:scenario==='disabled'?'false':'true',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
-  let handle,reads=0;const calls=[];
-  const db={rpc:async(name,args)=>{calls.push([name,args]);if(name==='mobilerun_llm_diagnostic_worker')return {data:row};return {data:null};}};
-  require('node:vm').runInNewContext(script,{
-   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,createClient:()=>db,createLlmExhaustedDiagnostic,
-   ...await import('../supabase/functions/mobilerun-booking-relay/desk-worker.mjs'),
-   relayTick:()=>assert.fail('no phone lifecycle'),
-   mobilerunPhone:()=>({diagnoseCompletedTaskTime:async(s,o,authorize)=>{assert.equal(s.taskId,row.taskId);assert.equal(await authorize(s),true);reads++;return await authorize(s);}})
-  });
-  const request=new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':scenario==='unauthorized'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}});
-  assert.equal((await handle(request)).status,scenario==='unauthorized'?401:204);
-  assert.equal(reads,scenario==='enabled'?1:0);
-  assert.equal(calls.filter(([n,args])=>n==='mobilerun_desk_worker'&&args.p_action==='acquire').length,scenario==='enabled'?1:0);
-  assert.equal(calls.filter(([n])=>n==='mobilerun_llm_diagnostic_worker').length,scenario==='enabled'?3:0);
-  assert.equal(calls.filter(([n])=>n==='platform_dispatch_booking'||n==='mobilerun_llm_recovery_worker').length,0);
- }
-});
-
 test('AC513-CONTINUITY-SOURCE-WORKER: original capture requires independently observed conversation binding, never title-only evidence',async()=>{
  const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
  const ref='c7b8801d-1670-4fbe-a53d-77a82d019e61',digest='a'.repeat(64),binding='b'.repeat(64);
@@ -1317,7 +1234,7 @@ test('AC513-HOURLY-HANDOFF: completed current lane can yield the already-ready d
  reserveStopIfEmpty:async()=>{calls.push('reserve-stop');return true;}};
  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>calls.push('stop')};
  const scanRunner={tick:async()=>{calls.push('scan');return null;},pending:async()=>false};
- const hourlyRunner={requested:false,scheduled:false,handoff:async l=>{assert.equal(l,'lease');calls.push('handoff');return true;}};
+ const hourlyRunner={requested:false,scheduled:false,authorized:async()=>true,handoff:async l=>{assert.equal(l,'lease');calls.push('handoff');return true;}};
  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'llm_scan_handoff');
  assert.deepEqual(calls,['scan','handoff','release']);
 });
@@ -1408,42 +1325,17 @@ test('AC513-HANDOFF-02 legacy and prepared prompts keep identical message eviden
  }
 });
 
-test('AC513-COLD-04 only a signed scheduled worker can spend a recovery claim, callbacks can still see pending work',async()=>{
- const {createLlmSourceCapture,createLlmPreparedRecovery}=await import('../supabase/functions/mobilerun-booking-relay/source-worker.mjs');
- const {createDirectLineReader}=await import('../supabase/functions/mobilerun-booking-relay/direct-line.mjs');
- const {MOBILERUN_TEST_DEVICE_ID}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
- const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
- const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
- const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',MOBILERUN_RELAY_ENABLED:'true',
-  MOBILERUN_RELAY_WORKER_SECRET:'synthetic-worker',MOBILERUN_API_KEY:'mock',MOBILERUN_LLM_SOURCE_CAPTURE_ENABLED:'true',
-  MOBILERUN_LLM_BACKEND_CONFIRM_ENABLED:'true',MOBILERUN_RELAY_OWNER_ID:'fixture-owner'};
- for(const mode of ['worker','task','device','device-other','denied']){
-  const actions=[],pending=[];let handle;
-  const db={rpc:async(name,args)=>{
-   if(name==='mobilerun_relay_next_work'||name==='mobilerun_relay_ready_hint_work')return {data:{tenantId:'fixture'}};
-   if(name==='mobilerun_llm_recovery_worker'){actions.push(args.p_action);return {data:args.p_action==='pending'?mode!=='device-other':null};}
-   return {data:true};
-  }};
-  const checks=[];
-  require('node:vm').runInNewContext(script,{
-   Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},Response,crypto,TextEncoder,console:{info:()=>{},warn:()=>{},error:()=>{}},
-   MOBILERUN_TEST_DEVICE_ID,createDirectLineReader,createClient:()=>db,createLlmSourceCapture,createLlmPreparedRecovery,mobilerunPhone:()=>({}),
-   EdgeRuntime:{waitUntil:p=>pending.push(p)},
-   handleRelayWebhook:async(_req,callbacks)=>{
-    if(mode==='task')await callbacks.accept({taskId:'fixture-task'});
-    else await callbacks.acceptDevice({eventId:'fixture-event',readyHint:true});
-    return new Response(null,{status:204});
-   },
-   createLlmScanRunner:()=>({tick:async()=>{actions.push('semantic');return null;},pending:async()=>false}),
-   relayTick:async({scanRunner})=>{
-    const scope={lease:'lease',snapshot:{phase:'owned',externalReadyOwner:false,enabled:true,queued:0},device:{state:'ready',busy:false}};
-    checks.push(await scanRunner.tick(scope),await scanRunner.pending(scope.lease));
-   }
-  });
-  const headers=mode==='worker'||mode==='denied'?{'x-relay-worker':mode==='denied'?'wrong':env.MOBILERUN_RELAY_WORKER_SECRET}:{};
-  assert.equal((await handle(new Request('https://test.invalid/relay',{method:'POST',headers}))).status,mode==='denied'?401:204);
-  await Promise.all(pending);
-  assert.deepEqual(actions,mode==='worker'?['claim','semantic','pending']:mode==='denied'?[]:mode==='device-other'?['pending','semantic','pending']:['pending','pending'],mode);
-  assert.deepEqual(checks,mode==='denied'?[]:mode==='device-other'?[null,false]:mode==='worker'?[null,true]:['llm_recovery_wait',true],mode);
+test('AC513-SPLIT: no implicit recognition on a later idle lease, stale callback or lost schedule permission',async()=>{
+ const {relayTick}=await load();
+ for(const authorized of [undefined,async()=>false,async()=>{throw Error('unavailable');}]){
+  const calls=[];
+  const queue={acquire:async()=>'lease',release:async()=>calls.push('release'),
+   snapshot:async()=>({phase:'owned',enabled:true,externalReadyOwner:false,queued:0,active:null,idleGraceElapsed:true}),
+   reserveStopIfEmpty:async()=>{calls.push('reserve');return true;}};
+  const phone={status:async()=>({state:'ready',busy:false}),stop:async()=>calls.push('stop')};
+  const scanRunner={managedOnly:true,tick:async()=>assert.fail('ordinary lane cannot read LINE'),pending:async()=>assert.fail('no pending probe')};
+  const hourlyRunner={requested:true,scheduled:true,authorized,handoff:async()=>assert.fail('no implicit handoff')};
+  assert.equal(await relayTick({queue,phone,scanRunner,hourlyRunner}),'reserve_stop');
+  assert.deepEqual(calls,['reserve','stop','release']);
  }
 });

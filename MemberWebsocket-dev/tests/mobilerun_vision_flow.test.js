@@ -118,14 +118,11 @@ test('AC513-VFLOW-05: cold foreground timeout cannot leak a screen and can use o
   assert.equal(h.images,before+1);assert.equal(h.nav,1);
  }
 });
-test('AC513-VFLOW-06: the TEST edge uses the direct Mobilerun reader across send, recovery and scan',()=>{
+test('AC513-VFLOW-06: the TEST edge does not deploy reader or model adapters',()=>{
  const {readFileSync}=require('node:fs');
  const source=readFileSync(require('node:path').resolve(__dirname,root,'index.ts'),'utf8');
  assert.doesNotMatch(source,/OPENAI_API_KEY|createLineVision|gpt-vision|vision-worker/);
- assert.match(source,/createDirectLineReader/);
- assert.match(source,/mobilerun_llm_vision_source/);
- for(const factory of ['createLlmSourceCapture','createLlmPreparedRecovery','createLlmScanRunner'])
-   assert.ok(source.includes(factory+'({phone,reader,'));
+ assert.doesNotMatch(source,/createDirectLineReader|mobilerun_llm_|createLlm|scanRunner|hourlyRunner/);
 });
 test('AC513-VFLOW-07: block pixels from other chats and verify idle and budget before navigation',async()=>{
  for(const foreground of ['different_room','unknown_room','launcher',null]){
@@ -139,7 +136,7 @@ test('AC513-VFLOW-07: block pixels from other chats and verify idle and budget b
  const x=await trial();x.foreground='different_room';assert.equal(await x.send(),false);assert.equal(x.images,0);
  const y=await trial();y.top=.59;assert.ok(await y.send());assert.equal(y.cut,.59);
 });
-test('AC513-VFLOW-08: signed TEST request alone wires one direct reader even if a screenshot credential is present',async()=>{
+test('AC513-VFLOW-08: signed TEST request wires no reader even if a screenshot credential is present',async()=>{
  const {readFileSync}=require('node:fs'),{resolve}=require('node:path');
  const source=readFileSync(resolve(__dirname,root,'index.ts'),'utf8');
  const script=require('node:module').stripTypeScriptTypes(source.replace(/^import .*$/gm,''));
@@ -166,11 +163,10 @@ test('AC513-VFLOW-08: signed TEST request alone wires one direct reader even if 
  const run=key=>serve(new Request('https://test.invalid/relay',{method:'POST',headers:{'x-relay-worker':key}}));
  assert.equal((await run('wrong')).status,401);assert.equal(requests.length,0);
  const result=await run(env.MOBILERUN_RELAY_WORKER_SECRET);
- assert.equal(result.status,204);assert.equal(await result.text(),'');assert.equal(readers.length,3);
- assert.ok(readers.every(v=>v===reader));assert.equal(options.apiKey,undefined);
- assert.equal(options.key,undefined);assert.equal(options.deviceId,deviceId);
- assert.ok(!envReads.includes('OPENAI_API_KEY'));assert.equal(await options.origin(lease,scanId),ticket);
- assert.deepEqual({...requests[1].args},{p_tenant:'tenant',p_lease:lease,p_device:deviceId,p_scan:scanId});
+ assert.equal(result.status,204);assert.equal(await result.text(),'');assert.equal(readers.length,0);
+ assert.equal(options,undefined);
+ assert.deepEqual(requests.map(r=>r.name),['mobilerun_relay_next_work']);
+ assert.ok(!envReads.includes('OPENAI_API_KEY'));
  assert.doesNotMatch(JSON.stringify([requests,logs]),/vision-fixture|phone-fixture/);
 });
 test('AC513-VFLOW-09: external ownership only inspects an already bound legacy task, never claims or takes a screenshot',async()=>{

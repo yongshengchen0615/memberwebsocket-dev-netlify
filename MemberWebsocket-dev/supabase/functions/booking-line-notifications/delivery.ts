@@ -1,5 +1,6 @@
 import { isMemberBookingEditEvent } from "./shared-frontdesk-notice.mjs";
 import { businessFetch as fetch, memberSystemFooter } from '../_shared/business-scope.ts';
+import { retryDelay } from './admin-quota.ts';
 import { adminBookingCopyUri, adminMemberCancellationCopyEventMatches, isAdminNewBooking, withCancellationHeader, withFrontdeskLink, type MemberCancellationCopyMode } from "./booking-actions.ts";
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { formatBookingLinePhoneFields } from './phone-display.mjs';
@@ -36,7 +37,7 @@ export type Job = {
   frontdeskDirectCancellation?: boolean;
   redactFriendPhone?: boolean;
 };
-export type Delivery = { accepted: boolean; retryable: boolean; status: number | null; lineRequestId: string };
+export type Delivery = { accepted: boolean; retryable: boolean; status: number | null; lineRequestId: string; retryAfterMs?: number };
 
 type ParsedBookingParticipant = {
   label: string;
@@ -929,7 +930,10 @@ export async function deliver(job: Job, token: string, send: typeof fetch = fetc
       signal: AbortSignal.timeout(10000),
     });
     const acceptedId = response.headers.get('x-line-accepted-request-id') || '';
+    const retryAfterMs = response.status === 429 && job.channel === 'admin'
+      ? retryDelay(response.headers.get('retry-after')) : undefined;
     return {
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       accepted: response.ok || (response.status === 409 && !!acceptedId),
       retryable: response.status >= 500 || response.status === 429,
       status: response.status,

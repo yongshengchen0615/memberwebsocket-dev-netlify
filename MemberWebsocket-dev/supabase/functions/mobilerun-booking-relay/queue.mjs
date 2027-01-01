@@ -92,7 +92,7 @@ export function nextRelayAction({device,queued,active,idleGraceElapsed=false,own
 // Each adapter write must use the lease and compare expected state on the server.
 // Only an atomic claim may move a queued entry to submitting; a lost provider
 // response leaves the entry reviewable, never put back automatically.
-export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?:boolean,tick:(scope:any)=>Promise<string|null>,pending?:(lease:string)=>Promise<boolean>}|null} */(null),hourlyRunner=/** @type {{requested:boolean,scheduled:boolean,reserve:(lease:string)=>Promise<boolean>,ready:(lease:string)=>Promise<boolean>,adopt:(lease:string)=>Promise<boolean>,handoff?:(lease:string)=>Promise<boolean>}|null} */(null),onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
+export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?:boolean,tick:(scope:any)=>Promise<string|null>,pending?:(lease:string)=>Promise<boolean>}|null} */(null),hourlyRunner=/** @type {{requested:boolean,scheduled:boolean,authorized:(lease:string)=>Promise<boolean>,reserve:(lease:string)=>Promise<boolean>,ready:(lease:string)=>Promise<boolean>,adopt:(lease:string)=>Promise<boolean>,handoff?:(lease:string)=>Promise<boolean>}|null} */(null),onReceiptDiagnostic,onQueueWait,onWarmContinuation,onPhaseObservation,onTaskMetrics,now=()=>performance.now()}) {
   const started=now();
   const observePhase=(stage,elapsedMs)=>{
     if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0){
@@ -167,16 +167,19 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
     }
     const replyResult=await replyWorkerTick({queue,phone,lease,snapshot,device,onTaskMetrics});
     if(replyResult!==null)return replyResult;
-    // A new recognition scan can use an already-owned, idle phone only.
-    // Ordinary forwarding, active tasks and retired scan reconciliation
-    // retain precedence; the database rechecks global queued work.
-    if(scanRunner&&snapshot.phase==='owned'&&snapshot.enabled===true&&snapshot.queued===0&&
-      !snapshot.active&&device.state==='ready'&&device.busy===false){
-      const scanned=await scanRunner.tick({lease,snapshot,device});
+    // A ready device or a callback is not a scan grant. Check the
+    // server-bound cycle again on every lease, including after a restart.
+    async function scanReady(current){
+      if(!scanRunner||current?.phase!=='owned'||current.enabled!==true||current.queued!==0||
+        current.active||device.state!=='ready'||device.busy!==false)return null;
+      if(current.externalReadyOwner===true||!hourlyRunner?.authorized)return null;
+      try{if(await hourlyRunner.authorized(lease)!==true)return null;}
+      catch{return null;} // ordinary idle/stop guards still apply
+      const scanned=await scanRunner.tick({lease,snapshot:current,device});
       if(scanned!==null)return scanned;
       // A previous scan may have discarded one unanswered booking while
       // another sealed candidate remains. Continue in a fresh lease.
-      if((!scanRunner.managedOnly||snapshot.externalReadyOwner===false)&&typeof scanRunner.pending==='function'){
+      if((!scanRunner.managedOnly||current.externalReadyOwner===false)&&typeof scanRunner.pending==='function'){
         try{
           if(await scanRunner.pending(lease)===true)return 'llm_scan_ready';
           // A scheduled shared cycle can give the ready device to another
@@ -185,7 +188,10 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
           if(typeof hourlyRunner?.handoff==='function'&&await hourlyRunner.handoff(lease)===true)return 'llm_scan_handoff';
         }catch{/* ordinary idle proceeds */}
       }
+      return null;
     }
+    const readyResult=await scanReady(snapshot);
+    if(readyResult!==null)return readyResult;
     if(snapshot.externalReadyOwner===true&&snapshot.phase==='owned'&&snapshot.queued===0&&!snapshot.active&&device.state==='ready'&&device.busy===false&&typeof queue.releaseExternalIdle==='function'){
       if(await queue.releaseExternalIdle(lease)===true)return 'external_idle';
     }
@@ -206,6 +212,8 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
       // Re-read under this lease; never claim using the pre-transition queue state.
       // This removes a scheduler interval when this worker sees our phone become ready.
       snapshot=await queue.snapshot(lease);
+      if(hourlyReady&&snapshot?.externalReadyOwner===false&&snapshot.queued===0)
+        return (await scanReady(snapshot))??'reconciled';
       if(snapshot?.phase!=='owned'||snapshot.enabled!==true||snapshot.active||snapshot.queued<=0)return 'reconciled';
     }
     const phase=snapshot.phase;
@@ -223,7 +231,9 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
     if(hourlyRunner?.scheduled===true&&phase==='off'&&snapshot.enabled===true&&snapshot.queued===0&&
       !snapshot.active&&device.state==='stopped'&&device.busy===false){
       if(await hourlyRunner.reserve(lease)!==true)return 'changed';
-      await phone.resume();return 'resume';
+      // Discovery, never a clock slot, now authorizes a desk start.
+      await phone.resume();
+      return 'resume';
     }
     const action=nextRelayAction({...snapshot,ownsDevice:phase==='owned',device});
     if(action==='wait'&&phase==='owned'&&device.state==='ready'&&device.busy===false&&
@@ -266,13 +276,9 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
         }
         if(finished===true&&next==='sent'&&phase==='owned'&&device.state==='ready'){
           const finishedAt=now();
-          // The pre-inspect busy flag can still describe the finished task.
-          // For either kind of receipt, check other eligible work whenever
-          // the queue drains. Only a fresh idle lease may start the scan.
-          async function settleReceipt(current){
-            if(scanRunner&&(!scanRunner.managedOnly||current.externalReadyOwner===false)){
-              try{if(await scanRunner.pending?.(lease)===true)return 'llm_scan_ready';}catch{/* keep ordinary stop */}
-            }
+          // A delivery receipt can continue forwarding or release the
+          // device. It must never start a reader or wake the desk.
+          async function settleReceipt(){
             if(typeof queue.reserveStopAfterReceipt!=='function'||now()-started>12000)return null;
             const verified=await phone.status();
             if(verified.state!=='ready'||verified.busy!==false||now()-started>12000)return null;
@@ -282,7 +288,7 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
             return 'reserve_stop';
           }
           if(snapshot.queued===0){
-            const result=await settleReceipt(snapshot);
+            const result=await settleReceipt();
             if(result)return result;
           }
           let mayContinue=snapshot.queued>0;
@@ -297,7 +303,7 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
           if(mayContinue&&typeof queue.claimWarm==='function'&&now()-started<=12000){
             const fresh=await queue.snapshot(lease);
             if(snapshot.queued>0&&fresh?.phase==='owned'&&!fresh.active&&fresh.queued===0){
-              const result=await settleReceipt(fresh);
+              const result=await settleReceipt();
               if(result)return result;
             }
             if(fresh?.phase==='owned'&&fresh.enabled===true&&!fresh.active&&fresh.queued>0&&now()-started<=12000){
