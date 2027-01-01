@@ -750,6 +750,17 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   await assert.rejects(native(search),/WORKBENCH_SESSION_INVALID/);
   await call("select public.platform_root_merchant_workbench_handoff($1,'proxy-shop',clock_timestamp(),clock_timestamp()+interval '10 minutes','admin',$2) result",[h.root,handoff]);
   await call("select public.platform_root_merchant_workbench_exchange('proxy-shop','admin',$1,$2) result",[handoff,hash]);
+  // AC493. The native proxy reads the tenant again after taking its locks.
+  // A successful earlier workbench check must not authorize a later, closed row.
+  const lockedPage=()=>one(`select platform_private.admin_member_booking(t,$2,$3,true) result
+    from platform_private.tenants t where id=$1`,[shop.id,h.root,page]);
+  assert.deepEqual((await lockedPage()).result,emptyPage);
+  await db.query(`update platform_private.tenants set starts_at=clock_timestamp()+interval '1 hour',
+    expires_at=null,expiry_mode='unlimited' where id=$1`,[shop.id]);
+  await assert.rejects(lockedPage(),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(native(page),/BUSINESS_FORBIDDEN|WORKBENCH_SESSION_INVALID/);
+  await db.query(`update platform_private.tenants set starts_at=clock_timestamp() where id=$1`,[shop.id]);
+  assert.deepEqual((await lockedPage()).result,emptyPage);
   const {id:technicianId}=await one(`insert into ${s}.booking_technicians(name,gender) values('10','female') returning id`);
   const {id:otherTech}=await one(`insert into ${s}.booking_technicians(name,gender) values('11','female') returning id`);
   await db.query(`update ${s}.booking_settings set require_primary_technician=true,primary_technician_id=$1,
@@ -970,6 +981,15 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   assert.equal(new Set(pair.map(r=>r.bookingId)).size,2);
   assert.equal(pair.every(r=>r.replayed===false&&r.status==='pending'),true);
   const shared=await deliver(pair[0].bookingId,'櫃檯預約通知',true);
+  // AC493. Both routes must recheck the target shop immediately before dispatch.
+  const pausedClaim=async job=>{
+    await db.query("update platform_private.tenants set starts_at=clock_timestamp()+interval '1 hour' where id=$1",[shop.id]);
+    const result=await claim(job);
+    await db.query("update platform_private.tenants set starts_at=clock_timestamp() where id=$1",[shop.id]);
+    assert.equal((await claim(job))?.recipientId,sharedStaff);
+    return result;
+  };
+  const portalWhileClosed=await pausedClaim(shared);
   await db.query('update platform_private.shared_frontdesk_grants set can_notify=false where staff_id=$1',[staff.id]);
   assert.equal(await claim(shared),null);
   const other=await one(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
@@ -982,6 +1002,8 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   const {bookingId:adoptedId}=await admin(adopted);
   assert.equal((await admin(adopted)).replayed,true);
   const adoptedJob=await deliver(adoptedId,'merchant-source:2',true);
+  const sourceWhileClosed=await pausedClaim(adoptedJob);
+  assert.deepEqual([portalWhileClosed===null,sourceWhileClosed===null],[true,true]);
   await db.query('update platform_private.merchant_frontdesk_shared_source set version=3 where singleton');
   assert.equal(await claim(adoptedJob),null);
   for(const role of ['anon','authenticated','service_role']){

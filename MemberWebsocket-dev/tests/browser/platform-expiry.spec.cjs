@@ -20,6 +20,7 @@ test('AC-EXP-005: super-admin sets 30 days, sees remaining days and persists acr
  const h=await fixture();
  try{
   await h.approve('U'+'2'.repeat(32),'expiry-browser');
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20270101161000_tenant_access_window.sql'),'utf8'));
   h.allowedOrigins.add(base);
   await page.addInitScript(()=>sessionStorage.setItem('platform-line-login-return-v1',String(Date.now())));
   await page.route('**/config.json',route=>route.fulfill({json:{
@@ -58,6 +59,24 @@ test('AC-EXP-005: super-admin sets 30 days, sees remaining days and persists acr
   await page.locator('input[name="expiryMode"][value="unlimited"]').check();
   await expect(page.locator('#expiryComputedAt')).toHaveText('無到期日');
   await page.locator('#closeExpiry').click();
+  await card.getByRole('button',{name:'設定使用期限'}).click();
+  await page.locator('input[name="expiryMode"][value="exact"]').check();
+  await page.locator('#expiryStartedAt').fill('2099-01-01T09:00');
+  await page.locator('#expiryAt').fill('2099-01-31T09:00');
+  await page.locator('#expiryDelta').fill('5');
+  await page.locator('#expiryAdd').click();
+  await page.locator('#expiryDelta').fill('3');
+  await page.locator('#expirySubtract').click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#saveExpiry').click();
+  await expect(page.locator('#expiryDialog')).toBeHidden();
+  await expect(card.locator('.tenant-expiry-summary')).toContainText('尚未開放');
+  await card.getByRole('button',{name:'設定使用期限'}).click();
+  await expect(page.locator('input[name="expiryMode"][value="exact"]')).toBeChecked();
+  await expect(page.locator('#expiryStartedAt')).toHaveValue('2099-01-01T09:00');
+  await expect(page.locator('#expiryAt')).toHaveValue('2099-02-02T09:00');
+  await page.locator('#closeExpiry').click();
+  expect((await h.db.query("select created_at::text from platform_private.tenants where slug='expiry-browser'")).rows[0].created_at).toBe(row.created_at);
   const tenant=(await h.db.query("select id,version from platform_private.tenants where slug='expiry-browser'")).rows[0];
   const unauthorized=await h.call({action:'platform.tenant.expiry.save',tenantId:tenant.id,expectedVersion:tenant.version,requestId:crypto.randomUUID(),expiresAt:null},'manager');
   expect(unauthorized.status).toBe(403);
