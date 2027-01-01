@@ -115,6 +115,7 @@ async function mockPortal(page, overrides = {}) {
       schedule: fixture.application?.linked ? fixture.schedule : null,
       vacations: fixture.application?.linked ? fixture.vacations : [],
       version: 'a'.repeat(64),
+      ...(fixture.leaveWatch?{leaveWatch:true}:{}),
       leavePolicy:fixture.leavePolicy ?? {editingOpen:true,enabled:false}
     });
     if (input.action === 'technician.bootstrap') return reply(200, { ok: true, data: output() });
@@ -1243,4 +1244,59 @@ test('AC452-02: shortening or disabling month 24 preserves only the existing lea
   expect(f.requests.filter(input=>input.action==='technician.vacation.save')).toEqual([
     expect.objectContaining({addDates:[],removeDates:['2029-01-31']}),
   ]);
+});
+
+test('AC452-04: live policy changes and clearing re-read the server without losing the active calendar',async({page})=>{
+  await page.clock.setFixedTime(new Date('2027-01-04T10:00:00+08:00'));
+  const f=await mockPortal(page,{width:320});
+  f.application={status:'approved',linked:true,displayName:'技師一'};
+  f.leaveWatch=true;
+  f.leavePolicy={revision:0,enabled:false,editingOpen:true};
+  f.bookingMonths={'2027-01-01':{month:'2027-01-01',dates:['2027-01-05'],blockedDates:['2027-01-05']}};
+  await page.addInitScript(url=>{
+    const transport=window.fetch.bind(window);
+    window.leaveStreams=[];
+    window.fetch=(path,init)=>{
+      if(path!==url||!init?.body||JSON.parse(init.body).action!=='technician.leave.watch')return transport(path,init);
+      const channel={body:JSON.parse(init.body),signal:init.signal};window.leaveStreams.push(channel);
+      return Promise.resolve(new Response(new ReadableStream({
+        start(c){
+          channel.send=frame=>c.enqueue(new TextEncoder().encode(JSON.stringify(frame)+'\n'));
+          channel.send({type:'revision',revision:0});
+        },
+      }),{headers:{'Content-Type':'application/x-ndjson; charset=utf-8'}}));
+    };
+  },endpoint);
+  await page.goto(origin+'/technician/?business=shop-a');
+  const emit=value=>page.evaluate(frame=>window.leaveStreams[0].send(frame),value);
+  const readCount=()=>f.requests.filter(x=>x.action==='technician.bootstrap').length;
+  const rules=page.locator('#vacationRules');
+  const jan5=page.locator('[data-booking-date="2027-01-05"]'),jan6=page.locator('[data-booking-date="2027-01-06"]');
+  await page.locator('#vacationEdit').click();
+  await expect(jan5).toBeDisabled();
+  await jan6.click();
+  expect(await page.evaluate(()=>window.leaveStreams.map(s=>s.body))).toEqual([
+    {business:'shop-a',action:'technician.leave.watch',idToken:staffToken},
+  ]);
+  expect(readCount()).toBe(1);
+  f.leavePolicy={revision:1,enabled:true,editingOpen:true,restrictWindows:true,
+    windows:[{opensAt:'2027-01-04T08:00',closesAt:'2027-01-04T12:30'}]};
+  await emit({type:'revision',revision:1});
+  await expect(rules).toContainText('2027-01-04 08:00 至 2027-01-04 12:30');
+  await expect(jan6).toHaveAttribute('aria-pressed','true');
+  await expect(jan5).toBeDisabled();
+  await page.locator('#saveVacation').click();
+  await expect(page.locator('#portalStatus')).toContainText('已儲存 1 天');
+  await expect(jan6).toHaveAttribute('data-saved','true');
+  expect(await page.evaluate(()=>window.leaveStreams.length)).toBe(1);
+  f.leavePolicy={revision:2,enabled:true,editingOpen:false,restrictWindows:true,windows:[]};
+  await emit({type:'revision',revision:2});
+  await expect(rules).toBeHidden();
+  await expect(page.locator('#vacationPolicyStatus')).toContainText('目前未開放排休');
+  await expect(jan6).toHaveAttribute('data-saved','true');
+  await expect(jan6).toBeDisabled();
+  expect(readCount()).toBe(3);
+  await emit({type:'revoked',status:403});
+  await expect(page.locator('#vacationsPanel')).toBeHidden();
+  expect(await page.evaluate(()=>window.leaveStreams[0].signal.aborted)).toBe(true);
 });

@@ -327,7 +327,7 @@
   }
 
   function canDraftLeave() {
-    return !busy && !unknownWrite && !agendaUncertain && canEdit(state) && state.leavePolicy?.editingOpen === true;
+    return !busy && !leaveStale && !unknownWrite && !agendaUncertain && canEdit(state) && state.leavePolicy?.editingOpen === true;
   }
 
   function syncVacationControls() {
@@ -368,6 +368,7 @@
   }
 
   function resetPrivate() {
+    stopLeaveWatch();
     state = null;
     chatConsent.checked = false;
     chatDraft.hidden = true;
@@ -409,6 +410,7 @@
     byId('applicationBadge').textContent = label;
     byId('applicationBadge').dataset.status = current;
     const approved = canEdit(data);
+    reconcileLeaveWatch();
     byId('applicationDescription').textContent = current === 'approved' && !approved
       ? '尚未分配技師資料，請聯絡商家管理員。完成分配後才能編輯工作時間及休假。'
       : canReapply(data)
@@ -469,6 +471,7 @@
     bookingConfirm.disabled = bookingBusy || agendaUncertain || !completion?.ready
       || (completion.kind === 'noShow' && !confirmation.checked);
     byId('bookingCompletionCancel').disabled = bookingBusy;
+    if (pendingLeaveRevision !== null && !busy && !bookingBusy) queueMicrotask(drainLeaveRevision);
   }
 
   function paintBookingCalendar(focusDay = '') {
@@ -1019,6 +1022,13 @@
   }
   function fail(error) {
     if (error.denied) {
+      // A separate month/day request can observe revocation before an
+      // in-flight revision reload completes. Retire both generations.
+      if (state?.leaveWatch === true && !lifecycle.signal.aborted) {
+        epoch++;
+        lifecycle.abort();
+        setBusy(false);
+      }
       idleSession?.stop();
       idToken = '';
       unknownWrite = null;
@@ -1033,6 +1043,177 @@
        byId('workEndTime').value !== shortTime(state.schedule?.workEndTime) ||
        scheduleMinuteFields.some(([key, input, , max]) => input.value !== projectedScheduleMinutes(state.schedule, key, max) || input.validity.badInput) ||
        (earlyToggle.checked ? (earlyInput.value === '' ? NaN : Number(earlyInput.value)) : 0) !== Number(state.schedule?.earlyBookingMinutes || 0)));
+  }
+
+  // Only an authenticated bootstrap can replace the policy. The stream is
+  // an invalidation hint and never supplies settings, dates or permissions.
+  const leaveSyncStatus = byId('vacationSyncStatus');
+  const validRevision = value => Number.isSafeInteger(value) && value >= 0;
+  let leaveConnection = null, leaveRetry = null, leaveFailures = 0;
+  let pendingLeaveRevision = null, leaveStale = false;
+
+  function showLeaveSync(message = '') {
+    leaveSyncStatus.textContent = message;
+    leaveSyncStatus.hidden = !message;
+  }
+
+  function stopLeaveWatch(suspend = false) {
+    const link = leaveConnection;
+    leaveConnection = null;
+    link?.abort();
+    if (leaveRetry !== null) window.clearTimeout(leaveRetry);
+    leaveRetry = null;
+    leaveFailures = 0;
+    pendingLeaveRevision = null;
+    if (!suspend) leaveStale = false;
+    showLeaveSync(leaveStale ? '無法確認新的排休設定，請重新整理。' : '');
+  }
+
+  function watchEligible() {
+    return idToken && canEdit(state) && state.leaveWatch === true && validRevision(state.leavePolicy?.revision)
+      && !document.hidden && navigator.onLine !== false && business === readBusiness(new URL(location.href));
+  }
+
+  // Only an explicit idle error can put the page back into the existing
+  // user-driven return flow. A malformed 401 is still an access denial.
+  async function leaveDenialCode(reader) {
+    const decoder = new TextDecoder('utf-8',{fatal:true});
+    let bytes = 0, text = '';
+    try {
+      for (;;) {
+        const {done,value} = await reader.read();
+        if (done) return JSON.parse(text+decoder.decode())?.error?.code;
+        bytes += value.length;
+        if (bytes > 4096) return;
+        text += decoder.decode(value,{stream:true});
+      }
+    } catch { /* The status alone is sufficient to revoke access. */ }
+  }
+
+  function revokeLeaveWatch(status, code) {
+    if (status === 401 && (code === 'PORTAL_IDLE_REQUIRED' || code === 'PORTAL_IDLE_EXPIRED')) {
+      if (idleSession) idleSession.expire();
+      else expireTechnicianIdle();
+      return;
+    }
+    // A bootstrap or save started before the denial must not restore this session.
+    epoch++;
+    lifecycle.abort();
+    fail(asError('技師資格或登入狀態已變更，請重新登入。', {denied:true}));
+    setBusy(false);
+  }
+
+  function drainLeaveRevision() {
+    if (pendingLeaveRevision === null || busy || bookingBusy || bookingDialog.open ||
+        agendaUncertain || unknownWrite || !watchEligible()) return;
+    pendingLeaveRevision = null;
+    void reload({background:true});
+  }
+
+  function acceptLeaveRevision(revision) {
+    if (state.leavePolicy.revision === revision) return;
+    pendingLeaveRevision = revision;
+    leaveStale = true;
+    syncVacationControls();
+    showLeaveSync(unknownWrite || agendaUncertain ? '排休設定已變更，請先重新整理確認上一筆操作。' :
+      '排休設定已變更，正在確認最新資料。');
+    drainLeaveRevision();
+  }
+
+  function reconcileLeaveWatch() {
+    if (!watchEligible()) { stopLeaveWatch(); return; }
+    if (pendingLeaveRevision === state.leavePolicy.revision) pendingLeaveRevision = null;
+    if (pendingLeaveRevision === null) {
+      leaveStale = false;
+      if (leaveFailures < 6) showLeaveSync();
+    }
+    if (!leaveConnection && leaveRetry === null && !leaveFailures) void openLeaveWatch();
+  }
+
+  async function openLeaveWatch() {
+    if (!watchEligible() || leaveConnection) return;
+    const proof = idleSession?.payload('check');
+    if (idleSession && proof?.operation !== 'check') return;
+    const link = new AbortController();
+    leaveConnection = link;
+    const current = () => leaveConnection === link && watchEligible();
+    const timeout = AbortSignal.timeout(105000);
+    const abort = () => link.abort();
+    timeout.addEventListener('abort',abort,{once:true});
+    const started = Date.now();
+    let reader, received = false, normalEnd = false;
+    const cancel = () => { void reader?.cancel().catch(()=>{}); };
+    try {
+      const response = await fetch(endpoint,{
+        method:'POST', cache:'no-store', credentials:'omit', redirect:'error', signal:link.signal,
+        headers:{'Content-Type':'application/json', apikey:config.supabasePublishableKey},
+        body:JSON.stringify({action:'technician.leave.watch', business, idToken, ...(proof?{portalIdle:proof}:{})}),
+      });
+      if (!current() || !response.ok || !response.body ||
+          !/^application\/x-ndjson(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '')) {
+        if (current() && (response.status === 401 || response.status === 403)) {
+          let code;
+          if (response.status === 401 && response.body &&
+              /^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '')) {
+            reader = response.body.getReader();
+            link.signal.addEventListener('abort',cancel,{once:true});
+            code = await leaveDenialCode(reader);
+          }
+          if (current()) revokeLeaveWatch(response.status,code);
+        }
+        if (!reader) await response.body?.cancel();
+        return;
+      }
+      reader = response.body.getReader();
+      link.signal.addEventListener('abort',cancel,{once:true});
+      const decoder = new TextDecoder('utf-8',{fatal:true});
+      let text = '';
+      while (current() && !link.signal.aborted) {
+        const {done,value} = await reader.read();
+        if (!current() || link.signal.aborted) return;
+        if (done) {
+          normalEnd = received && !text && Date.now()-started >= 80000;
+          return;
+        }
+        text += decoder.decode(value,{stream:true});
+        let end;
+        while ((end = text.indexOf('\n')) !== -1) {
+          if (end > 256 || !current()) return;
+          const frame = JSON.parse(text.slice(0,end));
+          text = text.slice(end+1);
+          if (frame?.type === 'revoked' && [401,403].includes(frame.status)) {
+            revokeLeaveWatch(frame.status,frame.code);
+            return;
+          }
+          if (frame?.type !== 'revision' || !validRevision(frame.revision)) return;
+          received = true;
+          if (!leaveStale) showLeaveSync();
+          acceptLeaveRevision(frame.revision);
+        }
+        if (text.length > 256) return;
+      }
+    } catch { /* Transport errors are recoverable, never an empty policy. */ }
+    finally {
+      timeout.removeEventListener('abort',abort);
+      link.signal.removeEventListener('abort',cancel);
+      cancel();
+      reader?.releaseLock();
+      if (leaveConnection === link) {
+        leaveConnection = null;
+        if (normalEnd) {
+          leaveFailures = 0;
+          void openLeaveWatch();
+        } else if (watchEligible()) {
+          if (++leaveFailures < 6) {
+            // timer-policy: recovery; reason=bounded reconnect after an interrupted private leave stream; cleanup=stopLeaveWatch on hide, offline, pagehide or revocation; test=tests/integration/portal_idle_technician_ui.cjs
+            leaveRetry = window.setTimeout(() => {
+              leaveRetry = null;
+              void openLeaveWatch();
+            }, 1000 * 2 ** (leaveFailures - 1));
+          } else showLeaveSync('排休設定自動更新已暫停，請重新整理。');
+        }
+      }
+    }
   }
 
   async function reload({ background = false } = {}) {
@@ -1069,6 +1250,14 @@
       else if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
       return true;
     } catch (error) {
+      if (epoch === marker && readGeneration === reentryGeneration && !error.denied &&
+          (background || leaveStale) && watchEligible()) {
+        leaveStale = true;
+        showLeaveSync('無法確認新的排休設定，請重新整理。');
+        // Suspension stopped the old connection. Even if this bootstrap
+        // failed, a new stream can reauthorize and signal the next change.
+        if (!leaveConnection && leaveRetry === null && !leaveFailures) void openLeaveWatch();
+      }
       if (epoch === marker && readGeneration===reentryGeneration && agendaDay && !error.denied && !dayReader) {
         dayStatus.textContent = agendaDay+'｜無法重新確認資格，請重試。';
         dayRetry.hidden = false;
@@ -1209,7 +1398,7 @@
     setBusy(true);
     setStatus('正在確認商家入口…');
     try {
-      if (!business) throw asError('找不到有效的商家入口。請從商家的 LINE 官方帳號開啟技師連結。');
+      if (!business || business !== readBusiness(new URL(location.href))) throw asError('找不到有效的商家入口。請從商家的 LINE 官方帳號開啟技師連結。');
       const settings = await loadConfig();
       if (epoch !== marker) return;
       ({ config, endpoint } = settings);
@@ -1274,6 +1463,7 @@
     const resolvingUnknownWrite = Boolean(unknownWrite);
     if (!resolvingUnknownWrite && (workChanged || leaveNotSaved) &&
         !window.confirm('重新整理會捨棄未儲存的工作時間與休假表單。確定繼續？')) return;
+    if (leaveRetry === null) leaveFailures = 0;
     if (idToken) void reload().then(updated => {
       if (updated !== true || !canEdit(state)) return;
       if (!resolvingUnknownWrite) selectedDates.clear();
@@ -1337,15 +1527,22 @@
   });
   const reconcileForeground=()=>{
     if(document.visibilityState!=='visible'||navigator.onLine===false||!idToken)return;
+    // A booking list or save may still be in flight after a brief suspension.
+    // Resume the stream even when reload must defer to that operation.
+    if ((busy || bookingBusy) && watchEligible() && !leaveConnection && leaveRetry === null && !leaveFailures)
+      void openLeaveWatch();
     // Even an approved technician with no open agenda can lose access while
     // suspended. Existing reload guards coalesce overlapping resume events.
     void reload({background:true});
   };
   document.addEventListener('visibilitychange',event=>{
-    if(document.visibilityState==='hidden'){reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
+    if(document.visibilityState==='hidden'){stopLeaveWatch(true);reentryGeneration++;idleWasHidden=true;idleReturnPending=false;}
     else {resumeIdleWithoutSession(idleWasHidden||event?.isTrusted);idleWasHidden=false;reconcileForeground();}
   });
-  window.addEventListener('offline',()=>{reentryGeneration++;});
+  window.addEventListener('offline',()=>{stopLeaveWatch(true);reentryGeneration++;});
+  window.addEventListener('popstate',()=>{
+    if (readBusiness(new URL(location.href)) !== business) revokeLeaveWatch();
+  });
   window.addEventListener('online',()=>{resumeIdleWithoutSession();reconcileForeground();});
   window.addEventListener('blur',()=>{idleWasBlurred=true;idleReturnPending=false;});
   window.addEventListener('focus',event=>{resumeIdleWithoutSession(idleWasBlurred||event?.isTrusted);idleWasBlurred=false;});

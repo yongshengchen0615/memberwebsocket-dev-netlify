@@ -1020,6 +1020,36 @@ test('PG17 AC452: calendar, shift limits, one edit and independently granted boo
     from (select (clock_timestamp() at time zone 'Asia/Taipei')::date d) days`);
   assert.deepEqual(await one(`select platform_private.technician_leave_through('2027-12-15',1)::text jan,
     platform_private.technician_leave_through('2028-01-31',1)::text feb`),{jan:'2028-01-31',feb:'2028-02-29'});
+  // A different roster entry may have exactly the same hours and no
+  // vacations. A draft opened for the original assignment cannot follow
+  // the login to the new one. Exercise both writes without persisting a swap.
+  const assigned=await self(0);
+  const replaceLink=async(action,values)=>db.transaction(async tx=>{
+    await tx.query(`update platform_private.technician_applications
+      set technician_id=null,version=version+1 where tenant_id=$1 and technician_id in ($2,$3)`,[shop.id,tech,second]);
+    await tx.query(`update platform_private.technician_applications
+      set technician_id=$3,version=version+1 where tenant_id=$1 and line_user_id=$2`,[shop.id,users[0],second]);
+    await tx.exec('set local role service_role');
+    const ask=async(op,params)=>(await tx.query(
+     "select public.platform_technician_request($1,$2,'2010888877',clock_timestamp(),$3,$4) result",
+     [shop.id,users[0],op,params])).rows[0].result;
+    const replacement=await ask('bootstrap',{});
+    assert.deepEqual(replacement.schedule,assigned.schedule);
+    assert.deepEqual(replacement.vacations,assigned.vacations);
+    assert.equal(replacement.application.linked,true);
+    assert.ok(!JSON.stringify(replacement).includes(second));
+    await ask(action,{...values,expectedVersion:assigned.version});
+    throw new Error('old assignment accepted a draft');
+  });
+  await assert.rejects(replaceLink('schedule.save',{workStartTime:'09:15',workEndTime:'19:00'}),/PLATFORM_CONFLICT/);
+  await assert.rejects(replaceLink('vacation.edit',{addDates:[a],removeDates:[]}),/PLATFORM_CONFLICT/);
+  // Stand in for Supabase Realtime in this isolated database. No transport
+  // data is allowed beyond an empty private invalidation for the right shop.
+  assert.equal((await self(0)).leavePolicy.revision,0);
+  await db.exec(`create schema if not exists realtime;
+    create table realtime.policy_frames(payload jsonb,event text,topic text,private boolean);
+    create function realtime.send(jsonb,text,text,boolean) returns void language sql as
+     'insert into realtime.policy_frames values($1,$2,$3,$4)';`);
   const read=await policy();
   const shiftQuotas=[{startTime:'09:00',endTime:'19:00',maxPeople:1},{startTime:'18:00',endTime:'02:00',maxPeople:1}];
   assert.deepEqual(read.shifts,shiftQuotas.map(({startTime,endTime})=>({startTime,endTime})));
@@ -1029,8 +1059,15 @@ test('PG17 AC452: calendar, shift limits, one edit and independently granted boo
   await assert.rejects(save({shiftQuotas:[shiftQuotas[0],shiftQuotas[0]]}),/TECHNICIAN_LEAVE_INVALID_POLICY/);
   await save({});
   await assert.rejects(save({}),/PLATFORM_CONFLICT/);
+  const {rows:frames}=await db.query('select * from realtime.policy_frames');
+  const digest=require('node:crypto').createHash('sha256').update(shop.id).digest('hex');
+  assert.deepEqual(frames,[{payload:{},event:'invalidate',topic:'technician-leave:'+digest,private:true}]);
+  // Later saves must still succeed and advance the active revision when
+  // the auxiliary delivery service is unavailable.
+  await db.exec('drop function realtime.send(jsonb,text,text,boolean)');
   const profile=await self(0);
   assert.equal(profile.leavePolicy.latestDate,through);
+  assert.equal(profile.leavePolicy.revision,read.version+1);
   assert.deepEqual(profile.leavePolicy.shift,{startTime:'09:00',endTime:'19:00'});
   assert.deepEqual(profile.leavePolicy.shiftQuotas,[shiftQuotas[0]]);
   assert.deepEqual((await self(2)).leavePolicy.shiftQuotas,[shiftQuotas[1]]);
@@ -1217,6 +1254,7 @@ test('PG17 AC452: calendar, shift limits, one edit and independently granted boo
   const adminAssigned=await availability(id,'vacation.save',{
     expectedVersion:(await availability(id)).version,addDates:[last],removeDates:[]});
   const short=await policy('save',{version:allMonths.version,policy:{...allMonths.policy,maxMonths:1}});
+  assert.equal((await self(0)).leavePolicy.revision,short.version);
   const shorter=await self(2);
   assert.equal(shorter.leavePolicy.latestDate,through);
   assert.ok(Array.isArray((await calendar(2,last)).blockedDates));

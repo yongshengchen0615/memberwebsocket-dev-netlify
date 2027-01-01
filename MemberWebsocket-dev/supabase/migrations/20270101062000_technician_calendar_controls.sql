@@ -48,11 +48,34 @@ returns jsonb language sql stable set search_path='' as $fn$
  )
  select (policy-'quotas'-'shiftQuotas')
      ||platform_private.technician_leave_public_state(t.id)
-     ||jsonb_build_object('shift',shift,'shiftQuotas',
+     ||jsonb_build_object('revision',coalesce((select version from platform_private.technician_self_leave_policies
+          where tenant_id=t.id),0),'shift',shift,'shiftQuotas',
        coalesce((select jsonb_agg(q) from jsonb_array_elements(policy->'shiftQuotas') q
          where q @> shift),'[]'::jsonb))
  from inputs
 $fn$;
+
+-- Notify the private store topic only on a committed policy change.
+-- Browser sessions cannot subscribe to the topic or receive database rows.
+create function platform_private.technician_leave_policy_changed()
+returns trigger language plpgsql security definer set search_path='' set lock_timeout='40ms' as $fn$
+declare tid uuid;
+begin
+ if tg_op='DELETE' then tid:=old.tenant_id;else tid:=new.tenant_id;end if;
+ begin
+  perform realtime.send('{}'::jsonb,'invalidate',
+   'technician-leave:'||encode(sha256(convert_to(tid::text,'UTF8')),'hex'),true);
+ exception when others then
+  -- A missing or busy transport must never roll back the actual setting.
+  -- Reconnection reads the active revision again after subscribing.
+  raise log 'TECHNICIAN_LEAVE_BROADCAST_SKIPPED';
+ end;
+ return null;
+end $fn$;
+revoke all on function platform_private.technician_leave_policy_changed() from public,anon,authenticated,service_role;
+create trigger technician_leave_policy_changed after insert or update of policy,version or delete
+ on platform_private.technician_self_leave_policies for each row
+ execute function platform_private.technician_leave_policy_changed();
 
 -- Keep the previous window and legacy quota contract. Do not synthesize
 -- one shift rule from possibly different daily limits.
@@ -339,6 +362,13 @@ begin
  ('platform_private.technician_availability_state(platform_private.tenants,uuid,boolean)',
   $a$return jsonb_build_object('schedule',hrs,'vacations',vacations)$a$,
   $b$return jsonb_build_object('schedule',hrs,'vacations',vacations,'inheritsBookingBuffer',inherited)$b$),
+ -- Include the roster binding in the internal technician snapshot used
+ -- for optimistic concurrency. The public response projects only the
+ -- schedule, vacations and opaque version. Admin versions are unchanged.
+ ('platform_private.technician_availability_state(platform_private.tenants,uuid,boolean)',
+  $a$case when include_notes then '{}'::jsonb else jsonb_build_object('noLeaveMonths',$a$,
+  $b$case when include_notes then jsonb_build_object('binding',jsonb_build_array(t.id,tech_id))
+    else jsonb_build_object('noLeaveMonths',$b$),
  ('platform_private.apply_admin_technician_setup(platform_private.tenants,uuid,jsonb)',
   $a$ PERFORM platform_private.technician_availability_write_by_authority(t,tech,'schedule.save',setup,true);
  IF jsonb_array_length(setup->'vacationDates')+jsonb_array_length(removals)>0 THEN

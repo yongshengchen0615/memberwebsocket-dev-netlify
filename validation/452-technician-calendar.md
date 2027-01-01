@@ -8,8 +8,10 @@
 * 原本最遠月份以今天加月份計算且受 730 天截斷。啟用月份限制後，1 代表最遠到下個月最後一天，24 也包含該月最後一天。未設定以往的月份限制時保留原技術上限，已建立且超出縮短後期限的假仍可依原權限移除。
 * 原本可自行增刪技師自行排定的假，管理端及歷史匯入的假不能自行刪除。維持每位技師的正常權利。管理員按「開放臨時改假」後，一次成功編輯可包含移除管理員設定的假。來源不確定的歷史資料維持保護。開放綁定同店、指定技師、本次核准與修訂版。不提供次數設定。
 * 上下班時間及排休沿用班表權限。「編輯技師預約參數」須在原申請人或共同管理員上明列授權。即使原先有班表或整個預約模組，也不直接授予新的編輯權。僅有參數權時不能建立班表、改上下班時間或讀取休假資料。技師本人仍依現有權限改自己的參數。三個數值沿用現有個人班表欄位與時間計算，0 分保持關閉語意。
-* 個人緩衝未設定的技師繼承全店設定。管理端保留勾選時，只更新其他參數，下一次讀取仍會反映全店的新值。取消勾選儲存為個人值，縱使與當下店家值相同，也會更新版本，拒絕舊畫面覆寫。
+* 個人緩衝未設定的技師繼承全店設定。管理端保留勾選時，只更新其他參數，下一次讀取仍會反映全店的新值。取消勾選儲存為個人值，縱使與當下店家值相同，也會更新版本，拒絕舊畫面覆寫。同一技師帳號改綁到另一位技師時，就算兩份班表及休假完全相同，舊畫面上的參數和排休草稿也不能落到新名單。技師端只取得不透明的版本值。
 * 開發開始時唯讀檢查 TEST，一筆政策，零筆舊時段人數限制。遷移不改寫現有休假或原政策。其他環境若有逐日資料，舊限制保留，新增規則以同店仍生效的實際班別為準。已不存在的班別可沿用原值或移除，不能當新班別選用。
+
+* 管理員儲存或清除排休時段後，資料庫會對同店私有頻道送出空白的更新提示。技師入口僅在核准、已連結、可見且上線時訂閱。Edge 從已驗證的登入來源決定商家，訂閱完成與收到提示時再次檢查閒置及本人資格，僅送出版本號。瀏覽器發現版本有變才重新讀取，讀取失敗時保留提示，避免沿用舊設定送出。背景連線不續期。連線中斷時有限退避，手動更新及回前景重讀仍可用。
 
 ## 第二次核對　交易與相鄰流程
 
@@ -31,9 +33,9 @@
 ```sh
 node scripts/runtime-quality.mjs --base 93042677
 node --test scripts/ci-test-inventory.test.mjs
-node --test MemberWebsocket-dev/tests/*technician*.test.js MemberWebsocket-dev/tests/*operator*.test.js
+node --test MemberWebsocket-dev/tests/frontdesk_alert*.test.js MemberWebsocket-dev/tests/*technician*.test.js MemberWebsocket-dev/tests/*operator*.test.js
 node --test --test-name-pattern='AC452|AC429-01' MemberWebsocket-dev/tests/integration/postgres/provisioning-contract.cjs
-node --test --test-name-pattern='AC452' MemberWebsocket-dev/tests/integration/merchant_workspace_ui.cjs
+node --test --test-name-pattern='AC452' MemberWebsocket-dev/tests/integration/{merchant_workspace_ui,portal_idle_technician_ui}.cjs
 cd MemberWebsocket-dev/tests/browser
 npm test -- --workers=1 --grep 'AC452|AC-LEAVE-POLICY'
 ```
