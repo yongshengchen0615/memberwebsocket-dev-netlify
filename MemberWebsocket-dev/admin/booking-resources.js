@@ -1479,7 +1479,6 @@
       const pointer=event.pointerId;
       const items=[...row.parentElement.children];
       const bounds=items.map(item=>item.getBoundingClientRect());
-      const scroll=window.scrollY;
       let target=index,dragging=false;
       const cancel=()=>{
         row.classList.remove('order-moving');
@@ -1494,20 +1493,23 @@
       const preview=e=>{
         if(e.pointerId!==pointer)return;
         if(Math.abs(e.clientX-event.clientX)>=6)suppressClick=true;
-        if(!dragging && Math.abs(e.clientY-event.clientY)<6)return;
+        // A page or ancestor may scroll while the pointer stays at the same viewport position.
+        const y=e.clientY+bounds[index].top-row.getBoundingClientRect().top;
+        if(!dragging && Math.abs(y-event.clientY)<6)return;
         suppressClick=true;
         dragging=true;
         row.classList.add('order-moving');
-        const y=e.clientY+window.scrollY-scroll;
         items[target].classList.remove('order-before','order-after');
         target=bounds.findIndex(box=>y<box.bottom);
         if(target<0)target=items.length-1;
         if(target!==index)items[target].classList.add(target<index?'order-before':'order-after');
+        if(e.type!=='pointermove')return;
         if(e.clientY<36 && target>0)window.scrollBy(0,-24);
         if(e.clientY>window.innerHeight-36 && target<items.length-1)window.scrollBy(0,24);
       };
       const drop=e=>{
         if(e.pointerId!==pointer)return;
+        preview(e);
         cancel();
         if(dragging)move(target);
       };

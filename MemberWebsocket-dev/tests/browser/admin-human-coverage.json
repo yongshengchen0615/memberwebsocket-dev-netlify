@@ -265,7 +265,7 @@
     "admin/event-ticket-redemption-limit.js": "1eae4410e66d3493010eb1fdfdbac0f07c360e382bc903534b093d2bc396f757",
     "admin/booking-panel.js": "f87dd6a1a4bb13b2ce4abd57d1df8be5740fc302e3b6b71ccf7212d1f5e8ef2d",
     "admin/booking-panel-core.js": "4ab7b02ad1c7ce18f52646d3d88e5a657a66a47db4897c244a35699fdad430ee",
-    "admin/booking-resources.js": "231d07009452abe8995ed4ac650aaa9308c9f5a89171c399df062f0cffe701f2",
+    "admin/booking-resources.js": "282de9d16dd3d8e71f07617f8fba55a8a57f476cae7f719420189fccba1121ed",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "20907c2b0581ca3e3300224f28063d48cff98ab1e8cc75e5607a3d613212b2e0",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
