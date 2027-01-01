@@ -313,7 +313,8 @@
     "20261111134000_event_ticket_one_time_gift_tier_exemption.sql": "6bd431ab55eaf34f29f26236b6d9524b267c97367ecb99d524e585f3c357f843"
   },
   "productionOnlyMigrations": [
-    "20261203234501_production_platform_default_admin_login.sql"
+    "20261203234501_production_platform_default_admin_login.sql",
+    "20261231053845_production_restore_runtime_defaults.sql"
   ],
   "testingOnlyMigrations": [
     "20261203234500_platform_default_admin_login.sql",

@@ -21,7 +21,7 @@ function fixture(t) {
   return { root, dir, baseline, add: (name, sql) => writeFileSync(path.join(dir, 'migrations', name), sql) };
 }
 
-test('511 production request byte cap covers JSON escaping and all 466 migrations use one application transaction', () => {
+test('511 production request byte cap covers JSON escaping and all 467 migrations use one application transaction', () => {
   const plan = loadReleasePlan(path.resolve(import.meta.dirname, '..'));
   const queries = productionQueries(plan, sha);
   assert.ok(queries.length > 2);
@@ -451,7 +451,8 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
   assert.equal(pinned(testing, 530), 'd5ce07da06b759a20b9da70328f6622834d84fee37301b6d1851afbd19ab0d7b');
   assert.equal(pinned(production, 449), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
   assert.equal(pinned(testing), '335fae898ad64a2705a635d56926be328e36abddf2fc952cd154c38da8926b87');
-  assert.equal(pinned(production), '144cfdc64632e9bd8daecd3379fe2cf3a93413d9f44c73c01ff3248fb701530e');
+  assert.equal(pinned(production, 466), '144cfdc64632e9bd8daecd3379fe2cf3a93413d9f44c73c01ff3248fb701530e');
+  assert.equal(pinned(production), '08d0b1393b5d64d86c71e8c33e83d382cc5b80767f753e7bb900bde39ed4fdd2');
   const promoted = [
     '20261229150500_friend_ticket_transfer_policy.sql',
     '20261229163000_booking_activity_exclusive_merchant_correction.sql',
@@ -473,7 +474,9 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
     '20261230063000_merchant_realtime_retention_cutoff.sql',
     '20261230094500_platinum_exchange.sql',
   ];
-  assert.deepEqual(production.migrations.slice(447).map(m => m.filename), promoted);
+  const defaults = '20261231053845_production_restore_runtime_defaults.sql';
+  assert.deepEqual(production.migrations.slice(447).map(m => m.filename), [...promoted, defaults]);
+  assert.ok(!testing.migrations.some(m => m.filename === defaults));
   for (const filename of [
     ...promoted,
     '20261220153500_root_native_booking_completion.sql',
@@ -530,7 +533,7 @@ test('511 rehearsal matches the candidate, fails on missing prerequisites and ch
   const rehearsal = loadIsolatedRehearsal(root);
   const production = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  assert.equal(production.migrations.length, 466);
+  assert.equal(production.migrations.length, 467);
   assert.equal(testing.migrations.length, 556);
   assert.equal(production.functions.length, 31);
   assert.deepEqual(rehearsal, production);

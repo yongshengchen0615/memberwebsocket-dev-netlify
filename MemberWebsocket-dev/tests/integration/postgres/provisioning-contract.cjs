@@ -620,7 +620,7 @@ test('PG17 AC511: upgrade the 449 production entries in place, preserve the shop
   const plan = loadReleasePlan(root, 'production');
   const prior = plan.migrations.filter(m => m.version <= '20261229163000');
   assert.equal(prior.length, 449);
-  assert.equal(plan.migrations.length, 466);
+  assert.equal(plan.migrations.length, 467);
   const h = await fixture({...await database(), beforeVisibility:true});
   const {db} = h;
   t.after(() => db.close());
@@ -629,8 +629,20 @@ test('PG17 AC511: upgrade the 449 production entries in place, preserve the shop
   await db.exec(migrationSQL({migrations:prior}, 'a'.repeat(40)));
   const s = shop.runtime_schema;
   assert.match(s, /^business_[0-9a-f]{32}$/);
-  await db.query(`insert into ${s}.members(line_user_id,member_code,display_name,status,membership_status,is_test_account)
-      values($1,'AC511','Synthetic pre-upgrade member','active','pending',false)`, ['U'+'4'.repeat(32)]);
+  const one = async (text,args) => (await db.query(text,args)).rows[0];
+  const terms = await one(`select id,version from ${s}.membership_terms where status='active' limit 1`)
+    || await one(`insert into ${s}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
+      values('v1','Join','Synthetic terms','active',now(),$1,$1) returning id,version`,['U'+'2'.repeat(32)]);
+  const admission = async n => {
+    const line = 'U'+String(n).repeat(32);
+    const {id} = await one(`insert into ${s}.members(line_user_id,member_code,display_name,status,membership_status,is_test_account)
+      values($1,$2,'Synthetic member','active','pending',false) returning id`,[line,'AC511-'+n]);
+    await one(`select ${s}.accept_membership_terms($1,$2,$3,true,'1990-01-01',$4,'林','mr')`,
+      [line,terms.id,terms.version,'+88691234567'+n]);
+    return id;
+  };
+  await db.query(`update platform_private.tenants set features=features||'{"membership":true,"booking":true}'::jsonb where id=$1`,[shop.id]);
+  await admission(4);
   const state = async client => (await client.query(`select id,slug,status,features,runtime_schema,
       public.platform_default_admin_login_get() as login,
       (select jsonb_agg(jsonb_build_array(id,member_code,display_name,status,membership_status)) from ${s}.members) as members,
@@ -646,10 +658,52 @@ test('PG17 AC511: upgrade the 449 production entries in place, preserve the shop
   const restored = await db.backupRestore();
   assert.deepEqual(await state(restored.client), before);
   assert.deepEqual(await ledger(restored.client), prior.map(expected));
+  // Simulate a populated database whose historical release ledger survived a loss of seed rows.
+  const queue = async () => (await db.query('select public.platform_queue_member_join_admin_notices($1,20) n',[shop.id])).rows[0].n;
+  const events = async () => (await db.query('select member_id from platform_private.member_join_notice_events where tenant_id=$1 order by member_id',[shop.id])).rows;
+  const defaults = async client => (await client.query(`select e.enabled_at, d.enabled as notices, d.version as notice_version,
+    p.enabled as shared, p.version as portal_version, m.tenant_id as source, m.version as source_version
+    from platform_private.member_join_notice_epoch e cross join platform_private.default_frontdesk_notification d
+    cross join platform_private.shared_frontdesk_portal p cross join platform_private.merchant_frontdesk_shared_source m`)).rows;
+  const repair = sql('20261231053845_production_restore_runtime_defaults.sql');
+  // Applying the repair to an intact copy must leave configured values and cutoffs alone.
+  await restored.client.query(`update platform_private.shared_frontdesk_portal set version=7;
+    update platform_private.default_frontdesk_notification set version=9;
+    update platform_private.merchant_frontdesk_shared_source set version=11`);
+  const configured = await defaults(restored.client);
+  assert.equal(configured.length,1);
+  await restored.client.query(repair);
+  assert.deepEqual(await defaults(restored.client),configured);
+  const portal = async () => (await one('select public.platform_shared_frontdesk_public() p')).p;
+  const originalPortal = await portal();
+  assert.deepEqual(originalPortal,{enabled:false,portalIdleRouting:true});
+  assert.equal((await defaults(db)).length,1);
+  await db.exec(`delete from platform_private.member_join_notice_epoch;
+    delete from platform_private.default_frontdesk_notification;
+    delete from platform_private.shared_frontdesk_portal;
+    delete from platform_private.merchant_frontdesk_shared_source;`);
+  await assert.rejects(queue(), {code:'P0002'});
+  assert.deepEqual(await defaults(db),[]);
+  assert.equal(await portal(),null);
+  await assert.rejects(db.transaction(async tx => {
+    await tx.query('insert into platform_private.merchant_frontdesk_shared_choices(tenant_id,source_version) values($1,1)',[shop.id]);
+    await tx.exec(repair);
+  }), /RUNTIME_DEFAULTS_REQUIRE_RECONCILIATION/);
+  const missingAt = (await db.query('select clock_timestamp() t')).rows[0].t;
+  let repaired;
   const requests = productionQueries(plan, 'b'.repeat(40));
   for (let pass=0;pass<2;pass++) {
     for (const request of requests) await db.exec(request);
     assert.deepEqual(await ledger(db), plan.migrations.map(expected));
+    assert.equal(await queue(),0);
+    assert.deepEqual(await portal(),originalPortal);
+    assert.deepEqual(await events(),[], 'do not backfill membership events before the release');
+    const current = await defaults(db);
+    assert.equal(current.length,1);
+    assert.deepEqual(current[0],{enabled_at:current[0].enabled_at,notices:false,notice_version:1,shared:false,portal_version:1,source:null,source_version:1});
+    assert.ok((await db.query('select $1::timestamptz >= $2::timestamptz ok',[current[0].enabled_at,missingAt])).rows[0].ok);
+    repaired ??= current;
+    assert.deepEqual(current,repaired);
     assert.deepEqual(await state(db), before);
     const {rows} = await db.query(`select platform_private.offer_usable_dates_enabled() as dates,
       (select count(*)::int from platform_private.membership_reward_notices) as notices,
@@ -657,4 +711,8 @@ test('PG17 AC511: upgrade the 449 production entries in place, preserve the shop
       to_regclass($1) is null as cleaned`, ['deployment_private.release_upload_'+'b'.repeat(40)]);
     assert.deepEqual(rows, [{dates:true,notices:0,opted_in:0,cleaned:true}]);
   }
+  const fresh = await admission(5);
+  await queue();
+  await queue();
+  assert.deepEqual(await events(),[{member_id:fresh}], 'one new event, no duplicate or historical replay');
 });
