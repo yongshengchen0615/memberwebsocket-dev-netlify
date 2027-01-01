@@ -2063,3 +2063,56 @@ test('PostgreSQL 17 AC-895-R5-CYCLE a cold start or later uncertainty invalidate
  const next=await worker(a,'claim',lease);
  assert.deepEqual([next.bookingId,next.sameRoom],[third,false]);
 });
+
+test('PostgreSQL 17 AC-895-R5-HANDOFF only the receiving shop’s own receipt permits continuity',async t=>{
+ const {db,a,b,q,worker,other,enqueue}=await sharedRelayFixture(t);
+ await installForwarding(db);
+ const first=await enqueue(),second=await enqueue(other),third=await enqueue(other);
+ const lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const deliver=async(shop,key,booking,warm)=>{
+   const job=await q(b,"select public.mobilerun_relay_worker($1,'claim',$2) v",[shop,key]);
+   assert.deepEqual([job.bookingId,job.sameRoom],[booking,warm]);
+   assert.equal(await q(b,"select public.mobilerun_relay_worker($1,'record_task',$2,$3,$4) v",[shop,key,job.id,'task-'+job.id]),true);
+   assert.equal(await q(a,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[shop,key,job.id]),true);
+ };
+ await deliver(tenant,lease,first,false);
+ assert.equal(await worker(a,'release',lease),true);
+ const next=(await q(b,'select public.mobilerun_relay_acquire_work($1) v',[other])).lease;
+ await deliver(other,next,second,false);
+ await deliver(other,next,third,true);
+});
+
+test('PostgreSQL 17 AC-895-R5-WAKE forwarding-only callback, expiry-safe lease rotation and independent event binding',async t=>{
+ const {db,a,b,q,worker,book,cancel}=await roomPairFixture(t,['合成驗證']);
+ // Exercise the final production-shaped TEST callback with the real dispatcher.
+ // The retired desk/reader and their unrelated schema are not part of this fixture.
+ const migration=migrate('20261231053844_line513_forwarding_only.sql');
+ const callback=migration.slice(migration.indexOf('create or replace function public.mobilerun_relay_webhook_wake_task'),
+   migration.indexOf('create or replace function public.platform_mobilerun_delivery_controls'));
+ await db.exec(callback);
+ const booking=await book();
+ let lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ for(const kind of ['created','cancelled']){
+   const job=await worker(a,'claim',lease);
+   assert.deepEqual([job.bookingId,job.eventKind,job.sameRoom],[booking,kind,kind==='cancelled']);
+   const task='task-'+job.id;
+   assert.equal(await worker(a,'record_task',lease,job.id,task),true);
+   assert.equal((await worker(a,'snapshot',lease)).active.checkDue,false);
+   assert.equal(await worker(a,'release',lease),true);
+   const wake=()=>q(b,'select public.mobilerun_relay_webhook_wake_task($1) v',[task]);
+   assert.equal(await wake(),true);assert.equal(await wake(),false);
+   const newLease=(await q(b,'select public.mobilerun_relay_acquire_work($1) v',[tenant])).lease;
+   assert.equal(await worker(a,'snapshot',lease),null);
+   lease=newLease;
+   const {active}=await worker(a,'snapshot',lease);
+   assert.deepEqual([active.id,active.taskId,active.eventKind,active.checkDue],[job.id,task,kind,true]);
+   assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,job.id]),true);
+   assert.equal(await wake(),false);
+   if(kind==='created')assert.equal(await cancel(b,booking),1);
+   assert.equal(await q(a,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,lease,job.id]),kind==='cancelled');
+ }
+});

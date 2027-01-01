@@ -88,7 +88,7 @@ async function forwardingFixture(){
    state.receipt={id:taskId,deviceId:device,ownerId:'test-owner',source:'api',status:'completed',succeeded:true,terminal:true,
      task:posts.at(-1),createdAt:'2030-01-01T01:00:00Z',finishedAt:'2030-01-01T01:00:09Z',output:null,
      message:'outcome: sent_observed\nreference: '+reference+'\nchat: '+destination};
-   return async()=>classifyRelayTask(entry,await phone.inspect(taskId));
+   return async(kind=entry.eventKind)=>classifyRelayTask({...entry,eventKind:kind},await phone.inspect(taskId));
  }
  return {posts,state,submit};
 }
@@ -115,6 +115,16 @@ for(const eventKind of ['created','cancelled'])test('AC-895-R5-RECEIPT authentic
   const inspect=await submit('合成甲',eventKind,warm);
   const good=state.receipt;
   assert.equal(await inspect(),'sent');
+  assert.equal(await inspect(eventKind==='created'?'cancelled':'created'),'review');
+  const prefix='Verify the chat header and compose this exact message, then send once only: ';
+  const body=JSON.parse(good.task.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+  const changedKind=eventKind==='created'?body.replace(/^預約識別碼：.{10}\n\n/,'-----取消預約-----\n'):
+    body.replace('-----取消預約-----\n','預約識別碼：abcdef1234\n\n');
+  for(const malformed of [body.slice(0,body.indexOf('預約人：')),body.split('電話：')[0],body.split('預約技師：')[0],
+    body.replace('預約人數：1','預約人數：2'),body+'\n預約識別碼：abcdef1234',changedKind]){
+    state.receipt={...good,task:good.task.replace(JSON.stringify(body),JSON.stringify(malformed))};
+    assert.equal(await inspect(),'review');
+  }
   const output={outcome:'sent_observed',chat:'合成甲',reference:good.message.split('\n')[1].slice(11)};
   state.receipt={...good,output};
   assert.equal(await inspect(),'sent');

@@ -46,6 +46,7 @@ async function submissionFingerprint(entry,body,queue,lease) {
 
 export function classifyRelayTask(job,task) {
   if(task?.terminal!==true)return 'wait';
+  if(task.receiptEvent!==undefined&&task.receiptEvent!==job.eventKind)return 'review';
   const o=task.output;
   return task.status==='completed'&&o?.outcome==='sent_observed'&&
     o.chat===job.destination&&o.reference===job.reference?'sent':'review';

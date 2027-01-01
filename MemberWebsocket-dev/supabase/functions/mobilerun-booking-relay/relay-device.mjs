@@ -119,6 +119,21 @@ function receiptLines(task){
   const reference=lines[1].match(/^reference: (TEST-[A-F0-9]{16})$/)?.[1],chat=lines[2].slice(6);
   return reference&&validRelayDestination(chat)?{chat,reference,outcome:'sent_observed'}:null;
 }
+const frontdeskHeader=/^預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/;
+// Validate the complete clipboard format, not a success-looking fragment.
+// An ordinary relay never includes notes or a second original.
+function forwardingKind(body){
+  if(!body)return null;
+  const heading=body.match(/^(?:預約識別碼：[a-f0-9]{10}\n\n|-----取消預約-----\n)/)?.[0];
+  if(!heading)return null;
+  const contents=body.slice(heading.length);
+  const header=contents.match(frontdeskHeader)?.[0];
+  if(!header||/^預約識別碼[：:]/m.test(contents))return null;
+  const [count,...guests]=contents.slice(header.length).split('\n\n');
+  if(!guests.length||count!=='預約人數：'+guests.length+' 位')return null;
+  if(!guests.every(block=>/^第(?:[一二三四五六七八九十]| [0-9]+ )位預約\n性別：(?:男|女|未填)\n預約項目：[^\n]+\n預約技師：[^\n]+$/.test(block)))return null;
+  return heading.startsWith('預約識別碼')?'created':'cancelled';
+}
 // A forwarding receipt proves delivery only. It never produces a reply source,
 // and cannot override structured output or an uncertain provider result.
 function forwardingTextReceipt(task,ownerId){
@@ -127,11 +142,12 @@ function forwardingTextReceipt(task,ownerId){
   const receipt=receiptLines(task);
   if(!receipt)return null;
   const body=exactSubmissionBody(task.task,receipt.chat,receipt.reference,true);
-  if(!body||!/^(?:預約識別碼：[a-f0-9]{10}\n\n|-----取消預約-----\n)預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n/.test(body))return null;
+  const eventKind=forwardingKind(body);
+  if(!eventKind)return null;
   const [start,end]=sourceTimes(task,true);
   if((start!==null&&!Number.isFinite(start))||(end!==null&&!Number.isFinite(end))||
     (start!==null&&end!==null&&end<start))return null;
-  return receipt;
+  return {output:receipt,eventKind};
 }
 async function liveTerminalSource(task,ownerId,onDiagnostic){
   const {chat,reference,outcome}=task.output??preparedReceipt(task)??{};
@@ -243,9 +259,12 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const conflict=forwardingOnly&&(r.task.succeeded===false||
         (sourceOwnerId&&r.task.ownerId!=null&&r.task.ownerId!==sourceOwnerId)||
         (r.task.source!=null&&r.task.source!=='api'));
-      const output=conflict?null:r.task.output==null&&terminalSource
-        ?{outcome:'sent_observed',chat:terminalSource.chat,reference:terminalSource.reference}:receipt??r.task.output;
-      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output,...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
+      let output=r.task.output;
+      if(conflict)output=null;
+      else if(receipt)output=receipt.output;
+      else if(output==null&&terminalSource)output={outcome:'sent_observed',chat:terminalSource.chat,reference:terminalSource.reference};
+      return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output,
+        ...(receipt?{receiptEvent:receipt.eventKind}:{}),...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
     },result=>result.terminal);
   }
 
@@ -264,7 +283,7 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const destination=entry?.destination;
       const frontdesk=entry?.frontdeskFormat===true;
       const messageHeader = frontdesk
-        ? /^(?:-----取消預約-----\n)?預約日期：\d{4}-\d{2}-\d{2}\n預約時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
+        ? frontdeskHeader
         : ordinary
         ? /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n電話：[^\n]+\n/
         : /^(?:-----取消預約-----\n)?日期：\d{4}-\d{2}-\d{2}\n時間：\d{2}:\d{2}\n預約人：[^\n]+\n/;
