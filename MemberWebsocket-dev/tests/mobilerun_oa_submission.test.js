@@ -17,11 +17,14 @@ async function dispatch({kind='created',ref=reference,frontdesk=true,contact=tru
     ...(contact?{contact:{name:'合成會員',phone:'0900000000'}}:{}),frontdeskContact:frontdesk,
     participants:[{position:1,items:[{serviceTitle:'測試項目',quantity:1}]}]};
   let lease=randomUUID();
+  let expiredClaim=false;
   const tenant=randomUUID(),tasks=[],writes=[],logs=[],checks=[],forwarded=[];
   const db={rpc:async(name,args)=>{
     if(name==='mobilerun_relay_next_work')return {data:{tenantId:tenant}};
     if(name==='mobilerun_relay_acquire_work')return {data:{lease}};
-    if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:{phase:'owned',queued:1}};
+    if(name==='mobilerun_relay_worker'&&args.p_action==='snapshot')return {data:expiredClaim
+      ?{phase:'owned',queued:0,active:{...job,state:'submitting',taskId:null,expired:true}}
+      :{phase:'owned',queued:1}};
     if(name==='mobilerun_relay_worker'&&args.p_action==='claim')return {data:job};
     if(name==='mobilerun_relay_claimed_payload')return {data:facts};
     if(name==='mobilerun_relay_capture_permit'){
@@ -58,8 +61,19 @@ require('node:vm').runInNewContext(script,{
     }}),
   });
   async function run(){
-    const req=new Request('https://fixture.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}});
-    assert.equal((await handle(req)).status,204);
+    const tick=()=>handle(new Request('https://fixture.invalid/relay',{method:'POST',headers:{'x-relay-worker':env.MOBILERUN_RELAY_WORKER_SECRET}}));
+    assert.equal((await tick()).status,204);
+    if(scenario==='lost'||scenario==='revoked'){
+      // AC-895-R5: without evidence of a binding the original claim may
+      // only be reviewed on expiry. Replay the next lease, never the POST.
+      assert.equal(writes.pop()[1].p_action,'release');
+      assert.deepEqual(writes.map(([,args])=>args.p_action),['record_task']);
+      assert.equal(tasks.length,1);
+      lease=randomUUID();
+      expiredClaim=true;
+      assert.equal((await tick()).status,204);
+      assert.equal(tasks.length,1);
+    }
     assert.equal(writes.pop()[1].p_action,'release');
     assert.doesNotMatch(JSON.stringify(logs),/合成會員|0900000000|測試項目|合成官方櫃檯|untrusted|c7b8801d/);
     assert.doesNotMatch(JSON.stringify([logs,forwarded]),/capturePermit|62538ccb/i);
