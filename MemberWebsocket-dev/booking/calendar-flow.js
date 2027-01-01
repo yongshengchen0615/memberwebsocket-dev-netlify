@@ -443,7 +443,7 @@
       button.append(list);
     }
     const times = intervals.length ? `，我的預約時間：${intervals.map(item => [`${item.startTime} 至 ${item.endTime}`, bookingTimeStatus(displayTimeStatus(item,date))].filter(Boolean).join(' ')).join('、')}` : '';
-    button.dataset.dateLabel = `${formatDate(date)}，星期${weekday}${times}`;
+    button.dataset.dateLabel = `${spokenDate(date, weekday)}${times}`;
     updateTechnicianBadges(button);
     button.addEventListener('click', () => openDayModal(date, button));
     return button;
@@ -599,7 +599,7 @@
       times.className = 'calendar-booking-times';
       times.append(bookingTimeRow(record, date));
       button.append(times);
-      button.setAttribute('aria-label', `${formatDate(date)}，星期${weekday}，${Array.from(times.children, child => child.textContent).join('，')}，查看當日預約`);
+      button.setAttribute('aria-label', `${spokenDate(date, weekday)}，${Array.from(times.children, child => child.textContent).join('，')}，查看當日預約`);
       button.addEventListener('click', () => openDayModal(date, button));
       item.appendChild(button);
       return item;
@@ -1720,6 +1720,12 @@
       }
     }
   });
+
+  function spokenDate(date, weekday) {
+    const label = formatDate(date);
+    const suffix = `星期${weekday}`;
+    return label.includes(suffix) ? label : `${label}，${suffix}`;
+  }
 
   function formatDate(date) {
     if (window.BookingSystem?.formatDate) return window.BookingSystem.formatDate(date);

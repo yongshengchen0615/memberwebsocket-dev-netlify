@@ -5,6 +5,11 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
+async function expectOneWeekday(button,date){
+ const weekday='日一二三四五六'[new Date(date+'T00:00:00Z').getUTCDay()];
+ const label=await button.getAttribute('aria-label');
+ expect(label?.match(/星期[日一二三四五六]/g)).toEqual(['星期'+weekday]);
+}
 async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,offerDetails=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null,nativeTierView=false,practiceTicket=null,companionFriends=[]}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
  if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}});});
@@ -298,6 +303,8 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(pending).toHaveCount(2);
   await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"] .calendar-booking-times small')).toHaveText('15:00–16:00 確認預約');
   await expect(pending.first()).toBeVisible();
+  await expectOneWeekday(pending.first(),h.pendingDate);
+  await expect(pending.first()).toHaveAccessibleName(/10:00–11:00 待確認預約，查看當日預約$/);
   await expect(pending.first().locator('.calendar-booking-times small')).toHaveText('10:00–11:00 待確認預約');
   await require('./booking-tone.cjs').checkMemberStatus(notice.locator('.calendar-booking-times small[data-booking-time-status]'),16);
   await expect(pending.first()).toContainText('10:00–11:00');
@@ -396,6 +403,8 @@ test('first available batch can be selected before the latter batch and completi
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
   const dateCard=page.locator('#calendarGrid [data-date="'+h.open+'"]');
   await expect(dateCard).toBeVisible();
+  await expectOneWeekday(dateCard,h.open);
+  await expect(dateCard).toHaveAccessibleName(/可開啟預約$/);
   expect(await dateCard.evaluate(el=>el.offsetHeight)).toBeGreaterThanOrEqual(44);
   if(process.env.DOT_VISUAL_OUT) {
    await dateCard.scrollIntoViewIfNeeded();
