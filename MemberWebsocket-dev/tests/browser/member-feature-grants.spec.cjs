@@ -176,10 +176,30 @@ for(const sameRevision of [true,false])test('AC457-014: regrant restores real pr
  await expect(view).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>window.MemberSystem.getRealtimeStatus('member'))).toBe('SUBSCRIBED');
  await expect(edit).toBeEnabled();
- if(!sameRevision)await page.locator('#openMemberTour').click();
+ // This merchant has tier benefits. The first step must block editing
+ // until the user explicitly skips benefits or completes the tier tour.
+ const reachProfile=async()=>{
+  const skip=page.locator('[data-skip-practice-tier]');
+  await expect(page.locator('[data-practice-spotlight]')).toBeVisible();
+  await expect(skip).toHaveText('略過優惠');
+  await edit.click();
+  await expect(page.locator('#allProfileEditModal')).toBeHidden();
+  await expect(edit).not.toBeFocused();
+  await skip.click();
+  await expect(edit).toHaveAttribute('data-native-practice-target','true');
+ };
+ if(!sameRevision){
+  await page.locator('#openMemberTour').click();
+  await reachProfile();
+ }
  await edit.click();
  await expect(page.locator('#allProfileSurname')).toHaveValue(sameRevision?'陳':'示例');
+ if(!sameRevision){
+  await page.locator('#allProfileSurname').fill('林');
+  await expect(reason).toHaveAttribute('data-native-practice-target','true');
+ }
  await reason.fill('暫存的舊資料');
+ await expect(reason).toHaveValue('暫存的舊資料');
  membership=false;
  await sync();
  await expect.poll(()=>page.evaluate(()=>window.MemberSystem.getRealtimeStatus('member'))).toBe('CHANNEL_ERROR');
@@ -188,6 +208,7 @@ for(const sameRevision of [true,false])test('AC457-014: regrant restores real pr
  await expect(reason).toHaveValue('');
  await expect(page.locator('#allProfileStoredPhone')).toHaveText('');
  await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
  const previous=reads('user.member.bootstrap');
  membership=true;
  if(!sameRevision)revision='2';
@@ -202,12 +223,14 @@ for(const sameRevision of [true,false])test('AC457-014: regrant restores real pr
  await expect(edit).toBeEnabled();
  await page.locator('#openMemberTour').click();
  await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await reachProfile();
  await edit.click();
  await expect(page.locator('#allProfileSurname')).toHaveAttribute('data-native-practice-target','true');
  await expect(page.locator('#allProfileSurname')).toHaveValue('示例');
  await expect(reason).toHaveValue('');
  await page.locator('#closeAllProfileEditButton').click();
  await page.locator('#nativePagePracticeNotice button').click();
+ await expect(page.locator('[data-practice-spotlight]')).toHaveCount(0);
  expect(reads('user.member.bootstrap')).toBe(previous+1);
  await edit.click();
  await expect(page.locator('#allProfileStoredPhone')).toHaveText(profile.phone);
