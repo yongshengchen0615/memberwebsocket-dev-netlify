@@ -152,6 +152,8 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await name.fill('測試名稱');
   await expect(name).toHaveValue('測試名稱');
   await page.keyboard.press('Tab');
+  await expect(editor.getByLabel('分配已核准的 LINE 帳號')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(gender).toBeFocused();
   await expect(gender).toHaveValue('');
   await save.click();
