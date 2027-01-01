@@ -65,7 +65,7 @@ Story／Bug 要成為已完成，必須依工作範圍達到以下條件：
 2. 原功能與相鄰模組回歸通過，最終候選 SHA 的必要 CI 有證據；failed、skipped、cancelled、pending 或未執行不得當成功。
 3. PR 已完成適用的獨立 Code Review、資安與資料契約審查，不以移除測試、減弱斷言、增加 retry 取得假綠燈。
 4. Issue／PR 記錄範圍、修改檔、測試命令與 run URL、SHA、回退及尚未驗收項；LINE Stub 不等於真人 LINE 驗證。
-5. 若 Issue 本身要求正式發布，另需正式批准、Netlify Deploy ID、Supabase Edge／migration 相容和部署後 Smoke／觀察證據；**僅合併 PR 不等於發布或 Done**。
+5. 正式發布卡依[正式部署規則](DEVELOPMENT_GUARDRAILS.md#71-正式部署規則)逐段留證。穩定版通過同版測試、獨立審查、安全及復原檢核，取得 Jasper 明確批准後才合併至 `master`。記錄合併後 SHA、該版 CI 與審批、SQL／Edge 版本與相容性、Netlify Deploy ID、正式入口讀回與 Smoke／觀察結果。全部通過才移至「待驗收」，保留本人驗收。部分發布或讀回不符須停止並對帳。**僅合併 PR 不等於發布或 Done**。
 6. 純文件／治理變更以文件 AC 和治理測試驗收，不能為了滿足格式虛構 Production 發布。
 7. 未達上述適用 DoD 時明確保持 QA、阻塞或其他對應階段；**不得因 Sprint 結束就標完成**。
 
