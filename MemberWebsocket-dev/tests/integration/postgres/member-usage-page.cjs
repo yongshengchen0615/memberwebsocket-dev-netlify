@@ -88,6 +88,7 @@ test('AC489 PG17 merchant usage keyset and scopes',async t=>{
   assert.equal(gifts.items.length,2);
   const events=await request({filter:'calendar',subfilter:'event',member:memberLine});
   assert.deepEqual(events.items.map(r=>r.relatedTicketTitle),['第一張']);
+  assert.equal(events.items[0].occurredAt,'2027-01-01');
   const hidden=await request({filter:'calendar',member:memberLine,features:{calendar:true}});
   assert.equal(hidden.items.length,1);
   assert.equal('relatedClaimId'in hidden.items[0],false);
@@ -119,7 +120,7 @@ test('AC489 PG17 merchant usage keyset and scopes',async t=>{
    if(i===0)continue;
    const previous=all[i-1];
    assert.ok(Date.parse(r.occurredAt)<=Date.parse(previous.occurredAt));
-   if(r.occurredAt===previous.occurredAt)assert.ok(kind(r)<=kind(previous));
+   if(Date.parse(r.occurredAt)===Date.parse(previous.occurredAt))assert.ok(kind(r)<=kind(previous));
   }
   const ids=all.map(r=>r.recordId);
   assert.equal(ids.length,68+2+23+22+1);

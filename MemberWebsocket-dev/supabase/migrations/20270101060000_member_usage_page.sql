@@ -122,7 +122,9 @@ BEGIN
     'next',CASE WHEN (SELECT count(*) FROM keys)>20 THEN
      (SELECT jsonb_build_array(stamp,kind,rid,code) FROM visible ORDER BY stamp,kind,rid,code LIMIT 1) END,
     'items',coalesce(jsonb_agg(
-     jsonb_build_object('displayName',m.display_name,'memberCode',m.member_code,'occurredAt',v.stamp) ||
+     -- A calendar item has a civil date, never an invented time of day.
+     jsonb_build_object('displayName',m.display_name,'memberCode',m.member_code,'occurredAt',
+       CASE WHEN v.kind=5 THEN to_jsonb(v.stamp::date) ELSE to_jsonb(v.stamp) END) ||
      CASE v.kind
       WHEN 1 THEN (SELECT jsonb_build_object('recordId','presence:'||a.id,'recordCategory','presence',
         'event',split_part(a.action,'.',4),'surface',CASE split_part(a.action,'.',2) WHEN 'pointcard' THEN 'points'
