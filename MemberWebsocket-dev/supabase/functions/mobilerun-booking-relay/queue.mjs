@@ -46,15 +46,16 @@ async function submissionFingerprint(entry,body,queue,lease) {
 
 export function classifyRelayTask(job,task) {
   if(task?.terminal!==true)return 'wait';
+  if(task.receiptEvent!==undefined&&task.receiptEvent!==job.eventKind)return 'review';
   const o=task.output;
-  return task.status==='completed'&&o?.outcome==='sent_observed'&&
+  return task.status==='completed'&&task.succeeded!==false&&o?.outcome==='sent_observed'&&
     o.chat===job.destination&&o.reference===job.reference?'sent':'review';
 }
 
 export function relayTaskReviewReason(job,task) {
   if(classifyRelayTask(job,task)!=='review')return null;
   const output=task?.output;
-  if(task?.status!=='completed'||output?.chat!==job.destination||output?.reference!==job.reference) {
+  if(task?.status!=='completed'||task.succeeded===false||output?.chat!==job.destination||output?.reference!==job.reference) {
     return 'uncertain';
   }
   return ['chat_not_found','chat_ambiguous','login_required'].includes(output.outcome)?output.outcome:'uncertain';
@@ -63,7 +64,7 @@ export function relayTaskReviewReason(job,task) {
 // Only fixed labels leave this function. The provider result can contain booking data.
 export function relayReceiptDiagnostic(job,task) {
   if(classifyRelayTask(job,task)!=='review')return null;
-  if(task.status!=='completed')return 'provider_not_completed';
+  if(task.status!=='completed'||task.succeeded===false)return 'provider_not_completed';
   const output=task.output;
   if(!output||typeof output!=='object'||Array.isArray(output))return 'result_missing';
   if(output.chat!==job.destination)return 'chat_mismatch';
@@ -101,9 +102,15 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
   };
   const lease=await queue.acquire();
   if(!lease)return 'lease_busy';
+  // Measure from before acquisition. A true grant can arrive after the
+  // original 45-second SQL lease has elapsed, including during warm claims.
+  const leaseRemainingMs=()=>{
+    const elapsed=now()-started;
+    return elapsed>=0?45000-elapsed:0;
+  };
   // Both normal and warm claims go through the exact same payload validation,
   // destination authorization and ambiguous-submit handling. Never replay.
-  async function dispatchClaimed(entry) {
+  async function dispatchClaimed(entry,continueCurrentRoom=false) {
     if(!entry)return 'changed';
     if(Number.isSafeInteger(entry.queueElapsedMs)&&entry.queueElapsedMs>=0){
       // A logging failure must not prevent sending or releasing the lease.
@@ -120,10 +127,9 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
     let body;
     try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
     catch{await queue.finish(lease,entry.id,'review');return 'review';}
+    let taskId,cutoff=false;
+    const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
     try{
-      // Missing optional evidence must not break ordinary forwarding. Never
-      // retry the task write or attach a digest after an uncertain outcome.
-      const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
       // Future-only source capture is separate from delivery. Record the
       // exact outgoing digest before submit; a missing approved identity or
       // evidence storage failure cannot replay or block ordinary forwarding.
@@ -134,12 +140,15 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
         try{prepared=await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body))===true;}
         catch{/* not eligible for automated confirmation */}
       }
-      const taskId=await phone.submit(entry,body,prepared);
+      taskId=await phone.submit(entry,body,prepared,{continueCurrentRoom,leaseRemainingMs,onCutoff:()=>{cutoff=true;}});
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
-      const recorded=submission?await queue.recordTask(lease,entry.id,taskId,submission)
-        :await queue.recordTask(lease,entry.id,taskId);
-      if(!recorded)throw Error('RELAY_TASK_NOT_RECORDED');
     }catch(error){
+      // A provider error (even with the same text) cannot attest a cutoff.
+      // The SQL action checks the original lease, job and one-deferral limit.
+      if(cutoff&&!submission&&entry.dispatchLease===lease&&leaseRemainingMs()>0&&
+        await queue.deferUnposted?.(lease,entry.id,entry.destination)===true)return 'deferred';
+      // Let the next lease reconcile expiry. A late grant is not revocation.
+      if(error?.message==='RELAY_DISPATCH_WINDOW_CLOSED')throw error;
       if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
         await queue.finish(lease,entry.id,'cancelled','route_revoked');
         return 'cancelled';
@@ -148,7 +157,22 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
       return 'review';
     }
 
-    return 'claim';
+    // The provider has accepted exactly one task. A missing database ACK
+    // must never turn a committed running row into review or repeat a POST.
+    const bind=()=>submission?queue.recordTask(lease,entry.id,taskId,submission)
+      :queue.recordTask(lease,entry.id,taskId);
+    try{if(await bind()===true)return 'claim';}
+    catch{/* Reconcile the same task under the same lease below. */}
+    if(entry.dispatchLease!==lease)return 'changed';
+    const current=await queue.snapshot(lease);
+    const active=current?.active;
+    if(!active||active.id!==entry.id||active.destination!==entry.destination)return 'changed';
+    if(active.state==='running')return active.taskId===taskId?'claim':'changed';
+    // A single second CAS is safe only for an unbound live ordinary claim.
+    // If it also fails, the next worker observes running or reviews expiry.
+    if(submission||current.phase!=='owned'||current.enabled!==true||
+      active.state!=='submitting'||active.taskId!=null||active.expired!==false)return 'changed';
+    return await bind()===true?'claim':'changed';
   }
   try{
     const [device,initial]=await Promise.all([phone.status(),queue.snapshot(lease)]);
@@ -311,11 +335,16 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
               if(confirmed.state==='ready'&&confirmed.busy===false&&now()-started<=12000){
                 const entry=await queue.claimWarm(lease,snapshot.active.id);
                 if(entry){
-                  const result=await dispatchClaimed(entry);
+                  const sameRoom=entry.continueCurrentRoom===true&&entry.dispatchLease===lease&&
+                    entry.ordinaryFormat===true&&entry.frontdeskFormat===true&&snapshot.active.expired===false&&
+                    entry.id!==snapshot.active.id&&entry.destination===snapshot.active.destination&&
+                    task.verifiedTaskId===snapshot.active.taskId&&device.busy===false&&
+                    snapshot.externalReadyOwner===false&&fresh.externalReadyOwner===false;
+                  const result=await dispatchClaimed(entry,sameRoom);
                   try{
                     const elapsedMs=Math.round(now()-finishedAt);
                     if(Number.isSafeInteger(elapsedMs)&&elapsedMs>=0)
-                      onWarmContinuation?.({elapsedMs,outcome:result});
+                      onWarmContinuation?.({elapsedMs,outcome:result,...(sameRoom&&result==='claim'?{verifyCurrentRoom:true}:{})});
                   }catch{/* Observations cannot affect delivery. */}
                 }
               }

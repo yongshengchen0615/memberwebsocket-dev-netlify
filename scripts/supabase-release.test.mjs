@@ -358,6 +358,10 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
     assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
   }
+  for(const continuation of ['20270101012500_mobilerun_same_room_continuation.sql','20270101013500_line895_relay_room_continuity.sql']){
+    assert.equal(testPlan.migrations.filter(m=>m.filename===continuation).length,1,'AC-895-R5: publish only once in TEST');
+    assert.ok(!prod.migrations.some(m=>m.filename===continuation),'AC-895-R5: no production change');
+  }
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');

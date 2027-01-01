@@ -428,7 +428,9 @@
     "20261230141800_line513_message_backtracking.sql",
     "20261231012300_line513_pending_notice.sql",
     "20261231034000_line513_relay_only.sql",
-    "20261231053844_line513_forwarding_only.sql"],
+    "20261231053844_line513_forwarding_only.sql",
+    "20270101012500_mobilerun_same_room_continuation.sql",
+    "20270101013500_line895_relay_room_continuity.sql"],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [
     "api",
