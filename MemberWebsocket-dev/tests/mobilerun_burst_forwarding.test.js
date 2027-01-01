@@ -21,7 +21,7 @@ async function fixture(routes=[room]){
  const {MOBILERUN_TEST_DEVICE_ID:deviceId}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
  const scope=crypto.randomUUID(),calls=[],posts=[],ledger=[],logs=[];
  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
-  MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic',MOBILERUN_API_KEY:'mock'};
+  MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_OWNER_ID:'synthetic-owner',MOBILERUN_RELAY_WORKER_SECRET:'synthetic',MOBILERUN_API_KEY:'mock'};
  const fault={},state={phase:'owned',enabled:true,externalReadyOwner:false};
  let elapsed=0;
  const now=()=>elapsed;
@@ -43,8 +43,11 @@ async function fixture(routes=[room]){
   const job=active();
   if(fault[key]){
    const error=fault[key].shift();
-   if(error==='throw')throw Error('temporary transport loss');
-   if(error==='fail')return {error:{message:'temporary failure'}};
+   if(error==='throw')throw TypeError('fetch failed');
+   if(error==='unexpected-type')throw TypeError('invalid field');
+   if(error==='unexpected')throw Error('denied by policy');
+   if(typeof error==='number')return {error:{message:'synthetic'},status:error};
+   if(error==='fail')return {error:{message:'temporary failure'},status:503};
    if(error==='revoke')return {data:false};
   }
   if(key==='snapshot')return {data:job&&fault.staleLease?null:{...state,queued:ledger.filter(j=>j.state==='queued').length,
@@ -96,7 +99,7 @@ async function fixture(routes=[room]){
    const body=JSON.parse(options.body);
    assert.equal(body.deviceId,deviceId);
    const id=crypto.randomUUID();
-   posts.push({id,body,job:job.id});
+   posts.push({id,body,job:job.id,signal:options.signal});
    if(fault.post)throw Error('ambiguous provider response');
    return Response.json({id:fault.invalidId??id});
   }
@@ -237,17 +240,52 @@ test('AC-895-R5-08 malformed provider IDs are unknown, not bindings',async()=>{
   assert.ok(!f.calls.includes('record_task'));
  }
 });
-test('AC-895-R5-09 late successful authorization cannot start a POST or report revocation',async()=>{
- for(const warm of [false,true])for(const delay of [24999,25000,45237]){
+test('AC-895-R5-09 dynamic POST deadline leaves a binding margin after delayed authorization',async t=>{
+ const deadlines=new WeakMap();
+ t.mock.method(AbortSignal,'timeout',ms=>{
+  const signal=new AbortController().signal;
+  deadlines.set(signal,ms);return signal;
+ });
+ for(const warm of [false,true])for(const [delay,budget] of [[24999,15000],[25000,15000],[26000,14000],[35000,5000],[35001,0],[44000,0],[45237,0]]){
+
   const f=await fixture([room,room]);
   if(warm)assert.equal(await f.tick(),204);
   f.fault.authDelay=delay;
   if(warm)f.fault.mobilerun_relay_authorize_dispatch=['throw'];
-  const allowed=delay<25000;
+  const allowed=budget>0;
   assert.equal(await f.tick(),allowed?204:503);
   assert.equal(f.calls.filter(k=>k==='mobilerun_relay_authorize_dispatch').length,warm?3:1);
   assert.equal(f.posts.length,Number(warm)+Number(allowed));
+  if(allowed)assert.equal(deadlines.get(f.posts.at(-1).signal),budget);
   assert.equal(f.ledger[Number(warm)].state,allowed?'running':'submitting');
   assert.equal(f.calls.filter(k=>k==='mobilerun_relay_record_outcome').length,Number(warm));
+ }
+});
+test('AC-895-R5-10 only network failures can retry a read, never denials or application errors',async()=>{
+ for(const op of ['mobilerun_relay_authorize_dispatch','mobilerun_relay_claimed_payload']){
+  for(const cause of [0,502,503,504,400,401,403,409,429,500,'unexpected','unexpected-type']){
+   const f=await fixture();
+   f.fault[op]=[cause];
+   await f.tick();
+   const retry=[0,502,503,504].includes(cause);
+   assert.equal(f.calls.filter(k=>k===op).length,retry?2:1,op+' '+cause);
+   assert.equal(f.posts.length,retry?1:0);
+  }
+ }
+ const f=await fixture();
+ f.fault.mobilerun_relay_claimed_payload=[503];f.fault.mobilerun_relay_authorize_dispatch=[503];
+ await f.tick();
+ assert.equal(f.posts.length,0);
+ assert.equal(f.calls.filter(k=>k==='mobilerun_relay_authorize_dispatch').length,1);
+});
+test('AC-895-R5-11 structured success with a conflicting owner or source and bare text never confirm',async()=>{
+ for(const fields of [{source:'dashboard'},{ownerId:'unrelated'},{output:null}]){
+  const f=await fixture();
+  await f.tick();
+  f.fault.task={source:'api',ownerId:'synthetic-owner',succeeded:true,
+   message:'outcome: sent_observed\nreference: '+ref(f.ledger[0].id)+'\nchat: '+room,...fields};
+  await f.tick();
+  assert.equal(f.ledger[0].state,'review');
+  assert.equal(f.posts.length,1);
  }
 });

@@ -5,7 +5,7 @@ const HOST='https://api.mobilerun.ai/v1';
 const DEVICE_ID=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const TASK_ID=/^[A-Za-z0-9-]{1,100}$/;
 const DESTINATION='櫃檯通知(測試)';
-const providerPostTimeoutMs=15000,priorityReadTimeoutMs=6000,bindReceiptMarginMs=5000;
+const providerPostTimeoutMs=15000,minProviderPostMs=5000,priorityReadTimeoutMs=6000,bindReceiptMarginMs=5000;
 const replyPostBudgetMs=providerPostTimeoutMs+bindReceiptMarginMs;
 
 // Only a prepared new original gets the handoff. Keep the original version
@@ -217,7 +217,9 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const metrics=terminalMetrics(r.task);
       let terminalSource=null;
       try{if(sourceOwnerId)terminalSource=await liveTerminalSource(r.task,sourceOwnerId,onSourceDiagnostic);}catch{/* no proof; ordinary delivery unchanged */}
-      const output=r.task.output==null&&terminalSource
+      const conflict=(sourceOwnerId&&r.task.ownerId!=null&&r.task.ownerId!==sourceOwnerId)||
+        (r.task.source!=null&&r.task.source!=='api');
+      const output=conflict?null:r.task.output==null&&terminalSource
         ?{outcome:'sent_observed',chat:terminalSource.chat,reference:terminalSource.reference}:r.task.output;
       return {verifiedTaskId:id,terminal:r.task.terminal===true,status:r.task.status,output,
         ...(r.task.succeeded===false?{succeeded:false}:{}),...(metrics?{metrics}:{}),...(terminalSource?{terminalSource}:{})};
@@ -267,11 +269,15 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
       const task=relayTaskPrompt(destination,entry.reference,message,handoff,sameRoom);
       return await observe('submit_api',async()=>{
         // Check after the last await and immediately before the sole POST.
-        // Keep the existing provider timeout and binding margin available.
-        if(leaseRemainingMs&&!(leaseRemainingMs()>providerPostTimeoutMs+bindReceiptMarginMs))
+        // Shorten the HTTP deadline, never the binding margin. Do not
+        // initiate a write if less than five seconds remain for the POST.
+        const timeoutMs=leaseRemainingMs
+          ? Math.min(providerPostTimeoutMs,Math.floor(leaseRemainingMs()-bindReceiptMarginMs))
+          : providerPostTimeoutMs;
+        if(!(timeoutMs>=minProviderPostMs))
           throw Error('RELAY_DISPATCH_WINDOW_CLOSED');
         const r=await call('/tasks','POST',{deviceId,task,maxSteps:18,executionTimeout:115,recordingEnabled:false,
-          outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}});
+          outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}},timeoutMs);
         if(typeof r?.id!=='string'||!TASK_ID.test(r.id))throw Error('RELAY_TASK_ID_UNKNOWN');
         return r.id;
       });

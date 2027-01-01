@@ -21,7 +21,12 @@ begin
        and nxt.route_epoch=prev.route_epoch and nxt.chat_name=prev.chat_name
       join platform_private.mobilerun_reply_runtime r
         on r.singleton and r.cycle_managed and r.phone_cycle is not null
-       and r.cycle_tenant=p_tenant and prev.updated_at>=r.cycle_started_at
+       and prev.updated_at>=r.cycle_started_at
+      -- The shop that started the phone can have handed it over. Only the
+      -- currently locked lane and that shop's own fresh receipt count.
+      join platform_private.mobilerun_booking_relay_lanes l
+        on l.tenant_id=p_tenant and l.enabled and l.phase='owned'
+       and l.lease_id=p_lease and l.lease_until>clock_timestamp()
       where prev.id=p_finished and prev.tenant_id=p_tenant and prev.status='sent'
         and prev.provider_task_id is not null and prev.updated_at>=clock_timestamp()-interval '45 seconds'
         and prev.id=(select j.id from platform_private.mobilerun_booking_relay_jobs j

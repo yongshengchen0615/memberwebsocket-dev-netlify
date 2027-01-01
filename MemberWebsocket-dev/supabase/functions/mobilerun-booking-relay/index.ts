@@ -47,13 +47,23 @@ Deno.serve(async request => {
     // definitive. A transport failure may use one extra read in this tick.
     let retried=false;
     const readBeforeSubmit = async (name:'mobilerun_relay_claimed_payload'|'mobilerun_relay_authorize_dispatch',args:Record<string,unknown>) => {
-      try{return await rpc(name,args);}
+      let response;
+      try{response=await db.rpc(name,args);}
       catch(error){
-        const elapsed=globalThis.performance?.now()-started;
-        if(retried||!(elapsed>=0&&elapsed<=12000))throw error;
-        retried=true;
-        return await rpc(name,args);
+        // Supabase usually reports transport errors with HTTP status 0.
+        // A thrown fetch failure may also occur before receiving any status.
+        if(!error||typeof error!=='object'||'status' in error||!('name' in error))throw error;
+        const fetchFailure=error.name==='TypeError'&&'message' in error&&
+          /^(?:fetch failed|failed to fetch|error sending request)\b/i.test(String(error.message));
+        if(!fetchFailure&&error.name!=='NetworkError'&&error.name!=='TimeoutError')throw error;
+        response={status:0,error:true,data:null};
       }
+      if(!response.error)return response.data;
+      const elapsed=globalThis.performance?.now()-started;
+      if(retried||!(elapsed>=0&&elapsed<=12000)||![0,502,503,504].includes(response.status))
+        throw Error('RELAY_DB_CALL_FAILED');
+      retried=true;
+      return await rpc(name,args);
     };
     const authorizeDispatch = (entry: {dispatchLease:string,id:string,destination:string,ordinaryFormat?:boolean}) =>
       readBeforeSubmit('mobilerun_relay_authorize_dispatch',{p_tenant:id,p_lease:entry.dispatchLease,p_job:entry.id,

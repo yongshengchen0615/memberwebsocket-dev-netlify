@@ -2078,3 +2078,33 @@ test('PostgreSQL 17 AC-895-R5-06: no cross-shop continuation or reuse on aged FI
  assert.equal((await warm()).continueCurrentRoom,true);
  assert.equal(await q(a,"select has_function_privilege('authenticated','public.mobilerun_relay_claim_warm(uuid,uuid,uuid)','execute') v"),false);
 });
+
+test('PostgreSQL 17 AC-895-R5-12: a transferred lane can continue only after its own verified first delivery',async t=>{
+ const {db,a,b,q,worker,other,enqueue}=await sharedRelayFixture(t);
+ await installForwarding(db);
+ const first=await enqueue(),second=await enqueue(other),third=await enqueue(other);
+ const lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const finish=async(shop,token,job)=>{
+  assert.equal(await q(a,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[shop,token,job.id,job.destination]),true);
+  assert.equal(await q(a,"select public.mobilerun_relay_worker($1,'record_task',$2,$3,$4) v",[shop,token,job.id,'mock-'+job.id]),true);
+  assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[shop,token,job.id]),true);
+ };
+ const one=await worker(a,'claim',lease);
+ assert.equal(one.bookingId,first);
+ await finish(tenant,lease,one);
+ assert.equal(await worker(a,'release',lease),true);
+ const {lease:next}=await q(b,'select public.mobilerun_relay_acquire_work($1) v',[other]);
+ const warm=id=>q(a,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[other,next,id]);
+ assert.equal(await warm(one.id),null,'different shop cannot inherit the old receipt');
+ const two=await q(b,"select public.mobilerun_relay_worker($1,'claim',$2) v",[other,next]);
+ assert.equal(two.bookingId,second);
+ assert.notEqual(two.continueCurrentRoom,true);
+ await finish(other,next,two);
+ const three=await warm(two.id);
+ assert.equal(three.bookingId,third);
+ assert.equal(three.continueCurrentRoom,true);
+ await finish(other,next,three);
+ assert.equal(await q(b,'select count(*)::int v from net.calls'),0);
+});
