@@ -714,8 +714,8 @@
             {action:targetScope==='admin'?'admin.sync.status':'user.booking.sync.status',clientType:targetScope==='admin'?'admin':'booking',idToken:session.idToken,business:config.business},'同步服務',{write:false});
           if(stale())return;
           if(typeof current.revision!=='string'||current.revision.length>120)throw Error('INVALID_SYNC_REVISION');
-          if(revision!==current.revision||resumed||dataDay!==day()||
-             (targetScope==='member'&&window.BusinessContext?.awaitingStart===true)){
+          if(targetScope==='member'&&window.BusinessContext?.awaitingStart)revision=undefined;
+          if(revision!==current.revision||resumed||dataDay!==day()){
             if(targetScope==='member')await window.BusinessContext?.refresh?.(config);
             if(stale())return;
             refreshing=true;

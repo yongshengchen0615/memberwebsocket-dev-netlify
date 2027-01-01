@@ -825,8 +825,10 @@
           if (typeof current.revision !== 'string' || current.revision.length > 120) throw Error('INVALID_SYNC_REVISION');
           const observedDeadline = sessionDataDeadlines.get(active);
           if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
+          // Do not acknowledge recovery until the authenticated projection
+          // completes, even if public discovery succeeds on the first attempt.
+          if (clientType !== 'admin' && window.BusinessContext?.awaitingStart) revision = undefined;
           const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending
-            || (clientType !== 'admin' && window.BusinessContext?.awaitingStart === true)
             || (clientType === 'member' && config.grantedFeatures?.membership === false);
           if (changed) {
             if (clientType !== 'admin') await window.BusinessContext?.refresh?.(active.config);

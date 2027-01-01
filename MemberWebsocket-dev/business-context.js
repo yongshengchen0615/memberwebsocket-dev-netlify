@@ -33,7 +33,7 @@
  const original=window.fetch.bind(window);
  const memberSurface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[location.pathname.split('/')[1]];
  let grants=null,businessGeneration=0,pageBrand=null,eventHold=null;
- let awaitingStart=false;
+ let windowHold=null;
  const configs=new Set();
  const originalAdminLiff=new WeakMap();
  const pendingPublic=new Map();
@@ -103,8 +103,8 @@
  // A signed denial affects every member surface for this merchant. In-flight
  // reads cannot restore it, even if the next revision is unchanged.
  function suspendWindow(config){
-  if(awaitingStart||!memberSurface||!slug||config?.business!==slug||!configs.has(config))return;
-  awaitingStart=true;
+  if(windowHold||!memberSurface||!slug||config?.business!==slug||!configs.has(config))return;
+  windowHold=config;
   if(memberSurface==='events')eventHold={config,authorized:false};
   applyFeatures({},true);
   if(document.body&&document.createElement){
@@ -115,8 +115,8 @@
   }
  }
  function clearWindowStatus(){
-  if(!awaitingStart)return;
-  awaitingStart=false;
+  if(!windowHold)return;
+  windowHold=null;
   document.getElementById?.('businessWindowStatus')?.remove();
  }
  function suspendMember(config){
@@ -250,6 +250,7 @@
   }
   if(body.data?.business!==requestedSlug)throw Error('商家設定不一致。');
   if(requestedSlug!==slug||generation!==businessGeneration)throw Error('商家入口已變更。');
+  if(windowHold&&(!refresh||windowHold!==config))throw Error('商家入口已變更。');
   if(sequence>state.latestSequence){state.latestSequence=sequence;state.latest=body.data;}
   // A pending or failed refresh must not invalidate a valid startup response.
   // Once newer grants arrive, older feature identity still uses its own body.
@@ -328,7 +329,7 @@
   return typeof id==='string'&&/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(id)&&
     typeof channel==='string'&&/^\d{5,30}$/.test(channel)&&id.startsWith(channel+'-')?id:null;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendWindow,get awaitingStart(){return awaitingStart;},suspendMember,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');clearWindowStatus();slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,suspendWindow,get awaitingStart(){return windowHold!==null;},suspendMember,suspendEvent,confirmEventBootstrap,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');clearWindowStatus();slug=value;businessGeneration++;grants=null;eventHold=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

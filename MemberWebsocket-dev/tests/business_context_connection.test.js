@@ -174,3 +174,13 @@ test('AC-493-07: only a matching window denial suspends the current shop and sta
   assert.equal(context.awaitingStart,false);
  }
 });
+test('AC-493-09: a second config cannot lift the hold on the original merchant screen',async()=>{
+ const h=harness('/booking/'),config=h.config(),context=h.context;
+ const begin=context.configure(config);await h.flush();h.succeed(0);await begin;
+ context.suspendWindow(config);
+ const unrelated=context.refresh({...config});await h.flush();h.succeed(1);
+ await assert.rejects(unrelated,/入口已變更/);
+ assert.equal(context.awaitingStart,true);assert.equal(context.allows('events'),false);
+ const fresh=context.refresh(config);await h.flush();h.succeed(2);await fresh;
+ assert.equal(context.awaitingStart,false);assert.equal(context.allows('events'),true);
+});
