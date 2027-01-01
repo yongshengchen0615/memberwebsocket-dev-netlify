@@ -139,7 +139,7 @@ html[data-theme="dark"] .member-workspace-tab[aria-selected="true"] {
 .member-usage-header { margin-bottom: 16px; }
 .member-usage-header h3 { margin: 0 0 5px; font-size: 20px; color: var(--theme-text, var(--ink)); }
 .member-usage-header p:last-child { margin: 0; font-size: 12px; color: var(--theme-text-muted, var(--muted)); }
-.member-usage-toolbar { display: grid; grid-template-columns: minmax(115px, .7fr) minmax(160px, 1fr) minmax(180px, 1.4fr); gap: 12px; align-items: end; }
+.member-usage-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; align-items: end; }
 .member-usage-toolbar label { display: grid; min-width: 0; gap: 7px; font-weight: 750; color: var(--theme-text, var(--ink)); font-size: 12px; }
 .member-usage-toolbar input, .member-usage-toolbar select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid var(--theme-border-strong, var(--line)); border-radius: 10px; background: var(--theme-surface-raised, var(--paper)); color: var(--theme-text, var(--ink)); font: inherit; font-size: 14px; }
 .member-usage-toolbar :is(input,select):focus-visible { outline: 2px solid var(--theme-focus, var(--theme-accent, var(--green))); outline-offset: 2px; }
@@ -248,3 +248,15 @@ html[data-theme="dark"] .member-workspace-tab[aria-selected="true"] {
 #memberRewardsPanel [role="status"] { margin-top: auto; font-size: 14px; }
 .member-reward-actions { justify-content: flex-end; }
 #memberRewardsPanel .member-reward-actions button { min-height: 44px; }
+
+.member-usage-selection,.member-usage-more {
+  display:flex; flex-wrap:wrap; align-items:center; gap:12px;
+}
+.member-usage-more { overflow-anchor:none; justify-content:center; margin-block:16px; color:var(--theme-text-muted, var(--muted)); font-size:14px; }
+.member-usage-selection .member-usage-selected { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.member-usage-identity { color:var(--theme-text, var(--ink)); font-size:14px; overflow-wrap:anywhere; }
+.member-usage-panel button[hidden] { display:none; }
+.member-usage-panel .button { min-height:44px; }
+.member-usage-panel .member-record-item { min-width:0; overflow-wrap:anywhere; }
+.member-usage-panel .member-record-summary-pill > span { overflow-wrap:anywhere; white-space:normal; }
+.member-usage-panel .member-record-summary-pill > small { font-size:12px; }

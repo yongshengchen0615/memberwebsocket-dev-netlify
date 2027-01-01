@@ -575,3 +575,22 @@ test('#449 reward settings share in-flight reads and never resend an ambiguous s
   assert.equal(h.calls.length, 2);
   assert.equal(h.timers.size, 0);
 });
+
+test('AC489-03 a newly authorized usage view cannot join a prior page request; Member 360 still shares its own reads', async () => {
+  const h = harness('member');
+  const request = payload => h.system.request(config, 'admin', 'identity-A', 'admin.member-records.list', payload);
+  const selected = { lineUserId: 'U' + '3'.repeat(32) };
+  const payload = { ...selected, usagePage: { filter: 'all', subfilter: 'all' } };
+  const stale = request(payload);
+  const active = request(payload);
+  const overview = request(selected);
+  const concurrentOverview = request(selected);
+  assert.equal(h.calls.length, 3);
+  h.calls[1].resolve({ ok: true, data: { revision: 'fresh' } });
+  assert.equal((await active).revision, 'fresh');
+  h.calls[0].resolve({ ok: true, data: { revision: 'before-revocation' } });
+  assert.equal((await stale).revision, 'before-revocation');
+  succeed(h.calls[2]);
+  await Promise.all([overview, concurrentOverview]);
+  assert.equal(h.timers.size, 0);
+});
