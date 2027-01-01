@@ -1,0 +1,15 @@
+.offer-days { min-width: 0; grid-column: 1 / -1; color: var(--theme-text); }
+.offer-days [hidden], .offer-days[hidden] { display: none !important; }
+.offer-days > label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.offer-days > label input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; accent-color: var(--theme-positive); }
+.offer-days p { line-height: 1.6; font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
+.offer-days p:empty { display: none; }
+.offer-days button { min-height: 42px; min-width: 42px; background: var(--theme-surface-raised); border: 1px solid var(--theme-border-strong); border-radius: 8px; color: var(--theme-text); cursor: pointer; }
+.offer-days [data-offer-grid] { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.offer-days .booking-admin-technician-vacation-week { margin: 8px 0; }
+.offer-days [data-offer-grid] button { min-width: 0; font-size: 14px; position: relative; }
+.offer-days [data-offer-grid] button[aria-pressed="true"] { background: var(--theme-positive-soft); color: var(--theme-text); border-color: var(--theme-positive); font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.offer-days [data-offer-grid] button:disabled { background: var(--theme-surface-muted); color: var(--theme-text-muted); cursor: default; }
+.offer-days [data-offer-grid] button[data-leave] { text-decoration: line-through; padding-bottom: 12px; opacity: 1; }
+.offer-days [data-leave]::after { content: '休'; position: absolute; inset: auto 0 0; font-size: 11px; color: var(--theme-danger); }
+.offer-days button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }

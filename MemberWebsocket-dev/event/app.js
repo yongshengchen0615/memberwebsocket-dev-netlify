@@ -11,17 +11,18 @@
   let ticketReservationBusy = false;
   const expandedReservationTickets = new Set();
   let transferFriendLoadVersion = 0, offerReadVersion = 0, appliedOfferVersion = 0;
+  let ticketAccessVersion = 0, checkDirectLocation = null;
 
   let practice=null;
-  const eventPracticeScope=()=>JSON.stringify([state.idToken,window.MemberSystem?.getSession?.('event')?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.profile?.lineUserId||'',state.profile?.memberCode||'']);
+  const eventOfferScope=()=>JSON.stringify([state.idToken,window.MemberSystem?.getSession?.('event')?.idToken||'',state.config?.business||'',window.BusinessContext?.slug||'',window.BusinessContext?.generation||0,state.profile?.lineUserId||'',state.profile?.memberCode||'']);
   const eventPracticePolicy=()=>JSON.stringify([state.offers.map(o=>[offerKey(o),o.claim?.status,o.canUse,o.canClaim,o.availability,o.tierEligible,o.soldOut,o.reservedForBooking,o.pendingSnapshot,o.receivedAsGift,o.transferredOut,ticketForOffer(o),o.eligibleBookings,o.bookingSelections,o.pendingSnapshots]),state.usedTickets.map(offerKey)]);
-  const eventPracticeAllows=()=>window.BusinessContext?.allows?.('events')!==false;
-  const eventPracticeValid=()=>Boolean(eventPracticeAllows()&&practice&&practice.scope===eventPracticeScope()&&practice.policy===eventPracticePolicy()&&practice.scopeValid()&&state.idToken&&!document.body.hasAttribute('data-member-idle-locked')&&!els.eventView.classList.contains('hidden'));
+  const eventOfferAllows=()=>state.config?.grantedFeatures?.events!==false&&window.BusinessContext?.allows?.('events')!==false;
+  const eventPracticeValid=()=>Boolean(eventOfferAllows()&&practice&&practice.scope===eventOfferScope()&&practice.policy===eventPracticePolicy()&&practice.scopeValid()&&state.idToken&&!document.body.hasAttribute('data-member-idle-locked')&&!els.eventView.classList.contains('hidden'));
   function startEventPractice(scopeValid){
-    if(practice||!eventPracticeAllows()||!state.idToken||els.eventView.classList.contains('hidden')||!els.ticketModal.classList.contains('hidden')||state.processing||ticketReservationBusy||state.uncertainEventTicketId||state.usageAttempt||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
+    if(practice||!eventOfferAllows()||!state.idToken||els.eventView.classList.contains('hidden')||!els.ticketModal.classList.contains('hidden')||state.processing||ticketReservationBusy||state.uncertainEventTicketId||state.usageAttempt||typeof scopeValid!=='function'||!scopeValid()||document.body.hasAttribute('data-member-idle-locked'))return false;
     if(!state.offers.length&&!state.usedTickets.length)return false;
     const notice=document.getElementById('syncNotice');
-    practice={scope:eventPracticeScope(),policy:eventPracticePolicy(),scopeValid,expanded:[...expandedReservationTickets],notice:notice?{text:notice.textContent,className:notice.className}:null,fix:null,completed:false,cancelled:new Set()};
+    practice={scope:eventOfferScope(),policy:eventPracticePolicy(),scopeValid,expanded:[...expandedReservationTickets],notice:notice?{text:notice.textContent,className:notice.className}:null,fix:null,completed:false,cancelled:new Set()};
     // TicketBookingChoice remembers selections by container. A practice
     // selection must never replace the member's original booking draft.
     practice.originalChoice=els.ticketModal.querySelector('[data-ticket-booking-choice]');
@@ -32,14 +33,14 @@
     if(!practice)return;
     const previous=practice;practice=null;closeTicketModal();expandedReservationTickets.clear();
     els.ticketModal.querySelector('[data-ticket-booking-choice]')?.remove();
-    if(restore&&previous.scope===eventPracticeScope()){
+    if(restore&&previous.scope===eventOfferScope()){
       if(previous.originalChoice)els.ticketModalStatus.before(previous.originalChoice);
       for(const key of previous.expanded)expandedReservationTickets.add(key);
       renderOffers();const notice=document.getElementById('syncNotice');if(notice&&previous.notice){notice.textContent=previous.notice.text;notice.className=previous.notice.className;}
     }
     window.NativePagePractice?.refresh?.();
   }
-  const invalidEventPractice=()=>{if(practice&&!eventPracticeValid()){stopEventPractice(practice.scope===eventPracticeScope()&&eventPracticeAllows());return true;}return false;};
+  const invalidEventPractice=()=>{if(practice&&!eventPracticeValid()){stopEventPractice(practice.scope===eventOfferScope()&&eventOfferAllows());return true;}return false;};
   function finishEventPractice(title,description){
     if(invalidEventPractice()||!practice||practice.completed)return;
     practice.completed=true;stopLiveLocation();els.ticketModalStatus.textContent=title;
@@ -74,6 +75,22 @@
     els.ticketTransferFriendSelect.addEventListener('change', () => { els.ticketTransferButton.disabled = state.processing || state.actionLocked || !els.ticketTransferFriendSelect.value; });
     els.ticketModalLocationButton.addEventListener('click', () => { void refreshLiveLocation(); });
     window.addEventListener('pagehide', stopLiveLocation);
+    // Closing and reopening the feature cannot restore an earlier consent.
+    const revokeTicketAccess = () => {
+      ticketAccessVersion++;
+      // TicketBookingChoice keeps the draft by container, even after dismissal.
+      els.ticketModal.querySelector('[data-ticket-booking-choice]')?.remove();
+      if (els.ticketModal.classList.contains('hidden')) return;
+      if (state.processing) {
+        stopLiveLocation();
+        els.ticketModal.classList.add('hidden');
+      } else closeTicketModal();
+    };
+    window.addEventListener('member:access-ended', revokeTicketAccess);
+    window.addEventListener('business:features-changed', () => {
+      if (!eventOfferAllows()) revokeTicketAccess();
+      else checkDirectLocation?.();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') stopLiveLocation();
     });
@@ -82,7 +99,7 @@
     {
        window.NativeEventTicketPractice=Object.freeze({start:startEventPractice,stop:stopEventPractice,active:()=>Boolean(practice),canEnter:()=>!state.processing&&!ticketReservationBusy&&!state.uncertainEventTicketId&&!state.usageAttempt&&els.ticketModal.classList.contains('hidden')});
       for(const name of ['member:access-ended','pagehide'])window.addEventListener(name,()=>stopEventPractice(false));
-      window.addEventListener('business:features-changed',()=>stopEventPractice(practice?.scope===eventPracticeScope()&&eventPracticeAllows()));
+      window.addEventListener('business:features-changed',()=>stopEventPractice(practice?.scope===eventOfferScope()&&eventOfferAllows()));
       window.addEventListener('keydown',event=>{if(practice&&event.key==='Escape'&&!window.NativePagePractice?.active?.()){event.preventDefault();event.stopImmediatePropagation();stopEventPractice();}},true);
     }
     window.addEventListener('event-ticket:selection-claimed', () => {
@@ -126,6 +143,7 @@
       // A successful older snapshot must not replace the newer projection.
       if(readVersion<appliedOfferVersion)return;
       applyOfferSnapshot(result);
+      checkDirectLocation?.();
       assertCompleteEventBootstrap();
       invalidEventPractice();renderOffers();
       window.TicketBookingSelections?.render(result.bookingSelections, {surface:'event',config:state.config,idToken:state.idToken,refresh:()=>loadOffers(false)});
@@ -134,11 +152,15 @@
         const active = findOffer(state.pendingEventTicketId);
         if (active) {
           renderTicketModal(active);
-          if (active.ticket.requiresLocation) {if(practice)syncLiveLocationState(active);else void refreshLiveLocation();}
+          if (active.ticket.requiresLocation && !active.directUseDateBlocked) {if(practice)syncLiveLocationState(active);else void refreshLiveLocation();}
           else stopLiveLocation();
         } else closeTicketModal();
       }
       appliedOfferVersion=readVersion;
+      if (state.profile.lineUserId && Array.isArray(result.offers))
+        window.BusinessContext?.confirmEventBootstrap?.(state.config);
+      window.EventActivityTab?.sync(result,state.config,state.idToken,
+        () => Boolean(practice || state.processing || ticketReservationBusy),closeTicketModal);
       window.dispatchEvent(new CustomEvent('user-tour:capabilities',{detail:{surface:'event',practiceCapabilities:eventPracticeCapabilities()}}));
       if (showBusy) setInlineStatus('票卷已更新。');
     } catch (error) { if(practice)stopEventPractice(false); if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
@@ -272,6 +294,7 @@
     const action = document.createElement('div'); action.className = 'event-ticket-action';
     const hint = document.createElement('small');
     hint.textContent = used ? '票券已使用，使用紀錄已保留' : reserved ? '已選入一般預約，將於服務完成時自動核銷' : snapshotPending ? '已選入快照，待管理員審核' : !eligible ? String(offer.lockReason || '目前尚未符合票券解鎖條件') : fixed && !offer.claim ? '符合固定發放條件時會由系統自動發放' : offer.claim ? claimLabel(offer.claim.status) : offer.soldOut ? '活動使用名額已額滿' : offer.availability === 'scheduled' ? '活動開始後即可使用已發放票券' : offer.availability === 'ended' ? '活動已結束' : '點開查看完整說明';
+    if (offer.directUseDateBlocked) hint.textContent = offer.usageDisabledReason;
     if (offer.claim?.sourceLabel === '管理員發放') hint.textContent = '管理員發放 · ' + hint.textContent;
     const buttons = document.createElement('div'); buttons.className = 'event-ticket-action-buttons';
     const button = document.createElement('button'); button.type = 'button';
@@ -279,7 +302,7 @@
     button.dataset.eventTicketId = eventTicketId;
     const bindable = canBindExistingBooking(offer);
     button.dataset.ticketAction = bindable ? 'bind-booking' : offer.claim && offer.canUse ? 'use' : 'details';
-    button.textContent = history ? '查看紀錄' : reserved ? '已預約使用' : snapshotPending ? '快照待審核' : !eligible ? '查看解鎖條件' : offer.claim ? bindable ? '綁定已有預約使用' : offer.canUse ? '使用票券' : '查看預約綁定' : '查看預約綁定';
+    button.textContent = history ? '查看紀錄' : reserved ? '已預約使用' : snapshotPending ? '快照待審核' : !eligible ? '查看解鎖條件' : offer.claim ? bindable ? '綁定已有預約使用' : offer.canUse ? '使用票券' : offer.directUseDateBlocked ? '查看票券詳情' : '查看預約綁定' : '查看預約綁定';
     button.disabled = !eventTicketId;
     if (offer.transferredOut) { button.textContent = '已轉贈好友'; }
     button.addEventListener('click', () => {if(renderingPractice===practice)openTicketModal(physicalTicketKey);});
@@ -395,10 +418,11 @@
     const offer = findOffer(targetId, options);
     if (!offer) return;
     stopLiveLocation();
-    state.pendingEventTicketId = targetId;
+    // A calendar link may name a campaign. Pin the selected physical claim.
+    state.pendingEventTicketId = offerKey(offer);
     state.ticketModalMode = options.focusTransfer && canTransferTicket(offer) ? 'transfer' : 'use';
     state.processing = false;
-    state.actionLocked = targetId === String(state.uncertainEventTicketId || '').trim();
+    state.actionLocked = state.pendingEventTicketId === String(state.uncertainEventTicketId || '').trim();
     state.ticketModalOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     els.ticketModalResult.classList.add('hidden');
     els.ticketModalResult.replaceChildren();
@@ -476,7 +500,7 @@
     els.ticketModalAmountRequirement.textContent = [amountRequirement ? `金額使用條件：${amountRequirement}` : '', partyRequirement ? `預約人數條件：${partyRequirement}` : ''].filter(Boolean).join(' · ');
     els.ticketModalAmountRequirement.classList.toggle('hidden', !amountRequirement && !partyRequirement);
     renderPrizes(ticket.ticketType, ticket.prizes);
-    const needsGps = Boolean(!transferMode && claim && ticket.requiresLocation && !history && !reserved && !offer.pendingSnapshot);
+    const needsGps = Boolean(!transferMode && claim && ticket.requiresLocation && !history && !reserved && !offer.pendingSnapshot && !offer.directUseDateBlocked);
     els.ticketModalLocationStatus.classList.toggle('hidden', !needsGps);
     els.ticketModalLocationButton.classList.toggle('hidden', !needsGps);
     els.ticketModalLocationButton.disabled = state.processing;
@@ -510,6 +534,9 @@
     els.ticketTransferButton.disabled = state.processing || state.actionLocked || !transferMode || !canTransfer || !els.ticketTransferFriendSelect.value;
     const eligible = !history && !eventTicketOfferLocked(offer); const fixedPending = isFixedOffer(offer) && !claim; const canAct = !transferMode && !state.actionLocked && !history && !reserved && eligible && !fixedPending && Boolean(claim && (bindable || offer.canUse));
     els.ticketModalStatus.textContent = transferMode ? '目前為轉贈好友流程，請選擇好友並確認；轉贈後不可撤銷，也無法再自行使用。' : offer.locked ? String(offer.lockReason || '需符合指定會員階級。') : modalStatusText(offer); els.ticketModalAction.textContent = state.actionLocked ? '請重新整理確認' : history ? offer.transferredOut ? '這張票券已轉贈' : '這張票券已使用' : reserved ? '已預約使用' : !eligible ? '目前尚未解鎖' : fixedPending ? '由系統自動發放' : claim ? bindable ? '綁定已有預約使用' : offer.canUse ? '確認使用這張票券' : '尚無符合條件的預約' : '票券尚未發放'; els.ticketModalAction.disabled = !canAct || Boolean(claim && !window.TicketBookingChoice?.selected(bookingChoice)); els.ticketModalAction.classList.toggle('hidden', transferMode || history || Boolean(offer.transferredOut) || Boolean(claim && !offer.canUse && !bindable && eligible) && !state.actionLocked); els.refreshTicketButton.classList.toggle('hidden', !state.actionLocked); if (needsGps) syncLiveLocationState(offer);
+    if (!transferMode && offer.receivedAsGift && offer.directUseDateBlocked) {
+      els.ticketModalStatus.textContent = offer.usageDisabledReason + els.ticketModalStatus.textContent;
+    }
     if (history && claim && ticket.ticketType === 'lottery' && claim.result) {
       renderRedeemedResult({ ...claim, ticketType: 'lottery' });
     }
@@ -677,12 +704,36 @@
       if(!window.confirm(`教學模式・確定現在使用「${String(offer.ticket.title||'票卷')}」？確認後不可復原。這次不會真的核銷。`))return;
       finishEventPractice('模擬使用完成',offer.ticket.ticketType==='lottery'?'這是練習抽獎結果位置，沒有抽出或發放真實獎品。':'未核銷真實票券，使用紀錄不變。');return;
     }
+    const direct = bookingId === 'no-booking';
+    const scope = direct ? eventOfferScope() : null;
+    const accessVersion = ticketAccessVersion;
+    const currentOffer = () => {
+      if (!direct) return offer;
+      if (accessVersion !== ticketAccessVersion || !eventOfferAllows() || scope !== eventOfferScope() ||
+          !offer.claim?.claimId || document.body.hasAttribute('data-member-idle-locked')) return null;
+      return state.offers.find(item => item.claim?.claimId === offer.claim.claimId &&
+        eventTicketIdForOffer(item) === eventTicketIdForOffer(offer));
+    };
+    const directAvailable = current => Boolean(current?.canUse && !current.directUseDateBlocked &&
+      !eventTicketOfferLocked(current) && !current.reservedForBooking && !current.pendingSnapshot &&
+      !bookingRequiredForOffer(current) && current.eligibleBookings?.some(item => item.bookingId === 'no-booking'));
+    if (direct && !directAvailable(currentOffer())) return closeTicketModal();
+    // Invalidate this confirmation as soon as a newer snapshot revokes
+    // eligibility. GPS might never deliver another fix, or the same claim
+    // might be reinstated before it does. A committed write is unaffected.
+    let cancelled=false;
+    if (direct && offer.ticket.requiresLocation) checkDirectLocation=()=>{
+      if (directAvailable(currentOffer())) return;
+      cancelled=true;
+      stopLiveLocation();
+    };
     window.TicketBookingChoice.lock(bookingChoice, true);
     state.processing = true; els.ticketModalAction.disabled = true; els.ticketModalAction.textContent = '確認中…'; els.ticketModalProcessingText.textContent = '正在確認核銷條件…'; setProcessing(true); hideMessage();
     let redeemed = false;
     let finishFeedback=null;
     try {
       let location = offer.ticket.requiresLocation ? await currentRedemptionLocation() : null;
+      if (cancelled || (direct && !directAvailable(currentOffer()))) return;
       const check = offer.ticket.requiresLocation ? checkLocation(offer, location) : null;
       if (check && !check.allowed) throw new Error(locationFailureMessage(offer, check));
       const locationMessage = check
@@ -694,10 +745,15 @@
       // Recheck after confirmation; server rechecks the authoritative current rule.
       if (offer.ticket.requiresLocation) {
         location = await currentRedemptionLocation();
-        const latestOffer = findOffer(state.pendingEventTicketId) || offer;
+        const latestOffer = direct ? currentOffer() : findOffer(state.pendingEventTicketId) || offer;
+        if (!latestOffer) return;
         const latestCheck = checkLocation(latestOffer, location);
         if (!latestCheck.allowed) throw new Error(locationFailureMessage(latestOffer, latestCheck));
       }
+      // A realtime refresh can revoke direct use while the second GPS fix
+      // is pending. Check the physical claim, not a sibling in the campaign.
+      if (cancelled || (direct && !directAvailable(currentOffer()))) return;
+      checkDirectLocation=null;
       const usageKey = bookingId + ':' + offer.claim.claimId;
       if (state.usageAttempt?.key !== usageKey) state.usageAttempt = { key: usageKey, requestId: 'EVENT_' + crypto.randomUUID().replaceAll('-', '') };
       const result = await window.MemberSystem.request(state.config, 'event', state.idToken, 'user.event.ticket.redeem', { claimId: offer.claim.claimId, bookingId, requestId: state.usageAttempt.requestId, location });
@@ -713,7 +769,23 @@
         renderOffers();
         window.dispatchEvent(new CustomEvent('event-ticket:redeemed', { detail: { ticket: result.ticket } }));
       }
-    } catch (error) { handleTicketError(error, '使用票券失敗，請稍後再試。'); } finally { finishFeedback?.(); window.TicketBookingChoice?.lock(bookingChoice, false); setProcessing(false); state.processing = false; if (!redeemed && !state.actionLocked) renderTicketModal(offer); }
+    } catch (error) {
+      if (!cancelled) handleTicketError(error, '使用票券失敗，請稍後再試。');
+    } finally {
+      checkDirectLocation=null;
+      finishFeedback?.();
+      window.TicketBookingChoice?.lock(bookingChoice, false);
+      setProcessing(false);
+      state.processing = false;
+      if (!redeemed && !state.actionLocked) {
+        const latest = currentOffer();
+        if (!latest || (cancelled && directAvailable(latest))) closeTicketModal();
+        else {
+          if (direct && !directAvailable(latest)) stopLiveLocation();
+          renderTicketModal(latest);
+        }
+      }
+    }
   }
 
   function currentRedemptionLocation() {
@@ -775,7 +847,7 @@
     if(window.NativePagePractice?.active?.()&&!practice)return;
     if (els.ticketModal.classList.contains('hidden')||invalidEventPractice()||practice?.completed) return;
     const offer = findOffer(state.pendingEventTicketId);
-    if (!offer?.ticket?.requiresLocation || !offer.claim || offer.history || offer.reservedForBooking) return;
+    if (!offer?.ticket?.requiresLocation || !offer.claim || offer.history || offer.reservedForBooking || offer.directUseDateBlocked) return;
     if(practice){
       practice.fix=null;
       for(const center of offer.ticket.redemptionLocations||[]){
@@ -844,7 +916,7 @@
     state.offers = state.offers.map((offer) => matches(offer)
       ? { ...offer, claim, canClaim: false,
           canUse: eventTicketTierEligible(offer) && claim.status === 'available'
-            && Boolean(offer.eligibleBookings?.length), soldOut: false }
+            && !offer.directUseDateBlocked && Boolean(offer.eligibleBookings?.length), soldOut: false }
       : offer);
   }
   function fixedEventTicketId(offer) {

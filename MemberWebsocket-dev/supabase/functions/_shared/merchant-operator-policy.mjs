@@ -35,6 +35,8 @@ const operatorReadActions=new Set([
  'admin.test-control.automation-health','admin.test-control.e2e-profile','admin.test-control.replay-manifest',
  'admin.e2e-artifact.signed-url',
 ]);
+export const platinumActions=new Set(['admin.platinum.get','admin.platinum.save','admin.platinum.confirm']);
+export const platinumGrants=['membership.manage','membership.grant','points.grant','booking.complete'];
 export const directEventAwardPermission='events.member360-direct-award';
 export const directEventAwardActions=new Set(['admin.member-event-tickets.catalog','admin.member-event-tickets.issue']);
 export const canDirectlyAwardMemberEventTicket=details=>Array.isArray(details)
@@ -173,6 +175,13 @@ export function operatorActionRequirements(endpoint,action,body={}){
  }
  if(action==='admin.ticket-visibility.save')return ['points.manage','events.manage'];
  if(action==='admin.service-grants.add')return ['membership.grant','points.grant'];
+ if(platinumActions.has(action)&&endpoint==='api')return platinumGrants;
+ if(action==='admin.membership-rewards.get')return ['membership.manage'];
+ if(action==='admin.membership-rewards.save'){
+  const setting=body?.setting;
+  return ['membership.manage',...(setting?.points?['points.grant']:[]),
+    ...(setting?.serviceMinutes!=null?['membership.grant']:[])];
+ }
  if(action==='admin.member-grants.add'){
   const requirements=[];
   if(body.points?.length||body.cardId)requirements.push('points.grant');
@@ -209,7 +218,7 @@ export function assertOperatorAction(details,endpoint,action,body){
   return;
  }
  if(details==null)return;
- if((action==='admin.member-records.list'||action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save')&&!memberRecordsAllowed(details))
+ if((platinumActions.has(action)||action==='admin.member-records.list'||action==='admin.booking.member-technicians.get'||action==='admin.booking.member-technicians.save')&&!memberRecordsAllowed(details))
   throw Object.assign(Error('你沒有查看會員使用紀錄的權限，請聯絡總管理員。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
  const requirements=operatorActionRequirements(endpoint,action,body);
  if(!Array.isArray(details)||requirements===null||!requirements.every(permission=>acceptsOperatorPermission(details,permission,endpoint,action))){

@@ -512,6 +512,12 @@ test('root merchant settings use dedicated LINE at both requested routes without
   expect(ticketSettings).toMatchObject({rule:'event-ticket-limit',value:4});
   await page.getByRole('button',{name:'載入會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員階級。');
+  // AC448-BOTH-UI: the recipient's own rate applies in either direction, independently of companions.
+  const rewardHelp=page.locator('#rootMerchantTiersForm').locator('p').filter({hasText:'回饋好友時數'});
+  await expect(rewardHelp).toBeVisible();
+  await expect(rewardHelp).toContainText(/不論誰邀請誰.*本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+  await expect(rewardHelp).toContainText(/好友同行加贈時數.*第二位起.*完成服務.*預約人.*設為 0.*不加贈/);
+  await expect(rewardHelp).not.toContainText(/受邀好友|邀請人的階級|推薦人/);
   const gold=page.locator('#rootMerchantTierRows [data-tier-key="gold"]');
   await gold.getByLabel('卡面樣式').selectOption('ocean');
   await gold.getByLabel('會員活動加成百分比').fill('8');
@@ -520,8 +526,8 @@ test('root merchant settings use dedicated LINE at both requested routes without
   const silverCaps=page.locator('#rootMerchantTierRows [data-tier-key="silver"]');
   await silverCaps.getByLabel('每日最多使用集點卡票券數').fill('0');
   await silverCaps.getByLabel('每日最多使用活動票券數').fill('');
-  await gold.getByLabel('好友預約服務時數加成（%）').fill('33');
-  await gold.getByLabel('好友同行服務時數加成（%）').fill('17');
+  await gold.getByLabel('回饋好友時數（%）').fill('33');
+  await gold.getByLabel('好友同行加贈時數（%）').fill('17');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
@@ -9255,7 +9261,7 @@ test('native completed order uses the ordinary correction editor: '+mode,async({
  await modal.getByLabel('推拿 實際分鐘').fill('60');
  await modal.locator('[data-correction-reason]').fill('核對實際分鐘');
  page.on('dialog',async d=>{
-  expect(d.message()).toContain('好友預約服務時數加成：+6 分鐘');
+  expect(d.message()).toContain('回饋好友時數：+6 分鐘');
   await (mode==='declined'?d.dismiss():d.accept());
  });
  await modal.getByRole('button',{name:'預覽並確認補正'}).click();
@@ -9307,7 +9313,7 @@ test('AC505-070 native completed order previews the companion’s own correction
  const submit=modal.getByRole('button',{name:'預覽並確認補正'});
  await submit.click();
  const preview=modal.locator('[data-correction-preview]');
- await expect(preview).toContainText('好友同行服務時數加成：-6 分鐘');
+ await expect(preview).toContainText('好友同行加贈時數：-6 分鐘');
  await expect(submit).toBeEnabled();
  for(const text of [await preview.innerText(),confirmation]){
   expect(text).toContain('同行會員 1 的會員服務時間：60 → 0 分鐘（差額 -60）');

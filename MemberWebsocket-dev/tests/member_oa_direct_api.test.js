@@ -9,8 +9,9 @@ async function harness(slug,options={}){
  const {requireMemberOaBeforeActivation}=await import('../supabase/functions/_shared/member-oa-registration-gate.mjs');
  const member={id:'member-a',line_user_id:lineUser,member_code:'MA',display_name:'Synthetic',status:'active',membership_status:'pending',created_at:'2026-01-01T00:00:00Z'};
  if(options.active)Object.assign(member,{membership_status:'active',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr'});
+ Object.assign(member,options.memberPatch||{});
  let terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:options.reconsent?'2026-03-01T00:00:00Z':'2020-01-01T00:00:00Z',reconsent_existing:options.reconsent===true,title:'最新條款',summary:'概要',body:'完整會員條款。'.repeat(1000)};
- let consent=false,endpoint;const calls=[],termsReads=[],memberWrites=[],dbReads=[];
+ let consent=false,endpoint;const calls=[],termsReads=[],memberWrites=[],dbReads=[],memberReads=[];
  const db={
   async rpc(name,args){
    if(name==='consume_api_rate_limit')return{data:options.rateLimit!==false,error:null};
@@ -39,6 +40,13 @@ async function harness(slug,options={}){
       const matches=record&&Object.entries(filters).every(([key,value])=>record[key]===value);
       return Promise.resolve({data:matches?{id:record.id}:null,error:null});
      }
+     if(table==='members'){
+      const matches=row&&Object.entries(filters).every(([key,value])=>row[key]===value);
+      const projected=options.missingMember||!matches?null:columns==='*'?row:Object.fromEntries(columns.split(',').filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
+      memberReads.push({columns,filters:{...filters},bytes:Buffer.byteLength(JSON.stringify(projected),'utf8')});
+      if(options.memberReadError)return Promise.resolve({data:null,error:{message:'synthetic member read failure'}});
+      return Promise.resolve({data:projected,error:null});
+     }
      if(table!=='membership_terms')return Promise.resolve({data:row,error:null});
      const projected=columns==='*'?row:Object.fromEntries(columns.split(',').filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
      termsReads.push({columns,bytes:Buffer.byteLength(JSON.stringify(projected),'utf8')});
@@ -60,6 +68,7 @@ async function harness(slug,options={}){
  };
  const environment={SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-only',LINE_MEMBER_CHANNEL_ID:channel,MEMBER_OA_VERIFIED_LINKS_JSON:options.missingBinding?'':bindings};
  const context=vm.createContext({
+    ...require('../supabase/functions/_shared/member-birthday.ts'),
   ...await import('../supabase/functions/_shared/member-invitations.mjs'),
   ...await import('../supabase/functions/_shared/monthly-tier-benefits.mjs'),
   ...await import('../supabase/functions/_shared/member-oa-registration-gate.mjs'),
@@ -76,7 +85,7 @@ async function harness(slug,options={}){
  if(slug==='api')source=source.replace('export default { fetch:','globalThis.apiExport = { fetch:');
  vm.runInContext(stripTypeScriptTypes(source),context);
  if(slug==='api')endpoint=context.apiExport.fetch;
- return{member,calls,termsReads,memberWrites,dbReads,hasConsent:()=>consent,async call(patch={}){
+ return{member,calls,termsReads,memberWrites,dbReads,memberReads,hasConsent:()=>consent,async call(patch={}){
   const response=await endpoint(new Request('https://example.invalid',{method:'POST',headers:{'content-type':'application/json',origin:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app'},body:JSON.stringify({action:'user.member.profile.save',clientType:'member',idToken:'synthetic-verified-id',lineAccessToken:'synthetic-access-token',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr',termsId:terms.id,termsVersion:terms.version,accepted:true,...patch})}));
   return{status:response.status,body:await response.json()};
  }};
@@ -263,6 +272,99 @@ test('AC-455-CATALOGUE-004: inactive membership or disabled tiers stop before te
   assert.equal(result.body.error.code,code);
   assert.equal(result.body.data,undefined);
   for(const table of ['membership_terms','membership_consents','membership_tier_settings'])assert.ok(!h.dbReads.includes(table),table);
+  assert.equal(h.memberWrites.length,0);
+ }
+});
+
+for (const slug of ['member-profile-api','api']) {
+ test(`AC467: ${slug} accepts blank and leap day, keeps returning members active and refuses invalid days`,async()=>{
+  for (const birthday of ['',undefined,'02-29','12-31','1996-02-29']) {
+   const h=await harness(slug);
+   const joined=await h.call({birthday});
+   assert.equal(joined.status,200,JSON.stringify(joined.body));
+   assert.equal(joined.body.data.profile.birthday,birthday||'');
+   assert.equal(joined.body.data.profile.profileComplete,true);
+   const boot=await h.call({action:'user.member.bootstrap',view:'first-screen',birthday:undefined});
+   assert.equal(boot.body.data.profile.profileComplete,true);
+   assert.equal(boot.body.data.profile.membershipRequired,false);
+   assert.equal(h.hasConsent(),true);
+  }
+  for (const birthday of ['00-01','02','02-','02-30','06-31','13-01','0004-02-29','1900-02-29','2999-02-28','06-15-other',['02-29'],false]) {
+   const h=await harness(slug);
+   const r=await h.call({birthday});
+   assert.equal(r.body.error?.code,'INVALID_BIRTHDAY',JSON.stringify(birthday));
+   assert.equal(h.hasConsent(),false);
+   assert.equal(h.member.membership_status,'pending');
+  }
+ });
+}
+
+test('AC467: only stored month/day dates lose the storage marker on profile reads',async()=>{
+ for(const slug of ['member-profile-api','api']){
+  const h=await harness(slug,{active:true});
+  for(const [stored,expected] of [['0004-02-29','02-29'],[null,''],['2000-02-29','2000-02-29']]){
+   h.member.birthday=stored;
+   const r=await h.call({action:'user.member.bootstrap',view:'first-screen'});
+   assert.equal(r.status,200);
+   assert.equal(r.body.data.profile.birthday,expected);
+   assert.equal(r.body.data.profile.profileComplete,true);
+   assert.equal(JSON.stringify(r.body).includes('0004-02-29'),false);
+  }
+ }
+});
+
+test('AC-455-CATALOGUE-005: all authorized catalogue surfaces project only the six membership and consent gate fields',async()=>{
+ const h=await harness('member-profile-api',{active:true,memberPatch:{
+   is_test_account:false,joined_at:'2026-04-01T00:00:00Z',
+   line_picture_url:'https://example.invalid/synthetic/'+ 'x'.repeat(600),
+   profile_confirmed_at:'2026-04-01T00:00:00Z',
+   phone_verified_e164:'+886912345678'
+ }});
+ const fullBytes=Buffer.byteLength(JSON.stringify(h.member),'utf8');
+ const expected=['id','status','membership_status','is_test_account','joined_at','created_at'];
+ const projectedBytes=Buffer.byteLength(JSON.stringify(Object.fromEntries(expected.map(field=>[field,h.member[field]]))),'utf8');
+ for(const clientType of ['member','points','event','calendar','booking']){
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType,lineUserId:'U'+'f'.repeat(32)});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.data.tiers.length,4);
+  const read=h.memberReads.at(-1);
+  assert.deepEqual(read.columns.split(','),expected);
+  assert.deepEqual(read.filters,{line_user_id:lineUser});
+  assert.equal(read.bytes,projectedBytes);
+  assert.ok(fullBytes-read.bytes>=600,'unused synthetic profile content must not be fetched');
+ }
+ assert.equal(h.memberReads.length,5,'one lookup per call');
+ assert.equal(h.memberWrites.length,0,'read-only catalogue does not update membership');
+});
+
+test('AC-455-CATALOGUE-006: projected read distinguishes absent membership and database failure',async()=>{
+ for(const [options,status,code] of [
+  [{active:true,missingMember:true},403,'MEMBERSHIP_REQUIRED'],
+  [{active:true,memberReadError:true},503,'MEMBER_READ_UNAVAILABLE'],
+ ]){
+  const h=await harness('member-profile-api',options);
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType:'points'});
+  assert.equal(result.status,status,JSON.stringify(result.body));
+  assert.equal(result.body.error.code,code);
+  assert.equal(result.body.data,undefined);
+  assert.equal(h.memberReads.length,1);
+  assert.equal(h.memberWrites.length,0);
+  for(const table of ['membership_terms','membership_consents','membership_tier_settings'])assert.ok(!h.dbReads.includes(table),table);
+ }
+});
+
+test('AC-455-CATALOGUE-007: joined time and test account status preserve reconsent requirements',async()=>{
+ for(const [memberPatch,allowed] of [
+  [{joined_at:'2026-04-01T00:00:00Z',is_test_account:false},true],
+  [{joined_at:'2026-04-01T00:00:00Z',is_test_account:true},false],
+  [{joined_at:null,created_at:'2026-04-01T00:00:00Z',is_test_account:false},true],
+  [{joined_at:null,created_at:'2026-01-01T00:00:00Z',is_test_account:false},false],
+ ]){
+  const h=await harness('member-profile-api',{active:true,reconsent:true,memberPatch});
+  const result=await h.call({action:'user.member.monthly-tier-benefits',clientType:'booking'});
+  assert.equal(result.status,allowed?200:403,JSON.stringify(result.body));
+  if(allowed)assert.equal(result.body.data.tiers.length,4);
+  else assert.equal(result.body.error.code,'TERMS_RECONSENT_REQUIRED');
   assert.equal(h.memberWrites.length,0);
  }
 });

@@ -167,6 +167,153 @@ for(const width of [390,1280]){
 
 }
 
+for (const width of [320,1280]) {
+  test('AC449: off-date details keep transfer and confirmed bookings, skip GPS and refresh the open dialog at '+width+'px',async({page})=>{
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.setViewportSize({width,height:820});
+    await page.emulateMedia({colorScheme:width===320?'dark':'light'});
+    await page.goto(base+'/event/?nativePractice=1');
+    await page.addStyleTag({path:path.join(root,'theme.css')});
+    await page.evaluate(()=>{document.documentElement.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';});
+    const card=title=>page.locator('#eventList .event-ticket').filter({hasText:title});
+    const ordinary=card('教學轉贈券');
+    const action=page.locator('#ticketModalAction');
+    const initialWidth=await ordinary.evaluate(el=>el.scrollWidth);
+    await ordinary.getByRole('button',{name:'使用票券'}).click();
+    await expect(action).toBeEnabled();
+    await page.evaluate(async()=>{
+      window.availableOffer=structuredClone(qaNativeOffers[0]);
+      const blocked={directUseDateBlocked:true,usageDisabledReason:'今天非指定使用日，暫時無法直接使用這張票券。',canUse:false,eligibleBookings:[]};
+      Object.assign(qaNativeOffers[0],blocked);
+      Object.assign(qaNativeOffers[1],blocked,{receivedAsGift:true});
+      await qaNativeRefresh();
+    });
+    await expect(action).toBeDisabled();
+    await expect(action).toBeHidden();
+    await expect(page.locator('#ticketModalStatus')).toContainText('今天非指定使用日');
+    await page.locator('#closeTicketModal').click();
+    await expect(ordinary).toContainText('今天非指定使用日');
+    await expect(ordinary).not.toContainText('已發放，可使用');
+    // The original clipped decorative ::before extends 74px beyond the card.
+    // Check that this width stays fixed and the actual text and buttons fit.
+    expect(await ordinary.evaluate(el=>el.scrollWidth)).toBe(initialWidth);
+    expect(await ordinary.evaluate(el=>{
+      const card=el.getBoundingClientRect();
+      const controls=[...el.querySelectorAll('.event-ticket-action small,.event-ticket-action button')];
+      return card.left>=0 && card.right<=innerWidth && controls.length>=3 && controls.every(item=>{
+        const rect=item.getBoundingClientRect();
+        return rect.left>=card.left && rect.right<=card.right && item.scrollWidth<=item.clientWidth+1;
+      });
+    })).toBe(true);
+    await expect(ordinary.getByRole('button',{name:'轉贈好友'})).toBeVisible();
+    await expect(ordinary.getByRole('button',{name:'使用票券'})).toHaveCount(0);
+    await expect(card('教學綁定券').locator('[data-ticket-action="bind-booking"]')).toBeVisible();
+    const gift=card('教學定位券');
+    await expect(gift.getByRole('button',{name:'轉贈好友'})).toHaveCount(0);
+    await gift.getByRole('button',{name:'查看票券詳情'}).click();
+    await expect(page.locator('#ticketModalStatus')).toContainText('好友贈送');
+    await expect(page.locator('#ticketModalStatus')).toContainText('今天非指定使用日');
+    await expect(page.locator('#ticketModalLocationButton')).toBeHidden();
+    await expect(page.locator('#ticketModalLocationStatus')).toBeHidden();
+    await expect(action).toBeDisabled();
+    await page.locator('#closeTicketModal').click();
+    await ordinary.getByRole('button',{name:'查看票券詳情'}).press('Enter');
+    await expect(page.locator('#closeTicketModal')).toBeFocused();
+    await page.evaluate(async()=>{qaNativeOffers[0]=window.availableOffer;await qaNativeRefresh();});
+    await expect(action).toBeEnabled();
+    await expect(page.locator('#ticketModalStatus')).toContainText('確認後可直接使用並核銷');
+    expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const change of ['date','removed','revoked','regranted','member','restored','store']) {
+test('AC449: no stale direct redemption or leaked watch during the final GPS check / '+change,async({page})=>{
+  await page.goto(base+'/event/?nativePractice=1');
+  await expect(page.locator('#eventView')).toBeVisible();
+  await page.evaluate(()=>{
+    window.closedWatches=[];
+    navigator.geolocation.watchPosition=callback=>{
+      window.gpsFix=age=>callback({coords:{latitude:22,longitude:120,accuracy:2},timestamp:Date.now()-age});
+      window.gpsFix(0);
+      return 449;
+    };
+    navigator.geolocation.clearWatch=id=>window.closedWatches.push(id);
+    window.confirm=()=>{
+      // Keep the second GPS read pending until the updated offer arrives.
+      window.gpsFix(30000);
+      window.confirmedUse=true;
+      return true;
+    };
+  });
+  await page.locator('[data-event-ticket-id="EVENT-GPS"][data-ticket-action="use"]').click();
+  await page.locator('#ticketModalAction').click();
+  await page.waitForFunction(()=>window.confirmedUse);
+  await page.evaluate(async change=>{
+    if(change==='date') {
+      Object.assign(qaNativeOffers[1],{directUseDateBlocked:true,usageDisabledReason:'今天非指定使用日。',canUse:false,eligibleBookings:[]});
+      await qaNativeRefresh();
+    } else if(change==='removed') {
+      // The campaign remains available, but only to a different physical claim.
+      qaNativeOffers[1].claim.claimId='CLAIM-SIBLING';
+      await qaNativeRefresh();
+    } else if(change==='restored') {
+      const saved=structuredClone(qaNativeOffers[1]);
+      qaNativeOffers[1].claim.claimId='CLAIM-SIBLING';
+      await qaNativeRefresh();
+      // Eligibility returning later must not resurrect the previous confirmation.
+      qaNativeOffers[1]=saved;
+      await qaNativeRefresh();
+    } else if(change==='store') {
+      window.BusinessContext.generation=2;
+      window.dispatchEvent(new Event('business:features-changed'));
+    } else if(change==='member') {
+      window.dispatchEvent(new Event('member:access-ended'));
+    } else {
+      window.BusinessContext.allows=()=>false;
+      window.dispatchEvent(new Event('business:features-changed'));
+      if(change==='regranted'){
+        window.BusinessContext.allows=()=>true;
+        window.dispatchEvent(new Event('business:features-changed'));
+      }
+    }
+    // No further browser location response may be available.
+  },change);
+  expect(await page.evaluate(()=>window.closedWatches)).toEqual([449]);
+  await expect(page.locator('#ticketModal')).toHaveAttribute('aria-busy','false');
+  await page.evaluate(()=>window.gpsFix(0));
+  expect(await page.evaluate(()=>window.__nativeCalls)).toEqual([]);
+  if(change==='date')await expect(page.locator('#ticketModalStatus')).toContainText('今天非指定使用日');
+  else await expect(page.locator('#ticketModal')).toBeHidden();
+  await expect(page.locator('#ticketModalAction')).toBeHidden();
+  expect(await page.evaluate(()=>window.closedWatches)).toEqual([449]);
+});
+}
+
+test('AC449: an uncertain direct redemption stays locked on reopening the same claim',async({page})=>{
+  await page.goto(base+'/event/?nativePractice=1');
+  await expect(page.locator('#eventView')).toBeVisible();
+  await page.evaluate(()=>{
+    const request=MemberSystem.request;
+    MemberSystem.request=async(...args)=>{
+      if(args[3]!=='user.event.ticket.redeem')return request(...args);
+      __nativeCalls.push(args[4].claimId);
+      throw Object.assign(new Error('unknown delivery'),{code:'API_RESPONSE_UNCERTAIN'});
+    };
+    window.confirm=()=>true;
+  });
+  const open=page.locator('[data-event-ticket-id="EVENT-TRANSFER"][data-ticket-action="use"]');
+  await open.click();
+  await page.locator('#ticketModalAction').click();
+  await expect(page.locator('#refreshTicketButton')).toBeVisible();
+  await page.locator('#closeTicketModal').click();
+  await open.click();
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
+  await expect(page.locator('#refreshTicketButton')).toBeVisible();
+  expect(await page.evaluate(()=>window.__nativeCalls)).toEqual(['CLAIM-TRANSFER']);
+});
+
 test('R3 event original controls transfer, simulated GPS redemption and binding without issuing real mutations or leaving the page',async({page})=>{
  await page.goto(base+'/event/?nativePractice=1');await expect(page.locator('#eventView')).toBeVisible();
  expect(await page.evaluate(()=>window.NativeEventTicketPractice.start(()=>true))).toBe(true);
@@ -209,24 +356,62 @@ test('R3 event original reservation rows simulate cancellation and restore, stal
 });
 
 test('R3 genuine event 使用教學 entry keeps original transfer and GPS redemption safe across sub-dialog closing',async({page})=>{
- await page.goto(base+'/event/?nativePractice=1&nativeEntry');await expect(page.locator('#eventView')).toBeVisible();
+ const current=page.locator('[data-native-practice-target]');
+ const step=page.locator('#nativePracticeStep');
+ const check=async selector=>{
+  await expect(current).toHaveCount(1);
+  await expect(page.locator(selector)).toHaveAttribute('data-native-practice-target','true');
+  await expect(current).toHaveAttribute('aria-describedby',/nativePracticeStep/);
+  await expect(step).toBeVisible();
+ };
+ await page.goto(base+'/event/?nativePractice=1&nativeEntry');
+ await expect(page.locator('#eventView')).toBeVisible();
  const launch=page.locator('#openMemberTour');
- await launch.click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();await expect(page.locator('#memberPractice')).toBeHidden();
+ await launch.click();
+ await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await expect(page.locator('#memberPractice')).toBeHidden();
+ await check('[data-member-monthly-tier-widget] > summary');
+ await current.click();
+ await check('button[data-tier-key="silver"]');
+ await current.click();
+ await expect(current).toHaveAttribute('data-ticket-action',/^(use|bind-booking)$/);
  const card=title=>page.locator('#eventList .event-ticket').filter({hasText:title});
  await card('教學轉贈券').locator('[data-ticket-action="transfer"]').click();
+ await check('#ticketTransferFriendSelect');
  await page.locator('#ticketTransferFriendSelect').selectOption('PRACTICE-EVENT-FRIEND');
- page.once('dialog',d=>d.accept());await page.locator('#ticketTransferButton').click();
+ await check('#ticketTransferButton');
+ page.once('dialog',d=>d.accept());
+ await page.locator('#ticketTransferButton').click();
  await expect(page.locator('#ticketModalResult')).toContainText('模擬轉贈完成');
- await page.locator('#closeTicketModal').click();await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
+ await check('#closeTicketModal');
+ await page.locator('#closeTicketModal').click();
+ await expect(page.locator('#nativePagePracticeNotice')).toBeVisible();
  await card('教學定位券').locator('[data-ticket-action="use"]').click();
- await expect(page.locator('#ticketModalAction')).toBeDisabled();await page.locator('#ticketModalLocationButton').click();
- page.once('dialog',d=>d.accept());await page.locator('#ticketModalAction').click();
+ await expect(page.locator('#ticketModalAction')).toBeDisabled();
+ await check('#ticketModalLocationButton');
+ await page.locator('#ticketModalLocationButton').click();
+ await check('#ticketModalAction');
+ page.once('dialog',d=>d.accept());
+ await page.locator('#ticketModalAction').click();
  await expect(page.locator('#ticketModalResult')).toContainText('模擬使用完成');
+ await check('#closeTicketModal');
+ await page.locator('#closeTicketModal').click();
+ await check('.ticket-reservation-summary');
+ await page.locator('.ticket-reservation-summary').click();
+ await expect(current).toHaveClass(/ticket-reservation-cancel/);
  expect(await page.evaluate(()=>[window.__nativeCalls,window.__gpsCalls])).toEqual([[],0]);
- await page.keyboard.press('Escape');await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
- await expect(page.locator('#ticketModal')).toBeHidden();await expect(launch).toBeFocused();
- await card('教學轉贈券').locator('[data-ticket-action="transfer"]').click();await page.locator('#ticketTransferFriendSelect').selectOption('QA-NORMAL-FRIEND');
- page.once('dialog',d=>d.accept());await page.locator('#ticketTransferButton').click();
+ await card('教學定位券').locator('[data-ticket-action="use"]').click();
+ await expect(page.locator('#ticketModal')).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#nativePagePracticeNotice')).toHaveCount(0);
+ await expect(current).toHaveCount(0);
+ await expect(step).toHaveCount(0);
+ await expect(page.locator('#ticketModal')).toBeHidden();
+ await expect(launch).toBeFocused();
+ await card('教學轉贈券').locator('[data-ticket-action="transfer"]').click();
+ await page.locator('#ticketTransferFriendSelect').selectOption('QA-NORMAL-FRIEND');
+ page.once('dialog',d=>d.accept());
+ await page.locator('#ticketTransferButton').click();
  await expect(page.locator('#ticketModalMessage')).toContainText('隔離正常動作確認');
  expect(await page.evaluate(()=>window.__nativeCalls.map(c=>c.action))).toEqual(['member.friend.list','user.event.ticket.transfer']);
 });

@@ -1,3 +1,4 @@
+import { birthdayMonth } from './member-birthday.ts';
 import { tierEligible } from './tier-visibility.ts';
 const TIER_KEYS = ['general', 'silver', 'gold', 'platinum'];
 
@@ -12,8 +13,7 @@ export function isEligibleTierActivity(
   if (!item || item.item_type !== 'event') return false;
   const audience = String(item.audience_type || 'all');
   if (audience === 'birthday_month') {
-    const date = String(birthday || '');
-    const month = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Number(date.slice(5, 7)) : 0;
+    const month = birthdayMonth(birthday);
     if (item.status !== 'targeted' || month < 1 || month > 12 || Number(item.audience_month) !== month) return false;
   } else if (item.status !== 'active') return false;
   const tiers = Array.isArray(item.allowed_tier_keys) ? item.allowed_tier_keys.filter((key: string) => TIER_KEYS.includes(key)) : [];

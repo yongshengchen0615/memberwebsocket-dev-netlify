@@ -35,6 +35,8 @@
   let portalEpoch = 0, accessDenialEpoch = 0, reentryGeneration = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null, resumeSelection = '';
   let technicianWorkspace=false,rosters=[],rosterEpoch=0;
+  // A second reconnect may interrupt either bootstrap or the roster read.
+  let restoringView=null;
   const merchantNav=byId('sharedMerchantTabs');
   const clearWorkspaceTabs=()=>window.FrontdeskTechnicianTabs?.clear(merchantNav,techNav);
   const techNav=byId('sharedTechnicianTabs'),statusTabs=byId('sharedStatusTabs');
@@ -263,6 +265,7 @@
   }
 
   function clearScope(keepAlert = false) {
+    restoringView=null;
     if (!keepAlert) tabAlert?.clear();
     closeSharedBookingEditor(true);
     scope?.controller.abort();
@@ -316,6 +319,20 @@
     message(portalStatus, error.message || '暫時無法確認共用櫃檯權限。', true);
   }
 
+  function handleAccessReadError(error, business) {
+    const transient = error.status >= 500 || error.status === 408 || error.status === 429 ||
+      (!error.status && error.uncertain === false);
+    if (business && idToken && !error.denied && transient) {
+      // Keep the requested store even on first entry. The next bootstrap and
+      // roster must still authorize every selection before any queue is read.
+      if (restoringView?.business !== business) restoringView = { business };
+      message(portalStatus, error.message + ' 請按「重新整理權限」再試。', true);
+      return;
+    }
+    restoringView = null;
+    handlePortalError(error);
+  }
+
   function normalizeStores(input) {
     const result = new Map(), duplicates = new Set();
     for (const raw of Array.isArray(input) ? input : []) {
@@ -333,7 +350,7 @@
     return result;
   }
 
-  function renderPortal(data, selection = '') {
+  function renderPortal(data, selection = '', preference = null) {
     const status = data?.staff === null ? 'new' : data?.staff?.status;
     if (!Object.hasOwn(portalStates, status)) {
       clearPortal();
@@ -356,6 +373,12 @@
     technicianWorkspace=data.technicianWorkspace===true;
     stores = status === 'approved' ? normalizeStores(data.stores) : new Map();
     if(status!=='approved'){rosterEpoch++;rosters=[];clearWorkspaceTabs();}
+    const selectedStore=stores.get(selection);
+    const preferred=preference&&preference.business===selection&&selectedStore&&canRead(selectedStore)&&
+      preference.canConfirm===selectedStore.canConfirm&&preference.canReject===selectedStore.canReject&&
+      preference.canNotify===selectedStore.canNotify&&preference.technicianWorkspace===technicianWorkspace
+      ? preference : null;
+    restoringView=preferred;
     const first = node('option', '請選擇一家商家');
     first.value = '';
     storePicker.replaceChildren(first);
@@ -378,32 +401,69 @@
         storePicker.value=selection;
         selectStore(selection);
       }
-      void loadTechnicianNav(selection);return;
+      void loadTechnicianNav(selection,preferred);return;
     }
     clearWorkspaceTabs();
     if (stores.has(selection)) {
       storePicker.value = selection;
-      selectStore(selection);
+      selectStore(selection,null,preferred?.view);
     } else {
       tabAlert?.clear();
       if (selection) message(portalStatus, '這家商家目前沒有授權，請改選已開放的商家。', true);
     }
   }
 
-  async function loadTechnicianNav(selection=scope?.store.business||''){
+  function currentViewPreference(selection){
+    return current(scope)&&!scope.writes.size&&canRead(scope.store)&&
+      staff?.status==='approved'&&scope.store.business===selection?{
+        business:selection,technicianWorkspace,technicianId:scope.tech?.technicianId,view:scope.bookingView,
+        canConfirm:scope.store.canConfirm,canReject:scope.store.canReject,canNotify:scope.store.canNotify,
+        staffId:staff.id,staffName:staff.displayName,
+      }:null;
+  }
+
+  async function loadTechnicianNav(selection=scope?.store.business||'',preferred=null){
     const generation=++rosterEpoch;
     const token=idToken;
     const permitted=[...stores.values()].filter(canRead);
     const all=await Promise.allSettled(permitted.map(store=>request('shared-frontdesk.booking.technicians',{workspaceStore:store.business})));
     if(generation!==rosterEpoch||token!==idToken||staff?.status!=='approved')return;
+    // A 401 invalidates this session across stores. A 403 is store-specific.
+    const unauthorized=all.find(result=>result.status==='rejected'&&result.reason?.status===401);
+    if(unauthorized){
+      handlePortalError(unauthorized.reason);
+      return;
+    }
     rosters=all.filter(x=>x.status==='fulfilled').map(x=>x.value).filter(r=>canRead(stores.get(r?.business)));
     if(selection&&!stores.has(selection))message(portalStatus,'這家商家目前沒有授權，請改選已開放的技師。',true);
-    const list=rosters.find(r=>r.business===selection)||rosters[0];
+    const selectedRoster=rosters.find(r=>r.business===selection);
+    if(!selectedRoster&&canRead(stores.get(selection))&&(!scope||scope.store.business===selection)){
+      // A failed read is not a request to open a different merchant, even when
+      // no prior preference exists (first visit or a change of permission).
+      const reason=all[permitted.findIndex(store=>store.business===selection)]?.reason;
+      const denied=reason?.denied||reason?.status===403;
+      const retry=denied?null:(currentViewPreference(selection)||preferred||{business:selection});
+      clearScope();
+      restoringView=retry;
+      message(portalStatus,'無法讀取這家商家的技師，請按「重新整理權限」再試。',true);
+      paintTechnicians();
+      return;
+    }
+    const list=selectedRoster||rosters[0];
     if(scope?.tech&&!rosters.some(x=>x.business===scope.store.business&&x.technicians?.some(t=>t.technicianId===scope.tech.technicianId)))clearScope();
-    const tech=list?.technicians?.find(x=>scope?.tech&&x.technicianId===scope.tech.technicianId&&scope.store.business===list.business)||
+    // A remembered choice is not a grant. Resolve it against this store's new roster.
+    const restored=preferred&&list?.business===preferred.business&&
+      list.technicians?.find(row=>row.technicianId===preferred.technicianId);
+    const tech=list?.technicians?.find(x=>scope?.tech&&x.technicianId===scope.tech.technicianId&&scope.store.business===list.business)||restored||
      window.FrontdeskTechnicianTabs.ordered(list)[0];
+    if(preferred&&!restored){
+      restoringView=null;
+      message(portalStatus,tech?'原技師已不在名單，已改選目前可用的技師。':'目前沒有可選的技師，請重新整理權限。',true);
+    }
     const watchingNotifyOnly=scope?.store.canNotify===true&&!canRead(scope.store);
-    if(tech&&!scope?.tech&&!watchingNotifyOnly)selectStore(list.business,{...tech,business:list.business,key:window.FrontdeskTechnicianTabs.key(list.business,tech.technicianId)});
+    if(tech&&!scope?.tech&&!watchingNotifyOnly)selectStore(list.business,
+      {...tech,business:list.business,key:window.FrontdeskTechnicianTabs.key(list.business,tech.technicianId)},
+      restored?preferred.view:undefined);
     if(!scope?.tech&&!watchingNotifyOnly)tabAlert?.clear();
     paintTechnicians();
   }
@@ -428,7 +488,7 @@
     });
   }
 
-  function selectStore(business,tech=null) {
+  function selectStore(business,tech=null,preferredView) {
     if(idleVersion===2&&routedBusiness!==(business||null)){
       if(routedSelecting){routedQueued={business,tech};return;}
       if(business&&(!stores.has(business)||staff?.status!=='approved'))return;
@@ -445,9 +505,9 @@
       });
       return;
     }
-    openSelectedStore(business,tech);
+    openSelectedStore(business,tech,preferredView);
   }
-  function openSelectedStore(business,tech=null) {
+  function openSelectedStore(business,tech=null,preferredView) {
     const store = stores.get(business);
     const approved = !!store && staff?.status === 'approved';
     const eligible = approved && canRead(store) && (!technicianWorkspace || !!tech);
@@ -460,9 +520,12 @@
     scopeNote.hidden = false;
     scopeNote.textContent = store.name + '：' + permissions.join('、') +
       (canRead(store) ? '。' : '，不開放查看或處理預約。');
+    const supported=tech?['new','modification','confirmed']:['pending','confirmed'];
+    const bookingView=supported.includes(preferredView)?preferredView:
+      tech?window.FrontdeskTechnicianTabs.firstView(tech):'pending';
     const active = { store, controller: new AbortController(), readSeq: 0,
       rejectionSettings: {}, conflictCadence: null, writes: new Set(), verifyingNotification: false,
-      tech,bookingView:tech?window.FrontdeskTechnicianTabs.firstView(tech):'pending', page: { index: 0, cursors: [null], next: null, loading: false } };
+      tech,bookingView, page: { index: 0, cursors: [null], next: null, loading: false } };
     scope = active;
     if (store.canNotify) {
       notificationPanel.hidden = false;
@@ -501,10 +564,22 @@
     if (!idToken) { await start(); return; }
     const marker = portalEpoch, denialMarker = accessDenialEpoch, readGeneration = reentryGeneration;
     const draftScope = preserveActiveDraft && (editing || reviewDialog.open) ? scope : null;
+    // Keep only the selection while clearing the old queue. Never carry rows,
+    // cursors, pending writes or drafts across an access check.
+    if(!selection&&!scope&&restoringView&&!preserveStatus){
+      selection=restoringView.business;
+      if(!reviewBusiness)reviewBusiness=selection;
+    }
+    const interrupted=!scope&&restoringView?.business===selection?restoringView:null;
+    const preference=draftScope?null:(currentViewPreference(selection)||interrupted);
+    const token=idToken;
     let recheckAfterDenial = false;
     portalBusy = true;
     refreshPortal.disabled = true;
-    if (!draftScope) clearPortal(true);
+    if (!draftScope) {
+      clearPortal(true);
+      restoringView=preference;
+    }
     if (!preserveStatus) message(portalStatus, '正在確認共用櫃檯資格及商家權限…');
     try {
       const data = await reviewEntry(reviewBusiness);
@@ -529,12 +604,15 @@
         clearPortal();
         if(redirectToReviewDestination(data))return;
       }
-      renderPortal(data, currentSelection);
+      const sameStaff=token===idToken&&data?.staff?.status==='approved'&&
+        preference?.staffId===data.staff.id&&preference?.staffName===data.staff.displayName;
+      renderPortal(data,currentSelection,sameStaff?preference:null);
     } catch (error) {
       if (marker === portalEpoch&&(readGeneration===reentryGeneration||error.status===401||error.status===403)) {
+        const retryBusiness = draftScope ? scope?.store.business : selection;
         if (draftScope) clearPortal();
         else tabAlert?.clear();
-        handlePortalError(error);
+        handleAccessReadError(error, token === idToken && denialMarker === accessDenialEpoch ? retryBusiness : '');
       }
     } finally {
       if (marker === portalEpoch) {
@@ -673,7 +751,7 @@
       renderPortal(data, requestedBusiness);
       autoApply = data.staff === null;
     } catch (error) {
-      if (marker === portalEpoch) handlePortalError(error);
+      if (marker === portalEpoch) handleAccessReadError(error, requestedBusiness);
     } finally {
       if (marker === portalEpoch) {
         portalBusy = false;

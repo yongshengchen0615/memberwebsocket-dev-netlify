@@ -43,6 +43,7 @@
     if (tier.privileges && typeof tier.privileges === 'object') {
       // An unset (0) privilege is not a benefit to advertise.
       const perks = tier.privileges;
+      const friendRate = Number(perks.friendBookingBonusPercent);
       const rows = [
         ['集點卡券每日最多使用', Number(perks.pointTicketsPerUse), ' 張', ''],
         ['活動券每日最多使用', Number(perks.eventTicketsPerDay), ' 張', ''],
@@ -50,15 +51,15 @@
         ...(perks.minOnlineBookingDays == null ? [] : [['最少提前預約', Number(perks.minOnlineBookingDays), ' 天', '']]),
         ['會員活動服務時數加成', Number(perks.activityBonusPercent), '%', '+',
           '完成符合會員活動條件的預約後，依你的階級比例加贈服務時數。以結算時計入的服務分鐘數乘上比例，四捨五入到整分鐘；同一筆預約不因符合多個活動而重複加成。'],
-        ['好友預約服務時數加成', Number(perks.friendBookingBonusPercent), '%', '+',
-          '好友在成為好友後，自行線上預約並完成符合條件的服務，推薦人才會獲得時數加成。以好友結算時計入的服務分鐘數乘上推薦人的階級比例，不滿一分鐘的部分不計。'],
-        ['好友同行服務時數加成', Number(perks.companionBookingBonusPercent), '%', '+',
-          '本人預約並完成活動專屬技師服務，且同行好友實際完成符合條件的服務，依本人當時階級比例計算加成。'],
+        ['回饋好友時數', friendRate, '%', '+',
+          `不論誰邀請誰，會員本人預約活動專屬技師並完成合格服務後，同店所有有效好友都按各自的階級比例獲得時數，不足 1 分鐘不計。好友關係須在預約前成立，結算時仍有效。例如好友完成 60 分鐘的合格服務，按本階級的 ${friendRate}% 可得 ${Math.floor(60 * friendRate / 100)} 分鐘。`],
+        ['好友同行加贈時數', Number(perks.companionBookingBonusPercent), '%', '+',
+          '你須是第一位預約人，本人預約活動專屬技師並完成合格服務。第二位起只計有效好友實際完成服務的分鐘數，依你的階級比例加贈給你。'],
         ['會員活動額外獎勵點數', Number(perks.activityBonusPoints), ' 點', '+']
       ].filter(([label, value]) => Number.isInteger(value) && (value > 0 || label === '最少提前預約'));
       if (rows.length > 0) {
         const group = element('section', 'member-monthly-privilege-group');
-        group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));
+        group.append(element('h5', 'member-monthly-privilege-title', '會員專屬禮遇'));
         const list = element('dl', 'member-monthly-privilege-grid');
         for (const [label, value, unit, prefix, explanation] of rows) {
           const item = element('div', 'member-monthly-privilege-item');

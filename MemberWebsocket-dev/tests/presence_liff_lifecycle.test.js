@@ -120,3 +120,16 @@ for (const [surface, file] of [
     assert.equal(payload.business, 'shop-a'); assert.equal(payload.idToken, 'test-line-id-token');
   });
 }
+
+test('AC449-read-06 two simultaneous activity tab reads use the original event channel and one calendar request',async()=>{
+ const ctx = createWebViewHarness('member-system.js',true);
+ const read = () => ctx.window.MemberSystem.request(config,'event','synthetic-id','user.event.member-activities');
+ await Promise.all([read(),read()]);
+ assert.equal(ctx.fetches.length,1);
+ const {url,options}=ctx.fetches[0];
+ assert.equal(url,config.memberCalendarFunctionUrl);
+ const body=JSON.parse(options.body);
+ assert.equal(body.business,'shop-a');
+ assert.equal(body.action,'user.event.member-activities');
+ assert.equal(body.clientType,'event');
+});

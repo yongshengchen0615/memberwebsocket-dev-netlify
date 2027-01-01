@@ -397,7 +397,16 @@
     "20261229121400_line513_direct_recheck.sql",
     "20261229141600_line516_scheduled_windows.sql",
     "20261229143000_line516_relay_cycle_recheck.sql",
-    "20261229162000_line513_room_scan.sql"
+    "20261229162000_line513_room_scan.sql",
+    "20261230031500_line513_bounded_room_recheck.sql",
+    "20261230061000_line519_frontdesk_handoff.sql",
+    "20261230091500_line519_verified_handoff.sql",
+    "20261230105000_line513_skip_reviewed_replies.sql",
+    "20261230125200_line513_scheduled_desk_start.sql",
+    "20261230141800_line513_message_backtracking.sql",
+    "20261231012300_line513_pending_notice.sql",
+    "20261231034000_line513_relay_only.sql",
+    "20261231053844_line513_forwarding_only.sql"
   ],
   "testingOnlyFunctions": ["mobilerun-booking-relay"],
   "functions": [

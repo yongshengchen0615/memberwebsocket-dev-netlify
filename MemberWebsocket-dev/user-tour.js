@@ -8,7 +8,7 @@
       { selector: '#profileForm', title: '先完成會員資料', description: '首次加入會員需要填寫基本資料並同意目前版本的會員條款。這些資料會用於會員識別、聯絡與預約。' },
       { selector: '#profileSurname', title: '填寫姓氏', description: '姓氏會和稱謂組合成預約稱呼，例如「王先生」。' },
       { selector: '#profileSalutation', title: '選擇稱謂', description: '請選擇先生或小姐；之後仍可在會員卡的個人資料中修改。' },
-      { selector: '#profileBirthdayPickerButton', title: '設定生日', description: '點擊生日欄位後，在同一個視窗選擇完整的年月日。' },
+      { selector: '#profileBirthdayPickerButton', title: '生日（選填）', description: '生日選填。填寫月、日後，才可參加壽星活動或享生日優惠。' },
       { selector: '#profilePhone', title: '填寫聯絡電話', description: '電話會作為會員聯絡與預約資料，送出前請再次確認。' },
       { selector: '#profileSetupView .terms-box', title: '閱讀並同意會員條款', description: '請先閱讀管理員目前發佈的使用同意與免責聲明，再勾選同意。' },
       { selector: '#saveProfileButton', title: '完成加入會員', description: '資料確認無誤後送出。加入成功後會開啟會員卡。' },
@@ -160,6 +160,8 @@
     session.ending=true;
     const same=restore&&nativePageValid(session);
     session.observer?.disconnect();
+    session.events.abort();
+    clearNativeStep(session);
     for(const adapter of session.adapters) adapter.api.stop(same);
     session.hint.remove();
     nativePage=null;
@@ -179,8 +181,169 @@
       if(!nativePageValid(session)){stopNativePage(false);return;}
       for(const adapter of session.adapters)if(!adapter.api.active())adapter.api.start(()=>nativePageValid(session));
       session.refreshing=false;
+      showNativeStep(session);
     });
   }
+  // The existing controls and their adapters own progress. A hint never clicks,
+  // fills a field or authorizes an action. Skip unavailable controls on redraw.
+  function nativeStep(session) {
+    const visible=selector=>Array.from(document.querySelectorAll(selector)).find(el=>
+      !el.disabled && visiblePracticeElement(el) && el.getClientRects().length);
+    const first=(...choices)=>choices.find(([target])=>target);
+    const {surface,adapters,done}=session;
+    const [primary,secondary]=adapters.map(adapter=>adapter.api.active());
+    const chooseBooking=()=>{
+      const choice=visible('[data-ticket-booking-choice] select');
+      return [choice && !choice.value && choice.options.length>1 && choice,'選擇這次要使用的已確認預約。'];
+    };
+    for (const {api} of adapters) {
+      const step=api.active() && api.practiceStep?.();
+      if (step) {
+        const [id,copy]=step;
+        if (id==='closeAllProfileEditButton'||id==='pointTransferClose') done.add(id);
+        return [visible('#'+id),copy];
+      }
+    }
+    if (surface==='member' && secondary && visible('#memberFriendsModal')) {
+      const code=visible('#friendLookupCode');
+      const invited=visible('#memberFriendList [data-member-code="PRACTICE-NEW"]');
+      if (invited) done.add('friends');
+      const manage=visible('#memberFriendList [data-operation]');
+      return first(
+        [visible('#confirmFriendRequest'),'第 3 步・核對練習好友後送出邀請。一般邀請需對方接受。'],
+        [code?.value.trim().toUpperCase()==='PRACTICE-NEW' && visible('#friendLookupSubmit'),'第 2 步・按「查找好友」確認編號。'],
+        [!code?.value && invited && manage,'查看好友與邀請。可練習接受、封鎖或移除，不影響真實好友。'],
+        [code,'第 1 步・在好友編號輸入 PRACTICE-NEW，練習查找好友。']);
+    }
+    if (surface==='points' && secondary && visible('#ticketBatchModal')) {
+      const confirm=visible('.ticket-batch-confirm');
+      if (confirm?.dataset.mode==='close') {
+        done.add('redeem');
+        return [confirm,'模擬使用完成。關閉後查看原本的點數。'];
+      }
+      return first(chooseBooking(),[confirm,'核對票券、預約與點數，確認模擬使用。'],
+        [visible('[data-live-location-button]'),'練習檢查指定地點，不會讀取實際位置。'],
+        [visible('.ticket-batch-cancel'),'目前無法使用。請核對預約及使用條件，或取消返回。']);
+    }
+    if (surface==='event' && primary && visible('#ticketModal')) {
+      const close=visible('#closeTicketModal');
+      const friend=visible('#ticketTransferFriendSelect');
+      if (visible('#ticketModalResult .ticket-success')) {
+        done.add(close?.closest('#ticketModal')?.dataset.ticketMode);
+        return [close,'模擬完成。請關閉票券詳情，原票券仍保留。'];
+      }
+      return first(
+        [visible('#ticketTransferButton'),'第 2 步・核對好友和票券，按確認轉贈並完成模擬確認。'],
+        [friend,'第 1 步・選擇練習好友，真實轉贈後無法撤銷。'],
+        chooseBooking(),[visible('#ticketModalAction'),'核對票券與使用條件，再按下方按鈕完成模擬確認。'],
+        [visible('#ticketModalLocationButton'),'按下按鈕模擬檢查使用地點，不會讀取實際位置。'],
+        [close,'請查看使用條件。沒有符合條件的操作時，關閉後選擇其他票券。']);
+    }
+    // A selection the member just made takes priority over optional reading.
+    if (surface==='points' && secondary) {
+      const use=visible('.ticket-overview-use');
+      if (use) return [use,'點選「使用已選票券」，再核對預約和點數。'];
+    }
+    const tickets=surface==='points'?secondary:surface==='event' && primary;
+    const cancel=tickets && visible('.ticket-reservation-cancel');
+    if (cancel) return [cancel,'按取消並核對這張票券。只模擬取消選用，不會取消預約。'];
+    const reservation=[tickets && visible('.ticket-reservation-disclosure:not([open]) > summary'),
+      '展開預約使用明細，查看這張票券的預約及快照狀態。'];
+    const tier=window.MemberMonthlyTierBenefits && visible('[data-member-monthly-tier-widget] > summary');
+    if (tier && !done.has('tier')) {
+      if (!tier.parentElement.open) return [tier,'展開本月階級優惠，查看本店目前提供的內容。'];
+      const tab=visible('[data-member-monthly-tier-tabs] [data-tier-key][aria-pressed="false"]');
+      if (tab) return [tab,'選擇其他階級，比較當月的票券和活動。'];
+      if (visible('[data-member-monthly-tier-tabs] [aria-pressed="true"]')) done.add('tier');
+    }
+    if (surface==='member') {
+      const edit=[primary && visible('#editAllProfileButton'),'開啟修改會員資料，在原欄位練習修改示例。'];
+      const friends=[secondary && visible('#openMemberFriends'),'開啟好友中心，練習查找好友及管理邀請。'];
+      return first(!done.has('closeAllProfileEditButton')?edit:[],
+        !done.has('friends')?friends:[],
+        [visible('#memberReceivedBookingHistory:not([open]) > summary'),'展開過往受預約紀錄，核對日期和服務。']);
+    }
+    if (surface==='points') {
+      return first(
+        [primary && !done.has('pointTransferClose') && visible('#pointTransferButton'),'查看這張卡的可用點數，按「點數轉贈」練習轉給好友。'],
+        [secondary && !done.has('redeem') && visible('[data-ticket-select]'),'勾選可使用的票券，查看所需點數。'],
+        reservation,[visible('#ticketHistoryDisclosure:not([open]) > summary'),'展開票券使用紀錄，查看已經使用過的票券。']);
+    }
+    const panel=visible('#memberOfferTabs [role="tabpanel"]');
+    if (panel && ui.view.dataset.offerMode==='calendar') {
+      return [panel,'查看會員活動的日期、適用條件與所需階級。'];
+    }
+    if (!primary && panel && visible('#emptyView')) {
+      return [visible('#memberOfferTabs [role="tab"][aria-selected="false"]'),'點選「會員活動」，查看活動內容與參加條件。'];
+    }
+    return first(
+      [primary && !done.has('use') && visible('#eventList [data-ticket-action="use"], #eventList [data-ticket-action="bind-booking"]'),'開啟可用票券，依使用條件練習核對或綁定預約。'],
+      [primary && !done.has('transfer') && visible('#eventList [data-ticket-action="transfer"]'),'點選轉贈，練習選擇收件好友。'],
+      reservation,[primary && visible('#usedTicketHistoryDisclosure:not([open]) > summary'),'展開使用紀錄，查看已使用票券的日期和內容。'],
+      [primary && visible('.event-history-button, #eventList [data-ticket-action="details"]'),'開啟票券詳情，查看發放條件、使用期限與紀錄。']);
+  }
+
+  // Signup, calendar and the other native adapters keep their own lifetime.
+  // Share only the marker. Leave pre-existing validation descriptions intact.
+  function markPracticeTarget(session,target,descriptionId='memberTourDescription') {
+    const previous=session.guideTarget;
+    if (previous===target && target?.isConnected) return;
+    if (previous) {
+      previous.removeAttribute('data-native-practice-target');
+      if (session.guideDescription) {
+        const ids=(previous.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id && id!==session.guideDescription);
+        if (ids.length) previous.setAttribute('aria-describedby',ids.join(' '));
+        else previous.removeAttribute('aria-describedby');
+      }
+    }
+    session.guideTarget=null;
+    session.guideDescription=null;
+    if (!target?.isConnected || target.disabled || !visiblePracticeElement(target)) return;
+    session.guideTarget=target;
+    target.dataset.nativePracticeTarget='true';
+    const existing=target.getAttribute('aria-describedby')||'';
+    if (!existing.split(/\s+/).includes(descriptionId)) {
+      session.guideDescription=descriptionId;
+      target.setAttribute('aria-describedby',[existing,descriptionId].filter(Boolean).join(' '));
+    }
+  }
+
+  function clearNativeStep(session) {
+    markPracticeTarget(session,null);
+    session.step.remove();
+  }
+
+  const practiceIntro='請依照外框旁的提示操作。所有結果皆為模擬，不會送出真實資料。';
+  function showNativeStep(session) {
+    if (nativePage!==session || session.ending || !nativePageValid(session)) return;
+    if (session.surface==='event') {
+      // Ticket practice locks the panel. An empty wallet has no such lock.
+      const mode=ui.view.dataset.offerMode;
+      let intro=practiceIntro;
+      if (mode==='calendar' || mode==='events') {
+        if (session.adapters[0].api.active()) {
+          intro+=mode==='calendar'?'結束教學後可切換到「優惠券」。':'結束教學後可切換到「會員活動」。';
+        } else if (ui.view.querySelector('#emptyView:not(.hidden)')) {
+          intro+='目前沒有票券，可直接切換分頁查看會員活動。';
+        }
+      }
+      const message=session.hint.querySelector('p');
+      if (message.textContent!==intro) message.textContent=intro;
+    }
+    const [target,copy]=nativeStep(session)||[];
+    const anchor=target?.closest('label,.profile-edit-modal-actions,.ticket-batch-actions,.point-transfer-heading,.ticket-modal-topline,.profile-edit-modal-heading,.event-ticket-action-buttons,.ticket-overview-toolbar,.member-ticket-footer,.member-friend-actions,[data-member-monthly-tier-tabs],.offer-entry-tabs') ||
+      (target?.tagName==='SUMMARY'?target.parentElement:target);
+    const {step,hint}=session;
+    const text=copy || (session.done.size?'已練習目前可用的操作。可重看或結束教學，原資料不會變更。'
+      :'目前沒有可練習的操作。請確認會員資格與本店開放的功能，或結束教學。');
+    const place=anchor || hint.querySelector('button');
+    if (session.guideTarget===(target||null) && step.textContent===text && step.nextElementSibling===place) return;
+    clearNativeStep(session);
+    step.textContent=text;
+    place.before(step);
+    markPracticeTarget(session,target,step.id);
+  }
+
   function beginNativePage(trigger,grant) {
     if(nativePage)return true;
     if(!verifiedIdentity||verifiedScope!==currentScope())return false;
@@ -195,23 +358,37 @@
     if(adapters.some(({api})=>api.canEnter?.()===false)){window.alert?.('請先完成或關閉目前操作，再開啟使用教學；原資料及草稿不會變更。');return false;}
     const hint=document.createElement('aside');hint.id='nativePagePracticeNotice';hint.className='member-native-inline member-tour-dialog';hint.setAttribute('role','region');hint.setAttribute('aria-label','使用教學');
     const title=document.createElement('h2');title.textContent='使用教學・練習模式';
-    const copy=document.createElement('p');copy.textContent='依序在原頁面練習。符合資格的操作才會開放，所有結果皆為模擬，不會送出真實資料。';
-    const steps={
-      member:['查看會員卡、升等進度；展開本月優惠及過往受預約紀錄。','點選「一次修改會員資料」，完成必要資料及驗證，再確認修改。','開啟好友中心，查找練習好友，操作邀請及好友管理。'],
-      points:['切換集點卡，查看點數、優惠及使用紀錄。','點選點數轉贈，選擇練習收件人、輸入點數、核對後送出。','勾選可用票券，依原畫面選擇預約、完成必要定位及確認使用。','有已選用的預約票券時，展開紀錄並練習取消。'],
-      event:['展開本月優惠，查看活動詳情及使用紀錄。','開啟適用票券，選擇練習好友並確認轉贈。','選擇符合條件的預約，依原畫面完成綁定或必要定位並確認使用。','有已選用的預約票券時，展開紀錄並練習取消。'],
-    };
-    const list=document.createElement('ol');for(const step of steps[surface]){const item=document.createElement('li');item.textContent=step;list.append(item);}
-    const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,list,exit);
-    const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,adapters,refreshing:false,ending:false,tierView:captureNativeTierView(ui.view),originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
+    const copy=document.createElement('p');
+    copy.textContent=practiceIntro;
+    const step=document.createElement('p');
+    step.id='nativePracticeStep';
+    step.setAttribute('role','status');
+    step.setAttribute('aria-atomic','true');
+    const events=new AbortController();
+    const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePage());hint.append(title,copy,exit);
+    const session={surface,grant,identity:verifiedIdentity,scope:verifiedScope,trigger,hint,step,events,done:new Set(),adapters,refreshing:false,ending:false,tierView:captureNativeTierView(ui.view),originalCard:ui.view.querySelector('#cardTabs button[aria-selected="true"]')?.dataset.cardId,disclosures:[...ui.view.querySelectorAll('details')].map(node=>[node,node.open])};nativePage=session;
     ui.view.prepend(hint);
     for(const adapter of adapters)adapter.api.start(()=>nativePageValid(session));
-    const guard=()=>{
+    const update=()=>{
       if(!nativePageValid(session))stopNativePage(false);
+      else showNativeStep(session);
     };
-    session.observer=new MutationObserver(guard);
-    session.observer.observe(ui.view,{attributes:true,attributeFilter:['class','hidden','data-member-allowed'],subtree:true});
-    title.tabIndex=-1;title.focus({preventScroll:true});return true;
+    // The original dialogs may live outside the page, and the friend picker
+    // is mounted separately. Observe changes only during this practice.
+    session.observer=new MutationObserver(records=>{
+      if (records.some(record=>record.target!==step && (record.type==='attributes' ||
+        [...record.addedNodes,...record.removedNodes].some(node=>node!==step)))) update();
+    });
+    session.observer.observe(document.body,{attributes:true,attributeFilter:['class','hidden','disabled','open','data-member-allowed'],childList:true,subtree:true});
+    const follow=event=>{
+      if (event.type==='click' && event.target.closest?.('[data-member-monthly-tier-tabs] button:not(:disabled)')) session.done.add('tier');
+      queueMicrotask(()=>{ if (nativePage===session && !session.ending) update(); });
+    };
+    for (const type of ['click','input','change','submit','toggle'])
+      document.addEventListener(type,follow,{capture:true,signal:events.signal});
+    title.tabIndex=-1;title.focus({preventScroll:true});
+    update();
+    return true;
   }
   function guardNativePage(event) {
     const session=nativePage;if(!session)return;
@@ -227,7 +404,7 @@
     if(event.type==='click')trackNativeTierView(session.tierView,target);
   }
   window.NativePagePractice=Object.freeze({
-    active:()=>Boolean(nativePage),refresh:refreshNativePage,
+    active:()=>Boolean(nativePage),refresh:refreshNativePage,markPracticeTarget,
     captureTierView:captureNativeTierView,trackTierView:trackNativeTierView,restoreTierView:restoreNativeTierView,
   });
 
@@ -545,7 +722,6 @@
       case 'tiers': return visible('[data-member-monthly-tier-widget] > summary');
       case 'tierProgress': return visible('#membershipProgress');
       case 'setupOtp': return visible('#profilePhoneVerification');
-      case 'birthdayRequired': return Boolean(document.getElementById(activeSurface==='memberSetup'?'profileBirthday':'allProfileBirthday')?.required);
       case 'profileEdit': return visible('#editAllProfileButton:enabled');
       case 'receivedHistory': return visible('#memberReceivedBookingHistory > summary');
       case 'bookingBlocked': return visible('#bookingRestrictionNotice,#bookingPendingLimitNotice');

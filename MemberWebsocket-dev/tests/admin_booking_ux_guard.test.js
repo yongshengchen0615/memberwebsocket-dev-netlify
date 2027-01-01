@@ -148,3 +148,25 @@ test('AC-006: non-booking writes share the admin Loading while background reads 
   h.pending[2].resolve({ok:true});await platform;
   assert.equal(h.elements.get('adminBookingPendingOverlay').hidden,true);
 });
+
+test('#449 reward feedback covers both merchant and native writes while leaving reads unblocked', async () => {
+  for (const [endpoint, identity] of [['api', { clientType: 'admin' }], ['platform-api', { surface: 'admin' }]]) {
+    const h = harness();
+    const post = action => h.win.fetch('/functions/v1/' + endpoint, { body: JSON.stringify({ ...identity, action }) });
+    const read = post('admin.membership-rewards.get');
+    assert.equal(h.elements.get('adminBookingPendingOverlay'), undefined);
+    h.pending[0].resolve({ ok: true });
+    await read;
+    const save = post('admin.membership-rewards.save');
+    const screen = h.elements.get('adminBookingPendingOverlay');
+    assert.equal(screen?.hidden, false);
+    assert.match(screen.textContent, /會員獎勵/);
+    h.pending[1].resolve({ ok: true });
+    await save;
+    assert.equal(screen.hidden, true);
+    const booking = h.win.fetch('/functions/v1/api', { body: JSON.stringify({ clientType: 'admin', action: 'admin.booking.status.update' }) });
+    assert.match(screen.textContent, /預約操作/);
+    h.pending[2].resolve({ ok: true });
+    await booking;
+  }
+});

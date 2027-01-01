@@ -1583,10 +1583,171 @@ test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filt
  await expect(page.locator('#frontdeskBookingPages')).toBeHidden();
 });
 
+for(const width of [320,390,768,1280])for(const colorScheme of ['light','dark'])test('AC510-LOAD '+width+' '+colorScheme+' keeps the status picker unavailable until the authorized page is ready',async({page})=>{
+ await page.setViewportSize({width,height:660});
+ await page.emulateMedia({colorScheme});
+ const calls=[],errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ const booking={id:'30000000-0000-4000-8000-000000000001',status:'confirmed',updatedAt:'2099-01-01T01:00:00+08:00',
+  bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'測試會員',
+  participants:[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]}]};
+ let release,hold;
+ function pause(action){
+  const waiting=new Promise(resolve=>{release=resolve;});
+  return new Promise(resolve=>{hold={action,started:resolve,waiting};});
+ }
+ const first=pause('frontdesk.bookings');
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const p=route.request().postDataJSON();
+  calls.push(p.action);
+  if(p.action===hold?.action){
+   const gate=hold;hold=null;gate.started();await gate.waiting;
+  }
+  let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.source.stores')data={stores:[]};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
+  else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(p.action==='frontdesk.bookings')data={bookings:[]};
+  else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ const picker=page.getByRole('combobox',{name:'預約清單狀態'});
+ const pending=()=>calls.filter(a=>a==='frontdesk.bookings').length;
+ const confirmed=()=>calls.filter(a=>a==='frontdesk.booking.edit.list').length;
+ try{
+  await page.goto(base+'/frontdesk/?business=shop-a');
+  await first;
+  await expect(picker).toBeVisible();
+  // Exercise the original failure before releasing the response, without racing a timer.
+  if(await picker.isEnabled())await picker.selectOption('confirmed');
+  expect({disabled:await picker.isDisabled(),view:await picker.inputValue(),reads:confirmed()})
+   .toEqual({disabled:true,view:'pending',reads:0});
+  await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+  const visual=await picker.evaluate(el=>{
+   const style=getComputedStyle(el),box=el.getBoundingClientRect();
+   const luminance=color=>{
+    const [r,g,b]=color.match(/[0-9.]+/g).slice(0,3).map(value=>Number(value)/255)
+     .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return .2126*r+.7152*g+.0722*b;
+   };
+   const fg=luminance(style.color),bg=luminance(style.backgroundColor);
+   return {height:box.height,inView:box.left>=0&&box.right<=innerWidth,
+    contrast:(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05),border:style.borderTopStyle,opacity:style.opacity};
+  });
+  expect(visual).toMatchObject({border:'dashed',inView:true,opacity:'1'});
+  expect(visual.height).toBeGreaterThanOrEqual(44);
+  expect(visual.contrast).toBeGreaterThanOrEqual(4.5);
+  release();
+  // Hold the lightweight revision probe, then the actual list read separately.
+  // A probe must allow keyboard focus. Reloading temporarily fences it and returns it.
+  await pause('frontdesk.sync.status');
+  await expect(picker).toBeEnabled();
+  await picker.focus();
+  await expect(picker).toBeFocused();
+  release();
+  await pause('frontdesk.bookings');
+  expect(await picker.isDisabled()).toBe(true);
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(picker).toBeFocused();
+  const loading=pause('frontdesk.booking.edit.list');
+  await picker.selectOption('confirmed');
+  await loading;
+  await expect(picker).toBeDisabled();
+  await expect(picker).toHaveValue('confirmed');
+  // An already dispatched second change cannot replace the in-flight selection.
+  await picker.evaluate(el=>{el.value='pending';el.dispatchEvent(new Event('change',{bubbles:true}));});
+  await expect(picker).toHaveValue('confirmed');
+  expect(confirmed()).toBe(1);
+  const alternate=page.locator('#account summary');
+  if(colorScheme==='dark'){
+   await alternate.focus();
+   await expect(alternate).toBeFocused();
+  }
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(colorScheme==='dark'?alternate:picker).toBeFocused();
+  const modify=page.getByRole('button',{name:'修改預約',exact:true});
+  await expect(modify).toBeEnabled();
+  const pendingBefore=pending();
+  const refresh=pause('frontdesk.booking.edit.list');
+  await page.locator('#refresh').click();
+  await refresh;
+  await expect(picker).toBeDisabled();
+  await expect(picker).toHaveValue('confirmed');
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(modify).toBeEnabled();
+  expect(pending()).toBe(pendingBefore);
+  expect(calls.filter(a=>/\.(save|update)$/.test(a))).toEqual([]);
+  expect(errors).toEqual([]);
+ }finally{release();}
+});
+
+for(const source of ['revision','permission','retry'])test('AC510-SYNC '+source+' reload fences the picker until a fresh page arrives',async({page})=>{
+ let release,loaded,reads=0;
+ const response=new Promise(resolve=>{release=resolve;});
+ const waiting=new Promise(resolve=>{loaded=resolve;});
+ const cursor={id:'10000000-0000-4000-8000-000000000050',startAt:'2099-01-02T10:00:00'};
+ const cursors=[];
+ const flags=()=>({allowConfirmedBookings:source!=='permission'||reads===0,allowModificationReview:true});
+ const calls=[];
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const {action}=route.request().postDataJSON();calls.push(action);
+  let data;
+  if(action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(action==='frontdesk.source.stores')data={stores:[]};
+  else if(action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review',...flags()}};
+  else if(action==='frontdesk.sync.status')data={revision:'2',bookingViews:flags()};
+  else if(action==='frontdesk.bookings'){
+   reads++;
+   if(source==='retry'&&reads===1)return route.fulfill({status:503,json:{ok:false,error:{code:'TEMPORARY',message:'清單暫時無法載入'}}});
+   if(reads===2){loaded();await response;}
+   const {cursor:requested}=route.request().postDataJSON();
+   if(requested)cursors.push(requested);
+   data={bookings:[],nextCursor:source==='retry'&&!requested?cursor:null};
+  }else throw Error(action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ try{
+  await page.goto(base+'/frontdesk/?business=shop-a');
+  const picker=page.locator('#frontdeskBookingView');
+  if(source==='retry'){
+   await expect(page.locator('#status')).toContainText('清單暫時無法載入');
+   expect(await picker.isDisabled()).toBe(true);
+   await expect(page.locator('#status')).toContainText('重新整理');
+   await page.locator('#refresh').click();
+  }
+  await waiting;
+  await expect(picker).toBeVisible();
+  expect(await picker.isDisabled()).toBe(true);
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(picker).toHaveValue('pending');
+  expect(await picker.locator('option[value=confirmed]').evaluate(o=>o.hidden)).toBe(source==='permission');
+  if(source==='retry'){
+   await expect.poll(()=>calls.includes('frontdesk.sync.status')).toBe(true);
+   await page.getByRole('button',{name:'載入更多'}).click();
+   await expect(page.locator('#frontdeskBookingPageNumber')).toHaveText('第 2 頁');
+   expect(cursors).toEqual([cursor]);
+   await page.getByRole('button',{name:'上一頁'}).click();
+   await expect(page.locator('#frontdeskBookingPageNumber')).toHaveText('第 1 頁');
+   await expect(picker).toBeEnabled();
+  }
+  expect(calls.some(a=>/edit\.list|\.(save|update)$/.test(a))).toBe(false);
+ }finally{release();}
+});
+
 test.describe('touch-enabled date widths',()=>{
  test.use({hasTouch:true});
 for(const width of [320,390,768]) {
-test('date width '+width+' frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
+test('date width '+width+' frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page,browserName})=>{
  await page.setViewportSize({width,height:520});
  const id='30000000-0000-4000-8000-000000000001',version='2099-01-01T01:00:00+08:00',calls=[];
  let lose=true;
@@ -1695,6 +1856,7 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(form.getByText('這是加購項目，請先選擇一項一般服務。')).toBeVisible();
  await openCategory(available,'身體');
  await form.getByRole('button',{name:/^(增加|移除) 身體指壓$/}).click();
+ await expect(current.locator('[data-edit-service=service-new]')).toHaveAttribute('aria-pressed','true');
  await openCategory(available,'腳底');
  await form.getByRole('button',{name:/^(增加|移除) 腳底按摩$/}).click();
  await repeated.click();
@@ -1722,13 +1884,25 @@ test('date width '+width+' frontdesk edits a confirmed booking, preserving the s
  await expect(serviceArea.getByRole('region',{name:'腳底服務'}).locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
  await openCategory(serviceArea,'腳底');
  await expect(serviceArea.getByRole('button',{name:/^(增加|移除) 腳底按摩$/})).toBeVisible();
- await body.evaluate(el=>{
+ // Firefox caps a wheel event at less than one scrollport. A tall expanded
+ // section cannot be skipped from its top in one event there. Start with its
+ // trailing edge visible and prove that the single wheel actually crosses it.
+ const beforeWheel=await body.evaluate((el,engine)=>{
   const section=el.querySelector('[data-edit-person="1"] [data-edit-required="service"]');
-  el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().top-el.getBoundingClientRect().top-22);
- });
+  const edge=el.getBoundingClientRect().top+el.clientTop;
+  if(engine==='firefox')el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().bottom-edge-el.clientHeight*.60);
+  else el.scrollTop=Math.max(0,el.scrollTop+section.getBoundingClientRect().top-el.getBoundingClientRect().top-22);
+  const distance=()=>section.getBoundingClientRect().bottom-edge;
+  el.serviceCrossing=[];
+  el.addEventListener('scroll',()=>el.serviceCrossing.push(distance()),{passive:true});
+  return distance();
+ },browserName);
+ expect(beforeWheel).toBeGreaterThan(100);
+ await expect(serviceArea).not.toHaveClass(/booking-required-field-outline/);
  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
  await page.mouse.wheel(0,1200);
  await expect(serviceArea).toHaveClass(/booking-required-field-outline/);
+ expect(await body.evaluate(el=>el.serviceCrossing.some(offset=>offset<=1))).toBe(true);
  expect(calls.filter(x=>x.action==='frontdesk.booking.edit.slots')).toHaveLength(0);
  await extra.getByRole('button',{name:/^(增加|移除) 腳底按摩$/}).click();
  await form.getByRole('button',{name:'查看可預約時段'}).click();
@@ -2319,9 +2493,12 @@ for(const adopted of [false,true])test(
   await expect(page.locator('#bookings')).not.toContainText('受保護預約',{timeout:2000});
   await expect(tab).toBeHidden();
   await expect.poll(()=>bootstrapCount).toBeGreaterThan(old);
+  // AC510: other visible states cannot be activated until the new grants load.
+  expect(await tabs.locator('[data-view=modification]').isDisabled()).toBe(true);
  }finally{releaseScope?.();}
  await expect(tabs.locator('[data-view=new]')).toHaveAttribute('aria-pressed','true');
  await expect.poll(()=>reads.at(-1)).toEqual([active,'new']);
+ await expect(tabs.locator('[data-view=modification]')).toBeEnabled();
  await expect(page).toHaveURL(/\/frontdesk\/\?business=shop-a/);
  confirmed=true;
  await page.evaluate(()=>window.setDeskScope({allowConfirmedBookings:true,allowModificationReview:true}));
@@ -2667,4 +2844,156 @@ test('AC-456-DESK history colors current bookings separately from staff actions 
  await expect(cards.first().locator('.frontdesk-history-current')).toContainText('合成客人');
  await expect(cards.first().locator('[data-booking-tone]')).not.toContainText('合成客人');
  expect(reads).toEqual(['confirmed','rejected']);
+});
+
+async function openDeskCodeReview(page,submitted=5,matches=4){
+ const writes=[],scan='10000000-0000-4000-8000-000000000001';
+ const state={staffId:scan,revision:1,queries:0,reads:0};
+ const codes=['1234567890','bbbbb00001','ccc0011223','fff0011223','0000011223'].slice(0,submitted);
+ const bookings=codes.slice(0,4).map((bookingCode,i)=>({id:'10000000-0000-4000-8000-00000000000'+(i+1),
+  bookingCode,reviewKind:'new',cancellationPending:false,status:'pending',updatedAt:'2026-11-18T12:00:00+08:00',
+  startAt:'2027-01-02T11:30:00',startTime:'11:30',name:'合成',services:[]}));
+ await page.setViewportSize({width:320,height:720});
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"fixture"}'}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const b=route.request().postDataJSON();let data;
+  if(b.action==='frontdesk.public')data={name:'合成商家',frontdesk:{enabled:true,liffId:'2010999999-desk',codeSearch:true}};
+  else if(b.action==='frontdesk.bootstrap'){
+   await state.hold;
+   data={staff:{id:state.staffId,displayName:'櫃檯',status:'approved',permissionMode:state.downgraded?'notify_only':'review'}};
+  }
+  else if(b.action==='frontdesk.sync.status')data={revision:String(state.revision)};
+  else if(b.action==='frontdesk.bookings'){
+   if(b.bookingCodes){state.queries++;expect(b.bookingCodes).toEqual(codes);}else state.reads++;
+   data={bookings:b.bookingCodes?(state.results??bookings.slice(0,matches)):bookings,limit:submitted,merchant:'合成商家'};
+  }else if(b.action==='frontdesk.booking.update'){
+   writes.push(b);data={booking: {...bookings.find(x=>x.id===b.bookingId),status:'confirmed'}};
+  }else throw Error(b.action);
+  await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ const input=page.getByLabel('預約識別碼',{exact:true});
+ await expect(page.locator('.frontdesk-code-label').first()).toContainText(codes[0]);
+ await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(2);
+ await expect(page.locator('#frontdeskBookingView')).toBeEnabled();
+ return {state,input,writes,codes,scan,bookings};
+}
+
+for(const found of [2,0])test('AC513-SIGNAL desk receives three, confirms only '+found+' without a second prompt',async({page})=>{
+ const {input,codes,writes,scan}=await openDeskCodeReview(page,3,found);
+ await input.fill(codes.join(' '));await input.press('Enter');
+ const dialog=page.locator('#frontdeskCodeResults');
+ if(!found){
+  await expect(dialog).toContainText('找不到符合的待確認預約');
+  await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
+ }else{
+  await expect(dialog).toContainText('待確認 2 筆，未命中 1 筆');
+  await dialog.getByRole('button',{name:'一次確認 2 筆預約並通知',exact:true}).click();
+  await expect(dialog).toContainText('已確認 2 筆，未確認 1 筆');
+ }
+ expect(writes.map(b=>b.bookingCodes[0])).toEqual(codes.slice(0,found));
+ expect(writes.every(b=>b.deskScan===undefined&&b.status==='confirmed')).toBe(true);
+});
+
+test('AC519 one narrow-screen review searches five codes, reports misses and uses only the displayed matches',async({page})=>{
+ const {input,writes,codes,scan}=await openDeskCodeReview(page);
+ await input.fill('1234567890 1234567890');await input.press('Enter');
+ await expect(page.locator('#frontdeskCodeHint')).toContainText('不重複');
+ // The toolbar's mobile refresh rule must not consume the code input's row.
+ const search=page.getByRole('button',{name:'搜尋',exact:true});
+ for(const width of [320,390,650,651]){
+  await page.setViewportSize({width,height:720});
+  const contentWidth=await input.evaluate(el=>{
+   const style=getComputedStyle(el);
+   return el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+  });
+  expect.soft(contentWidth,'ten characters and clear control at '+width).toBeGreaterThanOrEqual(130);
+  expect.soft(await search.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  if(width<=650)expect.soft(await page.locator('#refresh').evaluate(el=>el.clientWidth)).toBeGreaterThan(width/2);
+ }
+ await page.setViewportSize({width:320,height:720});
+ await input.fill(codes.join(' '));await search.click();
+ const dialog=page.locator('#frontdeskCodeResults');
+ await expect(dialog).not.toContainText('LINE 查驗');
+ await expect(dialog).toContainText('待確認 4 筆，未命中 1 筆');
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ for(const code of codes.slice(0,4))await expect(dialog).toContainText(code);
+ await expect(dialog).not.toContainText(codes[4]);
+ expect(writes).toHaveLength(0);
+ const prompts=[];
+ page.on('dialog',async d=>{prompts.push(d.type());await d.dismiss();});
+ await expect(dialog.locator('#frontdeskCodeTitle')).toBeFocused();
+ await page.keyboard.press('Enter');
+ expect(writes).toHaveLength(0);
+ const confirm=dialog.getByRole('button',{name:'一次確認 4 筆預約並通知',exact:true});
+ for(const theme of ['light','dark']){
+  await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+  const contrast=await confirm.evaluate(el=>{
+   const lightness=color=>color.match(/\d+/g).slice(0,3).reduce((sum,c,i)=>{
+    const v=Number(c)/255;
+    return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+   },0);
+   const css=getComputedStyle(el),fg=lightness(css.color),bg=lightness(css.backgroundColor);
+   return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+  });
+  expect.soft(contrast,theme+' confirmation contrast').toBeGreaterThanOrEqual(4.5);
+ }
+ await confirm.click();
+ await page.locator('#frontdeskCodeConfirm').evaluate(button=>button.click());
+ expect(prompts).toEqual([]);
+ await expect(dialog).toContainText('已確認 4 筆，未確認 1 筆');
+ expect(writes.map(x=>x.bookingCodes[0])).toEqual(codes.slice(0,4));
+ expect(writes.every(x=>x.deskScan===undefined&&x.status==='confirmed')).toBe(true);
+ expect(new Set(writes.map(x=>x.requestId)).size).toBe(4);
+ await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
+});
+
+
+test('AC519 a revision can restore only the same reviewer’s text and never reuse an old confirmation',async({page})=>{
+ const {state,input,writes,codes}=await openDeskCodeReview(page);
+ const search=page.locator('#frontdeskCodeSearch button'),confirm=page.locator('#frontdeskCodeConfirm');
+ const dialog=page.locator('#frontdeskCodeResults'),text=codes.join(' ');
+ const sync=async()=>{
+  state.revision++;
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ };
+ await input.fill(text);await search.click();
+ await expect(confirm).toBeVisible();
+ let resume;
+ state.hold=new Promise(resolve=>{resume=resolve;});
+ try{
+  await sync();
+  await expect(search).toBeDisabled();
+  await expect(confirm).toBeHidden();
+  await expect(dialog).toBeHidden();
+ }finally{resume();}
+ await expect(search).toBeEnabled();
+ // Flush the modal's queued close event before checking the restored text.
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ await expect(input).toHaveValue(text);
+ await expect(page.locator('#frontdeskCodeHint')).toContainText('重新搜尋');
+ expect(state.queries).toBe(1);
+ await search.click();
+ await expect(confirm).toBeVisible();
+ state.staffId='20000000-0000-4000-8000-000000000002';
+ await sync();await expect(dialog).toBeHidden();
+ await expect(search).toBeEnabled();
+ await expect(input).toHaveValue('');
+ await input.fill(text);
+ state.downgraded=true;await sync();
+ await expect(input).toBeHidden();await expect(input).toHaveValue('');
+ expect(state.queries).toBe(2);
+ expect(writes).toEqual([]);
+});
+
+test('AC513-ENTRIES desk search shows other sources, never confirms a closed booking',async({page})=>{
+ const {state,input,writes,codes,bookings}=await openDeskCodeReview(page,3,3);
+ state.results=bookings.map((b,i)=>({...b,deskScan:undefined,status:['pending','confirmed','cancelled'][i],codeReadOnly:i!==0}));
+ await input.fill(codes.join(' '));await input.press('Enter');
+ const dialog=page.locator('#frontdeskCodeResults');
+ await expect(dialog).toContainText('已確認');
+ await expect(dialog).toContainText('已取消');
+ await dialog.getByRole('button',{name:'一次確認 1 筆預約並通知',exact:true}).click();
+ await expect(dialog).toContainText('已確認 1 筆，未確認 0 筆');
+ expect(writes.map(x=>x.bookingCodes[0])).toEqual([codes[0]]);
 });

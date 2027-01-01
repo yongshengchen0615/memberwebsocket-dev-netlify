@@ -21,7 +21,7 @@ function fixture(t) {
   return { root, dir, baseline, add: (name, sql) => writeFileSync(path.join(dir, 'migrations', name), sql) };
 }
 
-test('511 production request byte cap covers JSON escaping and all 449 migrations use one application transaction', () => {
+test('511 production request byte cap covers JSON escaping and all 466 migrations use one application transaction', () => {
   const plan = loadReleasePlan(path.resolve(import.meta.dirname, '..'));
   const queries = productionQueries(plan, sha);
   assert.ok(queries.length > 2);
@@ -416,9 +416,21 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     assert.equal(testPlan.migrations.filter(m=>m.filename===file).length,1,'AC516: publish each migration once in TEST');
     assert.ok(!prod.migrations.some(m=>m.filename===file),'AC516: custom windows and warm checks remain TEST only');
   }
-  const roomScan='20261229162000_line513_room_scan.sql';
-  assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
-  assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
+  for (const roomScan of [
+    '20261229162000_line513_room_scan.sql',
+    '20261230031500_line513_bounded_room_recheck.sql',
+    '20261230061000_line519_frontdesk_handoff.sql',
+    '20261230091500_line519_verified_handoff.sql',
+    '20261230105000_line513_skip_reviewed_replies.sql',
+    '20261230125200_line513_scheduled_desk_start.sql',
+    '20261230141800_line513_message_backtracking.sql',
+    '20261231012300_line513_pending_notice.sql',
+    '20261231034000_line513_relay_only.sql',
+    '20261231053844_line513_forwarding_only.sql',
+  ]) {
+    assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
+    assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
+  }
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');
   assert.ok(!prod.migrations.some(m=>m.filename===ordered),'AC-895-R4-11: ordered forwarding remains TEST-only');
@@ -436,11 +448,30 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
   // Keep the previous release's full ledger as an immutable prefix in each environment.
   assert.equal(pinned(testing, 520), 'c7d7cfe63ed9b8ae01b4be07e70077e5719bff9f3bf3c49d9409ca2580b70d52');
   assert.equal(pinned(production, 447), '65432696c9ec7e3beb270fd23fdccb66a98119ed9262cdee1175b5d2f5704d85');
-  assert.equal(pinned(testing), 'd5ce07da06b759a20b9da70328f6622834d84fee37301b6d1851afbd19ab0d7b');
-  assert.equal(pinned(production), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
+  assert.equal(pinned(testing, 530), 'd5ce07da06b759a20b9da70328f6622834d84fee37301b6d1851afbd19ab0d7b');
+  assert.equal(pinned(production, 449), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
+  assert.equal(pinned(testing), '335fae898ad64a2705a635d56926be328e36abddf2fc952cd154c38da8926b87');
+  assert.equal(pinned(production), '144cfdc64632e9bd8daecd3379fe2cf3a93413d9f44c73c01ff3248fb701530e');
   const promoted = [
     '20261229150500_friend_ticket_transfer_policy.sql',
     '20261229163000_booking_activity_exclusive_merchant_correction.sql',
+    '20261229173047_optional_member_birthday.sql',
+    '20261229173140_offer_usable_dates.sql',
+    '20261229173141_offer_use_guard.sql',
+    '20261229173142_offer_batch_use_guard.sql',
+    '20261229173143_membership_reward_settings.sql',
+    '20261229173144_membership_reward_first_events.sql',
+    '20261229173145_membership_reward_awards.sql',
+    '20261229173146_membership_reward_notice_leases.sql',
+    '20261229173147_preserve_legacy_activity_rates.sql',
+    '20261229173148_activity_usable_service_day.sql',
+    '20261229173149_booking_coupon_service_day.sql',
+    '20261229173150_enable_offer_usable_dates.sql',
+    '20261229173151_keep_membership_reward_rpcs_closed.sql',
+    '20261229173152_guard_root_activity_bonus_points.sql',
+    '20261230024500_bidirectional_friend_rewards.sql',
+    '20261230063000_merchant_realtime_retention_cutoff.sql',
+    '20261230094500_platinum_exchange.sql',
   ];
   assert.deepEqual(production.migrations.slice(447).map(m => m.filename), promoted);
   for (const filename of [
@@ -473,7 +504,7 @@ test('511 production excludes every diagnostic device migration and the TEST log
   const root = path.resolve(import.meta.dirname, '..');
   const prod = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  const diagnostic = m => /_(?:line513|mobilerun)_/i.test(m.filename) || /platform_private\.mobilerun_|system:line-quoted-reply/i.test(m.sql);
+  const diagnostic = m => /_(?:line513|line519|mobilerun)_/i.test(m.filename) || /platform_private\.mobilerun_|system:line-quoted-reply/i.test(m.sql);
   assert.ok(testing.migrations.filter(m => /_line513_/.test(m.filename)).length >= 11);
   assert.deepEqual(prod.migrations.filter(diagnostic).map(m => m.filename), []);
   const seed = plan => plan.migrations.find(m => m.filename.endsWith('_platform_default_admin_login.sql'));
@@ -499,11 +530,11 @@ test('511 rehearsal matches the candidate, fails on missing prerequisites and ch
   const rehearsal = loadIsolatedRehearsal(root);
   const production = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  assert.equal(production.migrations.length, 449);
-  assert.equal(testing.migrations.length, 530);
+  assert.equal(production.migrations.length, 466);
+  assert.equal(testing.migrations.length, 556);
   assert.equal(production.functions.length, 31);
   assert.deepEqual(rehearsal, production);
-  assert.ok(rehearsal.migrations.every(m => !/_(mobilerun|line513)_|supervised_llm_reply/.test(m.filename)));
+  assert.ok(rehearsal.migrations.every(m => !/_(mobilerun|line513|line519)_|supervised_llm_reply/.test(m.filename)));
   assert.equal(testing.migrations.filter(m => m.filename.endsWith('_platform_default_admin_login.sql')).length, 1);
   assert.throws(() => releaseTarget('rehearsal'), /RELEASE_BRANCH_NOT_ALLOWED/);
   assert.doesNotThrow(() => assertReleaseDependencies(rehearsal));

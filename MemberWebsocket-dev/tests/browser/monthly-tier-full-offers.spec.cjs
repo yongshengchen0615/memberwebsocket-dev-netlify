@@ -109,12 +109,12 @@ for (const width of [320,1280]) {
         window.__monthlyRequests++;
         return {month:'2026-11',tiers:[
           {key:'general',label:'銅級會員',styleKey:'forest',
-            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:45,activityBonusPercent:25,friendBookingBonusPercent:20,activityBonusPoints:2},
+            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:45,activityBonusPercent:25,friendBookingBonusPercent:20,companionBookingBonusPercent:5,activityBonusPoints:2},
             offers:[{kind:'ticket',title:'銅級券',startsOn:'2026-11-01'}]},
           {key:'silver',label:'銀級會員',styleKey:'ocean',privileges:null,
             offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-10'}]},
           {key:'gold',label:'金級會員',styleKey:'gold',
-            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:0,activityBonusPercent:0,activityBonusPoints:0},
+            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:0,activityBonusPercent:0,friendBookingBonusPercent:0,companionBookingBonusPercent:0,activityBonusPoints:0},
             offers:[{kind:'ticket',title:'金級券',startsOn:'2026-11-12'}]}
         ]};
       }};
@@ -125,16 +125,17 @@ for (const width of [320,1280]) {
       {supabaseUrl:'https://example.supabase.co',business:'qa'},'test-token',
       {lineUserId:'qa-member',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'member'));
     await page.locator('summary').click();
-    await expect(page.locator('.member-monthly-privilege-title')).toHaveText('階級特權');
+    await expect(page.locator('.member-monthly-privilege-title')).toHaveText('會員專屬禮遇');
     await expect(page.locator('.member-monthly-privilege-item dt')).toHaveText([
-      '最遠線上預約','會員活動服務時數加成','好友預約服務時數加成','會員活動額外獎勵點數'
+      '最遠線上預約','會員活動服務時數加成','回饋好友時數','好友同行加贈時數','會員活動額外獎勵點數'
     ]);
     const activity = page.locator('.member-monthly-privilege-item').filter({hasText:'會員活動服務時數加成'});
-    const friend = page.locator('.member-monthly-privilege-item').filter({hasText:'好友預約服務時數加成'});
+    const friend = page.locator('.member-monthly-privilege-item').filter({hasText:'回饋好友時數'});
+    const companion = page.locator('.member-monthly-privilege-item').filter({hasText:'好友同行加贈時數'});
     await expect(activity.locator('details')).toHaveCount(1);
     await expect(friend.locator('details')).toHaveCount(1);
     await expect(page.locator('.member-monthly-privilege-value')).toHaveText([
-      '45 天','+25%','+20%','+2 點'
+      '45 天','+25%','+20%','+5%','+2 點'
     ]);
     await expect(activity.locator('details')).not.toHaveAttribute('open');
     await expect(friend.locator('details')).not.toHaveAttribute('open');
@@ -145,7 +146,16 @@ for (const width of [320,1280]) {
     await expect(friend.locator('details')).not.toHaveAttribute('open');
     await friend.locator('summary').click();
     await expect(friend.locator('details p')).toBeVisible();
-    await expect(friend.locator('details p')).toContainText('推薦人');
+    // AC448-BOTH-UI: either friend may earn a reward. The shown rate belongs to the recipient's tier.
+    await expect(friend.locator('details p')).toContainText(/不論誰邀請誰.*本人預約活動專屬技師.*完成合格服務.*同店所有有效好友.*各自的階級比例.*不足 1 分鐘不計/);
+    await expect(friend.locator('details p')).toContainText(/60 分鐘.*20%.*12 分鐘/);
+    await expect(friend.locator('details p')).not.toContainText(/推薦人|邀請人/);
+    await expect(companion.locator('details')).not.toHaveAttribute('open');
+    await companion.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(companion.locator('details p')).toBeVisible();
+    await expect(companion.locator('details p')).toContainText(/本人.*活動專屬技師.*第二位起.*完成服務.*你的階級比例/);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     await activity.locator('summary').click();
     await expect(activity.locator('details p')).toBeHidden();
     await expect(friend.locator('details p')).toBeVisible();

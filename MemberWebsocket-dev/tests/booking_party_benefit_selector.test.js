@@ -67,3 +67,10 @@ test('AC-PARTY-UI-004: exact N is not a minimum while minimum N allows larger pa
  }
  assert.match(predicate(3).ticketRequirementMessage(exact),/預約人數不符合/);
 });
+
+test('AC448-CATALOG-04: a stale ticket lacking its condition copy never displays a raw ID or an incorrect any rule',()=>{
+ const service={kind:'event',requiredServiceIds:['hidden-id-a','hidden-id-b'],requiredServiceMatchMode:'all'};
+ const message=predicate(1).ticketRequirementMessage(service);
+ assert.match(message,/請確認指定的預約項目/);
+ assert.doesNotMatch(message,/hidden-id|其中一個/);
+});

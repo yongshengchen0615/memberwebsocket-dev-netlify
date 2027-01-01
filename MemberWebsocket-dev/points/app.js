@@ -134,6 +134,10 @@
       assertCompleteCardsBootstrap();
       if (requestVersion !== state.loadVersion) return;
 
+      window.PlatinumWallet?.apply({
+        data:result.platinumExchange, profile:state.profile, config:state.config, token:state.idToken,
+        refresh:()=>loadCards(false),
+      });
       window.PointCardTicketOverview.renderSnapshot(result);
       window.TicketBookingSelections?.render(result.bookingSelections, {
         surface:'points',config:state.config,idToken:state.idToken,

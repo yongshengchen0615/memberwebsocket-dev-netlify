@@ -78,6 +78,15 @@
     return { countryCode, localNumber };
   }
 
+  // Keep an older international number intact when its prefix is absent from the menu.
+  function splitForSelect(value, select) {
+    const stored = normalizeStored(value);
+    if (stored && select && !Array.from(select.options).some(o => o.value && stored.startsWith(o.value))) {
+      return { countryCode: '', localNumber: stored };
+    }
+    return split(value);
+  }
+
   // A phone remains a valid stored contact even when its region cannot
   // receive a new verification SMS. Keep the seller's current policy visible.
   const SMS_MOBILE_FORMATS = {
@@ -144,7 +153,7 @@
   });
 
   window.MemberPhone = Object.freeze({
-    COUNTRY_CODES, compose, split, normalizeStored, isValidE164, isValidPhone, smsValidationMessage, markSmsRegions,
+    COUNTRY_CODES, compose, split, splitForSelect, normalizeStored, isValidE164, isValidPhone, smsValidationMessage, markSmsRegions,
     rememberSmsCooldown, smsCooldownRemaining, renderSmsCooldownButton, pauseSmsCountdown,
   });
 })();

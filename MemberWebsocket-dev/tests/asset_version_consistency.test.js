@@ -32,6 +32,17 @@ test('application entry pages do not render escaped newline text', () => {
   }
 });
 
+test('AC457: member identity changes and retained phone handling use refreshed scripts', () => {
+  const html = read('member/index.html');
+  for (const file of ['../member-system.js','../business-context.js','./app.js']) {
+    const script = html.split('src="' + file + '?')[1]?.split('"')[0];
+    assert.ok(script?.includes('membership-restore=20261230-1'), file);
+  }
+  assert.match(html, /\.\/app\.js\?[^"]+member-identity=20261230-1/);
+  assert.match(html, /\.\/app\.js\?[^"]+terms-regions=20261230-1/);
+  assert.match(html, /\.\/profile-unified-edit\.js\?[^"]+member-regions=20261230-4/);
+});
+
 test('shared membership assets use one cache version across every client entry', () => {
   const memberSystemPages = ['admin/index.html', 'member/index.html', 'points/index.html', 'event/index.html', 'calendar/index.html'];
   for (const relativePath of memberSystemPages) {
@@ -43,6 +54,7 @@ test('shared membership assets use one cache version across every client entry',
     const html = read(relativePath);
     assert.match(html,/user-tour\.js[^"]+tier-exit-refresh=20261227-2/,relativePath+' delayed tour exit cache');
     assert.match(html,/monthly-tier-benefits\.js[^"]+tier-exit-refresh=20261227-2/,relativePath+' pending tier render cache');
+    assert.match(html,/monthly-tier-benefits\.js[^"]+member-perks-title=20261230-1/,relativePath+' shared benefits heading cache');
     assert.match(html,/user-tour\.js[^"]+tier-disclosure=20261227-1/,relativePath+' nested tier practice cache');
     assert.match(html,/user-tour\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive tour cache');
     assert.match(html,/user-practice\.js[^"]+exclusive-practice=20261227-1/,relativePath+' exclusive practice cache');
@@ -62,6 +74,14 @@ test('shared membership assets use one cache version across every client entry',
     assert.match(html,/user-tour\.js[^"]+tour-points-refresh=20261225-1/,relativePath+' point capability refresh cache');
     assert.match(html,/user-tour\.js[^"]+tour-native-calendar=20261226-1/,relativePath+' native tutorial cache');
     assert.match(html,/user-tour\.js[^"]+native-entry=20261226-3/,relativePath+' actual native tutorial entry cache');
+    assert.match(html,/user-tour\.css[^"]+native-steps=20261229-1/,relativePath);
+    assert.match(html,/user-tour\.js[^"]+native-steps=20261229-1/,relativePath);
+    assert.match(html,/user-tour\.js[^"]+offer-guide=20261230-1/,relativePath);
+    if (relativePath==='member/index.html') assert.match(html,/src="\.\/app\.js[^"]+join-error-cleanup=20261229-1/);
+    if (relativePath==='member/index.html') assert.match(html,/profile-unified-edit\.js[^"]+native-steps=20261229-1/);
+    if (relativePath==='points/index.html') assert.match(html,/point-transfer\.js[^"]+native-steps=20261229-1/);
+    if (['calendar/index.html','member/index.html'].includes(relativePath))
+      assert.match(html,/src="\.\/app\.js[^"]+native-steps=20261229-1/,relativePath);
     assert.match(html,/user-tour\.css[^"]+native-entry-layout=20261226-1/,relativePath+' native inline notice layout cache');
     assert.match(html,/data-user-tour="[^"]+" data-native-tutorial/,relativePath+' production page cannot use imitation fallback');
     assert.match(html,/user-practice\.js[^"]+p2=20261225-1/,relativePath+' practice review cache');
@@ -105,6 +125,8 @@ test('member booking entry loads only the current single render pipeline', () =>
   assert.ok(html.includes('liff-fresh-login.js?v=member-presence-20260920-1'));
   assert.ok(html.includes('group-booking.css?v=booking-participant-colors-20260918-1-confirm-tickets-20261002-1'));
   assert.ok(html.includes('booking-history.css?v=booking-history-accordion-20260918-1'));
+  assert.match(html, /booking-mobile\.css\?v=[^"]+&amp;weekday-header=20261230-1/);
+  assert.match(html, /booking-benefits\.css\?v=[^"]+&amp;ticket-hit-area=20261230-1/);
   assert.ok(html.includes('member-booking-format.css?v=booking-service-type-colors-webview-20260918-2'));
   assert.ok(html.includes('service-type-color.js?v=booking-shared-type-color-map-20260918-4'));
   assert.ok(html.includes('group-booking.js?v=async-architecture-20260921-1-ticket-service-requirements-20261002-1'));

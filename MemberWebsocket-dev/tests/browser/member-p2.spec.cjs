@@ -25,7 +25,7 @@ test.beforeAll(async()=>{
     const events=document.getElementById('eventList');if(events){events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';events.querySelector('button').addEventListener('click',()=>document.getElementById('ticketModal').classList.remove('hidden'));}
     const profile={lineUserId:new URL(location.href).searchParams.get('account')||'QA-A',profileComplete:true,membershipRequired:false,memberCode:'AAAA',inviteCode:'AAAA000000'};
     window.dispatchEvent(new CustomEvent('${surface==='member'?'member-profile-ready':surface==='booking'?'booking:member-loaded':'p2-unused'}',{detail:{profile}}));window.dispatchEvent(new CustomEvent('user-tour:ready',{detail:{surface:'${surface}',profile}}));},0));`;
-   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-practice.js"></script><script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
+   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}${surface==='member'?'<script src="/member/profile-birthday-edit.js"></script>':''}<script src="/user-practice.js"></script><script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
   if(url.pathname==='/p2-fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fixtures.get(url.searchParams.get('surface')));return;}
@@ -44,10 +44,10 @@ async function advancePractice(page,visited=new Set(),limit=110){
   for(const field of await panel.locator('[data-field]').all()){
    if(!await field.isVisible())continue;
    if(await field.locator('[data-birthday-open]').count()){
-    await field.locator('[data-birthday-open]').click();for(const [part,value] of [['year','1990'],['month','06'],['day','15']])await field.locator('[data-date-part="'+part+'"]').selectOption(value);await field.locator('[data-birthday-confirm]').click();continue;
+    await field.locator('[data-birthday-open]').click();for(const [part,value] of [['month','06'],['day','15']])await field.locator('[data-date-part="'+part+'"]').selectOption(value);await field.locator('[data-birthday-confirm]').click();continue;
    }
    const c=field.locator('input');
-   if(await c.count()){if(await c.getAttribute('type')==='checkbox')await c.check();else await c.fill({surname:'王',birthday:'1990-06-15',phone:'0912000000',reason:'練習修改會員資料',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[await field.getAttribute('data-field')]||'sample');}
+   if(await c.count()){if(await c.getAttribute('type')==='checkbox')await c.check();else await c.fill({surname:'王',phone:'0912000000',reason:'練習修改會員資料',friendCode:'DEMO-002',amount:'2',otp:'123456',note:'練習'}[await field.getAttribute('data-field')]||'sample');}
    else if(await field.locator('select').count())await field.locator('select').selectOption({index:1});
    else await field.locator('button:not([hidden]):not(:disabled)').first().click();
   }
@@ -230,7 +230,7 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await page.evaluate(surface=>{
       const tiers=[
         {key:'general',label:'一般會員',styleKey:'forest',offers:[{kind:'ticket',title:'一般級券',startsOn:'2026-11-01',endsOn:'2026-11-30'}]},
-        {key:'silver',label:'銀級會員',styleKey:'lavender',offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-15',endsOn:'2026-11-15'}]},
+        {key:'silver',label:'銀級會員',styleKey:'lavender',privileges:{maxOnlineBookingDays:30},offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-15',endsOn:'2026-11-15'}]},
         {key:'gold',label:'金級會員',styleKey:'cherry',offers:[]},
         {key:'platinum',label:'白金會員',styleKey:'ocean',offers:[{kind:'ticket',title:'白金優惠',startsOn:'2026-11-03',endsOn:'2026-11-30'}]}
       ];
@@ -305,6 +305,12 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     }
     await expect(widget.locator('[data-member-monthly-tier-tabs] button[aria-pressed="true"] .member-monthly-tab-count')).toHaveText('1');
     await expect(widget.locator('[data-member-monthly-tier-tabs] button.is-current')).toHaveAttribute('aria-label',/目前會員階級/);
+    // AC-446-06: all five portals use the shared heading only for visible benefits.
+    const title=widget.getByRole('heading',{level:5,name:'會員專屬禮遇',exact:true});
+    await expect(title).toBeVisible();
+    await expect(widget).not.toContainText('階級特權');
+    await expect(widget.locator('.member-monthly-privilege-value')).toHaveText('30 天');
+    expect(await title.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth)).toBe(true);
     const palette = await widget.evaluate(node=>{
       const rgb=str=>[...String(str).matchAll(/\d+(?:\.\d+)?/g)].slice(0,3).map(m=>Number(m[0]));
       const luminance=c=>rgb(c).map(n=>{const v=n/255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;})
@@ -320,6 +326,8 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
         heading:contrast(a.foreground,getComputedStyle(node.querySelector('summary')).backgroundColor),
         tab:contrast(b.foreground,b.background),
         offer:contrast(c.foreground,p.background),
+        benefits:contrast(getComputedStyle(node.querySelector('.member-monthly-privilege-title')).color,
+          getComputedStyle(node.querySelector('.member-monthly-privilege-group')).backgroundColor),
         surface:getComputedStyle(node).backgroundColor,
         tabBackground:b.background
       };
@@ -327,6 +335,7 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     expect(palette.heading).toBeGreaterThanOrEqual(4.5);
     expect(palette.tab).toBeGreaterThanOrEqual(4.5);
     expect(palette.offer).toBeGreaterThanOrEqual(4.5);
+    expect(palette.benefits).toBeGreaterThanOrEqual(4.5);
     const surfaceRGB=Number(palette.surface.match(/\d+/)?.[0]||0);
     expect(theme==='dark'?surfaceRGB<100:surfaceRGB>200).toBe(true);
     await expect(widget.locator('[data-member-monthly-tier-overview] .member-monthly-tier')).toHaveCount(1);
@@ -336,6 +345,7 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await expect(widget.locator('[data-member-monthly-tier-overview]')).not.toContainText('一般級券');
     await widget.locator('[data-member-monthly-tier-tabs] button').first().click();
     await expect(widget.locator('[data-member-monthly-tier-overview]')).toContainText('一般級券');
+    await expect(widget.locator('.member-monthly-privilege-title')).toHaveCount(0);
     await widget.locator('[data-member-monthly-tier-tabs] button').last().click();
     await expect(widget.locator('[data-member-monthly-tier-overview]')).toContainText('白金優惠');
     await expect(widget.locator('[data-member-monthly-ticket-claim]')).toHaveCount(0);
@@ -365,6 +375,11 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     expect(compactLayout.contained).toBe(true);
     expect(compactLayout.height).toBeLessThanOrEqual(66);
     await info.attach('compact-monthly-tier-'+surface,{body:await widget.screenshot(),contentType:'image/png'});
+    await widget.evaluate((root,surface)=>window.MemberMonthlyTierBenefits.bind(root,
+      {supabaseUrl:location.origin,business:'QA',membershipTierEnabled:false},'qa-id-token',
+      {lineUserId:'QA-A',tierKey:'silver',status:'active',profileComplete:true},surface),surface);
+    await expect(widget).toBeHidden();
+    expect(await page.evaluate(()=>window.__tierRequests.length)).toBe(1);
   });
 }
 
@@ -463,8 +478,11 @@ test('AC-456 received bookings use the pending tone only for an explicit pending
  await expect(pending).toHaveAttribute('data-booking-tone','pending');
  await expect(pending).toHaveText('2026-12-01　10:30　待確認');
  await expect(records.last()).toContainText('未成立');
- for(const width of [320,390,768,1280]){
+ const labels=records.locator('.member-booking-status');
+ await expect(labels).toHaveText(['待確認','已確認','已完成','已取消','未成立']);
+ for(const [width,rootSize] of [[320,16],[360,16],[390,16],[768,16],[1280,16],[320,32]]){
   await page.setViewportSize({width,height:844});
+  await page.evaluate(px=>document.documentElement.style.fontSize=px+'px',rootSize);
   for(const theme of ['light','dark']){
    await page.evaluate(mode=>{document.documentElement.dataset.theme=mode;},theme);
    const [background,ink,border]=theme==='dark'
@@ -474,6 +492,7 @@ test('AC-456 received bookings use the pending tone only for an explicit pending
    await expect(pending).toHaveCSS('color',ink);
    await expect(pending).toHaveCSS('border-top-color',border);
    await expect(pending).toHaveCSS('border-top-style','solid');
+   await require('./booking-tone.cjs').checkMemberStatus(labels,rootSize*17/16);
    expect(await pending.evaluate(el=>el.clientWidth>=el.scrollWidth&&el.getBoundingClientRect().right<=innerWidth)).toBe(true);
   }
  }

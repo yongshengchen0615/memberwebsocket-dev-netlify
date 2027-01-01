@@ -83,3 +83,37 @@ test('AC-FD-VIEW-GRANTS-009: a scoped change does not depend on booking revision
   assert.equal(h.probes.length,2,'the existing fallback probe is sufficient');
   h.stop();
 });
+
+test('AC510: only a revision reload blocks the picker, and stopping while it runs keeps it disabled', async () => {
+  const h = harness();
+  h.holdLoad();
+  assert.equal(h.context.viewPicker.disabled, true);
+  h.start(); await h.tick();
+  assert.equal(h.context.viewPicker.disabled, false);
+  h.probes[0].resolve({ revision: '1' }); await h.tick();
+  assert.equal(h.context.viewPicker.disabled, true);
+  h.stop(); await h.finishLoad(); await h.tick();
+  assert.equal(h.context.viewPicker.disabled, true);
+  assert.equal(h.probes.length, 1);
+  assert.equal(h.timers.size, 0);
+});
+
+test('AC519 restores only a current authorized code draft after a successful revision read', async () => {
+  for (const change of ['same', 'staff', 'session', 'stop', 'disabled']) {
+    const h = harness(), field = h.document.getElementById('frontdeskCodes');
+    h.holdLoad(); h.start(); await h.tick();
+    field.value = '0000000001 0000000002 0000000003';
+    h.probes[0].resolve({ revision: '2' }); await h.tick();
+    assert.equal(field.disabled, true);
+    assert.equal(field.value, '');
+    if (change === 'staff') h.context.verifiedStaffId = 'other';
+    if (change === 'session') h.context.idToken = 'replacement';
+    if (change === 'stop') h.stop();
+    if (change === 'disabled') h.document.getElementById('frontdeskCodeSearch').hidden = true;
+    await h.finishLoad();
+    assert.equal(field.value, change === 'same' ? '0000000001 0000000002 0000000003' : '', change);
+    assert.equal(h.probes.length, 1);
+    assert.equal(h.loads.length, 1);
+    h.stop();
+  }
+});

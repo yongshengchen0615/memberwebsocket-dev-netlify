@@ -42,7 +42,8 @@ test('Mobilerun dashboard test delivery has a test-prefixed ID and never wakes t
 test('AC-RELAY-MULTI-005 only authenticated task IDs reach shared worker callbacks',()=>{
  const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../supabase/functions/mobilerun-booking-relay/index.ts'),'utf8');
  assert.match(source,/const ordinaryWork = deviceHint\?await rpc\('mobilerun_relay_ready_hint_work',\{p_ready:readyHint\}\):await rpc\('mobilerun_relay_next_work'\);/);
- assert.match(source,/const work=ordinaryWork\?\?\(scanEnabled&&\(!deviceHint\|\|readyHint\)\s*\?await rpc\('mobilerun_llm_hourly_next_work',\{p_device:deviceId,p_external:deviceHint\}\):null\);\s*const id = work\?\.tenantId;/);
+ assert.match(source,/const id = ordinaryWork\?\.tenantId;/);
+ assert.doesNotMatch(source,/mobilerun_llm_|deskTick|warmSignalDesk/);
  assert.match(source,/rpc\('mobilerun_relay_acquire_work',\{p_tenant:id\}\)/);
  assert.match(source,/handleRelayWebhook\(request,[\s\S]*accept:async \(\{taskId\}[\s\S]*rpc\('mobilerun_relay_webhook_wake_task',\{p_task:taskId\}\)/);
  assert.doesNotMatch(source,/rpc\('mobilerun_relay_(?:test_tenant|webhook_wake)'/);

@@ -20,6 +20,7 @@ const rejectionId=/^(?:technician_leave|unrecorded_phone_booking|custom_[0-9a-f]
 export function frontdeskDatabaseError(error){
  const text=String(error?.message||'');
  const editErrors={
+  FRONTDESK_CODE_LIMIT:[400,'超過商家每次可確認的筆數，請減少識別碼後重新搜尋。'],
   SHARED_FRONTDESK_STORE_FORBIDDEN:[403,'此商家未開放給目前的共用櫃檯。'],
   FRONTDESK_EDIT_UNAVAILABLE:[409,'這筆預約目前無法在櫃檯修改，請交由管理端處理。'],
   FRONTDESK_COMPANION_OWNER_REQUIRED:[409,'這是好友同行預約，第一位為預約會員本人，不可移除。若本人無法到場，請取消原預約，由同行者自行預約。'],
@@ -45,7 +46,7 @@ function lineDisplayName(value){
  return name&&!['LINE 使用者','LINE 管理員'].includes(name)&&!/[\u0000-\u001f\u007f-\u009f]/.test(name)
   ?Array.from(name).slice(0,120).join(''):'';
 }
-export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToken,channel)=>verifyFrontdeskIdToken({idToken},channel),encryptionKey,fetchImpl=fetch,trackBackground=undefined,listenAlert}){
+export function createFrontdeskHandler({db,allowedOrigins,deskEnabled=false,verifyIdentity=(idToken,channel)=>verifyFrontdeskIdToken({idToken},channel),encryptionKey,fetchImpl=fetch,trackBackground=undefined,listenAlert}){
  return async request=>{
   const origin=request.headers.get('Origin'),headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Origin','Access-Control-Allow-Origin':allowedOrigins.has(origin)?origin:'','Access-Control-Allow-Headers':'content-type,apikey','Access-Control-Allow-Methods':'POST,OPTIONS'};
   const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
@@ -57,6 +58,16 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    let body;try{body=JSON.parse(new TextDecoder().decode(await readRequestBytes(request,16000)));}catch(error){throw new PlatformError(error.status||400,'INVALID_JSON','請求格式不正確。');}
    if(!body||Array.isArray(body)||!actions.has(body.action)||typeof body.business!=='string'||! /^[a-z][a-z0-9-]{2,39}$/.test(body.business))throw new PlatformError(400,'INVALID_ACTION','櫃檯入口或操作不正確。');
    if(['frontdesk.bookings','frontdesk.history'].includes(body.action)&&body.bookingId!==undefined&&!uuid.test(body.bookingId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預約識別碼不正確。');
+   if(body.deskScan!==undefined)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新搜尋預約。');
+   const codeRequest=body.bookingCodes!==undefined;
+   if(codeRequest){
+    const codes=body.bookingCodes,read=body.action==='frontdesk.bookings';
+    if(!deskEnabled||!Array.isArray(codes)||!codes.length||codes.some(c=>typeof c!=='string'||!/^[a-f0-9]{10}$/.test(c))||
+      new Set(codes).size!==codes.length||
+      (read?(body.cursor!==undefined||body.bookingId!==undefined):
+       (body.action!=='frontdesk.booking.update'||codes.length!==1||body.status!=='confirmed'||body.note!==undefined)))
+     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入不重複的完整十碼預約識別碼。');
+   }
    const targetBusiness=body.targetBusiness;
    if(targetBusiness!==undefined&&((!delegatedActions.has(body.action)&&!(body.action==='frontdesk.idle'&&body.portalIdle!==undefined))||typeof targetBusiness!=='string'||
        targetBusiness.length<3||targetBusiness.length>40||targetBusiness===body.business||
@@ -128,7 +139,7 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
      if(data?.business===context.slug&&data.appendFrontdeskCopyLink===true&&typeof data.frontdeskCopyRoute==='string')
       copy={appendFrontdeskCopyLink:true,frontdeskCopyRoute:data.frontdeskCopyRoute};
     }catch{}
-    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:context.portalIdleRouting===true?3:Object.hasOwn(context,'portalIdleMinutes')?2:frontdeskIdlePolicyVersion,...(Object.hasOwn(context,'portalIdleMinutes')?{portalIdleMinutes:context.portalIdleMinutes}:{})},...copy}});
+    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,...(deskEnabled?{codeSearch:true}:{}),idlePolicyVersion:context.portalIdleRouting===true?3:Object.hasOwn(context,'portalIdleMinutes')?2:frontdeskIdlePolicyVersion,...(Object.hasOwn(context,'portalIdleMinutes')?{portalIdleMinutes:context.portalIdleMinutes}:{})},...copy}});
    }
    const identity=await verifyIdentity(body.idToken,context.frontdesk?.loginChannelId);
    const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('frontdesk:'+context.id+':'+identity.lineUserId));
@@ -171,6 +182,15 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    if(body.action==='frontdesk.source.stores'){
     const data=await rpc('platform_merchant_source_frontdesk_stores',staffIdentity);
     return json({ok:true,data});
+   }
+   if(codeRequest){
+    const data=await rpc('platform_frontdesk_code_request',{...staffIdentity,p_slug:targetBusiness??null,
+     p_action:actions.get(body.action),p_codes:body.bookingCodes,p_scan:null,
+     p_body:body.action==='frontdesk.bookings'?null:input});
+    const {dispatchTenantId,...projection}=data||{};
+    if(body.action==='frontdesk.booking.update'&&typeof dispatchTenantId==='string'&&uuid.test(dispatchTenantId))
+     await enqueueDispatch(dispatchTenantId);
+    return json({ok:true,data:projection});
    }
    if(targetBusiness!==undefined){
     const data=await rpc('platform_merchant_source_frontdesk_request',{...staffIdentity,p_slug:targetBusiness,
