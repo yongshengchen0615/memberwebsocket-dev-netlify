@@ -468,6 +468,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/offer-batch-use-guard.cjs
           MemberWebsocket-dev/tests/integration/postgres/membership-reward-settings.cjs
           MemberWebsocket-dev/tests/integration/postgres/platinum-exchange.cjs
+          MemberWebsocket-dev/tests/integration/postgres/member-usage-page.cjs
           MemberWebsocket-dev/tests/integration/postgres/membership-reward-first-events.cjs
           MemberWebsocket-dev/tests/integration/postgres/membership-reward-awards.cjs
           MemberWebsocket-dev/tests/integration/postgres/membership-reward-notices.cjs

@@ -150,6 +150,7 @@ export function businessBootstrap(data,context){
    serviceCatalog:f.booking===true&&has('booking.settings'),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster'),
+   technicianParameters:technicians&&Array.isArray(grants)&&grants.includes('booking.technician-parameters'),
    technicianProfile:technicians&&has('booking.technician-profile'),
    technicianServices:technicians&&has('booking.technician-services')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}

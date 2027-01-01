@@ -248,13 +248,11 @@
             for(const [value,text] of genderOptions)gender.add(new Option(text,value));
             gender.options[0].disabled=true;
             genderLabel.append(gender);form.append(genderLabel);
-            const order=input(form,'technicianSortOrder','顯示排序','number');
-            order.min='0';order.max='9999';order.step='1';order.value='0';order.required=true;
             const picker=reviewServicePicker(services);
             const allChoices=picker.choices;
             const draft=reviewDrafts.get(row.id);
             if(draft){
-              name.value=draft.name;gender.value=['male','female'].includes(draft.gender)?draft.gender:'';order.value=draft.order;
+              name.value=draft.name;gender.value=['male','female'].includes(draft.gender)?draft.gender:'';
               for(const checkbox of allChoices)checkbox.checked=draft.selected.includes(checkbox.value);
               if(draft.selected.some(id=>!services.some(item=>item.id===id)))
                 form.append(el('p','有草稿項目已不再開放，請確認剩餘可服務項目再送出。'));
@@ -265,7 +263,7 @@
             approve.type='submit';form.append(approve);
             const selected=()=>allChoices.filter(node=>node.checked).map(node=>node.value).sort();
             form.addEventListener('input',()=>{
-              reviewDrafts.set(row.id,{name:name.value,gender:gender.value,order:order.value,selected:selected()});dirty=true;
+              reviewDrafts.set(row.id,{name:name.value,gender:gender.value,selected:selected()});dirty=true;
             });
             form.addEventListener('submit',event=>{
               event.preventDefault();
@@ -273,7 +271,7 @@
               if(!name.value.trim()){notify('請輸入技師名稱。');name.focus();return;}
               if(!['male','female'].includes(gender.value)){notify('請選擇技師性別。');gender.focus();return;}
               if(!allowedServiceIds.length){notify('請勾選至少一項可服務項目。');picker.focusFirst();return;}
-              run('approved',{name:name.value.trim(),gender:gender.value,sortOrder:Number(order.value),allowedServiceIds});
+              run('approved',{name:name.value.trim(),gender:gender.value,allowedServiceIds});
             });
           }
         }else if(row.technicianId && ['pending','suspended'].includes(row.status)){

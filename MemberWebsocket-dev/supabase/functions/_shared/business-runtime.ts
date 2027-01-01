@@ -271,7 +271,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    if(name==='platform_member_platinum_exchange')return control().rpc(name,{
     p_tenant_id:current.id,p_actor:params?.p_actor,p_member_id:params?.p_member_id,p_input:params?.p_input,
    });
-   if(name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'){
+   if(name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'||name==='platform_admin_reorder_technicians'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
     return control().rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,

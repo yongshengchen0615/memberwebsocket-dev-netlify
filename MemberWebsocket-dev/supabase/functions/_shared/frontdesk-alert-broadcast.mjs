@@ -1,4 +1,4 @@
-import { createFrontdeskAlertFanout } from './frontdesk-alert-stream.mjs';
+import { createFrontdeskAlertFanout, createTechnicianLeaveFanout } from './frontdesk-alert-stream.mjs';
 
 const failures = new Set(['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED']);
 
@@ -6,8 +6,16 @@ const failures = new Set(['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED']);
 // No browser receives a topic, Supabase auth key or Broadcast frame. Only a
 // private, already-authorized topic may trigger a new guarded snapshot read.
 export function createFrontdeskBroadcastListener(serviceClient) {
+ return privateBroadcastListener(serviceClient, createFrontdeskAlertFanout);
+}
+
+export function createTechnicianLeaveListener(serviceClient) {
+ return privateBroadcastListener(serviceClient, createTechnicianLeaveFanout);
+}
+
+function privateBroadcastListener(serviceClient, createFanout) {
  const retiring = new Map();
- return createFrontdeskAlertFanout({
+ return createFanout({
   open(topic, callbacks) {
    let channel = null, stopped = false;
    async function subscribe() {

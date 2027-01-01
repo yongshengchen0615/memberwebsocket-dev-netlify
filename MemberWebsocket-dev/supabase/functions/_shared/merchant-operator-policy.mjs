@@ -76,7 +76,7 @@ const operatorActionGroups={
   'admin.booking.price.cancel','admin.booking.price.reschedule','admin.booking.legacy-closures.archive',
   'admin.booking.risk.release','admin.booking.risk.revoke','admin.booking.risk.save',
  ],
- 'booking.roster':['admin.booking.resources.settings.save','admin.booking.resources.technician.save'],
+ 'booking.roster':['admin.booking.resources.settings.save','admin.booking.resources.technician.save','admin.booking.resources.technician.reorder'],
  'booking.technician-profile':['admin.booking.resources.technician.profile.update'],
  'booking.technician-services':['admin.booking.resources.technician.services.update'],
  'testing.manage':[
@@ -116,7 +116,7 @@ const customerBookingEditActions=new Set([
  'admin.booking.status.update','admin.booking.items.update','admin.booking.participants.items.update',
  'admin.booking.participants.technicians.update','admin.booking.benefits.update',
 ]);
-const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage',...discreteGrants.values(),...delegatedMembershipActions.values(),...operatorOfferPermissionIds(),'booking.customer','booking.technician-review','membership.records','membership.records-scoped','membership.member-actions-scoped']);
+const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage',...discreteGrants.values(),...delegatedMembershipActions.values(),...operatorOfferPermissionIds(),'booking.customer','booking.technician-review','booking.technician-parameters','membership.records','membership.records-scoped','membership.member-actions-scoped']);
 
 function acceptsOperatorPermission(details,permission,endpoint,action){
  if(details.includes(permission))return true;

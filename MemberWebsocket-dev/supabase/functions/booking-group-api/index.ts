@@ -32,6 +32,7 @@ const WRITE_ACTIONS = new Set([
   "user.booking.group.update",
   "admin.booking.resources.settings.save",
   "admin.booking.resources.technician.save",
+  "admin.booking.resources.technician.reorder",
   "admin.booking.resources.technician.profile.update",
   "admin.booking.resources.technician.services.update",
 ]);
@@ -664,7 +665,7 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
     const result=await control.rpc("platform_technician_admin",{
       p_tenant_id:tenant.id,p_actor:authority.actor,p_issued_at:authority.issuedAt,
       p_action:id?"roster.update":"roster.create",
-      p_body:{requestId,requireSetup:true,...(rosterOnly?{rosterOnly:true}:{name,sortOrder,gender,isActive,serviceIds:allowedServiceIds??[]}),
+      p_body:{requestId,requireSetup:true,...(rosterOnly?{rosterOnly:true}:{name,...(id||body.sortOrder!==undefined?{sortOrder}:{}),gender,isActive,serviceIds:allowedServiceIds??[]}),
         ...(setup!==undefined?{availability:setup}:{}),
         ...(id?{technicianId:uuid(id,"技師"),expectedUpdatedAt:expected}:{})},
     });
@@ -767,6 +768,23 @@ async function route(s: SupabaseClient, i: Identity, clientType: ClientType, act
       if (["BUSINESS_FORBIDDEN","TECHNICIAN_UNAVAILABLE"].includes(code)) throw new ApiError(403,code,"目前沒有權限儲存技師資料。");
       if (["PLATFORM_INVALID_INPUT","TECHNICIAN_SERVICE_REQUIRED","INVALID_TECHNICIAN_SERVICES"].includes(code))
         throw new ApiError(400,code,kind==="profile"?"請檢查技師基本資料。":"請確認這位技師的可服務項目。");
+      throw mapDbError(result.error);
+    }
+    return result.data;
+  }
+  if (action==="admin.booking.resources.technician.reorder") {
+    const tenant=businessContext(),authority=tenant?.verifiedAdmin;
+    if (!tenant || tenant.features?.technician===false || authority?.actor!==i.lineUserId || !authority.issuedAt)
+      throw new ApiError(403,"ADMIN_FORBIDDEN","目前沒有權限儲存技師排序。");
+    const result=await s.rpc("platform_admin_reorder_technicians",{
+      p_actor:i.lineUserId,p_input:{requestId:body.requestId,rows:body.rows},
+    });
+    if (result.error) {
+      const code=result.error.message;
+      if (code==="PLATFORM_CONFLICT") throw new ApiError(409,"CONFLICT","技師清單已更新，請重新確認排序。");
+      if (["BUSINESS_FORBIDDEN","ADMIN_REQUIRED","TECHNICIAN_UNAVAILABLE"].includes(code))
+        throw new ApiError(403,code,"目前沒有權限儲存技師排序。");
+      if (code==="PLATFORM_INVALID_INPUT") throw new ApiError(400,code,"請重新載入完整技師清單再試。");
       throw mapDbError(result.error);
     }
     return result.data;

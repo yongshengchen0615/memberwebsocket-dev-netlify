@@ -4,9 +4,9 @@ const features=Object.fromEntries(featureKeys.map(k=>[k,k]));
 const qualification=(status='approved',version=2)=>({id:'q-1',status,version,displayName:'Owner',applicantLineUserId:'owner',reviewReason:'補充證明'});
 const application=(id,status='approved',overrides={})=>({id,businessName:'商家 '+id,slug:'merchant-'+id,status,version:3,requestedAt:'2026-10-01T00:00:00Z',reviewReason:status==='rejected'?'資料不足':'',tenant:status==='approved'?{id:'tenant-'+id,name:'商家 '+id,slug:'merchant-'+id,status:'active',expired:false,runtimeReady:true,onboarding:{adminReady:true},features:{points:true}}:null,...overrides});
 async function settle(){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}
-async function mount({virtualConsole,merchant=true,business='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false,includeIdle=false,idleMinutes=null}={}){
+async function mount({virtualConsole,merchant=true,business='',rootMerchant='',version=2,q=null,applications=[],qualifications=[],handler,transport,businessContext=false,includeIdle=false,idleMinutes=null}={}){
  const html=fs.readFileSync(path.join(root,merchant?'admin/workspace.html':'platform/index.html'),'utf8');
- const dom=new JSDOM(html,{virtualConsole,url:'https://fixture.test/'+(merchant?'admin/workspace.html':'platform/')+(business?'?business='+business:''),runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,calls=[];
+ const dom=new JSDOM(html,{virtualConsole,url:'https://fixture.test/'+(merchant?'admin/workspace.html':'platform/')+(rootMerchant?'?merchantView=admin&merchant='+rootMerchant:business?'?business='+business:''),runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window,calls=[];
  const observers=[],Observer=w.MutationObserver;w.MutationObserver=class extends Observer{constructor(callback){super(callback);observers.push(this);}};
  const intervals=[];w.setInterval=(fn,delay)=>{const id=intervals.length+1;intervals.push({id,fn,delay,active:true});return id;};
  w.clearInterval=id=>{const timer=intervals.find(item=>item.id===id);if(timer)timer.active=false;};
@@ -958,5 +958,187 @@ test('AC473-011: '+interrupted+' during conflict recovery keeps the current acco
   }
   assert.equal(h.d.getElementById('merchantApplicationDialog').open,false);
   assert.equal(h.calls.filter(input=>input.action==='platform.merchant.submit').length,1);
+ }finally{h.close();}
+});
+
+test('AC452-08: original owner and co-manager use an explicit independent technician parameter grant',async()=>{
+ const key='booking.technician-parameters';
+ const tenantFeatures={booking:true,technician:true};
+ const owner='U'+'1'.repeat(32),other='U'+'2'.repeat(32);
+ const tenant={id:'00000000-0000-4000-8000-000000000452',name:'技師參數測試商家',slug:'technician-settings',
+  ownerLineUserId:owner,status:'active',version:4,expired:false,line:{},moduleLine:{},features:tenantFeatures,
+  onboarding:{adminReady:false,configurationComplete:false}};
+ const item={tenantId:tenant.id,tenantFeatures,lineUserId:other,displayName:'共同管理員',
+  status:'active',version:1,featureGrants:{booking:true},actionGrants:['booking.roster']};
+ const h=await mount({merchant:false,handler(input){
+   if(input.action==='platform.bootstrap')return {tenants:[tenant],applications:[],features,profile:{displayName:'Root'}};
+   if(input.action==='platform.root.merchant-operator.list')return {operators:[item]};
+   if(input.action==='platform.root.merchant-owner-permissions.get')
+    return {grants:{tenantId:tenant.id,tenantFeatures,ownerLineUserId:owner,version:0,featureGrants:null,actionGrants:null}};
+ }});
+ try{
+  h.d.querySelector('[data-merchant-operator-open]').click();await settle();
+  const ownerCard=h.d.querySelector('[data-merchant-owner-line-user-id]');
+  const opened=new Promise(done=>ownerCard.addEventListener('toggle',done,{once:true}));
+  ownerCard.querySelector('summary').click();await opened;await settle();
+  const otherCard=h.d.querySelector('[data-operator-line-user-id]');
+  const option=(card,value)=>card.querySelector('input[value="'+value+'"]');
+  for (const card of [ownerCard,otherCard]){
+   const field=option(card,key),roster=option(card,'booking.roster');
+   assert.ok(field,'each operator has a dedicated booking parameter grant');
+   assert.equal(field.checked,false);
+   assert.equal(field.parentElement.textContent,'編輯技師預約參數');
+   assert.equal(field.closest('.merchant-operator-detail-group').querySelector('.merchant-operator-detail-name').firstChild.textContent,'技師');
+   assert.equal(roster.checked,card===otherCard);
+   field.click();assert.equal(field.checked,true);
+   assert.equal(roster.checked,card===otherCard);
+   assert.equal(option(card===ownerCard?otherCard:ownerCard,key).checked,false);
+   field.click();assert.equal(field.checked,false);
+  }
+  assert.ok(!h.calls.some(input=>input.action.endsWith('.save')||input.action.endsWith('.review')));
+ }finally{h.w.close();}
+});
+
+test('AC452-05/06/07/09: root merchant entry preserves legacy values and separates roster and parameter payloads',async()=>{
+ const business='shift-merchant',technicianId='00000000-0000-4000-8000-000000000452';
+ const shifts=[{startTime:'19:00',endTime:'03:00'},{startTime:'19:00',endTime:'23:00'}];
+ const quotas=[{date:'2027-02-03',startTime:'10:00',endTime:'17:00',maxPeople:1}];
+ const policy={enabled:true,restrictWindows:false,maxMonths:1,windows:[],quotas,shiftQuotas:[]};
+ const schedule={workStartTime:'19:00',workEndTime:'03:00',earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:0};
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+ const after=days=>new Date(Date.parse(today+'T00:00:00Z')+days*86400000).toISOString().slice(0,10);
+ const projection={business,technicianId,version:'a'.repeat(64),schedule,
+   vacations:[{id:'retained',startDate:after(733),endDate:after(733)}],canEditParameters:true,
+   canGrantTemporaryEdit:true,temporaryEditOpen:false,temporaryEditVersion:7};
+ const h=await mount({merchant:false,rootMerchant:business,handler(input){
+  if(input.action==='platform.root.merchant-entry.settings.get')
+   return {business,surface:'admin',readOnly:false,name:'測試商家',features:{booking:true,technician:true},settingsVersion:1,technicianLeave:{version:4,shifts,policy}};
+  if(input.action.endsWith('technician-leave.save'))return {business,version:5,policy:input.policy,shifts};
+  if(input.action.endsWith('technician-schedule.list'))return {business,technicians:[{id:technicianId,name:'技師甲',active:true}]};
+  if(input.action.endsWith('technician-schedule.get'))return projection;
+  if(input.action.endsWith('technician-schedule.vacation.grant')){
+   projection.version='b'.repeat(64);projection.temporaryEditOpen=true;projection.vacationHorizon=after(731);return projection;
+  }
+  if(input.action.endsWith('technician-schedule.parameters.save')){
+   for(const key of ['earlyBookingMinutes','bookingBufferMinutes','maxEndOverrunMinutes'])schedule[key]=input[key];
+   projection.version='c'.repeat(64);return projection;
+  }
+  if(input.action.endsWith('technician-schedule.schedule.save'))return projection;
+ }});
+ try{
+  const el=id=>h.d.getElementById(id),sent=end=>h.calls.find(input=>input.action.endsWith(end));
+  const fire=control=>control.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+  assert.equal(el('rootMerchantTechnicianLeaveForm').hidden,false,el('platformStatus').textContent);
+  assert.match(el('rootLeaveLegacy').textContent,/2027-02-03/);
+  el('rootLeaveAddQuota').click();
+  const editor=el('rootLeaveQuotas');
+  assert.equal(editor.querySelector('select').selectedOptions[0].textContent,'19:00–隔日 03:00');
+  const shift=editor.querySelector('select'),caption=editor.querySelector('legend');
+  assert.match(caption.textContent,/19:00–隔日 03:00/);
+  shift.value='19:00|23:00';fire(shift);
+  assert.match(caption.textContent,/19:00–23:00/);
+  assert.doesNotMatch(caption.textContent,/隔日/);
+  shift.value='19:00|03:00';fire(shift);
+  assert.match(caption.textContent,/19:00–隔日 03:00/);
+  assert.equal(editor.querySelector('[type=date]'),null);
+  editor.querySelector('[type=number]').value='0';
+  submit(h,'rootMerchantTechnicianLeaveForm');await settle();
+  const rule=sent('technician-leave.save');
+  assert.equal(rule.business,business);assert.equal(rule.expectedVersion,4);
+  assert.deepEqual(rule.policy.quotas,quotas);
+  assert.deepEqual(rule.policy.shiftQuotas,[{...shifts[0],maxPeople:0}]);
+  assert.match(el('rootLeaveSaved').textContent,/最多 0 人/);
+  el('rootMerchantTechnicianScheduleList').click();await settle();
+  const pick=el('rootMerchantTechnicianScheduleId');pick.value=technicianId;fire(pick);await settle();
+  const grant=el('rootMerchantGrantVacation'),params=el('rootMerchantTechnicianParametersForm');
+  assert.equal(params.hidden,false);
+  assert.equal(params.elements.earlyBookingMinutes.value,'30');
+  assert.equal(el('rootMerchantTechnicianScheduleForm').elements.earlyBookingMinutes,undefined);
+  const day=iso=>{
+    const month=el('rootMerchantTechnicianVacationForm').elements.month;
+    month.value=iso.slice(0,7);fire(month);
+    return el('rootMerchantTechnicianVacationDays').querySelector('[aria-label="'+iso+' 休假"]');
+  };
+  assert.equal(day(after(730)).disabled,false);
+  assert.equal(day(after(731)).disabled,true);
+  grant.click();grant.click();await settle();
+  assert.equal(day(after(731)).disabled,false);
+  assert.equal(day(after(732)).disabled,true);
+  const retained=day(after(733));
+  assert.equal(retained.disabled,false);
+  retained.click();assert.equal(retained.getAttribute('aria-pressed'),'false');
+  retained.click();assert.equal(retained.getAttribute('aria-pressed'),'true');
+  assert.equal(grant.disabled,true);assert.equal(grant.textContent,'已開放臨時改假');
+  assert.equal(sent('technician-schedule.vacation.grant').temporaryEditVersion,7);
+  assert.equal(h.calls.filter(c=>c.action.endsWith('.grant')).length,1);
+  params.elements.allowEarly.click();
+  assert.equal(params.elements.earlyBookingMinutes.disabled,true);
+  params.elements.bookingBufferMinutes.value='0';params.elements.maxEndOverrunMinutes.value='180';
+  submit(h,params.id);await settle();
+  const change=sent('technician-schedule.parameters.save');
+  assert.equal(change.expectedVersion,'b'.repeat(64));assert.equal(change.technicianId,technicianId);
+  assert.equal(change.earlyBookingMinutes,0);assert.equal(change.bookingBufferMinutes,0);
+  assert.equal(change.maxEndOverrunMinutes,180);assert.ok(!('workStartTime'in change));
+  submit(h,'rootMerchantTechnicianScheduleForm');await settle();
+  const hours=sent('technician-schedule.schedule.save');
+  assert.equal(hours.expectedVersion,'c'.repeat(64));assert.equal(hours.workStartTime,'19:00');
+  assert.ok(!('earlyBookingMinutes'in hours));assert.ok(!('bookingBufferMinutes'in hours));
+ }finally{h.w.close();}
+});
+
+test('AC452-05: legacy root policy accepts a month change before the shift catalog is available',async()=>{
+ const business='shift-merchant',policy={enabled:true,restrictWindows:false,windows:[],maxMonths:1,quotas:[]};
+ const h=await mount({merchant:false,rootMerchant:business,handler(input){
+  if(input.action==='platform.root.merchant-entry.settings.get')
+   return {business,surface:'admin',readOnly:false,name:'測試商家',features:{booking:true,technician:true},settingsVersion:1,technicianLeave:{version:3,policy}};
+  if(input.action.endsWith('technician-leave.save'))return {business,version:4,policy:input.policy};
+ }});
+ try{
+  const form=h.d.getElementById('rootMerchantTechnicianLeaveForm');
+  assert.equal(h.d.getElementById('rootLeaveAddQuota').disabled,true);
+  form.elements.maxMonths.value='2';
+  submit(h,form.id);await settle();
+  const sent=h.calls.find(item=>item.action.endsWith('technician-leave.save'));
+  assert.deepEqual(sent.policy,{...policy,maxMonths:2});
+  assert.match(h.d.getElementById('rootLeaveSaved').textContent,/2 個月後的月底/);
+ }finally{h.close();}
+});
+
+test('AC452-09: root preserves a merchant buffer unless an explicit override is selected',async()=>{
+ const business='shift-merchant',technicianId='00000000-0000-4000-8000-000000000452';
+ const policy={enabled:false,restrictWindows:false,maxMonths:null,windows:[],quotas:[]};
+ const schedule={workStartTime:'10:00',workEndTime:'19:00',earlyBookingMinutes:20,bookingBufferMinutes:15,maxEndOverrunMinutes:30};
+ const state={business,technicianId,version:'a'.repeat(64),schedule,vacations:[],canEditParameters:true,inheritsBookingBuffer:true};
+ const writes=[];
+ const h=await mount({merchant:false,rootMerchant:business,handler(input){
+  if(input.action==='platform.root.merchant-entry.settings.get')
+   return {business,surface:'admin',readOnly:false,name:'測試商家',features:{booking:true,technician:true},settingsVersion:1,technicianLeave:{version:4,policy}};
+  if(input.action.endsWith('technician-schedule.list'))return {business,technicians:[{id:technicianId,name:'技師甲',active:true}]};
+  if(input.action.endsWith('technician-schedule.get'))return state;
+  if(input.action.endsWith('technician-schedule.parameters.save')){
+   writes.push(input);state.version=(writes.length===1?'b':'c').repeat(64);
+   if('bookingBufferMinutes'in input)state.inheritsBookingBuffer=false;
+   for(const key of ['earlyBookingMinutes','bookingBufferMinutes','maxEndOverrunMinutes'])if(key in input)schedule[key]=input[key];
+   return state;
+  }
+ }});
+ try{
+  const el=id=>h.d.getElementById(id);
+  el('rootMerchantTechnicianScheduleList').click();await settle();
+  const pick=el('rootMerchantTechnicianScheduleId');pick.value=technicianId;
+  pick.dispatchEvent(new h.w.Event('change',{bubbles:true}));await settle();
+  const form=el('rootMerchantTechnicianParametersForm'),buffer=form.elements.bookingBufferMinutes;
+  const toggle=form.elements.inheritBuffer;
+  assert.equal(toggle.checked,true);assert.equal(buffer.disabled,true);
+  assert.match(toggle.closest('label').textContent,/沿用商家預約緩衝設定（目前 15 分鐘）/);
+  form.elements.maxEndOverrunMinutes.value='45';submit(h,form.id);await settle();
+  assert.equal(writes[0].maxEndOverrunMinutes,45);
+  assert.ok(!('bookingBufferMinutes'in writes[0]));
+  assert.equal(toggle.checked,true);assert.equal(buffer.disabled,true);
+  toggle.click();assert.equal(buffer.disabled,false);buffer.value='0';
+  submit(h,form.id);await settle();
+  assert.equal(writes[1].bookingBufferMinutes,0);assert.equal(writes[1].expectedVersion,'b'.repeat(64));
+  assert.equal(toggle.closest('label').hidden,true);assert.equal(buffer.disabled,false);
+  assert.equal(writes.length,2);
  }finally{h.close();}
 });

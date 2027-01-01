@@ -89,7 +89,7 @@ test('AC-TA-003 one approval links the roster and preserves other drafts; revoca
  await expect(first.getByText('審核狀態：待審核')).toBeVisible();
  await second.getByRole('textbox',{name:'技師名稱'}).fill('小安未儲存草稿');
  await second.getByRole('combobox',{name:'技師性別'}).selectOption('male');
- await second.getByRole('spinbutton',{name:'顯示排序'}).fill('12');
+ await expect(second.getByRole('spinbutton',{name:'顯示排序'})).toHaveCount(0);
  await second.getByRole('checkbox',{name:'腳底按摩'}).check();
  await first.getByRole('textbox',{name:'技師名稱'}).fill('小江技師');
  await first.getByRole('combobox',{name:'技師性別'}).selectOption('female');
@@ -101,11 +101,11 @@ test('AC-TA-003 one approval links the roster and preserves other drafts; revoca
  await expect(first.getByText('審核狀態：已核准')).toBeVisible();
  await expect(second.getByRole('textbox',{name:'技師名稱'})).toHaveValue('小安未儲存草稿');
  await expect(second.getByRole('combobox',{name:'技師性別'})).toHaveValue('male');
- await expect(second.getByRole('spinbutton',{name:'顯示排序'})).toHaveValue('12');
+ await expect(second.getByRole('spinbutton',{name:'顯示排序'})).toHaveCount(0);
  await expect(second.getByRole('checkbox',{name:'腳底按摩'})).toBeChecked();
  expect(requests.map(r=>r.action)).toEqual(['platform.technician.get','platform.technician.review','platform.technician.get']);
  expect(requests[1]).toEqual({action:'platform.technician.review',idToken:'synthetic',business:'shop-a',
-  applicationId:'pending-row',expectedVersion:1,status:'approved',requestId:expect.any(String),roster:{name:'小江技師',gender:'female',sortOrder:0,allowedServiceIds:['service-a']}});
+  applicationId:'pending-row',expectedVersion:1,status:'approved',requestId:expect.any(String),roster:{name:'小江技師',gender:'female',allowedServiceIds:['service-a']}});
  expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[{id:'pending-row',displayName:'技師小江',assignable:false,technicianId:'tech-one'}]});
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke',{detail:{root:document.getElementById('review')}})));
  await expect(review).toBeEmpty();

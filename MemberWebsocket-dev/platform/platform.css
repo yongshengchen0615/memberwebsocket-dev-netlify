@@ -379,3 +379,47 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 #rootMerchantActivityExclusiveChoices input{width:18px;height:18px;min-height:18px;margin:0;flex:none;accent-color:var(--platform-primary,#1e5941)}
 #rootMerchantActivityExclusiveChoices label span{min-width:0;overflow-wrap:anywhere;flex:1}
 #rootMerchantActivityExclusiveChoices small{flex:none;font-size:12px}
+
+#rootMerchantTechnicianLeaveForm,
+#rootMerchantTechnicianSchedule {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+#rootMerchantTechnicianLeaveForm :is(select, input:not([type="checkbox"])),
+#rootMerchantTechnicianSchedule :is(select, input:not([type="checkbox"])) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  inline-size: 100%;
+  box-sizing: border-box;
+  min-block-size: 44px;
+  font-size: max(1rem,16px);
+}
+#rootLeaveQuotas legend {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+#rootLeaveSaved, #rootMerchantTemporaryEdit {
+  padding: .75rem;
+  border-radius: .55rem;
+  border-inline-start: 3px solid var(--theme-accent);
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+}
+#rootLeaveDraft:not(:empty) { font-weight: 650; }
+#rootMerchantSettings :is(#rootMerchantTechnicianLeaveForm, #rootMerchantTechnicianSchedule) label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 44px;
+}
+#rootMerchantSettings :is(#rootMerchantTechnicianLeaveForm, #rootMerchantTechnicianSchedule) input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+}
+#rootMerchantTechnicianSchedule .root-settings-vacation-days button {
+  justify-self: stretch;
+}
