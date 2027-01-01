@@ -2846,7 +2846,7 @@ test('AC-456-DESK history colors current bookings separately from staff actions 
  expect(reads).toEqual(['confirmed','rejected']);
 });
 
-async function openDeskCodeReview(page,submitted=5,matches=4){
+async function openDeskCodeReview(page,submitted=5,matches=4,adopted=false){
  const writes=[],scan='10000000-0000-4000-8000-000000000001';
  const state={staffId:scan,revision:1,queries:0,reads:0};
  const codes=['1234567890','bbbbb00001','ccc0011223','fff0011223','0000011223'].slice(0,submitted);
@@ -2861,23 +2861,131 @@ async function openDeskCodeReview(page,submitted=5,matches=4){
   else if(b.action==='frontdesk.bootstrap'){
    await state.hold;
    data={staff:{id:state.staffId,displayName:'櫃檯',status:'approved',permissionMode:state.downgraded?'notify_only':'review'}};
+   if(adopted)data.sharedStores=[{business:'shop-b',name:'合成乙店'}];
   }
   else if(b.action==='frontdesk.sync.status')data={revision:String(state.revision)};
   else if(b.action==='frontdesk.bookings'){
    if(b.bookingCodes){state.queries++;expect(b.bookingCodes).toEqual(codes);}else state.reads++;
-   data={bookings:b.bookingCodes?(state.results??bookings.slice(0,matches)):bookings,limit:submitted,merchant:'合成商家'};
+   if(b.bookingCodes){
+    expect(b.business).toBe('shop-a');
+    expect(b.targetBusiness).toBe(adopted?'shop-b':undefined);
+    expect(b.deskScan).toBeUndefined();
+   }
+   data={bookings:b.bookingCodes?(state.results??bookings.slice(0,matches)):bookings,limit:submitted,merchant:state.merchant||'合成商家'};
   }else if(b.action==='frontdesk.booking.update'){
    writes.push(b);data={booking: {...bookings.find(x=>x.id===b.bookingId),status:'confirmed'}};
   }else throw Error(b.action);
   await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
  });
- await page.goto(base+'/frontdesk/?business=shop-a');
+ await page.goto(base+'/frontdesk/?business=shop-a'+(adopted?'&targetBusiness=shop-b':''));
  const input=page.getByLabel('預約識別碼',{exact:true});
  await expect(page.locator('.frontdesk-code-label').first()).toContainText(codes[0]);
  await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(2);
  await expect(page.locator('#frontdeskBookingView')).toBeEnabled();
  return {state,input,writes,codes,scan,bookings};
 }
+
+for(const adopted of [false,true])test('AC456-LOOKUP pending results keep their own tone for '+(adopted?'adopted':'ordinary')+' stores',async({page})=>{
+ const {checkTone,ratio}=require('./booking-tone.cjs');
+ const {input,writes,codes,state}=await openDeskCodeReview(page,5,4,adopted);
+ state.merchant='合成商家'+'VeryLongStore'.repeat(5);
+ const search=page.locator('#frontdeskCodeSearch button'),dialog=page.locator('#frontdeskCodeResults');
+ const rows=dialog.locator('#frontdeskCodeRows article');
+ await input.fill(codes.join(' '));await search.focus();await page.keyboard.press('Enter');
+ await expect(rows).toHaveCount(4);
+ expect(await rows.evaluateAll(nodes=>nodes.map(n=>n.dataset.bookingTone||null))).toEqual(Array(4).fill('pending'));
+ await expect(rows.locator('strong')).toHaveText(codes.slice(0,4).map(code=>'預約識別碼 '+code));
+ await expect(rows.locator('small')).toHaveText(Array(4).fill('待確認 · 2027-01-02 11:30'));
+ await expect(dialog.locator('[data-booking-tone]')).toHaveCount(4);
+ await expect(page.locator('#frontdeskCodeTitle')).toBeFocused();
+ for(const theme of ['light','dark']){
+  const closePaint=await dialog.evaluate((d,mode)=>{
+   document.documentElement.dataset.theme=mode;
+   const css=getComputedStyle(d.querySelector('#frontdeskCodeClose'));
+   return [css.color,css.backgroundColor];
+  },theme);
+  expect.soft(ratio(...closePaint),theme+' close contrast at theme change').toBeGreaterThanOrEqual(4.5);
+  for(const [width,px] of [[320,16],[320,32],[390,16],[768,16],[1280,16]]){
+   await page.setViewportSize({width,height:720});
+   await page.evaluate(size=>document.documentElement.style.fontSize=size+'px',px);
+   await checkTone(rows.first(),'pending','small',theme,width);
+   if(width===320&&px===16){
+    const tail=await dialog.locator('#frontdeskCodeConfirm').evaluate(button=>{
+     const text=button.firstChild,range=document.createRange();
+     range.setStart(text,text.length-2);range.setEnd(text,text.length);
+     return [...range.getClientRects()].map(rect=>rect.top);
+    });
+    expect.soft(new Set(tail).size,theme+' 320px keeps 通知 together').toBe(1);
+   }
+   expect(await dialog.evaluate(d=>{
+    const cards=[...d.querySelectorAll('article')],sample=getComputedStyle(cards[0]);
+    return d.scrollWidth<=d.clientWidth&&cards.every(card=>{
+     const css=getComputedStyle(card);
+     return card.scrollWidth<=card.clientWidth&&css.backgroundColor===sample.backgroundColor&&
+      [...card.children].every(child=>getComputedStyle(child).color===sample.color)&&
+      ['Top','Right','Bottom','Left'].every(side=>parseFloat(css['border'+side+'Width'])>=1&&css['border'+side+'Color']===sample.borderTopColor);
+    });
+   }),theme+' '+width+'px / '+px+'px').toBe(true);
+  }
+ }
+ await page.keyboard.press('Tab');await expect(page.locator('#frontdeskCodeConfirm')).toBeFocused();
+ await page.keyboard.press('Tab');await expect(page.locator('#frontdeskCodeClose')).toBeFocused();
+ await page.keyboard.press(adopted?'Enter':'Escape');await expect(dialog).toBeHidden();await expect(search).toBeFocused();
+ expect(state.queries).toBe(1);expect(writes).toHaveLength(0);
+});
+
+test('AC456-LOOKUP never renders a non-reviewable result as pending',async({page})=>{
+ const {input,writes,codes,state,bookings}=await openDeskCodeReview(page);
+ for(const invalid of [{status:'no_show'},{status:'confirmed'},{reviewKind:'modification'},{cancellationPending:true}]){
+  state.results=[{...bookings[0],...invalid}];
+  await input.fill(codes.join(' '));await input.press('Enter');
+  await expect(page.locator('#frontdeskCodeHint')).toHaveText('無法核對預約，請重新搜尋。');
+  await expect(page.locator('#frontdeskCodeResults')).toBeHidden();
+  await expect(page.locator('#frontdeskCodeRows article')).toHaveCount(0);
+ }
+ expect(state.queries).toBe(4);expect(writes).toHaveLength(0);
+});
+
+for(const adopted of [false,true])test('AC456-LOOKUP mixed results confirm only new bookings for '+(adopted?'adopted':'ordinary')+' stores',async({page})=>{
+ const {checkTone,setTheme}=require('./booking-tone.cjs');
+ const {state,input,writes,codes,bookings}=await openDeskCodeReview(page,5,4,adopted);
+ state.results=bookings.map((b,i)=>i===1?b:{...b,status:['no_show','pending','completed','rejected'][i],codeReadOnly:true});
+ await input.fill(codes.join(' '));await input.press('Enter');
+ const dialog=page.locator('#frontdeskCodeResults'),rows=dialog.locator('#frontdeskCodeRows article');
+ await expect(dialog).toContainText('待確認 1 筆，未命中 1 筆');
+ await expect(rows.locator('small')).toHaveText(['爽約','待確認','已完成','已拒絕'].map(label=>label+' · 2027-01-02 11:30'));
+ expect(await rows.evaluateAll(nodes=>nodes.map(n=>n.dataset.bookingTone||null))).toEqual(['no_show','pending',null,null]);
+ for(const theme of ['light','dark']){
+  await setTheme(page,theme);
+  await checkTone(rows.first(),'no_show','small',theme,320);
+  await checkTone(rows.nth(1),'pending','small',theme,320);
+ }
+ const confirm=dialog.getByRole('button',{name:'一次確認 1 筆預約並通知',exact:true});
+ await expect(confirm).toBeEnabled();
+ await confirm.evaluate(button=>{button.click();button.click();});
+ await expect(dialog).toContainText('已確認 1 筆，未確認 1 筆');
+ expect(state.queries).toBe(1);expect(writes).toHaveLength(1);
+ expect(writes[0]).toMatchObject({business:'shop-a',bookingId:bookings[1].id,bookingCodes:[codes[1]],
+  status:'confirmed',expectedUpdatedAt:bookings[1].updatedAt});
+ expect(writes[0].targetBusiness).toBe(adopted?'shop-b':undefined);
+ expect(writes[0].deskScan).toBeUndefined();
+ await expect(dialog.locator('[data-booking-tone]')).toHaveCount(0);
+});
+
+test('AC456-LOOKUP read-only results keep their statuses and return focus without a confirmation',async({page})=>{
+ const {state,input,writes,codes,bookings}=await openDeskCodeReview(page,4,4);
+ state.results=bookings.map((b,i)=>({...b,status:['confirmed','cancelled','completed','no_show'][i],codeReadOnly:true}));
+ const search=page.locator('#frontdeskCodeSearch button'),dialog=page.locator('#frontdeskCodeResults');
+ await input.fill(codes.join(' '));await search.focus();await page.keyboard.press('Enter');
+ await expect(dialog).toContainText('待確認 0 筆，未命中 0 筆');
+ await expect(dialog.locator('article small')).toHaveText(['已確認','已取消','已完成','爽約'].map(label=>label+' · 2027-01-02 11:30'));
+ await expect(dialog.locator('[data-booking-tone]')).toHaveCount(1);
+ await expect(dialog.locator('[data-booking-tone="no_show"]')).toContainText('爽約');
+ await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
+ await page.keyboard.press('Tab');await expect(page.locator('#frontdeskCodeClose')).toBeFocused();
+ await page.keyboard.press('Enter');await expect(search).toBeFocused();
+ expect(state.queries).toBe(1);expect(writes).toHaveLength(0);
+});
 
 for(const found of [2,0])test('AC513-SIGNAL desk receives three, confirms only '+found+' without a second prompt',async({page})=>{
  const {input,codes,writes,scan}=await openDeskCodeReview(page,3,found);
@@ -2942,10 +3050,14 @@ test('AC519 one narrow-screen review searches five codes, reports misses and use
  await page.locator('#frontdeskCodeConfirm').evaluate(button=>button.click());
  expect(prompts).toEqual([]);
  await expect(dialog).toContainText('已確認 4 筆，未確認 1 筆');
+ await expect(dialog.locator('[data-booking-tone]')).toHaveCount(0);
  expect(writes.map(x=>x.bookingCodes[0])).toEqual(codes.slice(0,4));
  expect(writes.every(x=>x.deskScan===undefined&&x.status==='confirmed')).toBe(true);
  expect(new Set(writes.map(x=>x.requestId)).size).toBe(4);
  await expect(page.locator('#frontdeskCodeConfirm')).toBeHidden();
+ await page.locator('#frontdeskCodeClose').click();
+ await expect(page.locator('#frontdeskCodeRows')).toBeEmpty();
+ await expect(search).not.toBeFocused();
 });
 
 
@@ -2971,6 +3083,7 @@ test('AC519 a revision can restore only the same reviewer’s text and never reu
  // Flush the modal's queued close event before checking the restored text.
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
  await expect(input).toHaveValue(text);
+ await expect(search).not.toBeFocused();
  await expect(page.locator('#frontdeskCodeHint')).toContainText('重新搜尋');
  expect(state.queries).toBe(1);
  await search.click();
@@ -2982,6 +3095,7 @@ test('AC519 a revision can restore only the same reviewer’s text and never reu
  await input.fill(text);
  state.downgraded=true;await sync();
  await expect(input).toBeHidden();await expect(input).toHaveValue('');
+ await expect(search).not.toBeFocused();
  expect(state.queries).toBe(2);
  expect(writes).toEqual([]);
 });
