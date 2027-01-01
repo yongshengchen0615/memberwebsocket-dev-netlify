@@ -3111,3 +3111,94 @@ test('AC513-ENTRIES desk search shows other sources, never confirms a closed boo
  await expect(dialog).toContainText('已確認 1 筆，未確認 0 筆');
  expect(writes.map(x=>x.bookingCodes[0])).toEqual([codes[0]]);
 });
+
+test('AC-434-004: granting and revoking direct edits keeps each desk reviewer’s existing tabs',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/frontdesk/');
+ await page.setContent('<main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+ await page.evaluate(()=>{
+  const staff=['甲','乙'].map((name,i)=>({id:name,displayName:'櫃檯'+name,status:'approved',permissionMode:'review',version:1,
+   allowConfirmedBookings:true,allowModificationReview:!!i,allowBookingEdit:true}));
+  window.editPermissionWrites=[];
+  window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',request:async(action,body)=>{
+   if(action==='platform.frontdesk.staff.batch'){
+    window.editPermissionWrites.push(body);
+    for(const update of body.updates)Object.assign(staff.find(x=>x.id===update.staffId),update,{version:2});
+   }
+   return {version:1,frontdesk:{},staff};
+  }});
+ });
+ await page.locator('summary').click();
+ await page.getByRole('tab',{name:'櫃檯人員申請與權限'}).click();
+ const person=name=>page.locator('.frontdesk-person').filter({hasText:'櫃檯'+name});
+ const edit=name=>person(name).getByRole('checkbox',{name:'修改預約',exact:true});
+ await edit('甲').uncheck();
+ await expect(person('甲').getByRole('checkbox',{name:'已確認預約',exact:true})).toBeChecked();
+ await expect(person('甲').getByRole('checkbox',{name:'待審核修改',exact:true})).not.toBeChecked();
+ await expect(edit('乙')).toBeChecked();
+ await page.getByRole('button',{name:'儲存所有人員權限'}).click();
+ await expect.poll(()=>page.evaluate(()=>window.editPermissionWrites.map(x=>x.updates.map(y=>[
+  y.staffId,y.allowBookingEdit,y.allowConfirmedBookings,y.allowModificationReview
+ ])))).toEqual([[['甲',false,true,false]]]);
+});
+
+for(const adopted of [false,true])test(
+ `AC-434-005: edit-only revocation closes the draft and retains confirmed data (${adopted?'adopted':'home'})`,async({page})=>{
+ await page.setViewportSize({width:adopted?390:1280,height:820});
+ await page.emulateMedia({colorScheme:adopted?'dark':'light'});
+ const id='10000000-0000-4000-8000-000000000001',tech='20000000-0000-4000-8000-000000000001';
+ const staff='10000000-0000-4000-8000-000000000002',version='2099-01-01T01:00:00+08:00';
+ const reads=[];let allowed=true,denied=false;
+ const scope=()=>({allowConfirmedBookings:true,allowModificationReview:false,allowBookingEdit:allowed});
+ await page.route('**/frontdesk/tab-alert-connection.js?*',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.setDeskScope=bookingViews=>options.onSnapshot?.(key,{complete:true,rows:[],bookingViews});},clear(){}};}};'}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const p=route.request().postDataJSON();reads.push(p);let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{id:staff,status:'approved',permissionMode:'review',...scope()},technicianWorkspace:true,
+    sharedStores:adopted?[{business:'shop-b',name:'採用店'}]:[]};
+  else if(p.action==='frontdesk.booking.technicians')data={business:p.targetBusiness||'shop-a',storeName:'測試店',bookingViews:scope(),
+   technicians:[{technicianId:tech,name:'10號',pendingCount:0,newCount:0,confirmedCount:1}]};
+  else if(p.action==='frontdesk.booking.technician.list')data={bookings:p.status==='confirmed'?[{id,updatedAt:version,status:'confirmed',
+   bookingDate:'2099-01-02',startTime:'10:00',name:'可查看預約',partySize:1,
+   participants:[{position:1,technician:'10號',services:[{title:'一般',quantity:1}]}]}]:[],nextCursor:null};
+  else if(p.action==='frontdesk.booking.edit.options'){
+   if(denied)return route.fulfill({status:403,json:{ok:false,error:{code:'FRONTDESK_EDIT_FORBIDDEN',message:'未取得修改預約權限。'}}});
+   data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',maxPartySize:2,
+    technicians:[{id:tech,name:'10號'}],services:[{id:'service',name:'一般',type:'一般',priceAmount:800,active:true}],
+    participants:[{position:1,technicianId:tech,items:[{serviceId:'service',quantity:1,title:'一般'}]}]};
+  }else if(p.action==='frontdesk.sync.status')data={revision:'1',bookingViews:scope()};
+  else if(p.action==='frontdesk.idle')data={};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a'+(adopted?'&targetBusiness=shop-b':''));
+ const tabs=page.getByRole('navigation',{name:'預約狀態'}),confirmed=tabs.locator('[data-view=confirmed]');
+ const edit=page.getByRole('button',{name:'修改預約',exact:true}),dialog=page.locator('#frontdeskEditBooking');
+ await expect(confirmed).toBeEnabled();
+ if(await confirmed.getAttribute('aria-pressed')!=='true')await confirmed.click();
+ await edit.click();
+ await expect(dialog.locator('form')).toBeVisible();
+ allowed=false;
+ await page.evaluate(flags=>window.setDeskScope(flags),scope());
+ await expect(dialog).not.toBeVisible();
+ await expect(dialog.locator('form')).toHaveCount(0);
+ await expect(page.locator('#bookings')).toContainText('可查看預約');
+ await expect(confirmed).toBeEnabled();
+ await expect(tabs.locator('[data-view=modification]')).toBeHidden();
+ await expect(edit).toHaveCount(0);
+ allowed=true;
+ await page.evaluate(flags=>window.setDeskScope(flags),scope());
+ await expect(edit).toBeEnabled();
+ denied=true;
+ await edit.click();
+ await expect(edit).toHaveCount(0);
+ await expect(dialog).not.toBeVisible();
+ await expect(page.locator('#bookings')).toContainText('可查看預約');
+ expect(reads.filter(x=>x.action==='frontdesk.booking.edit.options').map(x=>x.targetBusiness||x.business)).toEqual(Array(2).fill(adopted?'shop-b':'shop-a'));
+ expect(reads.some(x=>x.action==='frontdesk.booking.edit.save')).toBe(false);
+});

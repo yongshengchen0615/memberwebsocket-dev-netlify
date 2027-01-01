@@ -5,12 +5,12 @@ import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 import { normalizeRejectionSettings } from './frontdesk-rejection-settings.mjs';
 import { normalizePendingRedirectUrl } from './frontdesk-pending-redirect.mjs';
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),b=>b.toString(16).padStart(2,'0')).join('');
-const staffViewKeys=['allowConfirmedBookings','allowModificationReview'];
+const staffViewKeys=['allowConfirmedBookings','allowModificationReview','allowBookingEdit'];
 function staffViewUpdate(input){
  const fields={};
  for(const key of staffViewKeys){
   if(!Object.hasOwn(input,key))continue;
-  if(typeof input[key]!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的預約分頁權限。');
+  if(typeof input[key]!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的預約分頁與修改權限。');
   fields[key]=input[key];
  }
  return fields;

@@ -1049,8 +1049,11 @@
         const viewInputs = [];
         if (viewFields.every(([key]) => typeof person[key] === 'boolean')) {
           const views = node('fieldset', '', 'frontdesk-staff-booking-views');
-          views.append(node('legend', '可使用的預約分頁'));
-          views.append(node('p', '待確認不受這兩項設定影響。只勾選這位櫃檯人員需要的分頁。', 'frontdesk-booking-views-note'));
+          const supportsEditing = typeof person.allowBookingEdit === 'boolean';
+          if (supportsEditing) viewFields.push(['allowBookingEdit','修改預約','可直接更改有權查看的預約。關閉仍可依分頁權限確認或拒絕申請。']);
+          views.append(node('legend', supportsEditing ? '預約分頁與操作權限' : '可使用的預約分頁'));
+          views.append(node('p', supportsEditing ? '分頁決定可查看的預約。是否能直接修改，請另行勾選。' :
+            '待確認不受這兩項設定影響。只勾選這位櫃檯人員需要的分頁。', 'frontdesk-booking-views-note'));
           for (const [key, caption, help] of viewFields) {
             const label = node('label');
             const input = node('input');
@@ -1065,7 +1068,7 @@
             views.append(label);
             viewInputs.push(input);
           }
-          views.append(node('small', '關閉後不顯示該分頁及其操作，不影響待確認的新預約。'));
+          views.append(node('small', '關閉分頁後也會隱藏該分頁的操作，仍可審核待確認的新預約。'));
           const showReviewViews = () => { views.hidden = mode.value !== 'review'; };
           mode.addEventListener('change', showReviewViews);
           showReviewViews();

@@ -362,6 +362,10 @@ test('shared switched store: validated consent, own pending queue, independently
   await h.db.exec(sql('20261215145000_frontdesk_booking_view_confirm.sql'));
   await h.db.exec(sql('20261215151500_frontdesk_booking_view_history.sql'));
   await h.db.exec(sql('20261215155700_frontdesk_booking_view_sync.sql'));
+  const editGrant=sql('20270101153400_frontdesk_booking_edit_grant.sql');
+  await h.db.exec(editGrant.split('do $staff_edit$')[0]);
+  await h.db.exec(editGrant.split('end $staff_edit$;')[1].split('create or replace function platform_private.frontdesk_booking_edit_for_reviewer')[0]);
+  await h.db.exec('do $local_probe$'+editGrant.split('do $local_probe$')[1].split('do $edit_hint$')[0]);
   const setModificationGrant=allowed=>h.db.query(
    'update platform_private.frontdesk_staff set allow_modification_review=$1 where tenant_id=$2 and login_channel_id=$3 and line_user_id=$4',
    [allowed,a.id,sourceLogin,sourceStaff]);
@@ -392,7 +396,11 @@ test('shared switched store: validated consent, own pending queue, independently
   assert.ok(track((await ownLegacy('bookings',{bookingId:x.id})).bookings,x.id));
   await setModificationGrant(false);
   try{
-   const expectedScope={allowConfirmedBookings:true,allowModificationReview:false};
+   const expectedScope={allowConfirmedBookings:true,allowModificationReview:false,allowBookingEdit:true};
+   await h.db.query('update platform_private.frontdesk_staff set allow_booking_edit=false where tenant_id=$1 and line_user_id=$2',[a.id,sourceStaff]);
+   for(const read of [ownLegacy,adopted])assert.deepEqual((await read('sync.status')).bookingViews,{...expectedScope,allowBookingEdit:false});
+   assert.equal((await adopted('booking.technicians')).bookingViews.allowBookingEdit,false);
+   await h.db.query('update platform_private.frontdesk_staff set allow_booking_edit=true where tenant_id=$1 and line_user_id=$2',[a.id,sourceStaff]);
    assert.deepEqual((await ownLegacy('sync.status')).bookingViews,expectedScope);
    assert.deepEqual((await adopted('sync.status')).bookingViews,expectedScope);
    assert.ok(!track((await ownLegacy('bookings')).bookings,z.id));

@@ -202,3 +202,11 @@ test('AC-IDLE-FLP-ROUTED-API: shared and source desk selection uses verified ide
   active=false;const expired=await post('sync.status',{portalIdle:{...idle,operation:'check'},alertSnapshot:{}});assert.equal(expired.status,401);assert.equal(calls.filter(x=>x.name==='platform_frontdesk_alert_snapshot').length,1);
  }
 });
+
+test('AC-434-002: existing scope stream reports an edit-only revocation and rejects malformed permissions',async()=>{
+ const {frontdeskAlertProjection}=await import('../supabase/functions/_shared/frontdesk-alert-snapshot.mjs');
+ const view={allowConfirmedBookings:true,allowModificationReview:true,allowBookingEdit:false};
+ const snapshot=bookingViews=>frontdeskAlertProjection({complete:true,rows:[],bookingViews});
+ assert.deepEqual(snapshot({...view,restricted:'private'}).bookingViews,view);
+ for(const value of [0,'false',null])assert.throws(()=>snapshot({...view,allowBookingEdit:value}),err=>err.status===503);
+});

@@ -25,13 +25,15 @@ export function frontdeskAlertProjection(value) {
      (hasPendingConfirmation !== undefined && (complete || typeof hasPendingConfirmation !== 'boolean')) ||
      new Set(rows.map(row => row.key)).size !== rows.length ||
      (bookingViews !== undefined && (typeof bookingViews?.allowConfirmedBookings !== 'boolean' ||
-       typeof bookingViews?.allowModificationReview !== 'boolean'))) {
+       typeof bookingViews?.allowModificationReview !== 'boolean' ||
+       (Object.hasOwn(bookingViews,'allowBookingEdit') && typeof bookingViews.allowBookingEdit !== 'boolean')))) {
   throw new PlatformError(503, 'FRONTDESK_DATABASE_UNAVAILABLE', '目前無法確認預約提醒，請稍後再試。');
  }
  return { complete, rows: rows.map(({ key, kind }) => ({ key, kind })),
   ...(hasPendingConfirmation===undefined?{}:{hasPendingConfirmation}),
   ...(bookingViews===undefined?{}:{bookingViews:{
    allowConfirmedBookings:bookingViews.allowConfirmedBookings,
-   allowModificationReview:bookingViews.allowModificationReview
+   allowModificationReview:bookingViews.allowModificationReview,
+   ...(Object.hasOwn(bookingViews,'allowBookingEdit')?{allowBookingEdit:bookingViews.allowBookingEdit}:{})
   }}) };
 }

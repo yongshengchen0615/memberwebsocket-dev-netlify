@@ -296,6 +296,31 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
     await checkDenial(()=>route('save',payload)); // legacy cached request, revalidate current scope
    }
    await setViews(true,false);
+   // AC-434-003: a still-approved reviewer loses only direct editing.
+   const permission=source('20270101153400_frontdesk_booking_edit_grant.sql');
+   await h.db.exec(permission.split('do $staff_edit$')[0]);
+   await h.db.exec(permission.split('end $staff_edit$;')[1].split('do $local_probe$')[0]);
+   const setEdit=allow=>sql('update platform_private.frontdesk_staff set allow_booking_edit=$1 where tenant_id=$2 and line_user_id=$3',[allow,t.id,staff]);
+   const original=(await call('options',{bookingId:bid})).updatedAt;
+   await setEdit(false);
+   const peer=identity('6');
+   await sql(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status,permission_mode)
+    values ($1,$2,$3,'Other',clock_timestamp(),'approved','review')`,[t.id,login,peer]);
+   const other=await rpc('platform_frontdesk_booking_edit',[t.id,peer,login,now(),'options',{bookingId:bid}]);
+   assert.equal(other.bookingId,bid,'same store, independent grant');
+   assert.equal((await sql(`select bool_or(has_function_privilege(role_name,
+    'platform_private.frontdesk_booking_edit_for_reviewer(uuid,uuid,text,text,timestamptz,text,jsonb)','execute')) as allowed
+    from unnest(array['anon','authenticated','service_role']) roles(role_name)`))[0].allowed,false);
+   for(const route of [call,edit]){
+    assert.ok((await route('list',{})).bookings.some(b=>b.id===bid));
+    for(const [action,body] of [['options',{bookingId:bid}],['slots',request],['save',payload],['save',{...payload,requestId:crypto.randomUUID()}]]){
+     await h.db.exec('savepoint edit_blocked');
+     try{await assert.rejects(route(action,{...body,allowBookingEdit:true}),/FRONTDESK_EDIT_FORBIDDEN/);}
+     finally{await h.db.exec('rollback to savepoint edit_blocked; release savepoint edit_blocked;');}
+    }
+   }
+   await setEdit(true);
+   assert.equal((await call('options',{bookingId:bid})).updatedAt,original);
    assert.equal((await edit('options',{bookingId:bid})).bookingId,bid);
    assert.ok((await call('list',{})).bookings.some(booking=>booking.id===bid));
    await sql("update SHOP.bookings set status='pending' where id=$1",[bid]);
