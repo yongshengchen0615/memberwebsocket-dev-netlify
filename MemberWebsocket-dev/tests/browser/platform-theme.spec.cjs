@@ -131,3 +131,34 @@ test('AC-003 appearance remains available after server denies platform access',a
  await assertContrast(page,['#platformAuthorizationTitle']);
  expect(h.calls.sort()).toEqual(['platform.bootstrap','platform.qualification.list']);expect(h.errors).toEqual([]);
 });
+for(const width of [360,768,1280])test('AC-493-04 adjustable start, preview, cancel and exact save '+width,async({page})=>{
+ await page.setViewportSize({width,height:840});
+ const {calls,errors}=await setup(page);
+ const open=page.getByRole('button',{name:'設定使用期限',exact:true});
+ const start=page.locator('#expiryStartedAt'),end=page.locator('#expiryAt');
+ await open.click();
+ await expect(start).toHaveValue('2026-01-01T08:00');
+ await start.fill('2027-01-01T09:00');
+ await page.locator('#expiryDays').fill('30');
+ await expect(page.locator('#expiryComputedAt')).toContainText('2027/01/31 09:00');
+ await page.locator('#closeExpiry').click();
+ await open.click();await expect(start).toHaveValue('2026-01-01T08:00');
+ await start.fill('2027-01-01T09:00');
+ await page.locator('input[name="expiryMode"][value="exact"]').check();
+ await end.fill('2027-01-31T09:00');
+ for(const [delta,button,value] of [['5','Add','2027-02-05T09:00'],['3','Subtract','2027-02-02T09:00'],['32','Subtract','2027-02-02T09:00']]){
+  await page.locator('#expiryDelta').fill(delta);
+  await page.locator('#expiry'+button).click();
+  await expect(end).toHaveValue(value);await expect(start).toHaveValue('2027-01-01T09:00');
+ }
+ await expect(page.locator('#expiryMessage')).toContainText('須晚於開始時間');
+ await page.locator('#expiryDelta').fill('');
+ expect(await page.locator('#expiryDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ expect(calls.filter(x=>x==='platform.tenant.expiry.save')).toHaveLength(0);
+ page.once('dialog',dialog=>dialog.accept());
+ const submit=page.waitForRequest(r=>r.method()==='POST'&&r.postDataJSON()?.action==='platform.tenant.expiry.save');
+ await page.locator('#saveExpiry').click();
+ expect((await submit).postDataJSON()).toMatchObject({tenantId:'tenant-1',expectedVersion:1,startsAt:'2027-01-01T01:00:00.000Z',expiresAt:'2027-02-02T01:00:00.000Z',expiryMode:'exact'});
+ await expect(page.locator('#expiryDialog')).not.toBeVisible();
+ expect(errors).toEqual([]);
+});

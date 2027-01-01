@@ -13,3 +13,11 @@ test('AC-RELAY-QUOTA-004 read-only usage uses verified current tenant, no write 
  assert.deepEqual(production,{expiresAt:null,forwardingQuota:null});assert.equal(calls.length,1);
  assert.deepEqual(await readMerchantForwardingUsage({db:{rpc:async()=>({error:{message:'unavailable'}})},verified:true,tenantId,projectUrl,expiresAt:null}),{expiresAt:null,forwardingQuota:null});
 });
+test('AC-493-05: current business start travels with the existing usage projection, no extra RPC',async()=>{
+ const {readMerchantForwardingUsage}=await source();
+ let reads=0;
+ const startsAt='2027-01-01T04:00:00Z';
+ const db={rpc:async()=>{reads++;return {data:{expiresAt:null,forwardingQuota:null}};}};
+ const view=await readMerchantForwardingUsage({db,verified:true,tenantId,projectUrl,startsAt,expiresAt:null});
+ assert.equal(reads,1);assert.deepEqual(view,{startsAt,expiresAt:null,forwardingQuota:null});
+});

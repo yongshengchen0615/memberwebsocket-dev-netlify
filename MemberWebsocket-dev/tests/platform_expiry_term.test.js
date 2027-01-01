@@ -24,3 +24,16 @@ test('AC-EXP-004: accessible mode inputs, preview, existing privileged save acti
  assert.ok(html.includes('expiry-term.js?v=expiry-term-20261101-1'));
  assert.ok(js.includes('platform.tenant.expiry.save'));assert.ok(js.includes('expiryPending={tenantId:expiryTenant.id,expectedVersion:expiryTenant.version,requestId:crypto.randomUUID(),expiresAt}'));
 });
+test('AC-493-01: Taipei inputs, fixed 24h durations, adjustment and strict boundaries',()=>{
+ const start=term.fromTaipeiInput('2027-01-01T09:00');
+ const end=term.termExpiry(start,30);
+ assert.equal(start,'2027-01-01T01:00:00.000Z');
+ assert.equal(term.toTaipeiInput(end),'2027-01-31T09:00');
+ const added=term.adjustEnd(start,end,5,1);
+ assert.equal(term.toTaipeiInput(added),'2027-02-05T09:00');
+ assert.equal(term.toTaipeiInput(term.adjustEnd(start,added,3,-1)),'2027-02-02T09:00');
+ assert.equal(term.toTaipeiInput(term.fromTaipeiInput('2028-02-29T09:00')),'2028-02-29T09:00');
+ for(const bad of ['','2027-02-29T09:00','2027-01-31T24:01','2027-01-01T00:00Z'])assert.throws(()=>term.fromTaipeiInput(bad));
+ for(const days of [0,-1,1.2,30,31,Infinity])assert.throws(()=>term.adjustEnd(start,end,days,-1));
+ assert.throws(()=>term.adjustEnd(start,end,36501,1));
+});

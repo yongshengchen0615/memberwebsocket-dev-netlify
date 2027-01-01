@@ -79,3 +79,54 @@ test('AC-181-007/ENV-003: existing suspended configuration upgrades without losi
   assert.equal((await h.db.query('select status from platform_private.applications')).rows[0].status,'approved');
  }finally{await h.db.close();}
 });
+test('AC-493-03: scheduled tenant blocks work, not root maintenance, and preserves history and isolation',async()=>{
+ const h=await fixture();try{
+  const a=await h.approve('U'+'2'.repeat(32),'scheduled-shop');
+  const b=await h.approve('U'+'3'.repeat(32),'other-shop');
+  const fs=require('node:fs'),path=require('node:path');
+  const migration=name=>fs.readFileSync(path.join(__dirname,'../../supabase/migrations',name),'utf8');
+  // These two production guards depend only on the approved owner/tenant.
+  // Install them without importing unrelated LINE delivery/roster schemas.
+  for(const [file,guard] of [['20261119150000_frontdesk_independent_feature_grant.sql','frontdesk_tenant'],
+                             ['20261204201000_merchant_technician_feature_grant.sql','technician_tenant']]){
+   const sql=migration(file),start=sql.indexOf('create or replace function platform_private.'+guard+'(');
+   assert.ok(start>=0);await h.db.exec(sql.slice(start,sql.indexOf('create or replace function public.',start)));
+  }
+  await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true,"technician":true}'::jsonb where id=$1`,[a.id]);
+  const enter=role=>h.db.query('select (platform_private.'+role+'_tenant($1)).id id',[a.id]);
+  await h.db.exec(migration('20270101144930_tenant_access_window.sql'));
+  for(const role of ['technician','frontdesk'])assert.equal((await enter(role)).rows[0].id,a.id);
+  const active=async()=> (await h.db.query('select x->>\'id\' id from public.platform_active_businesses() x')).rows.map(r=>r.id);
+  assert.equal((await active()).length,2);
+  const input={action:'platform.tenant.expiry.save',tenantId:a.id,expectedVersion:a.version,requestId:crypto.randomUUID(),
+    startsAt:'2099-01-01T09:00:00+08:00',expiryMode:'term',expiresAt:'2099-01-31T09:00:00+08:00'};
+  assert.equal((await h.call(input,'manager')).status,403);
+  for(const invalid of [{startsAt:null},{expiresAt:null},{expiresAt:input.startsAt},{expiryMode:'unlimited'},{startsAt:'2099-02-30T09:00:00Z'},{expiresAt:'2099-01-31T09:01:00+08:00'}])
+   assert.equal((await h.call({...input,...invalid})).status,400);
+  const r=await h.call(input);assert.equal(r.status,200,JSON.stringify(r));
+  const view=r.body.data.tenant;
+  assert.equal(view.notStarted,true);assert.equal(view.onboarding.stage,'scheduled');
+  assert.equal(Date.parse(a.created_at),Date.parse(view.createdAt));
+  assert.deepEqual(await h.call(input),r);
+  assert.equal((await h.call({...input,expiryMode:'exact'})).status,409);
+  assert.equal((await h.call({...input,requestId:crypto.randomUUID()})).status,409);
+  assert.deepEqual(await active(),[b.id]);
+  for(const role of ['technician','frontdesk'])await assert.rejects(enter(role),/TENANT_NOT_STARTED/);
+  const read=async()=> (await h.db.query('select public.platform_business_context_v2(null,$1) t',[a.slug])).rows[0].t;
+  assert.equal(Date.parse((await read()).starts_at),Date.parse(input.startsAt));
+  const audit=(await h.db.query("select detail from platform_private.audit_events where action='TENANT_EXPIRY_UPDATED'")).rows;
+  assert.equal(audit.length,1);assert.equal(audit[0].detail.before.startsAt,null);
+  assert.equal(Date.parse(audit[0].detail.after.startsAt),Date.parse(input.startsAt));
+  const legacy={action:input.action,tenantId:a.id,expectedVersion:view.version,requestId:crypto.randomUUID(),expiresAt:null};
+  const unbounded=await h.call(legacy);assert.equal(unbounded.status,200);
+  assert.equal(unbounded.body.data.tenant.notStarted,true);
+  assert.deepEqual(await active(),[b.id]);
+  const opened=await h.call({...legacy,expectedVersion:unbounded.body.data.tenant.version,requestId:crypto.randomUUID(),
+    startsAt:'2020-01-01T00:00:00Z',expiryMode:'exact',expiresAt:input.expiresAt});
+  assert.equal(opened.status,200);assert.equal(opened.body.data.tenant.notStarted,false);
+  assert.equal((await active()).length,2);
+  for(const role of ['technician','frontdesk'])assert.equal((await enter(role)).rows[0].id,a.id);
+  const other=(await h.db.query('select * from platform_private.tenants where id=$1',[b.id])).rows[0];
+  assert.equal(other.starts_at,null);assert.equal(other.version,b.version);
+ }finally{await h.db.close();}
+});
