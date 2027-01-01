@@ -5205,13 +5205,13 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
     create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer)
      returns bigint language sql as $$select 1::bigint$$;
     set search_path=platform_private;
-    create table tenants(id uuid,status text,expires_at timestamptz,runtime_schema text,starts_at timestamptz);
+    create table tenants(id uuid,status text,expires_at timestamptz,runtime_schema text,starts_at timestamptz,features jsonb);
     create table mobilerun_llm_hourly_policy(singleton boolean,enabled boolean,cycle_until timestamptz);
     create table mobilerun_booking_relay_lanes(tenant_id uuid,enabled boolean,phase text,lease_id uuid,lease_until timestamptz);
     create table mobilerun_route_modes(tenant_id uuid,mode text,epoch uuid);
     create table mobilerun_destination_lists(tenant_id uuid,id uuid);
     create table mobilerun_destination_bindings(id uuid,list_id uuid,active boolean,chat_name text);
-    create table mobilerun_contact_grants(tenant_id uuid,destination_id uuid,route_epoch uuid);
+    create table mobilerun_contact_grants(tenant_id uuid,destination_id uuid,route_epoch uuid,expires_at timestamptz);
     create table mobilerun_desk_settings(tenant_id uuid,batch_limit int);
     create table mobilerun_dispatch_events(tenant_id uuid,booking_id uuid,event_kind text,reply_reference uuid);
     create table mobilerun_booking_relay_jobs(id uuid,tenant_id uuid,booking_id uuid,event_kind text,
@@ -5222,13 +5222,13 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
     create function mobilerun_desk_lookup_id(uuid,text) returns uuid language sql as $$
       select booking_id from platform_private.mobilerun_dispatch_events
       where tenant_id=$1 and left(replace(reply_reference::text,'-',''),10)=$2$$;
-    insert into tenants values('${tenant}','active',null,'${shop}',null);
+    insert into tenants values('${tenant}','active',null,'${shop}',null,'{"booking":true}');
     insert into mobilerun_llm_hourly_policy values(true,false,null);
     insert into mobilerun_booking_relay_lanes values('${tenant}',true,'off',null,null);
     insert into mobilerun_route_modes values('${tenant}','dedicated',gen_random_uuid());
     insert into mobilerun_destination_lists values('${tenant}',gen_random_uuid());
     insert into mobilerun_destination_bindings select '${destination}',id,true,'fixture' from mobilerun_destination_lists;
-    insert into mobilerun_contact_grants select tenant_id,'${destination}',epoch from mobilerun_route_modes;
+    insert into mobilerun_contact_grants select tenant_id,'${destination}',epoch,now()+interval '1 day' from mobilerun_route_modes;
     create schema ${shop};
     create table ${shop}.members(id uuid,line_user_id text,status text);
     insert into ${shop}.members values(gen_random_uuid(),'member','active');
@@ -5273,7 +5273,14 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   await assert.rejects(a.request(crypto.randomUUID()));
   await assert.rejects(a.request(tenant,crypto.randomUUID()));
   await assert.rejects(a.request(tenant,destination,'123'));
+  const instruction=(r,d=destination)=>query('select public.test_line_booking_reader_instruction($1,$2,$3) v',[r,tenant,d]);
+  const task=await instruction(round);
+  assert.match(task,/LINE 唯讀查驗/);
+  assert.ok(task.includes('"fixture"')&&!task.includes(a.code));
+  assert.notEqual(await instruction(crypto.randomUUID()),task);
+  await assert.rejects(instruction(round,crypto.randomUUID()));
   const ticket=await a.request();
+  assert.equal((await review(ticket)).instruction,task);
   assert.equal((await review(ticket)).code,a.code);
   await assert.rejects(a.request());
   await assert.rejects(review(ticket,{...evidence,replyIndex:1}));

@@ -26,6 +26,7 @@ function completed(task,id,owner,device){
 
 export function readEvidence(task,order,owner,device,now){
   completed(task,order.reader,owner,device);
+  requireProof(typeof order.instruction==='string'&&order.instruction.length>0&&task.task===order.instruction);
   const [created,finished]=sourceTimes(task,true);
   requireProof(Number.isFinite(created)&&Number.isFinite(finished)&&finished>=created&&finished<=now&&
     created>=now-30*60000&&finished>=now-10*60000&&order.source!==order.reader);
