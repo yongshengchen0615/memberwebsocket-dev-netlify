@@ -17,3 +17,7 @@ verify_jwt = false
 # Raw Mobilerun HMAC for callbacks; separate internal worker credential for scheduler.
 [functions.mobilerun-booking-relay]
 verify_jwt = false
+
+# TEST only. A ticket-specific MAC is required before any RPC or task read.
+[functions.scheduled-line-booking]
+verify_jwt = false
