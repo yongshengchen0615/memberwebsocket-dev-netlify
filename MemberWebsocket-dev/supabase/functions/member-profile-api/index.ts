@@ -258,6 +258,18 @@ function phoneVerificationCountryCodes(): string[] {
     ? [...BIRD_DEFAULT_SMS_CODES] : ["+886"];
   return [...new Set(explicit.split(",").map(s => s.trim()).filter(code => KNOWN_PHONE_COUNTRY_CODES.has(code)))];
 }
+// Compare TEST's startup policy with the first authorized bootstrap in this
+// isolate. Only known categories and selector codes may reach the server log.
+let checkMemberSmsPolicy = env("SUPABASE_URL") === "https://bmwhojszsnxliekkhrka.supabase.co";
+function reportTestSmsPolicy(stage: "boot" | "bootstrap", required: boolean, codes: unknown) {
+  const configured = (env("PHONE_VERIFY_PROVIDER") || "twilio").toLowerCase();
+  const provider = configured === "bird" || configured === "twilio" ? configured : "other";
+  const source = env("PHONE_VERIFY_ALLOWED_COUNTRY_CODES") ? "explicit"
+    : env("TWILIO_VERIFY_ALLOWED_COUNTRY_CODES") ? "legacy" : "default";
+  const regions = Array.isArray(codes) ? BIRD_DEFAULT_SMS_CODES.filter(code => codes.includes(code)).join(",") || "none" : "absent";
+  console.info(`member_sms_policy_test_v1 ${stage} provider=${provider} source=${source} required=${required} regions=${regions}`);
+}
+if (checkMemberSmsPolicy) reportTestSmsPolicy("boot", requirePhoneOtp(), phoneVerificationCountryCodes());
 function checkSmsCountry(phone: string): void {
   const country = [...KNOWN_PHONE_COUNTRY_CODES].sort((a, b) => b.length - a.length).find(code => phone.startsWith(code));
   if (!country || !phoneVerificationCountryCodes().includes(country)) {
@@ -627,11 +639,16 @@ serveBusiness('member-profile-api',async (request: Request) => {
         ? await termsForMember(supabase, member) : initialConsent;
       const firstScreen = compactCandidate && profile.profileComplete === true && profile.membershipRequired === false && !consent.consentRequired;
       const base = { profile, phoneVerificationRequired: requirePhoneOtp(), consentRequired: consent.consentRequired };
-      return response(origin, { ok: true, status: 200, data: firstScreen ? base : {
+      const result = response(origin, { ok: true, status: 200, data: firstScreen ? base : {
         ...base, terms: consent.terms,
         memberOa: memberOaGuidance({ tenant: businessContext(), expectedChannelId: env("LINE_MEMBER_CHANNEL_ID") || "2010787602",
           member, verifiedBindingsJson: env("MEMBER_OA_VERIFIED_LINKS_JSON") }),
       } });
+      if (checkMemberSmsPolicy) {
+        checkMemberSmsPolicy = false;
+        reportTestSmsPolicy("bootstrap", base.phoneVerificationRequired, profile.phoneVerificationCountryCodes);
+      }
+      return result;
     }
     if (action === "user.member.phone.send") {
       if (member.membership_status === "active" && normalizePhone(body.phone) !== normalizePhone(member.phone)) ensureProfileEditable(member);

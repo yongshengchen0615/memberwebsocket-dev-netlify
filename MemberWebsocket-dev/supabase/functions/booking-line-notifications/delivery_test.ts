@@ -1,5 +1,6 @@
 import { frontdeskRouteForStore } from './booking-actions.ts';
 import { buildBookingFlexMessage, deliver } from './delivery.ts';
+import { adminQuotaDiagnostic, adminRateLimit, retryDelay } from './admin-quota.ts';
 import { sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
 import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { scope, memberSystemFooter } from '../_shared/business-scope.ts';
@@ -1399,4 +1400,110 @@ Deno.test('AC429-02 shared proxy title uses the verified route, preserving sourc
     assert(!sharedFrontdeskOperationsNotice({...job,event_key:id+':modified:1'},entry)?.message_text.includes('登記預約申請'),'other event');
     assert(job.message_text===message_text,'unchanged source marker');
   }
+});
+
+Deno.test('admin 429 honors a longer Retry-After, without applying it to a different channel',async()=>{
+ const send=(async()=>new Response(null,{status:429,headers:{'Retry-After':'900'}})) as typeof fetch;
+ const admin=await deliver({...sampleJob,channel:'admin'},'fixture',send);
+ assert(admin.retryAfterMs===900000,'preserve delay for the outbox');
+ const member=await deliver({...sampleJob,channel:'member'},'fixture',send);
+ assert(!Reflect.has(member,'retryAfterMs'),'unchanged member contract');
+});
+
+const checkedAt = Date.parse('2026-12-30T09:00:00Z');
+const adminClaim = { ...sampleJob, channel: 'admin', attempt_count: 1, first_attempt_at: new Date(checkedAt).toISOString() };
+const rejected = { accepted: false, status: 429, retryable: true, lineRequestId: 'request-a' };
+
+Deno.test('AC513-429 monthly cap shares one pair of quota GETs and skips pushes until a fresh check', async () => {
+  const urls: string[] = [];
+  let usage = 200;
+  const send = (async (url, init) => {
+    urls.push(String(url));
+    assert(init?.method === 'GET' && init.redirect === 'error' && !!init.signal && !init.body, 'quota only');
+    assert(new Headers(init.headers).get('Authorization') === 'Bearer fixture', 'only current trusted token');
+    return Response.json(String(url).endsWith('/consumption') ? { totalUsage: usage } : { type: 'limited', value: 200 });
+  }) as typeof fetch;
+  const limit = adminRateLimit('fixture', send, () => checkedAt);
+  assert(await limit(adminClaim) === null && !urls.length, 'no query on healthy first send');
+  const next = await Promise.all([limit(adminClaim, rejected), limit({...adminClaim,id:'b'}, rejected)]);
+  assert(urls.join(' ') === 'https://api.line.me/v2/bot/message/quota https://api.line.me/v2/bot/message/quota/consumption', 'one pair per batch');
+  for (const row of next) {
+    assert(row?.status === 'pending' && row.accepted_at === null && row.last_error.includes('MONTHLY_QUOTA_EXHAUSTED'), 'no false success');
+    assert(Date.parse(row.next_attempt_at) - checkedAt === 3600000 && row.line_request_id === 'request-a', 'avoid rapid retry');
+  }
+  const deferred = await limit({...adminClaim,id:'c'});
+  assert(deferred?.status === 'pending' && !Object.hasOwn(deferred,'line_request_id'), 'do not copy request IDs to another recipient');
+  const retry = {...adminClaim, attempt_count: 2, last_error: 'LINE HTTP 429'};
+  assert((await adminRateLimit('fixture',send,()=>checkedAt)(retry))?.status === 'pending', 'avoid push on known exhausted retry');
+  usage = 5;
+  assert(await adminRateLimit('fixture',send,()=>checkedAt)(retry) === null, 'recovered quota permits original UUID');
+  assert((await limit({...retry,attempt_count:5}))?.status === 'failed', 'fifth claim is terminal');
+  assert((await limit({...retry,first_attempt_at:new Date(checkedAt-11*3600000).toISOString()}))?.status === 'failed', '12h limit is preserved');
+});
+
+Deno.test('AC513-429 temporary and unavailable quota responses keep the longer safe backoff without inferring exhaustion', async () => {
+  assert(retryDelay('Wed, 30 Dec 2026 09:15:00 GMT',checkedAt) === 900000, 'HTTP date');
+  assert(retryDelay('-4') === undefined && retryDelay('not a date') === undefined, 'invalid header');
+  for (const response of [() => Response.json({type:'none'}), () => new Response(null,{status:429}),
+    () => Response.json({type:'limited',value:-1}), () => Response.json({type:'limited',value:0,totalUsage:'0'}),
+    () => new Response('bad json'), () => { throw new Error('unavailable'); }]) {
+    const limit=adminRateLimit('fixture',(async()=>response()) as typeof fetch,()=>checkedAt);
+    const row=await limit(adminClaim,{...rejected,retryAfterMs:900000});
+    assert(row?.last_error === 'LINE HTTP 429' && Date.parse(row.next_attempt_at)===checkedAt+900000, 'respect LINE delay');
+    assert((await limit(adminClaim))?.status==='pending','defer later jobs during explicit cooldown');
+    const fresh=adminRateLimit('fixture',(async()=>response()) as typeof fetch,()=>checkedAt);
+    const short=await fresh(adminClaim,{...rejected,retryAfterMs:5000});
+    assert(short?.status==='pending' && Date.parse(short.next_attempt_at)===checkedAt+120000, 'do not reduce existing backoff');
+    assert((await fresh(adminClaim,{...rejected,retryAfterMs:retryDelay('99999999999999')}))?.status==='failed','no stale push');
+    assert(await fresh(adminClaim,{...rejected,status:409,accepted:true})===null,'retain accepted retry semantics');
+  }
+});
+
+Deno.test('AC513-429 quota diagnostics reject unscoped, disabled, forged or cross-shop input and return only counters', async () => {
+  const request={action:'admin-line-quota', business:'a'};
+  const admin={LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN:'fixture'};
+  const calls:string[]=[];
+  const send=(async(url,init)=>{
+    calls.push(String(url));
+    assert(init?.method==='GET','never push from diagnostics');
+    return Response.json({type:'limited',value:500,totalUsage:203,debug:'sensitive'});
+  }) as typeof fetch;
+  for(const slug of [undefined,'','b']) assert(!adminQuotaDiagnostic(request,slug,admin,send),'tenant required');
+  assert(!adminQuotaDiagnostic(request,'a',{},send),'missing credentials');
+  assert(!adminQuotaDiagnostic(request,'a',{...admin,ADMIN_NOTIFICATIONS_DISABLED:true},send),'route disabled');
+  assert(!adminQuotaDiagnostic({...request,recipient:'injected'},'a',admin,send),'no recipient input');
+  assert(!adminQuotaDiagnostic({...request,token:'injected'},'a',admin,send),'no credential input');
+  assert(!calls.length,'denials never fetch');
+  const quota = await adminQuotaDiagnostic(request,'a',admin,send);
+  assert(JSON.stringify(quota)===JSON.stringify({state:'available',limit:500,used:203}),'only numeric metadata');
+  const unavailable=await adminQuotaDiagnostic(request,'a',admin,(async()=>new Response('sensitive',{status:403})) as typeof fetch);
+  assert(JSON.stringify(unavailable)==='{"state":"unknown"}','no raw error details');
+});
+
+Deno.test('AC513-429 same notice survives quota recovery, 409 requires a receipt, other channels stay independent', async () => {
+  let used=200;
+  const pushes:{key:string|null;to:string}[]=[];
+  const send=(async(url,init)=>{
+    if(init?.method==='GET') return Response.json(String(url).endsWith('/consumption')
+      ? {totalUsage:used} : {type:'limited',value:200});
+    const key=new Headers(init?.headers).get('x-line-retry-key');
+    pushes.push({key,to:JSON.parse(String(init?.body)).to});
+    if(pushes.length===1)return new Response(null,{status:429});
+    return new Response(null,{status:409,headers:{'x-line-accepted-request-id':'accepted'}});
+  }) as typeof fetch;
+  const limited=adminRateLimit('fixture',send,()=>checkedAt);
+  const first=await limited(adminClaim,await deliver(adminClaim,'fixture',send));
+  assert(first?.status==='pending' && !first.accepted_at,'rejected admin push stays on its row');
+  const second={...adminClaim,attempt_count:2,last_error:first.last_error};
+  const defer=await adminRateLimit('fixture',send,()=>Date.parse(first.next_attempt_at))(second);
+  assert(defer?.status==='pending' && pushes.length===1,'only GET while over quota');
+  used=0;
+  const restored=adminRateLimit('fixture',send,()=>Date.parse(defer.next_attempt_at));
+  const third={...second,attempt_count:3};
+  assert(await restored(third)===null,'quota recovered');
+  const receipt=await deliver(third,'fixture',send);
+  assert(receipt.accepted && receipt.lineRequestId==='accepted' && await restored(third,receipt)===null,'finish once with receipt');
+  assert(JSON.stringify(pushes)===JSON.stringify([1,2].map(()=>({key:adminClaim.id,to:adminClaim.recipient}))), 'same UUID and same recipient');
+  const unverified=await deliver(third,'fixture',(async()=>new Response(null,{status:409})) as typeof fetch);
+  assert(!unverified.accepted,'409 alone never counts as delivered');
 });

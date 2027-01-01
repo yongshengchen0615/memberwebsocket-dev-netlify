@@ -195,10 +195,13 @@ test('AC519 authenticated code lookup is TEST-only, exact and scoped. Only actua
  assert.deepEqual(calls.at(-1).args.p_codes,search.bookingCodes);
  assert.equal(calls.at(-1).args.p_source,tenant);
  const update={action:'frontdesk.booking.update',bookingCodes:['0123abcdef'],bookingId:tenant,requestId:crypto.randomUUID(),
-  status:'confirmed',expectedUpdatedAt:new Date().toISOString(),deskScan:tenant};
+  status:'confirmed',expectedUpdatedAt:new Date().toISOString()};
+ const before=calls.length;
+ assert.equal((await call({...update,deskScan:tenant})).status,400);
+ assert.equal(calls.length,before,'retired automated writes must never reach the database');
  const response=await call(update);
  assert.equal(response.status,200);
  assert.equal((await response.json()).data.dispatchTenantId,undefined);
- assert.equal(calls.at(-2).args.p_scan,tenant);
+ assert.equal(calls.at(-2).args.p_scan,null);
  assert.deepEqual(calls.at(-1),{name:'platform_dispatch_booking',args:{p_tenant_id:tenant}});
 });
