@@ -28,7 +28,7 @@ test('AC446-001: read-only actual catalogue exposes merchant thresholds without 
  ]}});
  assert.deepEqual(Array.from((await api.monthlyTierBenefits(b,{id:'synthetic-b'})).tiers,t=>t.requiredServiceMinutes),[null,null,900,null]);
 });
-function harness(data={month:'2026-11',tiers}){
+function harness(data={month:'2026-11',tiers},Clock=Date){
  const nodes={},requests=[],listeners={};
  class Node {
   constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.textContent='';this.hidden=false;this.className='';this.classList={add:x=>this.className+=' '+x};}
@@ -50,12 +50,13 @@ function harness(data={month:'2026-11',tiers}){
  const window={BusinessContext:{slug:'shop-a'},MemberSystem:{request:(...args)=>{requests.push(args);return Promise.resolve(data);}},BookingSystem:{monthlyTierBenefits:(...args)=>{requests.push(args);return Promise.resolve(data);}}};
  window.addEventListener=(name,fn)=>listeners[name]=fn;
  window.dispatchEvent=event=>listeners[event.type]?.(event);
- vm.runInNewContext(source,{document:{createElement:tag=>new Node(tag),querySelectorAll:q=>q==='[data-member-monthly-tier-widget]'?[root]:[]},window,Date,Intl,Promise,JSON,Set,WeakMap,String,Number,Error,Object});
+ vm.runInNewContext(source,{document:{createElement:tag=>new Node(tag),querySelectorAll:q=>q==='[data-member-monthly-tier-widget]'?[root]:[]},window,Date:Clock,Intl,Promise,JSON,Set,WeakMap,String,Number,Error,Object});
  const config={supabaseUrl:'https://fixture.supabase.co',business:'shop-a'};
  const bind=(profile,surface='member')=>window.MemberMonthlyTierBenefits.bind(root,config,'synthetic-token',profile,surface);
  const tabList=()=>nodes['[data-member-monthly-tier-tabs]'].children;
  const progress=()=>root.querySelectorAll('[data-member-monthly-own-progress]').filter(n=>!n.hidden).map(n=>n.textContent);
- return {root,nodes,window,bind,config,requests,tabList,progress,query:q=>root.querySelectorAll(q)};
+ const toggle=open=>{root.open=open;listeners.toggle();};
+ return {root,nodes,window,bind,config,requests,tabList,progress,toggle,query:q=>root.querySelectorAll(q)};
 }
 test('AC446-002: each tier threshold and only own next difference are visible in exact hours and minutes; cache updates own progress without extra reads',async()=>{
  const h=harness();await h.bind(own());
@@ -441,4 +442,76 @@ test('AC446-020: a grant notification invalidates the open catalogue immediately
   h.config.grantedFeatures={membership:true,booking:false};
   dispatch();
   assert.equal(pending.length,1,'closed panels do not initiate requests');
+});
+
+function yearEndClock(){
+  let time=Date.parse('2026-12-31T15:59:59.999Z');
+  return class extends Date {
+    constructor(...args){super(...(args.length?args:[time]));}
+    static now(){return time;}
+    static advance(ms){time+=ms;}
+  };
+}
+
+test('AC446-021: reopening across Taipei midnight refreshes once on all five portals, even within the cache lifetime',async()=>{
+  for(const surface of ['member','points','event','calendar','booking']){
+    const clock=yearEndClock(),h=harness({month:'2026-12',tiers},clock);
+    const month=h.nodes['[data-member-monthly-tier-month]'];
+    await h.bind(own(),surface);
+    h.tabList()[1].onclick();
+    h.toggle(false);h.toggle(true);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.tabList()[1].attributes['aria-pressed'],'true');
+    assert.equal(month.textContent,'2026 年 12 月');
+    h.toggle(false);
+    clock.advance(1);
+    assert.equal(h.requests.length,1,'closed views make no request on rollover');
+    const data={month:'2027-01',tiers};
+    h.window.MemberSystem.request=h.window.BookingSystem.monthlyTierBenefits=(...args)=>{
+      h.requests.push(args);
+      return Promise.resolve(data);
+    };
+    h.toggle(true);
+    assert.equal(h.requests.length,2,surface);
+    assert.equal(month.textContent,'本月');
+    assert.equal(h.tabList().length,0);
+    await h.bind(own(),surface);
+    assert.equal(h.requests.length,2,'a concurrent page bind shares the new read');
+    assert.equal(month.textContent,'2027 年 1 月');
+    h.toggle(false);h.toggle(true);
+    assert.equal(h.requests.length,2);
+    clock.advance(120001);
+    h.toggle(false);h.toggle(true);
+    assert.equal(h.requests.length,3,'same-month expiry still applies');
+    await h.bind(own(),surface);
+  }
+});
+
+test('AC446-022: a delayed December response cannot replace January after reopening',async()=>{
+  const clock=yearEndClock(),h=harness(undefined,clock),pending=[];
+  h.window.MemberSystem.request=()=>new Promise(resolve=>pending.push(resolve));
+  const first=h.bind(own());
+  h.toggle(false);clock.advance(1);h.toggle(true);
+  assert.equal(pending.length,2);
+  const second=h.bind(own());
+  pending[1]({month:'2027-01',tiers});await second;
+  pending[0]({month:'2026-12',tiers:tiers.map(t=>({...t,label:'舊月份'}))});await first;
+  assert.equal(h.nodes['[data-member-monthly-tier-month]'].textContent,'2027 年 1 月');
+  assert.doesNotMatch(h.root.textContent,/舊月份/);
+  assert.equal(h.progress().length,2);
+});
+
+test('AC446-023: a month change cannot initiate a read for another shop or a revoked portal',async()=>{
+  for(const changed of ['shop','grant']){
+    const clock=yearEndClock(),h=harness({month:'2026-12',tiers},clock);
+    h.config.grantedFeatures={membership:true,points:true};
+    await h.bind(own(),'points');
+    h.toggle(false);clock.advance(1);
+    if(changed==='shop')h.window.BusinessContext.slug='shop-b';
+    else h.config.grantedFeatures.points=false;
+    h.toggle(true);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.root.hidden,true);
+    assert.equal(h.tabList().length,0);
+  }
 });

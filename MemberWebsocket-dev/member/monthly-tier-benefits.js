@@ -340,6 +340,10 @@
     return features && JSON.stringify([features.membership, features.points, features.events, features.calendar, features.booking]);
   }
 
+  function taipeiMonth() {
+    return new Intl.DateTimeFormat('en-US', {timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
+  }
+
   function context(root, config, idToken, profile, surface) {
     if (!root || typeof root.querySelector !== 'function') return null;
     let state = states.get(root);
@@ -350,8 +354,15 @@
         root.addEventListener('toggle', () => {
           const teaser = root.querySelector('[data-member-monthly-tier-teaser]');
           if (teaser) teaser.textContent = root.open ? '收合內容' : '展開查看';
-          if (root.open && state.ready && (state.loadedKey !== state.key || Date.now() - state.loadedAt > STALE_MS)) {
-            void load(root, state);
+          if (root.open && state.ready) {
+            if (state.month !== taipeiMonth()) {
+              // Rebind before reading so a pending prior-month response becomes stale.
+              const business = String(window.BusinessContext?.slug || state.config.business || '');
+              if (business !== state.business) context(root, null, null, null, state.clientType);
+              else void bind(root, state.config, state.idToken, state.profile, state.clientType);
+            } else if (state.loadedKey !== state.key || Date.now() - state.loadedAt > STALE_MS) {
+              void load(root, state);
+            }
           }
         });
       }
@@ -366,7 +377,7 @@
       && profile?.membershipRequired !== true && profile?.profileComplete !== false
       && config?.membershipTierEnabled !== false && profile?.membershipTierEnabled !== false;
     const business = String(window.BusinessContext?.slug || config?.business || '');
-    const currentMonth = new Intl.DateTimeFormat('en-US', {timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
+    const currentMonth = taipeiMonth();
     // Invalidate in-flight and cached offers when their feature grants change.
     const scope = grantScope(features);
     const key = permitted ? JSON.stringify([config.supabaseUrl, business, idToken, profile.lineUserId, profile.tierKey, clientType, currentMonth, scope]) : '';
@@ -375,6 +386,11 @@
       state.tourRetry = null;
       state.failedRefresh = false;
       state.key = key;
+      if (state.month && state.month !== currentMonth) {
+        const month = root.querySelector('[data-member-monthly-tier-month]');
+        if (month) month.textContent = '本月';
+      }
+      state.month = currentMonth;
       state.data = null;
       state.loadedKey = '';
       state.pendingKey = '';
