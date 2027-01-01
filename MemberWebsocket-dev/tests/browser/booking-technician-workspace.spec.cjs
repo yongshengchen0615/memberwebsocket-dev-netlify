@@ -638,7 +638,16 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await panel.getByRole('button',{name:'新增時段人數限制'}).click();
  const second=panel.getByRole('combobox',{name:'上班時段',exact:true}).last();
  await expect(second).toHaveValue('19:00|02:00');
+ // A collapsed native select truncates the end of a shift at 320px. Keep the complete selection visible.
+ const titles=panel.locator('[data-leave-quotas] legend');
+ await expect(titles.first()).toContainText('09:00–12:00');
+ await expect(titles.last()).toContainText('19:00–隔日 02:00');
+ await expect(titles.last()).toBeVisible();
+ expect(await titles.evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1&&
+   node.getBoundingClientRect().right<=node.parentElement.getBoundingClientRect().right+1))).toBe(true);
  await second.selectOption('09:00|12:00');
+ await expect(titles.last()).toContainText('09:00–12:00');
+ await expect(titles.last()).not.toContainText('隔日');
  await panel.getByLabel('最多可休假人數').last().fill('0');
  await panel.getByRole('button',{name:'儲存排休設定'}).click();
  await expect(panel.locator('[data-leave-quotas] [aria-invalid="true"]').first()).toBeFocused();

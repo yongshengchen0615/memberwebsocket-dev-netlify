@@ -510,7 +510,9 @@
         panel.querySelector(`[data-leave-empty="${kind}"]`).hidden=target.childElementCount>0;
         for(const [index,row] of [...target.children].entries()){
           const name=(kind==='window'?'開放時段':'人數限制')+` ${index+1}`;
-          row.querySelector('legend').textContent=name;
+          // A native select can clip the end of an overnight shift at narrow widths.
+          const shift=kind==='quota'&&row.querySelector('select').selectedOptions[0]?.textContent;
+          row.querySelector('legend').textContent=shift?name+' · '+shift:name;
           const remove=row.querySelector('button');
           remove.setAttribute('aria-label',`${remove.textContent}：${name}`);
         }

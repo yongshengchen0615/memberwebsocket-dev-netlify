@@ -394,6 +394,11 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
   min-block-size: 44px;
   font-size: max(1rem,16px);
 }
+#rootLeaveQuotas legend {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
 #rootLeaveSaved, #rootMerchantTemporaryEdit {
   padding: .75rem;
   border-radius: .55rem;

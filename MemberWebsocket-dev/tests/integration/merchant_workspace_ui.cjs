@@ -1001,7 +1001,7 @@ test('AC452-08: original owner and co-manager use an explicit independent techni
 
 test('AC452-05/06/07/09: root merchant entry preserves legacy values and separates roster and parameter payloads',async()=>{
  const business='shift-merchant',technicianId='00000000-0000-4000-8000-000000000452';
- const shifts=[{startTime:'19:00',endTime:'03:00'}];
+ const shifts=[{startTime:'19:00',endTime:'03:00'},{startTime:'19:00',endTime:'23:00'}];
  const quotas=[{date:'2027-02-03',startTime:'10:00',endTime:'17:00',maxPeople:1}];
  const policy={enabled:true,restrictWindows:false,maxMonths:1,windows:[],quotas,shiftQuotas:[]};
  const schedule={workStartTime:'19:00',workEndTime:'03:00',earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:0};
@@ -1033,6 +1033,13 @@ test('AC452-05/06/07/09: root merchant entry preserves legacy values and separat
   el('rootLeaveAddQuota').click();
   const editor=el('rootLeaveQuotas');
   assert.equal(editor.querySelector('select').selectedOptions[0].textContent,'19:00–隔日 03:00');
+  const shift=editor.querySelector('select'),caption=editor.querySelector('legend');
+  assert.match(caption.textContent,/19:00–隔日 03:00/);
+  shift.value='19:00|23:00';fire(shift);
+  assert.match(caption.textContent,/19:00–23:00/);
+  assert.doesNotMatch(caption.textContent,/隔日/);
+  shift.value='19:00|03:00';fire(shift);
+  assert.match(caption.textContent,/19:00–隔日 03:00/);
   assert.equal(editor.querySelector('[type=date]'),null);
   editor.querySelector('[type=number]').value='0';
   submit(h,'rootMerchantTechnicianLeaveForm');await settle();

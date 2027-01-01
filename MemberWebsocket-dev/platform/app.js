@@ -363,6 +363,12 @@
         select.add(new Option(shiftLabel(value)+'（原班別）',selected));
       select.value=selected||[...select.options].find(option=>!used.has(option.value))?.value||'';
       if(!select.value)return;
+      const showShift=()=>{
+        const shift=select.selectedOptions[0]?.textContent;
+        legend.textContent=shift?'人數限制 · '+shift:'人數限制';
+      };
+      select.addEventListener('change',showShift);
+      showShift();
       label.append(select);row.append(label);
     }
     for(const [key,title,type] of fields){
