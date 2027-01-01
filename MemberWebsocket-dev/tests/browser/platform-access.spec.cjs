@@ -8597,6 +8597,7 @@ test('native root registers through the ordinary form for the selected merchant'
  await register.click();
  const modal=page.locator('#bookingAdminCrudModal'), form=modal.locator('[data-phone-booking-form]');
  await expect(modal).toBeVisible();
+ await form.getByRole('button',{name:'非會員登記'}).click();
  const dateInput=form.locator('[data-phone-date]');
  await expect(dateInput).toHaveAttribute('type','date');
  const requests=()=>calls.filter(b=>b.action.startsWith('admin.booking.phone.'));
@@ -8639,6 +8640,7 @@ test('native registration discards an outstanding quote when workbench access en
   await queueTab.click();
   await page.getByRole('button',{name:'登記預約',exact:true}).click();
   const modal=page.locator('#bookingAdminCrudModal'), form=modal.locator('[data-phone-booking-form]');
+  await form.getByRole('button',{name:'非會員登記'}).click();
   await form.locator('[data-phone-date]').fill(date);
   await expect(form.locator('.service-category-trigger')).toHaveAttribute('aria-expanded','false');
  await form.locator('.service-category-trigger').click();
@@ -9766,7 +9768,9 @@ test('AC429-ROOT — native selected merchant submits a pending application on b
   onRegistration:({ok,body,shop})=>{
    expect(body).toMatchObject({business:shop,surface:'admin'});
    if(body.action==='admin.booking.proxy.members'){
-    expect(body.query).toBe('QA001');
+    expect(body.query).toBeUndefined();
+    if(body.page===true)return ok({members:[{memberId,displayName:'合成會員',memberCode:'QA001'}],nextCursor:null});
+    expect(body.memberId).toBe(memberId);
     return ok({members:[{memberId,displayName:'合成會員',memberCode:'QA001',salutation:'ms',
       allowedTechnicianIds:[technicianId],requirePrimaryTechnician:true,earliestBookingDate:date}],activeTechnicianIds:[technicianId]});
    }
@@ -9782,9 +9786,11 @@ test('AC429-ROOT — native selected merchant submits a pending application on b
  await queueTab.click();
  await page.getByRole('button',{name:'登記預約',exact:true}).click();
  const form=page.locator('[data-phone-booking-form]');
- await form.getByRole('button',{name:'選會員代約'}).click();
- await form.getByRole('textbox',{name:'會員編號或姓名'}).fill('QA001');
- await form.getByRole('button',{name:'搜尋會員'}).click();
+ await form.getByRole('button',{name:'非會員登記'}).click();
+ await form.locator('[data-phone-surname]').fill('林');
+ await form.getByRole('button',{name:'既有會員'}).click();
+ await expect(form.locator('[data-phone-surname]')).toHaveCount(0);
+ await form.getByRole('button',{name:'請選擇會員'}).click();
  await form.getByRole('button',{name:/合成會員.*QA001/}).click();
  await expect(form.locator('[data-phone-date]')).toHaveValue(date);
  await form.locator('.service-category-trigger').click();
@@ -9794,7 +9800,7 @@ test('AC429-ROOT — native selected merchant submits a pending application on b
  await form.getByRole('button',{name:'送出登記預約申請'}).click();
  await expect(page.locator('#bookingAdminCrudModal')).toBeHidden();
  expect(calls.filter(b=>b.action.startsWith('admin.booking.proxy.')).map(b=>b.action)).toEqual([
-  'admin.booking.proxy.members','admin.booking.proxy.slots','admin.booking.proxy.create']);
+  'admin.booking.proxy.members','admin.booking.proxy.members','admin.booking.proxy.slots','admin.booking.proxy.create']);
  expect(calls.some(b=>b.action.startsWith('admin.booking.phone.'))).toBe(false);
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
 });

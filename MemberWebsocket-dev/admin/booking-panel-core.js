@@ -2909,92 +2909,206 @@
       workspace.canCancelBooking?.()===true && !parkedBooking();
   }
 
-  function clearProxyAccess() {
-    const body=els.bookingAdminCrudModalBody;
-    if(body?.querySelector('[data-member-query],[data-proxy-member]'))closeModal(true);
-    else body?.querySelector('[data-proxy-select]')?.remove();
+  function proxyAccessDenied(error) {
+    return [401,403].includes(error?.status)||['BUSINESS_FORBIDDEN','ADMIN_REQUIRED','OPERATOR_ACTION_FORBIDDEN'].includes(error?.code);
   }
-  window.addEventListener('member-admin-session-cleared',clearProxyAccess);
 
-  function openBookingMemberSearch(request,current) {
-    if(state.busy || !current()) return;
-    phoneRequiredGuard?.clear();
-    phoneMissingFields=undefined;
-    els.bookingAdminCrudModalTitle.textContent='選會員代約';
+  function clearProxyAccess() {
+    const form=els.bookingAdminCrudModalBody?.querySelector('[data-phone-booking-form]');
+    if(!form)return;
+    if(form.querySelector('[data-phone-surname]'))form.querySelector('[data-booking-identity]')?.remove();
+    else closeModal(true);
+  }
+  function closeRegistration() {
+    if(els.bookingAdminCrudModalBody?.querySelector('[data-phone-booking-form]'))closeModal(true);
+  }
+  window.addEventListener('member-admin-session-cleared',closeRegistration);
+  window.addEventListener('member-admin-session-ready',closeRegistration);
+
+  function bookingIdentityButtons(mode) {
+    return '<div data-booking-identity role="group" aria-label="預約人身分">'+
+      '<button class="button button-outline" type="button" data-proxy-select aria-pressed="'+(mode==='member')+'">既有會員</button>'+
+      '<button class="button button-outline" type="button" data-guest-select aria-pressed="'+(mode==='guest')+'">非會員登記</button></div>';
+  }
+
+  // A new form owns every identity and selection. Removed forms must never
+  // accept a late page, member profile or time quote from the previous one.
+  function bindBookingIdentity(form,current) {
+    const identity=form.querySelector('[data-booking-identity]');
+    if(!identity)return;
+    identity.addEventListener('click',event=>{
+      const button=event.target.closest('button');
+      if(!button||button.getAttribute('aria-pressed')==='true'||state.busy||!form.isConnected||!current())return;
+      openPhoneBookingModal(button.hasAttribute('data-proxy-select')?'member':'guest');
+    });
+    form.querySelector('[data-reselect-member]')?.addEventListener('click',()=>{
+      if(!state.busy&&form.isConnected&&current())openPhoneBookingModal('member',null,true);
+    });
+  }
+
+  function openBookingIdentity(mode,request,current,expanded) {
+    const memberMode=mode==='member';
+    els.bookingAdminCrudModalTitle.textContent='登記預約';
     els.bookingAdminCrudModalBody.innerHTML=[
       '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
-      '<label>會員編號或姓名<input type="text" maxlength="50" required autocomplete="off" data-member-query></label>',
-      '<button type="submit" class="button button-dark">搜尋會員</button>',
-      '<p role="status" aria-live="polite" class="booking-phone-help">只會顯示本店符合預約資格的會員。</p>',
-      '<div class="booking-phone-form" data-member-results></div>',
-      '<div class="booking-admin-modal-actions"><button type="button" class="button button-outline" data-back>改用一般登記</button>',
-      '<button type="button" class="button button-outline" data-cancel>取消</button></div></form>',
+      bookingIdentityButtons(mode),
+      memberMode?
+        '<div data-member-picker><button type="button" class="button button-outline" data-member-toggle aria-controls="bookingMemberChoices" aria-expanded="false">請選擇會員</button>'+
+        '<div id="bookingMemberChoices" hidden><div data-member-results role="group" aria-label="本店可預約會員"></div>'+
+        '<p role="status" class="booking-phone-help"></p><button type="button" class="button button-outline" data-load-more hidden>載入更多會員</button></div></div>':
+        '<p class="booking-phone-help">請先選擇預約人身分。</p>',
+      '<div class="booking-admin-modal-actions"><button type="button" class="button button-outline" data-cancel>取消</button></div></form>',
     ].join('');
-    const form=els.bookingAdminCrudModalBody.querySelector('form');
+    const form=els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
     if(window.NativeAdminWorkbench)form.setAttribute('data-native-phone-registration','');
-    const query=form.querySelector('[data-member-query]');
-    const submit=form.querySelector('[type=submit]');
-    const hint=form.querySelector('[role=status]');
-    const list=form.querySelector('[data-member-results]');
-    const live=()=>form.isConnected&&!els.bookingAdminCrudModal.classList.contains('hidden')&&current();
-    let sequence=0;
+    form.addEventListener('submit',event=>event.preventDefault());
     form.querySelector('[data-cancel]').addEventListener('click',()=>closeModal());
-    form.querySelector('[data-back]').addEventListener('click',()=>{if(live())openPhoneBookingModal();});
-    query.addEventListener('input',()=>{
-      ++sequence;
-      list.replaceChildren();
-      submit.disabled=!query.value.trim();
-      hint.textContent='只會顯示本店符合預約資格的會員。';
-    });
-    form.addEventListener('submit',async event=>{
-      event.preventDefault();
-      const term=query.value.trim();
-      if(!live()||submit.disabled||!term)return;
-      const seq=++sequence;
-      list.replaceChildren();
-      submit.disabled=true;
-      hint.textContent='正在搜尋會員…';
+    bindBookingIdentity(form,current);
+    if(!showModal())return;
+    if(!memberMode){
+      form.querySelector('[data-proxy-select]').focus({preventScroll:true});
+      return;
+    }
+
+    const toggle=form.querySelector('[data-member-toggle]');
+    const panel=form.querySelector('#bookingMemberChoices');
+    const list=form.querySelector('[data-member-results]');
+    const hint=form.querySelector('[role=status]');
+    const more=form.querySelector('[data-load-more]');
+    const live=()=>form.isConnected&&!els.bookingAdminCrudModal.classList.contains('hidden')&&current();
+    const seen=new Set();
+    let cursor,loading=false,choosing=false,failed=false,pageVersion=0;
+    const label=m=>(m.displayName?.trim()||'會員')+'（'+m.memberCode.trim().toUpperCase()+'）';
+    const valid=m=>typeof m?.memberId==='string'&&m.memberId&&typeof m.memberCode==='string'&&m.memberCode.trim();
+    async function choose(row) {
+      if(!live()||state.busy||choosing||panel.hidden)return;
+      choosing=true;
+      ++pageVersion;
+      loading=false;
+      more.disabled=false;
+      toggle.disabled=true;
+      list.inert=true;
+      more.hidden=true;
+      hint.textContent='正在確認會員預約資格…';
       try {
-        const result=await request('members',{query:term});
-        if(!live()||seq!==sequence)return;
-        const members=Array.isArray(result.members)?result.members:[];
-        hint.textContent=members.length?'請核對姓名與會員編號後選擇。最多顯示 10 筆。':'查無符合預約資格的會員。';
-        for(const member of members){
-          if(!member.memberId||!member.memberCode||!['mr','ms'].includes(member.salutation)||!Array.isArray(result.activeTechnicianIds)) continue;
-          const label=(member.displayName||'會員')+'（'+member.memberCode+'）';
-          const choice=document.createElement('button');
-          choice.type='button';
-          choice.className='button button-outline';
-          choice.textContent=label;
-          choice.addEventListener('click',()=>{
-            if(!live()||seq!==sequence||state.busy)return;
-            openPhoneBookingModal({...member,label,activeTechnicianIds:result.activeTechnicianIds});
-          });
-          list.append(choice);
+        const result=await request('members',{memberId:row.memberId});
+        if(!live())return;
+        const member=result.members?.[0];
+        if(!valid(member)||result.members.length!==1||member.memberId!==row.memberId||
+           !['mr','ms'].includes(member.salutation)||!Array.isArray(result.activeTechnicianIds)){
+          throw clientError('PROXY_MEMBER_UNAVAILABLE','無法確認會員資格。');
         }
+        openPhoneBookingModal('member',{...member,label:label(member),activeTechnicianIds:result.activeTechnicianIds});
       } catch(error) {
-        if(live()&&seq===sequence)hint.textContent=error?.message||'無法搜尋會員，請稍後再試。';
+        if(!live())return;
+        if(proxyAccessDenied(error))return closeModal(true);
+        choosing=false;
+        toggle.disabled=false;
+        list.inert=false;
+        list.replaceChildren();
+        seen.clear();
+        cursor=undefined;
+        failed=true;
+        hint.textContent=error?.code==='PROXY_MEMBER_UNAVAILABLE'?'此會員已不符合預約資格，請重新載入名單。':'無法確認會員資格，請重新載入名單。';
+        more.textContent='重新載入';
+        more.hidden=false;
+        more.focus();
+      }
+    }
+    async function loadPage() {
+      if(!live()||panel.hidden||loading||choosing||cursor===null)return;
+      const version=++pageVersion;
+      const focusNext=document.activeElement===more;
+      loading=true;
+      failed=false;
+      more.disabled=true;
+      hint.textContent='正在載入會員…';
+      try {
+        const result=await request('members',{page:true,...(cursor?{after:cursor}:{})});
+        if(!live()||version!==pageVersion)return;
+        const {members,nextCursor}=result;
+        if(!Array.isArray(members)||!members.every(valid)||
+           (nextCursor!==null&&(typeof nextCursor!=='string'||!nextCursor||nextCursor===cursor||!members.length)))
+          throw clientError('INVALID_MEMBER_PAGE','會員名單格式錯誤。');
+        const batch=document.createDocumentFragment();
+        for(const row of members){
+          if(seen.has(row.memberId))continue;
+          const option=document.createElement('button');
+          option.type='button';
+          option.textContent=label(row);
+          option.addEventListener('click',()=>choose(row));
+          batch.append(option);
+          seen.add(row.memberId);
+        }
+        const first=batch.firstElementChild;
+        list.append(batch);
+        cursor=nextCursor;
+        more.textContent='載入更多會員';
+        more.hidden=cursor===null;
+        hint.textContent=seen.size?(cursor?'往下捲動可載入更多會員。':'已顯示全部 '+seen.size+' 位會員。'):'本店目前沒有符合預約資格的會員。';
+        if(!panel.hidden&&focusNext&&document.activeElement===document.body)first?.focus();
+      } catch(error) {
+        if(!live()||version!==pageVersion)return;
+        if(proxyAccessDenied(error))return closeModal(true);
+        failed=true;
+        hint.textContent='無法載入會員名單，請重試。';
+        more.hidden=false;
+        more.textContent='重新載入';
       } finally {
-        if(live()&&seq===sequence)submit.disabled=false;
+        if(version===pageVersion){
+          loading=false;
+          more.disabled=false;
+        }
+      }
+    }
+    function setExpanded(open) {
+      if(!live()||choosing)return;
+      panel.hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+      if(open&&cursor===undefined&&!failed)void loadPage();
+    }
+    toggle.addEventListener('click',()=>setExpanded(panel.hidden));
+    more.addEventListener('click',loadPage);
+    list.addEventListener('scroll',()=>{
+      if(!failed&&list.scrollTop+list.clientHeight>=list.scrollHeight-48)void loadPage();
+    },{passive:true});
+    form.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!panel.hidden&&!choosing){
+        event.preventDefault();
+        event.stopPropagation();
+        setExpanded(false);
+        toggle.focus();
+      }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+        if(event.target!==toggle&&!list.contains(event.target))return;
+        event.preventDefault();
+        if(panel.hidden)setExpanded(true);
+        const next=event.target===toggle?list.firstElementChild:
+          event.key==='ArrowDown'?event.target.nextElementSibling:event.target.previousElementSibling||toggle;
+        next?.focus();
       }
     });
-    if(showModal())query.focus({preventScroll:true});
+    toggle.focus({preventScroll:true});
+    if(expanded)setExpanded(true);
   }
 
-  function openPhoneBookingModal(member=null) {
+  function openPhoneBookingModal(mode='',member=null,expanded=false) {
     const native = window.NativeAdminWorkbench;
     const scope = window.BusinessContext?.generation;
     const queueGeneration = state.rootQueueGeneration;
     const nativeCurrent = () => !native || (rootBookingQueueVisible() && Boolean(native.getSession()) &&
       scope === window.BusinessContext?.generation && queueGeneration === state.rootQueueGeneration);
-    if (els.bookingAdminPhoneCreateButton.disabled || !canConfigureBooking() || parkedBooking() || !nativeCurrent()) return;
+    if ((!mode && els.bookingAdminPhoneCreateButton.disabled) || !canConfigureBooking() || parkedBooking() || !nativeCurrent()) return;
     const source=window.MemberAdminSession?.get?.();
     const expectedScope={native,generation:scope,business:source?.config?.business,idToken:source?.idToken};
     const proxyCurrent=()=>nativeCurrent()&&canBookForMember()&&scope===window.BusinessContext?.generation&&
       expectedScope.idToken===window.MemberAdminSession?.get?.()?.idToken&&
       expectedScope.business===window.MemberAdminSession?.get?.()?.config?.business;
     const proxyRequest=(operation,payload)=>requestFunction('booking-api','admin.booking.proxy.'+operation,payload,operation==='create',expectedScope);
-    if(member&&!proxyCurrent())return;
+    if(mode==='member'&&!proxyCurrent())return;
+    phoneRequiredGuard?.clear();
+    phoneMissingFields=undefined;
+    els.bookingAdminCrudModal.querySelector('.booking-admin-modal-card').scrollTop=0;
+    if(!member&&mode!=='guest'&&proxyCurrent())return openBookingIdentity(mode,proxyRequest,proxyCurrent,expanded);
     const services = (state.catalog.services || []).filter((service) =>
       service.isActive !== false && service.serviceId && service.serviceId !== STORE_SERVICE_ID
     );
@@ -3041,7 +3155,8 @@
     else els.bookingAdminCrudModalTitle.textContent = '登記預約';
     els.bookingAdminCrudModalBody.innerHTML = [
       '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
-      canBookForMember()?'<button data-proxy-select type="button" class="button button-outline">'+(member?'重選會員':'選會員代約')+'</button>':'',
+      proxyCurrent()?bookingIdentityButtons(member?'member':'guest'):'',
+      member?'<button data-reselect-member type="button" class="button button-outline">重選會員</button>':'',
       member?'<p class="booking-admin-time">代約會員 <strong data-proxy-member></strong>。送出後等待確認，不會替會員使用票券。</p>':
       '<p class="booking-admin-time">比照用戶端選擇預約項目及開始時段。灰色表示已被預約、已過期或不可使用；必須取消原預約後才會開放。新登記不建立 LINE 會員、點數或票券。</p>',
       roster ? '<fieldset class="booking-phone-fieldset"><legend>預約人與技師</legend>' +
@@ -3071,7 +3186,7 @@
     const submit = form.querySelector('button[type="submit"]');
     const message = form.querySelector('[data-modal-message]');
     const salutationInput = form.querySelector('[data-phone-salutation]');
-    form.querySelector('[data-proxy-select]')?.addEventListener('click',()=>openBookingMemberSearch(proxyRequest,proxyCurrent));
+    bindBookingIdentity(form,proxyCurrent);
     if(member){
       form.querySelector('[data-proxy-member]').textContent=member.label;
       salutationInput.value=member.salutation;
@@ -3346,7 +3461,7 @@
         return sum + Number(service?.durationMinutes || 0) * quantity;
       }, 0)));
 
-    const canSubmit = () => (member?proxyCurrent():nativeCurrent()) && (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
+    const canSubmit = () => form.isConnected && (member?proxyCurrent():nativeCurrent()) && (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
       && quotedDate === dateInput.value && dateInput.validity.valid
       && totalMinutes > 0 && totalMinutes <= 1439 && !state.busy;
     const updateSubmit = () => { submit.disabled = !canSubmit(); };
@@ -3615,7 +3730,7 @@
       }
     };
     async function refreshSlots() {
-      if(!nativeCurrent()) return;
+      if(!form.isConnected||!nativeCurrent()||(member&&!proxyCurrent()))return;
       const seq = ++slotRequestSequence;
       const date = dateInput.value;
       observedDate = date;
@@ -3652,6 +3767,7 @@
         renderPhoneSlots(result.slots, date);
       } catch (error) {
         if (seq !== slotRequestSequence || !nativeCurrent() || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
+        if(member&&proxyAccessDenied(error))return closeModal(true);
         slotHint.textContent = error?.message || '無法取得可預約時段，請重新選擇日期。';
       } finally {
         if (seq === slotRequestSequence) {
@@ -3722,6 +3838,7 @@
               '已完成登記，但目前沒有讀回該筆。請查詢當日預約，不用重送。',visible?'success':'error');
           }
         } catch (error) {
+          if(member&&form.isConnected&&proxyAccessDenied(error))closeModal(true);
           if (['PHONE_BOOKING_CONFLICT','BOOKING_SLOT_TAKEN','BOOKING_TECHNICIAN_UNAVAILABLE'].includes(error?.code)) refreshSlots();
           throw error;
         }
@@ -3735,6 +3852,7 @@
     } else mountPhoneServicePicker(form.querySelector('[data-phone-person-services]'), selected).render();
     if (showModal()) {
       const dialog = els.bookingAdminCrudModal;
+      form.querySelector(member?'[data-reselect-member]':'[data-guest-select]')?.focus({preventScroll:true});
       phoneMissingFields = missingFields;
       phoneRequiredGuard ??= window.BookingRequiredScroll?.install(
         dialog.querySelector('.booking-admin-modal-card'),
@@ -5896,7 +6014,7 @@
     phoneMissingFields = undefined;
     dialog.classList.add('hidden');
     // A feature-level revocation can close this dialog before the catalog's access update.
-    if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-member-query],[data-proxy-member],[data-native-booking-edit],[data-native-phone-registration],[data-native-booking-settlement],[data-native-booking-no-show],[data-native-booking-benefits],[data-native-booking-correction]'))
+    if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form],[data-native-booking-edit],[data-native-phone-registration],[data-native-booking-settlement],[data-native-booking-no-show],[data-native-booking-benefits],[data-native-booking-correction]'))
       els.bookingAdminCrudModalBody.replaceChildren();
     delete dialog.dataset.serviceCatalogEditor;
     delete dialog.dataset.bookingSettingsForm;

@@ -1,6 +1,6 @@
 {
   "bookingMemberOptions429Review": "2026-12-30 #429 共用設定沿用 BOOKING_SHARED_SETTINGS 管理員旅程，分別關閉改約與收據送審，驗證重讀、未修改欄位、無櫃檯功能仍可重開兩項。總管與商家讀寫、過期版本、跨店及新版建店由資料庫和 Edge 契約測試核對。",
-  "bookingProxy429Review": "#429 管理員與總管沿用登記預約，經同店與會員資格核驗才可代約。AC429-01、03、04 核對儲存共用設定後保留多人預約、會員技師與時段、撤權時清除搜尋結果與已選會員，以及忽略過期搜尋結果。AC429-ROOT 與 AC429-TECH 核對總管原生表單及被指定技師的唯讀日曆，保留一般登記、確認權限與既有通知範圍。",
+  "bookingProxy429Review": "#429 第一輪。管理端及總管共用登記預約，未選身分不查名冊。AC429-01、03、04、05、06、07 涵蓋同店權限、分頁與重試、同名及長名稱、身分切換、撤權、切店和過期回應。會員選人重驗後送待確認，非會員直接確認且不關聯會員。AC429-ROOT 與 AC429-TECH 保護總管原生入口及指定技師日曆。",
   "memberCopy514Review": "#514 會員日曆移除重述，保留日期、開放與適用資格、月份導覽和常態票券。calendar-date-offer-groups 核對限制活動與票券仍無操作入口，ui-layout 核對五頁亮暗版。管理端活動設定與權限不變。",
   "monthlyTier446Review": "#446 會員月優惠唯讀顯示各階門檻、本人差額及八項設定範例。calendar/index.html 更新月優惠及會員讀取版本。跨月與授權變化由元件依綁定範圍共用讀取。原 63 項功能和 236 個案例不變，另由 monthly_tier_threshold_446、member-monthly-thresholds-446 與 member-p2 核對五入口、撤權、長名稱、未設定專屬技師及好友雙向回饋。",
   "bookingLookupTone456Review": "2027-01-01 #456 一般及受託商家保留 #513、#519 查詢、唯讀判定和確認範圍。AC456-LOOKUP 核對各筆既有狀態配色、長字、窄版按鈕、主題對比、手動離開焦點，以及唯讀混合時只確認符合條件的預約。",
@@ -249,9 +249,9 @@
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
-    "admin/booking-admin-ux.js": "3434be38ecd79108b1af9d1d1cf7c64d7eec0018a0f11725f00ff005857a86a9",
+    "admin/booking-admin-ux.js": "2fe534b0a35290821e360fe70202e7ae9c7cc4a21d52feb95d3e425e96d03c00",
     "dialog-accessibility.js": "3b91a0a06c1d8015dc18c0b1dd18005db53ab38a66f15b0d7809e0e380b88048",
-    "admin/index.html": "6dbb2dd061ff797af8e6a80a217068f3cf4732e055bc944a2e2653619bffcc0d",
+    "admin/index.html": "aaf137b153a06712a49716590a48f10c2b265226ac8b069aa08f3e851e1bb37c",
     "admin/app.js": "33c23537e1e87ab246ae411f07119f2c3f20c403091bdcb4eb520e3fec5c54cd",
     "admin/member-workspace-tabs.js": "ca700f51e8c718fc3546b4f3a418060fc8fa0963d20eb4c11b6182eaba1b84ae",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -262,8 +262,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "e4cb0918d1f65e17e890390f2760ee201d3fe2945deb9fa992d8bf8fa5291f97",
     "admin/event-ticket-redemption-limit.js": "1eae4410e66d3493010eb1fdfdbac0f07c360e382bc903534b093d2bc396f757",
-    "admin/booking-panel.js": "a98cf40f724e6a6f016a44a730838ee34a374d7f6fea35e259798cd61d0690f6",
-    "admin/booking-panel-core.js": "6ffce1fd737aa2dcbc3b0ab7d90c5e46c784d5363bf515b8aee312d19bc40f01",
+    "admin/booking-panel.js": "0d127762d85580e645f70a3c849265990a78d82095f4f8c3c68ae7218c81bb36",
+    "admin/booking-panel-core.js": "0601f804328e5c50b978a3ca10182d944c8cbfa501653d5623139ebb0374314b",
     "admin/booking-resources.js": "5ea86365f39bb05abe122d18e86aae4c707b1fcdd8c9deb7b2de0951da777226",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "20907c2b0581ca3e3300224f28063d48cff98ab1e8cc75e5607a3d613212b2e0",
@@ -272,7 +272,7 @@
     "admin/ticket-visibility.js": "c564c87732a890d1ef3f3921995246ce652dd7e49e5e7ffdd850f45808f7432b",
     "admin/workspace.html": "f1d08d430c3eac28f8863c84f949b807392beb004c5be7e2dab8522ef82a943d",
     "platform/app.js": "817625a5adabe1ac5f7781f737f00b05873a549b312a8fb4848eba052a43067f",
-    "admin/business-workspace.js": "6fd135fe73ef765b0eae9f8dfff7dc7ce050bb7857cefe2a38377c4710aee3d7",
+    "admin/business-workspace.js": "d7329119ec9b79fda5fe33d658bd6b6eafc8cf5f25c6368ff2b08456d1a483db",
     "business-context.js": "0cbdd3170ffad82586aab04cba5f152145228a15a39466f03aeb51806bf91ba5",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
@@ -298,7 +298,7 @@
     "calendar/styles.css": "b6385dee96f2d14074ae480a6080160a987ac0db3b11ae3b9a82d10464f3c7b0",
     "supabase/functions/api/index.ts": "05da5ca1be92ff07d2f07b511df3a82f754247740f5b6961ff6c5bf00ae882e1",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "dbfa716b679870f02fd23e89722b2cf08598b33984cda2f9b22cf7fa1e2b8f47",
+    "admin/booking-panel.css": "3b433ab76d2469fad7fa43294f8452ef633bcba07d8ea68259b6d86acb5475ca",
     "admin/booking-line-reply-notice.js": "ebbebc2c7f6eced0d5ccb59fdbbe05dc3e3806090021b5bedeb8b886a6363bff",
     "admin/booking-resources.css": "ca8e0a9a9e1ec37e995d482b0d9eae8b03726100558a547e18ba8d1a9771cfa4"
   },
@@ -976,7 +976,10 @@
         "AC505-072",
         "AC429-01",
         "AC429-03",
-        "AC429-04"
+        "AC429-04",
+        "AC429-05",
+        "AC429-06",
+        "AC429-07"
       ]
     },
     {

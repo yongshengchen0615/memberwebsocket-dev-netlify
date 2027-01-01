@@ -325,6 +325,13 @@
     +['status','remove','forceLogout','grantPresets','manualGrant'].map(key=>canUseMemberAction(key,data)?'1':'0').join('');
   const changed=signature!==grantSignature;grantSignature=signature;
   const fresh=data!==latest;
+  // A different merchant can have exactly the same permissions. Discard the
+  // prior identity and roster before rendering even in that case.
+  if(latest?.business?.slug&&latest.business.slug!==data.business?.slug){
+   const modal=document.getElementById('bookingAdminCrudModal');
+   if(modal?.querySelector('[data-phone-booking-form]'))
+    modal.dispatchEvent(new CustomEvent('business-access-revoked',{bubbles:true}));
+  }
   latest=data;
   if(fresh)window.AdminPlatinumExchange?.apply(data);
   if(fresh)window.MemberWorkspaceTabs?.applyRewards?.(data);
