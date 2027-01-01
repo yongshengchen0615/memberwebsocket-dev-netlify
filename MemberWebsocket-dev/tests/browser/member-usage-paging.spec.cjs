@@ -33,6 +33,7 @@ async function setup(page,info,live=false){
   const ok=data=>route.fulfill({json:{ok:true,data}});
   if(action==='admin.members.list'){
    controls.roster.push(payload);
+   if(controls.blockRoster){const g=controls.blockRoster;controls.blockRoster=null;await g.wait;}
    if(controls.failRoster){
     controls.failRoster=false;
     return route.fulfill({status:503,json:{ok:false,error:{code:'TEMPORARY',message:'暫時無法載入會員'}}});
@@ -200,5 +201,52 @@ test('AC489-04 realtime preserves the loaded pages until an explicit refresh, an
  await expect(rows).toHaveCount(20);
  expect(h.calls.map(p=>p.usagePage.cursor||'')).toEqual(['','20','']);
  await expect(refresh).toBeHidden();
+ expect(h.errors).toEqual([]);
+});
+
+test('AC489-360 closing a different profile keeps the filtered member; only its explicit history action switches the picker',async({page},info)=>{
+ const h=await setup(page,info);
+ const rows=page.locator('#memberRecordsList article'),select=page.locator('#memberUsageSelect');
+ const second=host.sessions.get(info.testId).members[1];
+ const inspect=async()=>{
+  await page.locator('#memberDirectoryTab').click();
+  await page.locator('[data-action="view-records"]').nth(1).click();
+  await expect(page.locator('#memberRecordsOverview')).toContainText(second.displayName);
+ };
+ await page.locator('#memberUsageSearch').fill('王');
+ await expect(select.locator('option')).toHaveCount(2);
+ await select.selectOption(h.member);
+ await expect(rows).toHaveCount(8);
+ const historyRequests=h.calls.length;
+ await inspect();
+ await page.locator('#closeMemberRecordsModal').click();
+ await page.locator('#memberUsageTab').click();
+ await expect(select).toHaveValue(h.member);
+ await expect(rows).toHaveCount(8);
+ await expect(page.locator('#memberUsageSelectedLabel')).toContainText('王小姐');
+ expect(h.calls.at(-1).lineUserId).toBe(h.member);
+ expect(h.calls).toHaveLength(historyRequests);
+ await inspect();
+ // A new first page can displace the member whose profile was just opened.
+ const members=host.sessions.get(info.testId).members;
+ members.unshift(members.pop());
+ const hold=h.blockRoster=gate();
+ try{
+  await page.locator('#memberRecordsOpenUsage').click();
+  await expect(select).toBeDisabled();
+  await expect(select).toHaveValue(second.lineUserId);
+ }finally{hold.release();}
+ await expect(select).toBeEnabled();
+ await expect(select).toHaveValue(second.lineUserId);
+ await expect(select.locator('option')).toHaveCount(4);
+ await expect(page.locator('#memberUsageSelectedLabel')).toContainText(second.displayName);
+ await expect(page.locator('#memberUsageSearch')).toHaveValue('');
+ await expect(page.locator('#memberRecordsEmpty')).toBeVisible();
+ expect(h.calls.at(-1).lineUserId).toBe(second.lineUserId);
+ await select.selectOption('');
+ await expect(rows).toHaveCount(20);
+ await select.selectOption(second.lineUserId);
+ await expect(page.locator('#memberRecordsEmpty')).toBeVisible();
+ expect(h.calls.at(-1).lineUserId).toBe(second.lineUserId);
  expect(h.errors).toEqual([]);
 });

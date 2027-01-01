@@ -14,7 +14,7 @@
   const LEGACY_POINT_CARD_STYLE_MAP = Object.freeze({ forest: 'lagoon', midnight: 'skyline', ocean: 'denim', sunset: 'coral', lavender: 'violet', rose: 'berry', gold: 'citrus', platinum: 'cocoa', mint: 'lime', cherry: 'peach' });
   let technicianLeaveCalendarRequest = null;
   let primaryLeaveCalendarRequest = null;
-  const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], activityDrafts: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
+  const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], activityDrafts: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, overviewCounts: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', selected: null, members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
   const els = {};
   const offerDateSupport = {calendar:false, eventTicket:false};
   state.dateEditors = new Map();
@@ -377,7 +377,7 @@
     els.memberRecordsSubfilter.addEventListener('change', () => {
       if (!state.memberRecords.data || els.memberRecordsSubfilter.disabled) return;
       state.memberRecords.subfilter = els.memberRecordsSubfilter.value;
-      if (usageFilterNeedsRead()) return startMemberUsage(state.memberRecords.member,true);
+      if (usageFilterNeedsRead()) return startMemberUsage(state.memberUsage.selected,true);
       renderMemberRecordList();
     });
     els.memberRecordsSummary.addEventListener('click', handleMemberRecordsSummaryClick);
@@ -385,6 +385,10 @@
       const member = state.memberRecords.member;
       if (!member) return;
       closeMemberRecordsModal();
+      stopMemberUsageFeed();
+      state.memberUsage.selected = member;
+      state.memberUsage.members = [];
+      els.memberUsageSelect.replaceChildren(new Option('全店會員', ''));
       state.memberUsage.kind = 'real';
       state.memberUsage.page = 1;
       state.memberUsage.query = '';
@@ -409,7 +413,7 @@
       }
     });
     els.memberUsageLoadMore.addEventListener('click', () => void loadMemberUsagePage(state.memberRecords.feed));
-    els.memberUsageRefresh.addEventListener('click', () => void startMemberUsage(state.memberRecords.member,true));
+    els.memberUsageRefresh.addEventListener('click', () => void startMemberUsage(state.memberUsage.selected,true));
     els.memberUsageRosterRetry.addEventListener('click', () => void loadMemberUsageRoster());
     els.memberUsageSearch.addEventListener('input', () => {
       state.memberUsage.requestVersion++;
@@ -418,7 +422,7 @@
       state.memberUsage.query = els.memberUsageSearch.value.trim().slice(0, 100);
       state.memberUsage.page = 1;
       els.memberUsageSelect.disabled = true;
-      if (state.memberRecords.member) void startMemberUsage();
+      if (state.memberUsage.selected) void startMemberUsage();
       // timer-policy: debounce; reason=coalesce member picker typing; cleanup=resetMemberUsage or next input; test=tests/browser/member-usage-paging.spec.cjs
       state.memberUsage.searchTimer = window.setTimeout(() => {
         state.memberUsage.searchTimer = null;
@@ -426,13 +430,12 @@
       }, 300);
     });
     els.memberUsageSelect.addEventListener('change', () => {
-      const member = state.memberUsage.members.find((item) => item.lineUserId === els.memberUsageSelect.value)
-        || (state.memberRecords.member?.lineUserId === els.memberUsageSelect.value ? state.memberRecords.member : null);
+      const member = state.memberUsage.members.find((item) => item.lineUserId === els.memberUsageSelect.value);
       if (member) void openMemberRecordsModal(member, false);
       else void startMemberUsage();
     });
-    els.memberUsagePrev.addEventListener('click', () => { if (state.memberRecords.member) void startMemberUsage(); state.memberUsage.page = Math.max(1, state.memberUsage.page - 1); void loadMemberUsageRoster().catch(() => {}); });
-    els.memberUsageNext.addEventListener('click', () => { if (state.memberRecords.member) void startMemberUsage(); state.memberUsage.page = Math.min(state.memberUsage.totalPages, state.memberUsage.page + 1); void loadMemberUsageRoster().catch(() => {}); });
+    els.memberUsagePrev.addEventListener('click', () => { if (state.memberUsage.selected) void startMemberUsage(); state.memberUsage.page = Math.max(1, state.memberUsage.page - 1); void loadMemberUsageRoster().catch(() => {}); });
+    els.memberUsageNext.addEventListener('click', () => { if (state.memberUsage.selected) void startMemberUsage(); state.memberUsage.page = Math.min(state.memberUsage.totalPages, state.memberUsage.page + 1); void loadMemberUsageRoster().catch(() => {}); });
     els.grantForm.addEventListener('submit', saveGrant);
     els.grantMode.addEventListener('change', changeGrantMode);
     els.grantServiceList.addEventListener('change', invalidateServicePreview);
@@ -1601,55 +1604,47 @@
     if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)return;
     if(window.NativeAdminWorkbench && (!state.idToken||window.BusinessWorkspace?.allows('membership')!==true))return;
     if (!showModal) return startMemberUsage(member);
-    stopMemberUsageFeed();
+    // The profile may be opened and dismissed without changing the history filter.
     closeDirectEventAward();
-    const requestVersion = ++state.memberRecords.requestVersion;
     state.memberRecords.lineUserId = String(member.lineUserId || '');
-    state.memberRecords.filter = 'all';
-    state.memberRecords.subfilter = 'all';
-    state.memberRecords.data = null;
     state.memberRecords.member = member;
-    els.memberRecordsIdentity.textContent = `${member.displayName || 'LINE 使用者'} · ${member.memberCode || '尚未建立'}`;
-    els.memberRecordsSummary.replaceChildren();
-    els.memberRecordsList.replaceChildren();
-    els.memberRecordsEmpty.classList.add('hidden');
-    hideMessage(els.memberRecordsMessage);
+    state.memberRecords.overviewCounts = null;
+    els.memberRecordsIdentity.textContent = (member.displayName || 'LINE 使用者') + ' · ' + (member.memberCode || '尚未建立');
     hideMessage(els.memberRecordsModalMessage);
-    els.memberUsageSelectedLabel.textContent = `${member.displayName || 'LINE 使用者'} · ${member.memberCode || '尚未建立'}`;
     const loading = document.createElement('div');
     loading.className = 'member-records-loading';
     loading.textContent = '正在讀取會員紀錄…';
-    els.memberRecordsList.append(loading);
-    renderMemberRecordTabs();
-    els.memberRecordsFilterStatus.textContent = '正在讀取會員紀錄…';
-    if (showModal) {
-      els.memberRecordsModal.classList.remove('hidden');
-      window.requestAnimationFrame(() => {
-        if (!els.memberRecordsModal.classList.contains('hidden')) {
-          try { els.closeMemberRecordsModal.focus({ preventScroll: true }); } catch (_) { els.closeMemberRecordsModal.focus(); }
-        }
-      });
-    }
+    els.memberRecordsOverview.replaceChildren(loading);
+    els.memberRecordsModal.classList.remove('hidden');
+    window.requestAnimationFrame(() => {
+      if (!els.memberRecordsModal.classList.contains('hidden')) {
+        try { els.closeMemberRecordsModal.focus({ preventScroll: true }); } catch (_) { els.closeMemberRecordsModal.focus(); }
+      }
+    });
+    return loadMemberRecordsOverview(true);
+  }
 
+  async function loadMemberRecordsOverview(initial = false, throwOnFailure = false) {
+    const lineUserId = state.memberRecords.lineUserId;
+    const requestVersion = ++state.memberRecords.requestVersion;
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-records.list', {
-        lineUserId: state.memberRecords.lineUserId,
-      });
-      if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== String(member.lineUserId || '')) return;
-      state.memberRecords.data = result && typeof result === 'object' ? result : { records: {}, counts: {} };
-      renderMemberRecords();
+      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-records.list', { lineUserId });
+      if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
+      state.memberRecords.overviewCounts = memberRecordCounts(result || {});
+      renderMemberRecordsOverview();
     } catch (error) {
-      if (requestVersion !== state.memberRecords.requestVersion) return;
-      els.memberRecordsList.replaceChildren();
-      els.memberRecordsEmpty.classList.add('hidden');
-      els.memberRecordsFilterStatus.textContent = '紀錄載入失敗';
-      showMessage(els.memberRecordsMessage, error && error.message || '無法讀取會員紀錄，請稍後再試。');
-      if (showModal) showMessage(els.memberRecordsModalMessage, error && error.message || '無法讀取會員紀錄，請稍後再試。');
+      if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
+      if (initial) els.memberRecordsOverview.replaceChildren();
+      const fallback = initial ? '無法讀取會員紀錄，請稍後再試。' : '會員紀錄即時同步失敗，將於下一次資料更新時重試。';
+      showMessage(els.memberRecordsModalMessage, error && error.message || fallback);
+      if (throwOnFailure) throw error;
     }
   }
 
   async function refreshOpenMemberRecords({throwOnFailure=false}={}) {
     if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)return;
+    if (state.memberRecords.lineUserId && !els.memberRecordsModal.classList.contains('hidden'))
+      return loadMemberRecordsOverview(false, throwOnFailure);
     const feed = state.memberRecords.feed;
     if (feed && !els.memberUsagePanel.classList.contains('hidden')) {
       // Preserve the user's position after pagination; offer a fresh first page.
@@ -1658,21 +1653,7 @@
         els.memberUsageRefresh.hidden = feed.phase === 'loading';
         return;
       }
-      return startMemberUsage(state.memberRecords.member,true);
-    }
-    const lineUserId = String(state.memberRecords.lineUserId || '');
-    if (!lineUserId || (els.memberRecordsModal.classList.contains('hidden') && els.memberUsagePanel.classList.contains('hidden'))) return;
-    const requestVersion = ++state.memberRecords.requestVersion;
-    try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-records.list', { lineUserId });
-      if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
-      state.memberRecords.data = result && typeof result === 'object' ? result : { records:{},counts:{} };
-      renderMemberRecords();
-    } catch (error) {
-      if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
-      showMessage(els.memberRecordsMessage, error && error.message || '會員紀錄即時同步失敗，將於下一次資料更新時重試。');
-      if (!els.memberRecordsModal.classList.contains('hidden')) showMessage(els.memberRecordsModalMessage, error && error.message || '會員紀錄即時同步失敗，將於下一次資料更新時重試。');
-      if(throwOnFailure)throw error;
+      return startMemberUsage(state.memberUsage.selected,true);
     }
   }
 
@@ -1743,7 +1724,7 @@
     const usage = state.memberUsage;
     if (usage.scope && usage.scope !== memberUsageScope()) resetMemberUsage();
     if (!usage.loaded && !usage.loading) void loadMemberUsageRoster();
-    if (!state.memberRecords.feed) void startMemberUsage(state.memberRecords.member);
+    if (!state.memberRecords.feed) void startMemberUsage(state.memberUsage.selected);
   }
 
   function stopMemberUsageFeed() {
@@ -1760,19 +1741,20 @@
     if (!memberUsageAccess()) return;
     const records = state.memberRecords;
     stopMemberUsageFeed();
-    records.requestVersion++;
-    records.member = member;
-    records.lineUserId = member?.lineUserId || '';
+    state.memberUsage.selected = member;
     if (!keepFilters) records.filter = records.subfilter = 'all';
     records.data = {records:{}};
     const feed = records.feed = {
-      scope:memberUsageScope(),token:state.idToken,config:state.config,member:records.lineUserId,
+      scope:memberUsageScope(),token:state.idToken,config:state.config,member:member?.lineUserId || '',
       filter:records.filter,subfilter:records.subfilter,
       seen:new Set(),cursor:null,phase:'idle',
     };
     // Keep the selector in view when a keyboard change replaces a long page.
     if (!keepFilters && els.memberUsageSelect.getBoundingClientRect().bottom < 0)
       els.memberUsageSelect.scrollIntoView({behavior:'instant',block:'center'});
+    // A 360 jump can target a member outside the first roster page, even while it loads.
+    if (member && !Array.from(els.memberUsageSelect.options).some(option => option.value === feed.member))
+      els.memberUsageSelect.add(memberUsageOption(member));
     els.memberUsageSelect.value = feed.member;
     els.memberUsageSelectedLabel.textContent = member
       ? (member.displayName || 'LINE 使用者') + ' · ' + (member.memberCode || '尚未建立') : '全店會員';
@@ -1892,6 +1874,8 @@
     state.memberRecords.requestVersion++;
     state.memberRecords.lineUserId = '';
     state.memberRecords.member = null;
+    state.memberRecords.overviewCounts = null;
+    state.memberUsage.selected = null;
     state.memberRecords.data = null;
     state.memberRecords.filter = 'all';
     state.memberRecords.subfilter = 'all';
@@ -1903,6 +1887,11 @@
     hideMessage(els.memberRecordsMessage);
     renderMemberRecordTabs();
     els.memberRecordsFilterStatus.textContent = '最新紀錄優先';
+  }
+
+  function memberUsageOption(member) {
+    const label = (member.displayName || 'LINE 使用者') + ' · ' + (member.memberCode || '尚未建立');
+    return new Option(label, String(member.lineUserId || ''));
   }
 
   async function loadMemberUsageRoster() {
@@ -1925,23 +1914,17 @@
       });
       if (requestVersion !== usage.requestVersion) return;
       if (!memberUsageAccess() || token!==state.idToken || scope!==memberUsageScope()) return resetMemberUsage();
-      const preferred = state.memberRecords.member;
+      const preferred = state.memberUsage.selected;
       const page = result.memberPage || {};
       usage.members = Array.isArray(result.members) ? result.members : [];
       usage.page = Number(page.page) || 1;
       usage.totalPages = Math.max(1, Number(page.totalPages) || 1);
       usage.total = Math.max(0, Number(page.total) || 0);
       usage.loaded = true;
-      const options = [new Option('全店會員', '')];
-      usage.members.forEach((member) => {
-        options.push(new Option(`${member.displayName || 'LINE 使用者'} · ${member.memberCode || '尚未建立'}`, String(member.lineUserId || '')));
-      });
-      if (preferred && usage.kind === 'real'
-          && !options.some((option) => option.value === preferred.lineUserId)) {
-        options.push(new Option(`${preferred.displayName || 'LINE 使用者'} · ${preferred.memberCode || '尚未建立'}（目前選取）`, preferred.lineUserId));
-      }
-      els.memberUsageSelect.replaceChildren(...options);
-      els.memberUsageSelect.value = preferred && options.some((option) => option.value === preferred.lineUserId) ? preferred.lineUserId : '';
+      if (preferred && !usage.members.some(member => member.lineUserId === preferred.lineUserId))
+        usage.members = [...usage.members, preferred];
+      els.memberUsageSelect.replaceChildren(new Option('全店會員', ''), ...usage.members.map(memberUsageOption));
+      els.memberUsageSelect.value = preferred?.lineUserId || '';
       els.memberUsageSelect.disabled = false;
       els.memberUsagePrev.disabled = usage.page <= 1;
       els.memberUsageNext.disabled = usage.page >= usage.totalPages;
@@ -1959,6 +1942,10 @@
   }
 
   function closeMemberRecordsModal() {
+    state.memberRecords.requestVersion++;
+    state.memberRecords.lineUserId = '';
+    state.memberRecords.member = null;
+    state.memberRecords.overviewCounts = null;
     memberTechnicianView=null;
     closeDirectEventAward();
     els.memberRecordsModal.classList.add('hidden');
@@ -2176,7 +2163,7 @@
     if (feed?.phase === 'loading' && feed.filter === filter && feed.subfilter === 'all') return;
     state.memberRecords.filter = filter;
     state.memberRecords.subfilter = 'all';
-    if (usageFilterNeedsRead()) return startMemberUsage(state.memberRecords.member,true);
+    if (usageFilterNeedsRead()) return startMemberUsage(state.memberUsage.selected,true);
     renderMemberRecords();
   }
 
@@ -2189,14 +2176,13 @@
     if (feed?.phase === 'loading' && feed.filter === filter && feed.subfilter === 'all') return;
     state.memberRecords.filter = filter;
     state.memberRecords.subfilter = 'all';
-    if (usageFilterNeedsRead()) return startMemberUsage(state.memberRecords.member,true);
+    if (usageFilterNeedsRead()) return startMemberUsage(state.memberUsage.selected,true);
     renderMemberRecords();
     const activeTab = els.memberRecordsTabs.querySelector('[data-record-filter="' + filter + '"]');
     try { activeTab?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }); } catch (_) {}
   }
 
-  function memberRecordCounts() {
-    const data = state.memberRecords.data || {};
+  function memberRecordCounts(data = state.memberRecords.data || {}) {
     const records = data.records && typeof data.records === 'object' ? data.records : {};
     const counts = data.counts && typeof data.counts === 'object' ? data.counts : {};
     const result = {};
@@ -2240,7 +2226,6 @@
 
   function renderMemberRecords(additions = null) {
     hideMessage(els.memberRecordsMessage);
-    if (!state.memberRecords.feed) renderMemberRecordsOverview();
     const counts = memberRecordCounts();
     const summary = [
       ['上／下線', counts.presence],
@@ -2423,7 +2408,7 @@
     if (!els.memberRecordsOverview) return;
     const member = state.memberRecords.member;
     if (!member) { memberTechnicianView=null;els.memberRecordsOverview.replaceChildren(); return; }
-    const counts = memberRecordCounts();
+    const counts = state.memberRecords.overviewCounts || {};
     const metrics = [
       ['會員等級', String(member.tier || '銅級會員')],
       ['累積服務時間', formatServiceMinutes(Number(member.serviceMinutesTotal || 0))],
