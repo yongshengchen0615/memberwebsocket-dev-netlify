@@ -737,6 +737,13 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   const hash='a'.repeat(64),handoff='b'.repeat(64);
   const native=(input,key=hash)=>call("select public.platform_root_native_member_booking('proxy-shop',$1,$2) result",[key,input]);
   const search={operation:'members',query:'AC429'};
+  const page={operation:'members',page:true};
+  const emptyPage={members:[],nextCursor:null};
+  assert.deepEqual(await admin(page),emptyPage);
+  await assert.rejects(native(page),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(admin(page,user),/BUSINESS_FORBIDDEN|ADMIN_REQUIRED|OPERATOR/);
+  for (const bad of [{after:''},{after:null},{after:17},{page:'true'},{limit:500},{query:'x'},{memberId:randomUUID()}])
+    await assert.rejects(admin({...page,...bad}),/INVALID_PROXY_BOOKING/);
   assert.deepEqual((await admin(search)).members,[]);
   await assert.rejects(admin(search,user),/BUSINESS_FORBIDDEN|ADMIN_REQUIRED|OPERATOR/);
   await assert.rejects(admin(search,owner,shop.id,8888),/BUSINESS_FORBIDDEN/);
@@ -762,6 +769,47 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   await one(`select ${s}.accept_membership_terms($1,$2,$3,true,'1990-01-01','+886912345678','陳','ms')`,[user,terms.id,terms.version]);
   const list=await admin(search);
   assert.deepEqual(list.members.map(m=>m.memberId),[memberId]);
+  const select={operation:'members',memberId};
+  assert.deepEqual(await native(select),list);
+  await assert.rejects(admin(select,secondOwner,elsewhere.id),/PROXY_MEMBER_UNAVAILABLE/);
+  await assert.rejects(admin({...select,query:'AC429'}),/INVALID_PROXY_BOOKING/);
+  await assert.rejects(admin({...select,memberId:null}),/INVALID_PROXY_BOOKING/);
+  assert.deepEqual(await admin(page,secondOwner,elsewhere.id),emptyPage);
+  // Same display names, distinct complete public codes. Exclude a disabled
+  // member, an unconsented member and a test user before setting the limit.
+  await db.query(`insert into ${s}.members(line_user_id,member_code,display_name,status,membership_status,is_test_account)
+    select 'U'||md5('AC429-'||n),'AB'||lpad(n::text,5,'0'),'林小姐','active','pending',n=8
+    from generate_series(1,37) n`);
+  await db.query(`select ${s}.accept_membership_terms('U'||md5('AC429-'||n),$1,$2,true,'1990-01-01',
+    '+8869123456'||lpad(n::text,2,'0'),'林','ms') from generate_series(1,37) n where n<>10`,[terms.id,terms.version]);
+  await db.query(`update ${s}.members set status='disabled' where member_code='AB00004'`);
+  const first=await admin(page);
+  assert.equal(first.members.length,20);
+  assert.ok(first.nextCursor);
+  assert.deepEqual(await native(page),first);
+  const more={...page,after:first.nextCursor};
+  const last=await native(more);
+  assert.equal(last.nextCursor,null);
+  assert.equal(last.members.length,15);
+  const all=[...first.members,...last.members];
+  const expected=(await db.query(`select id "memberId",member_code "memberCode",display_name "displayName"
+    from ${s}.members where member_code not in ('AB00004','AB00008','AB00010') order by member_code`)).rows;
+  assert.deepEqual(all,expected);
+  assert.deepEqual(await admin({...page,after:all[14].memberCode}),{members:all.slice(15),nextCursor:null});
+  assert.deepEqual(await admin({...page,after:all.at(-1).memberCode}),emptyPage);
+  assert.equal((await admin({operation:'members',query:'AB'})).members.length,10);
+  const pick={operation:'members',memberId:all[24].memberId};
+  const picked=await admin(pick);
+  assert.deepEqual(picked,await native(pick));
+  assert.equal(picked.members.length,1);
+  assert.equal(picked.members[0].memberCode,all[24].memberCode);
+  assert.equal(picked.members[0].salutation,'ms');
+  assert.ok(picked.activeTechnicianIds.includes(technicianId));
+  // Removing earlier rows must not skip the next eligible choice.
+  await db.query(`update ${s}.members set status='disabled' where id in ($1,$2)`,[all[0].memberId,all[19].memberId]);
+  assert.deepEqual(await admin(more),last);
+  await db.query(`update ${s}.members set status='disabled' where id=$1`,[pick.memberId]);
+  await assert.rejects(native(pick),/PROXY_MEMBER_UNAVAILABLE/);
   assert.deepEqual((await native({...search,query:'陳'})).members,list.members);
   assert.equal(JSON.stringify(list).includes(user),false);
   assert.equal(JSON.stringify(list).includes('phone'),false);
@@ -777,11 +825,15 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   await db.query(`insert into ${s}.admins(line_user_id,display_name,role,status) values($1,'Test','admin','active')`,[operator]);
   await assert.rejects(op(search,2),/BUSINESS_FORBIDDEN/);
   assert.deepEqual((await op(search)).members,list.members);
+  assert.deepEqual(await op(page),await admin(page));
+  assert.deepEqual(await op(select),list);
   const changeGrant=(grants,features={booking:true,membership:true})=>db.query(
     `update platform_private.merchant_admin_grants set action_grants=$3,feature_grants=$4 where tenant_id=$1 and login_line_user_id=$2`,
     [shop.id,operator,grants,features]);
   await changeGrant(actions.slice(0,2));
   await assert.rejects(op(search),/OPERATOR_ACTION_FORBIDDEN/);
+  await assert.rejects(op(more),/OPERATOR_ACTION_FORBIDDEN/);
+  await assert.rejects(op(select),/OPERATOR_ACTION_FORBIDDEN/);
   await changeGrant(actions.slice(1));
   await assert.rejects(op(search),/BUSINESS_FORBIDDEN|OPERATOR_ACTION_FORBIDDEN/);
   await changeGrant(actions,{booking:true});
@@ -798,6 +850,7 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   const {day}=await one("select ((clock_timestamp() at time zone 'Asia/Taipei')::date+5)::text as day");
   const participants=[{technicianId,gender:'female',items:[{serviceId,quantity:1}]}];
   const create={operation:'create',memberId,requestId:'PROXY-'+randomUUID(),bookingDate:day,startTime:'10:00',participants,adminNote:'測試'};
+  await assert.rejects(admin({...create,memberId:pick.memberId}),/PROXY_MEMBER_UNAVAILABLE/);
   await assert.rejects(admin({...create,participants:[{...participants[0],technicianId:otherTech}]}),/TECHNICIAN/);
   await assert.rejects(admin({...create,participants:[{...participants[0],gender:'male'}]}),/GENDER/);
   await assert.rejects(admin({...create,memberId:randomUUID()}),/PROXY_MEMBER_UNAVAILABLE/);

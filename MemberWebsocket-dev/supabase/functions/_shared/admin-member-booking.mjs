@@ -15,12 +15,24 @@ export const memberBookingProxyActions=new Set(['admin.booking.proxy.members','a
 export async function adminMemberBooking({body,native,rpc,readSlots,ErrorType}){
   const invalid=()=>new ErrorType(400,'INVALID_PROXY_BOOKING','請重新選擇會員、預約人與服務項目。');
   if(!memberBookingProxyActions.has(body.action))throw invalid();
-  // The admin client includes this marker even on search. It grants no price override.
+  // The admin client includes this marker even on reads. It grants no price override.
   if(body.pricePublishing!==undefined&&body.pricePublishing!==true)throw invalid();
   const fields=['action','business','pricePublishing','expectedPrices',...(native?['surface','workbenchSession']:['idToken','clientType'])];
   try{bookingPriceOptions(body);}
   catch{throw new ErrorType(400,'INVALID_BOOKING_PRICE_QUOTE','服務價格資料不正確，請重新整理。');}
   if(body.action==='admin.booking.proxy.members'){
+    // Each read reaches the same tenant/actor guard. Never accept a projection
+    // from a previous page as proof that a member can still be booked.
+    if(body.page===true&&only(body,[...fields,'page','after'])){
+      const {after}=body;
+      if(after===undefined)return await rpc({operation:'members',page:true});
+      if(typeof after!=='string'||!after.trim()||after.length>4096||after.includes('\0'))throw invalid();
+      return await rpc({operation:'members',page:true,after});
+    }
+    if(id(body.memberId)&&only(body,[...fields,'memberId'])){
+      return await rpc({operation:'members',memberId:body.memberId});
+    }
+    // Keep old nonempty search requests usable during a rolling update.
     if(!only(body,[...fields,'query'])||typeof body.query!=='string'||!body.query.trim()||body.query.length>50)throw invalid();
     return await rpc({operation:'members',query:body.query.trim()});
   }
@@ -41,7 +53,7 @@ export async function adminMemberBooking({body,native,rpc,readSlots,ErrorType}){
   // for availability. The write RPC also performs this check under lock.
   const auth=await rpc(create?{operation:'inspect',...proposal}:{operation:'profile',memberId});
   if(create&&auth?.replayed===true&&id(auth.bookingId))return auth;
-  if(auth?.member?.id!==memberId)throw new ErrorType(409,'PROXY_MEMBER_UNAVAILABLE','目前無法替此會員預約，請重新搜尋。');
+  if(auth?.member?.id!==memberId)throw new ErrorType(409,'PROXY_MEMBER_UNAVAILABLE','目前無法替此會員預約，請重新選擇。');
   const quote=await readSlots(auth.member,{bookingDate,participants});
   const {slots,totalDurationMinutes,storeServiceMinutes,earliestBookingDate,latestBookingDate,holidayBlocked}=quote;
   if(!create)return {slots,totalDurationMinutes,storeServiceMinutes,earliestBookingDate,latestBookingDate,holidayBlocked};

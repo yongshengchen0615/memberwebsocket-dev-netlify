@@ -1840,7 +1840,7 @@ async function memberProxy(supabase: SupabaseClient, body: Json,
           if (reason === "WORKBENCH_SESSION_INVALID") throw new ApiError(401,reason,"工作台登入已失效，請重新開啟。");
           if (["BUSINESS_FORBIDDEN","PLATFORM_ADMIN_REQUIRED","OPERATOR_ACTION_FORBIDDEN"].includes(reason))
             throw new ApiError(403,reason,"商家或人員權限已更新，請重新登入。");
-          if (reason === "PROXY_MEMBER_UNAVAILABLE") throw new ApiError(409,reason,"請重新搜尋符合預約資格的會員。");
+          if (reason === "PROXY_MEMBER_UNAVAILABLE") throw new ApiError(409,reason,"請重新選擇符合預約資格的會員。");
           if (reason === "MEMBER_TECHNICIAN_RESTRICTED") throw new ApiError(409,reason,"請重新選擇會員可預約的技師。");
           throw mapDatabaseError(result.error);
         }

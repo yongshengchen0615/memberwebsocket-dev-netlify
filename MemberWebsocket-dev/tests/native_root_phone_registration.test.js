@@ -119,3 +119,65 @@ test('native create routes the already scoped request into its authoritative tra
  assert.equal((await send({actor:'not accepted'})).status,400);
  assert.equal(writes.length,1);
 });
+
+for(const operation of ['slots','create']){
+ test('AC429-R1 root guest '+operation+' accepts the real TEST price payload and keeps the quote separate from authority',async()=>{
+  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+  const window={};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../booking-price-publishing.js'),'utf8'),{window});
+  const origin='https://fixture.test',business='sample-shop',tenantId='01234567-89ab-4def-8123-123456789abc';
+  const serviceId='70000000-0000-4000-8000-000000000041',priceVersion='10000000-0000-4000-8000-000000000001';
+  const items=[{serviceId,quantity:1}],catalog=[{serviceId,priceVersion,priceAmount:300}];
+  const calls=[],create=operation==='create';
+  const handler=createPlatformHandler({
+   allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('use workbench authority'),
+   db:{async rpc(name){
+    if(name==='consume_api_rate_limit')return {data:true};
+    assert.equal(name,'platform_root_merchant_workbench_session');
+    return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{booking:true}}};
+   }},
+   readNativePhoneSlots:async(tenant,input)=>{
+    assert.equal(tenant.tenantId,tenantId);
+    calls.push({operation:'slots',input,prices:input.expectedPrices});
+    return {slots:[]};
+   },
+   registerNativePhoneBooking:async(input,quote)=>{
+    assert.equal(input.p_slug,business);
+    assert.equal(Object.hasOwn(input,'expectedPrices'),false);
+    calls.push({operation:'create',input,prices:quote.expectedPrices});
+    return {bookingId:'phone-test',status:'confirmed'};
+   },
+  });
+  const send=(selection,extra={})=>{
+   const body={bookingDate:'2027-01-15',...selection,...create?{requestId:'PHONE-'+crypto.randomUUID(),
+    startTime:'10:30',contactSurname:'',contactSalutation:'mr',adminNote:''}:{}};
+   const prepared=window.BookingPricePublishing.payload({pricePublishing:true},body,catalog);
+   assert.equal(prepared.pricePublishing,true);
+   return handler(new Request(origin+'/functions/v1/platform-api',{method:'POST',headers:{Origin:origin},
+    body:JSON.stringify({...prepared,action:'admin.booking.phone.'+operation,business,surface:'admin',
+     workbenchSession:'a'.repeat(64),...extra})}));
+  };
+  const participants=[{technicianId:null,gender:'male',items},{technicianId:null,gender:'female',items}];
+  for(const selection of [{items},{participants,contactSalutation:'mr'}]){
+   const response=await send(selection);
+   assert.equal(response.status,200,await response.text());
+   const call=calls.pop();
+   assert.equal(call.operation,operation);
+   assert.deepEqual(call.prices,catalog);
+   assert.equal(Object.hasOwn(call.input,'pricePublishing'),false);
+   assert.deepEqual(call.input[create?'p_items':'items']??null,selection.items??null);
+   assert.deepEqual(call.input[create?'p_participants':'participants']??null,selection.participants??null);
+  }
+  for(const pricePublishing of [false,'true',1,null])assert.equal((await send({items},{pricePublishing})).status,400);
+  for(const expectedPrices of [undefined,null,[],[...catalog,...catalog],[{...catalog[0],priceAmount:-1}],
+   [{...catalog[0],priceVersion:'bad'}],[{...catalog[0],serviceId:tenantId}],[{...catalog[0],extra:true}]]){
+   const invalid=await send({items},{expectedPrices});
+   assert.equal(invalid.status,400);
+   assert.equal((await invalid.json()).error.code,'INVALID_BOOKING_PRICE_QUOTE');
+  }
+  assert.equal((await send({items},{memberId:tenantId})).status,400);
+  assert.deepEqual(calls,[]);
+  assert.equal((await send({items},{pricePublishing:undefined})).status,200);
+  assert.deepEqual(calls[0].prices,catalog);
+ });
+}
