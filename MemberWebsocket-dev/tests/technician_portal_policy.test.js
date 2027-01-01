@@ -407,3 +407,55 @@ test('AC-IDLE-FLP-TECH-IDENTITY-GATE: provider-verified scoped identity conflict
  mismatch=false;res=await handle(memberWrite('technician.bootstrap',{portalIdle:marker}));assert.equal(res.status,401);assert.equal((await res.json()).error.code,'PORTAL_IDLE_EXPIRED');assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,0);
  expired=false;res=await handle(memberWrite('technician.bootstrap',{portalIdle:{...marker,key:'b'.repeat(64)}}));assert.equal(res.status,200);assert.equal(calls.filter(c=>c.name==='platform_technician_request').length,1);
 });
+
+test('AC452: operator permission for technician parameters needs explicit opt-in',async()=>{
+ const {validOperatorActionGrants,assertOperatorAction}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const {businessBootstrap}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const parameters='booking.technician-parameters';
+ const caps=(details,enabled=true)=>businessBootstrap({},{features:{booking:true,technician:enabled},operatorActionGrants:details}).operatorCapabilities;
+ assert.equal(validOperatorActionGrants([parameters],{booking:true}),true);
+ assert.equal(validOperatorActionGrants([parameters],{booking:false}),false);
+ for(const grants of [undefined,null,[],['booking.roster'],['booking.technician-review','booking.technician-profile','booking.technician-services']])
+   assert.equal(caps(grants).technicianParameters,false);
+ assert.equal(caps([parameters],false).technicianParameters,false);
+ assert.equal(caps([parameters]).technicianParameters,true);
+ assert.equal(caps([parameters]).technicianRoster,false);
+ assert.equal(caps([parameters]).technicianReview,false);
+ assert.throws(()=>assertOperatorAction([parameters],'booking-group-api','admin.booking.resources.technician.save',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+});
+
+test('AC452: technician settings forward exact version, work allowance, separate limits and single leave grant',async()=>{
+ const {technicianAdmin,technicianSetupInput}=await imports();
+ const base={technicianId:techId,expectedVersion:'a'.repeat(64)};
+ const hours={workStartTime:'09:00',workEndTime:'19:00',vacationDates:[]};
+ const calls=[];
+ const save=(operation,fields)=>technicianAdmin({tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),encryptionKey:()=>key,
+  body:{action:'platform.technician.availability.'+operation,...base,...fields},
+  db:{rpc:async(name,args)=>{calls.push([name,args]);return {data:{version:'a'.repeat(64)}};}},
+  fetchImpl:async()=>assert.fail('schedule edits never call LINE')});
+ for (const earlyBookingMinutes of [0,1,30,180]){
+  const setup={...hours,earlyBookingMinutes};
+  assert.equal(technicianSetupInput(setup),null);
+  await assert.rejects(save('schedule.save',setup),e=>e.status===400);
+  await save('parameters.save',{earlyBookingMinutes,bookingBufferMinutes:0,maxEndOverrunMinutes:0});
+  assert.equal(calls.at(-1)[1].p_body.earlyBookingMinutes,earlyBookingMinutes);
+ }
+ for (const earlyBookingMinutes of [-1,181,0.5,NaN,null,'0']){
+   assert.equal(technicianSetupInput({...hours,earlyBookingMinutes}),null);
+   await assert.rejects(save('parameters.save',{earlyBookingMinutes,bookingBufferMinutes:0,maxEndOverrunMinutes:0}),e=>e.status===400);
+ }
+ await save('parameters.save',{earlyBookingMinutes:15,maxEndOverrunMinutes:20});
+ assert.deepEqual(calls.at(-1)[1].p_body,{expectedVersion:base.expectedVersion,earlyBookingMinutes:15,maxEndOverrunMinutes:20});
+ calls.length=0;
+ for(const invalid of [{bookingBufferMinutes:121,maxEndOverrunMinutes:0},{bookingBufferMinutes:0,maxEndOverrunMinutes:181},
+  {bookingBufferMinutes:0},{bookingBufferMinutes:-1,maxEndOverrunMinutes:0},{bookingBufferMinutes:null,maxEndOverrunMinutes:0}])
+  await assert.rejects(save('parameters.save',invalid),e=>e.status===400);
+ for(const temporaryEditVersion of [-1,null,1.5,'1',undefined])
+  await assert.rejects(save('vacation.grant',{temporaryEditVersion}),e=>e.status===400);
+ assert.equal(calls.length,0);
+ await save('parameters.save',{workStartTime:'06:00',bookingBufferMinutes:0,maxEndOverrunMinutes:180});
+ await save('vacation.grant',{temporaryEditVersion:0,grants:10});
+ assert.deepEqual(calls.map(([rpc,x])=>[rpc,x.p_action,x.p_body]),[
+  ['platform_admin_technician_availability','parameters.save',{expectedVersion:base.expectedVersion,bookingBufferMinutes:0,maxEndOverrunMinutes:180}],
+  ['platform_admin_technician_availability','vacation.grant',{expectedVersion:base.expectedVersion,temporaryEditVersion:0}]]);
+});

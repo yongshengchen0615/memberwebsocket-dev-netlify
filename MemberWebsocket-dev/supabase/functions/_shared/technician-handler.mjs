@@ -51,6 +51,7 @@ const errors = [
   ['TECHNICIAN_AUTH_INVALID',401,'技師登入已失效，請重新登入。'],
   ['TECHNICIAN_OA_STALE',409,'技師官方帳號設定已更新，請重新開啟後申請。'],
   ['TECHNICIAN_ROUTE_STALE',409,'技師 LINE 設定已變更，請重新開啟。'],
+  ['TECHNICIAN_SCHEDULE_REQUIRED',409,'請先建立這位技師的工作時間，再儲存預約參數。'],
   ['TECHNICIAN_BOOKING_CONFLICT',409,'這段時間已有預約，請先聯絡管理員處理。'],
   ['TECHNICIAN_LEAVE_WINDOW_CLOSED',409,'目前未開放技師排休。請在管理端設定的開放時段再操作。'],
   ['TECHNICIAN_LEAVE_MONTH_LIMIT',409,'選擇日期超出可排休的月份範圍。'],
@@ -136,6 +137,10 @@ function requestData(action, body) {
     if (typeof workStartTime!=='string' || typeof workEndTime!=='string' || !time.test(workStartTime) || !time.test(workEndTime) || workStartTime===workEndTime) throw invalid();
     /** @type {Record<string,string|number>} */
     const settings={workStartTime,workEndTime};
+    if (Object.hasOwn(body,'expectedVersion')) {
+      if (typeof body.expectedVersion!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersion)) throw invalid();
+      settings.expectedVersion=body.expectedVersion;
+    }
     for (const [key,max] of [['earlyBookingMinutes',180],['bookingBufferMinutes',120],['maxEndOverrunMinutes',180]]) {
       if (!Object.hasOwn(body,key)) continue;
       const minutes=body[key];
@@ -153,6 +158,11 @@ function requestData(action, body) {
     if (Object.hasOwn(body,'addDates') || Object.hasOwn(body,'removeDates')) {
       const edit=vacationDateChanges(body);
       if (!edit) throw invalid();
+      if (Object.hasOwn(body,'temporaryEditVersion')) {
+        const revision=body.temporaryEditVersion;
+        if(!Number.isSafeInteger(revision)||revision<0)throw invalid();
+        return {...edit,temporaryEditVersion:revision};
+      }
       return edit;
     }
     const {dates}=body;

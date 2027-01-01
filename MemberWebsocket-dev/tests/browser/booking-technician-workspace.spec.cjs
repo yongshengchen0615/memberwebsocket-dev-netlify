@@ -572,7 +572,9 @@ test('snapshot settings and review appear only if there is a booking benefit gra
 test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month horizon, and a shift quota',async({page},info)=>{
  await page.setViewportSize({width:320,height:844});
  const run=String(info.testId),calls=[];
- let data={version:0,canSave:true,policy:{enabled:false,restrictWindows:false,windows:[],maxMonths:null,quotas:[]}};
+ const shifts=[{startTime:'09:00',endTime:'12:00'},{startTime:'19:00',endTime:'02:00'}];
+ const legacy=[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}];
+ let data={version:0,canSave:true,shifts,policy:{enabled:false,restrictWindows:false,windows:[],maxMonths:null,quotas:legacy,shiftQuotas:[]}};
  await page.route('https://**',r=>r.abort());
  await page.route(host.base+'/fixture.js',async route=>{
   const response=await route.fetch();
@@ -585,7 +587,7 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
   if(p.action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:[]}}});
   if(!p.action.startsWith('platform.technician.leave-policy.'))throw Error('unexpected '+p.action);
   calls.push(p);
-  if(p.action.endsWith('.save')){expect(p.version).toBe(data.version);data={version:data.version+1,canSave:true,policy:p.policy};}
+  if(p.action.endsWith('.save')){expect(p.version).toBe(data.version);data={version:data.version+1,canSave:true,shifts,policy:p.policy};}
   await route.fulfill({json:{ok:true,data}});
  });
  await page.goto(host.base+'/admin/?run='+run);
@@ -601,7 +603,7 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await expect(panel.locator('[data-leave-summary]')).toHaveText('未啟用');
  await expect(panel.getByRole('heading',{name:'1. 什麼時候可以自行排休'})).toBeVisible();
  await expect(panel.getByRole('heading',{name:'2. 最多能排到多久以後'})).toBeVisible();
- await expect(panel.getByRole('heading',{name:'3. 某天某時段最多幾位休假'})).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'3. 各上班時段最多幾位休假'})).toBeVisible();
  await panel.evaluate(el=>{el.style.fontSize='175%';});
  const overflow=await panel.evaluate(el=>[...el.querySelectorAll('*')]
   .filter(node=>node.getClientRects().length&&node.scrollWidth>node.clientWidth+2&&node.clientWidth>0)
@@ -616,9 +618,10 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  }
  await panel.getByLabel('最多可排幾個月').fill('2');
  await panel.getByRole('button',{name:'新增時段人數限制'}).click();
- await panel.getByLabel('日期（留空為每日）').fill('2027-02-03');
- await panel.getByLabel('上班時段開始').fill('09:00');
- await panel.getByLabel('上班時段結束').fill('12:00');
+ await expect(panel.locator('[data-leave-legacy]')).toContainText('2027-02-03 09:00–12:00 最多 3 人');
+ await expect(panel.locator('[data-leave-quotas] input[type=date], [data-leave-quotas] input[type=time]')).toHaveCount(0);
+ await expect(panel.getByRole('combobox',{name:'上班時段',exact:true}).locator('option')).toHaveText(['09:00–12:00','19:00–隔日 02:00']);
+ await panel.getByRole('combobox',{name:'上班時段',exact:true}).selectOption('09:00|12:00');
  await panel.getByLabel('最多可休假人數').fill('3');
  expect(await panel.evaluate(el=>{
   const right=el.getBoundingClientRect().right;
@@ -635,6 +638,13 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await end.fill('2027-01-12T11:00');
  await expect(end).not.toHaveAttribute('aria-invalid');
  await panel.getByRole('button',{name:'新增時段人數限制'}).click();
+ const second=panel.getByRole('combobox',{name:'上班時段',exact:true}).last();
+ await expect(second).toHaveValue('19:00|02:00');
+ await second.selectOption('09:00|12:00');
+ await panel.getByLabel('最多可休假人數').last().fill('0');
+ await panel.getByRole('button',{name:'儲存排休設定'}).click();
+ await expect(panel.locator('[data-leave-quotas] [aria-invalid="true"]').first()).toBeFocused();
+ expect(calls).toHaveLength(1);
  await panel.getByRole('button',{name:'移除這個人數限制：人數限制 2'}).press('Enter');
  await expect(panel.getByRole('button',{name:'新增時段人數限制'})).toBeFocused();
  await panel.locator('summary').press('Enter');
@@ -659,7 +669,7 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  const overview=panel.locator('[data-leave-overview]');
  await panel.locator('summary').press('Enter');
  await expect(overview).toBeVisible();
- await expect(overview).toHaveText('開放時段 2 組・最多 2 個月・人數限制 1 筆');
+ await expect(overview).toHaveText('開放時段 2 組・最多 2 個月・人數限制 2 筆');
  for(const width of [320,390]){
   await page.setViewportSize({width,height:844});
   expect(await overview.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBe(true);
@@ -668,13 +678,17 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  expect(calls).toHaveLength(2);
  expect(calls[1]).toMatchObject({version:0,policy:{enabled:true,restrictWindows:true,maxMonths:2,
   windows:['2027-01-03','2027-01-12'].map(day=>({opensAt:day+'T09:00',closesAt:day+'T11:00'})),
-  quotas:[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}]}});
+  quotas:[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}],
+  shiftQuotas:[{startTime:'09:00',endTime:'12:00',maxPeople:3}]}});
+ expect(calls[1].policy.shiftQuotas[0]).not.toHaveProperty('date');
  await panel.getByLabel('啟用技師排休限制').uncheck();
  await panel.getByRole('button',{name:'儲存排休設定'}).click();
  await expect.poll(()=>data.version).toBe(2);
  expect(data.policy.enabled).toBe(false);
  expect(data.policy.windows).toHaveLength(2);
  expect(data.policy.quotas).toHaveLength(1);
+ expect(data.policy.quotas).toEqual(legacy);
+ expect(data.policy.shiftQuotas).toEqual([{startTime:'09:00',endTime:'12:00',maxPeople:3}]);
  await expect(overview).toBeHidden();
  await panel.getByLabel('最多可排幾個月').fill('4');
  await reloadDraft.click();

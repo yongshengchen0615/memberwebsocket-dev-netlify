@@ -937,4 +937,293 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   for(const fn of ['public.platform_admin_member_booking(uuid,text,timestamptz,integer,jsonb)','public.platform_root_native_member_booking(text,text,jsonb)']){
     for(const role of ['anon','authenticated','service_role'])assert.equal((await one('select has_function_privilege($1,$2,$3) ok',[role,fn,'execute'])).ok,role==='service_role');
   }
+  // AC452. Both commands use the same technician-day conflict guard. A
+  // pending assignment blocks leave without returning the member's data.
+  const blocked=async date=>(await one(`select platform_private.technician_leave_day_state(t,$2,date_trunc('month',$3::date)::date) result
+    from platform_private.tenants t where t.id=$1`,[shop.id,technicianId,date])).result.blockedDates;
+  const leave=(action='get',body={})=>call(
+    'select public.platform_admin_technician_availability($1,$2,clock_timestamp(),$3,$4,$5) result',
+    [owner,shop.id,technicianId,action,body]);
+  const beforeLeave=await leave();
+  const off=date=>leave('vacation.save',{expectedVersion:beforeLeave.version,addDates:[date],removeDates:[]});
+  assert.deepEqual(await blocked(day),[day]);
+  await assert.rejects(off(day),/TECHNICIAN_BOOKING_CONFLICT/);
+  const {d,e}=await one("select ($1::date+1)::text d,($1::date+2)::text e",[day]);
+  const reserve=date=>admin({...create,requestId:'PROXY-'+randomUUID(),bookingDate:date});
+  const pending=await reserve(d);
+  assert.ok((await blocked(d)).includes(d));
+  await db.query(`update ${s}.bookings set status='cancelled',cancelled_by=$1,cancelled_at=clock_timestamp() where id=$2`,[owner,pending.bookingId]);
+  assert.ok(!(await blocked(d)).includes(d));
+  const race=await Promise.allSettled([reserve(e),off(e)]);
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+  assert.match(race.find(x=>x.status==='rejected').reason.message,/TECHNICIAN_BOOKING_CONFLICT|BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
+  const afterRace=await leave();
+  assert.notEqual((await blocked(e)).includes(e),afterRace.vacations.some(v=>v.startDate===e));
+  const afterCancel=await leave('vacation.save',{expectedVersion:afterRace.version,addDates:[d],removeDates:[]});
+  assert.ok(afterCancel.vacations.some(v=>v.startDate===d));
+
+});
+
+test('PG17 AC452: calendar, shift limits, one edit and independently granted booking parameters',async t=>{
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const {migrations}=loadReleasePlan(root,'testing');
+  const h=await fixture({...await database(),beforeVisibility:true});
+  const {db}=h;
+  t.after(()=>db.close());
+  const owner='U'+'2'.repeat(32);
+  const shop=await h.approve(owner,'schedule-shop');
+  const s=shop.runtime_schema;
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'a'.repeat(40)));
+  const one=async(text,args)=>(await db.query(text,args)).rows[0];
+  const call=(text,args)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const {id:tech}=await one(`insert into ${s}.booking_technicians(name,gender) values('10','female') returning id`);
+  const availability=(id,action='get',body={},who=owner)=>call(
+    'select public.platform_admin_technician_availability($1,$2,clock_timestamp(),$3,$4,$5) result',
+    [who,shop.id,id,action,body]);
+  const policy=(operation='get',input={})=>call(
+    'select public.platform_admin_technician_leave_policy($1,$2,clock_timestamp(),$3,$4) result',
+    [owner,shop.id,operation,input]);
+  const original=await availability(tech);
+  const initialPolicy=await policy();
+  assert.equal(original.canEditParameters,false);
+  assert.ok(Array.isArray(initialPolicy.shifts));
+  assert.equal(original.canGrantTemporaryEdit,false);
+  assert.equal(original.schedule.bookingBufferMinutes,undefined);
+  const pairs=[['10',tech]];
+  const users=['U'+'7'.repeat(32),'U'+'8'.repeat(32),'U'+'9'.repeat(32)];
+  await db.query(`insert into platform_private.technician_routes(tenant_id,messaging_channel_id,envelope,bot_user_id,config)
+    values($1,'2010888878','{}','U'||repeat('3',32),'{"enabled":true,"loginChannelId":"2010888877","messagingChannelId":"2010888878","identityRevision":1}')`,[shop.id]);
+  for (const name of ['37','50']){
+    const {id}=await one(`insert into ${s}.booking_technicians(name,gender) values($1,'female') returning id`,[name]);
+    pairs.push([name,id]);
+  }
+  const [,second,third]=pairs.map(x=>x[1]);
+  for(const [index,[name,id]] of pairs.entries()){
+    await db.query(`insert into platform_private.technician_applications
+     (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision,technician_id,status)
+     values($1,'2010888877',$2,$3,'2010888878',1,$4,'approved')`,[shop.id,users[index],name,id]);
+    await availability(id,'schedule.save',{expectedVersion:(await availability(id)).version,
+     workStartTime:index===2?'18:00':'09:00',workEndTime:index===2?'02:00':'19:00'});
+  }
+  const self=(index,op='bootstrap',input={})=>call(
+   "select public.platform_technician_request($1,$2,'2010888877',clock_timestamp(),$3,$4) result",
+   [shop.id,users[index],op,input]);
+  const calendar=(index,day)=>call(
+   "select public.platform_technician_booking_workspace($1,$2,'2010888877',clock_timestamp(),'booking.month',$3) result",
+   [shop.id,users[index],{month:day.slice(0,7)+'-01'}]);
+  const {a,b,c,through,outside}=await one(`select (d+2)::text a,(d+3)::text b,(d+4)::text c,
+    platform_private.technician_leave_through(d,1)::text as through,(platform_private.technician_leave_through(d,1)+1)::text as outside
+    from (select (clock_timestamp() at time zone 'Asia/Taipei')::date d) days`);
+  assert.deepEqual(await one(`select platform_private.technician_leave_through('2027-12-15',1)::text jan,
+    platform_private.technician_leave_through('2028-01-31',1)::text feb`),{jan:'2028-01-31',feb:'2028-02-29'});
+  const read=await policy();
+  const shiftQuotas=[{startTime:'09:00',endTime:'19:00',maxPeople:1},{startTime:'18:00',endTime:'02:00',maxPeople:1}];
+  assert.deepEqual(read.shifts,shiftQuotas.map(({startTime,endTime})=>({startTime,endTime})));
+  const settings={...read.policy,enabled:true,maxMonths:1,shiftQuotas};
+  const save=patch=>policy('save',{version:read.version,policy:{...settings,...patch}});
+  await assert.rejects(save({shiftQuotas:[{...shiftQuotas[0],startTime:'05:00'}]}),/TECHNICIAN_LEAVE_INVALID_POLICY/);
+  await assert.rejects(save({shiftQuotas:[shiftQuotas[0],shiftQuotas[0]]}),/TECHNICIAN_LEAVE_INVALID_POLICY/);
+  await save({});
+  await assert.rejects(save({}),/PLATFORM_CONFLICT/);
+  const profile=await self(0);
+  assert.equal(profile.leavePolicy.latestDate,through);
+  assert.deepEqual(profile.leavePolicy.shift,{startTime:'09:00',endTime:'19:00'});
+  assert.deepEqual(profile.leavePolicy.shiftQuotas,[shiftQuotas[0]]);
+  assert.deepEqual((await self(2)).leavePolicy.shiftQuotas,[shiftQuotas[1]]);
+  assert.equal(profile.schedule.earlyBookingMinutes,0);
+  const edit=(i,profile,addDates,removeDates=[])=>self(i,'vacation.edit',{
+    expectedVersion:profile.version,temporaryEditVersion:profile.leavePolicy.temporaryEditVersion,addDates,removeDates});
+  await assert.rejects(edit(0,profile,[outside]),/TECHNICIAN_LEAVE_MONTH_LIMIT/);
+  const contender=await self(1);
+  const outcomes=await Promise.allSettled([edit(0,profile,[a]),edit(1,contender,[a])]);
+  assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(outcomes.find(r=>r.status==='rejected').reason.message,/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  const winner=outcomes[0].status==='fulfilled'?0:1,loser=1-winner;
+  const marked=await calendar(loser,a);
+  assert.ok(marked.fullDates.includes(a));
+  assert.deepEqual(marked.blockedDates,[]);
+  assert.ok(!(await calendar(2,a)).fullDates.includes(a),'overlapping night shift has its own quota');
+  await edit(2,await self(2),[a]);
+  await edit(loser,await self(loser),[b,through]);
+  await assert.rejects(self(2,'schedule.save',{workStartTime:'09:00',workEndTime:'19:00'}),
+    /TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED/);
+  // A move into a full shift is legal if the same form also cancels
+  // the affected leave. A failed addition must roll back both changes.
+  const night=await availability(third);
+  const changeShift=async(vacationDates,verify=false)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    await tx.query('select platform_private.apply_admin_technician_setup(t,$2,$3) from platform_private.tenants t where t.id=$1',
+      [shop.id,third,{expectedVersion:night.version,workStartTime:'09:00',workEndTime:'19:00',
+        vacationDates,removeVacationDates:[a]}]);
+    if(verify){
+      const {rows:[{state}]}=await tx.query('select platform_private.technician_availability_state(t,$2,false) state from platform_private.tenants t where t.id=$1',
+        [shop.id,third]);
+      assert.equal(state.schedule.workStartTime,'09:00');
+      assert.deepEqual(state.vacations.map(x=>x.startDate),[c]);
+      throw new Error('test-only rollback');
+    }
+  });
+  await assert.rejects(changeShift([c],true),/test-only rollback/);
+  await assert.rejects(changeShift([a]),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(changeShift([b]),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  assert.equal((await availability(third)).version,night.version);
+  const id=pairs[winner][1];
+  const give=state=>availability(id,'vacation.grant',{expectedVersion:state.version,temporaryEditVersion:state.temporaryEditVersion});
+  const before=await availability(id);
+  await availability(id,'vacation.save',{expectedVersion:before.version,addDates:[c],removeDates:[]});
+  const locked=await self(winner);
+  await assert.rejects(edit(winner,locked,[],[c]),/TECHNICIAN_VACATION_MANAGED/);
+  const current=await availability(id);
+  const open=await give(current);
+  assert.equal(open.temporaryEditOpen,true);
+  assert.equal((await self(loser)).leavePolicy.temporaryEditOpen,false);
+  await assert.rejects(give(current),/PLATFORM_CONFLICT/);
+  const granted=await self(winner);
+  // Imported legacy dates may lack reliable authorship. The one-use edit
+  // must never silently take ownership of this data.
+  const source=value=>db.query('update platform_private.technician_vacations set source=$4 where tenant_id=$1 and technician_id=$2 and start_date=$3',[shop.id,id,c,value]);
+  await source('legacy');
+  await assert.rejects(edit(winner,await self(winner),[],[c]),/TECHNICIAN_VACATION_MANAGED/);
+  await source('admin');
+  await assert.rejects(edit(winner,granted,[b],[c]),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  await assert.rejects(edit(winner,granted,[]),/PLATFORM_INVALID_INPUT/);
+  assert.deepEqual(await self(winner),granted);
+  const swaps=await Promise.allSettled([edit(winner,granted,[],[c]),edit(winner,granted,[],[c])]);
+  assert.equal(swaps.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(swaps.find(r=>r.status==='rejected').reason.message,/PLATFORM_CONFLICT/);
+  const closed=await availability(id);
+  assert.equal(closed.temporaryEditOpen,false);
+  assert.ok(!closed.vacations.some(v=>v.startDate===c));
+  await give(closed);
+  await assert.rejects(edit(winner,granted,[],[c]),/PLATFORM_CONFLICT/);
+  assert.equal((await self(winner)).leavePolicy.temporaryEditOpen,true);
+  assert.equal((await one("select count(*)::int n from platform_private.audit_events where tenant_id=$1 and action='TECHNICIAN_TEMPORARY_LEAVE_USED'",[shop.id])).n,1);
+  const operator='U'+'6'.repeat(32);
+  const right='booking.technician-parameters';
+  const input={expectedVersion:closed.version,earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:30};
+  assert.equal(closed.schedule.earlyBookingMinutes,undefined);
+  await assert.rejects(availability(id,'schedule.save',{...input,workStartTime:'09:00',workEndTime:'19:00'}),/PLATFORM_INVALID_INPUT/);
+  const setParams=(obj=input,who=operator)=>availability(id,'parameters.save',obj,who);
+  await assert.rejects(setParams(input,owner),/BUSINESS_FORBIDDEN/);
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[shop.id,operator,{booking:true},[right]]);
+  const visible=await availability(id,'get',{},operator);
+  assert.equal(visible.canEditParameters,true);
+  assert.equal(visible.vacations,undefined);
+  assert.equal(visible.schedule.workStartTime,undefined);
+  await assert.rejects(availability(id,'schedule.save',{...input,workStartTime:'12:00',workEndTime:'20:00'},operator),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(setParams({...input,bookingBufferMinutes:121}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(setParams({...input,maxEndOverrunMinutes:181}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(setParams({...input,bookingBufferMinutes:null}),/PLATFORM_INVALID_INPUT/);
+  assert.equal(closed.inheritsBookingBuffer,undefined);
+  assert.equal(visible.inheritsBookingBuffer,true);
+  await db.exec(`update ${s}.booking_settings set slot_buffer_minutes=5 where id=1`);
+  const standard=await availability(id,'get',{},operator);
+  assert.equal(standard.schedule.bookingBufferMinutes,5);
+  const inherited=await setParams({expectedVersion:standard.version,earlyBookingMinutes:30,maxEndOverrunMinutes:30});
+  assert.equal(inherited.inheritsBookingBuffer,true);
+  assert.equal((await one('select booking_buffer_minutes m from platform_private.technician_schedules where tenant_id=$1 and technician_id=$2 and archived_at is null',[shop.id,id])).m,null);
+  await db.exec(`update ${s}.booking_settings set slot_buffer_minutes=10 where id=1`);
+  const refreshed=await availability(id,'get',{},operator);
+  assert.equal(refreshed.schedule.bookingBufferMinutes,10);
+  assert.equal((await self(winner)).schedule.bookingBufferMinutes,10);
+  input.expectedVersion=refreshed.version;
+  const after=await setParams();
+  assert.equal(after.inheritsBookingBuffer,false);
+  await assert.rejects(setParams({expectedVersion:after.version,maxEndOverrunMinutes:5}),/PLATFORM_INVALID_INPUT/);
+  assert.notEqual(after.version,refreshed.version,'pinning the same effective buffer must invalidate stale admin forms');
+  assert.deepEqual(after.schedule,{earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:30});
+  await assert.rejects(setParams(),/PLATFORM_CONFLICT/);
+  const seen=await self(winner);
+  assert.deepEqual(seen.schedule,{workStartTime:'09:00',workEndTime:'19:00',earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:30});
+  await assert.rejects(self(winner,'schedule.save',{...seen.schedule,expectedVersion:granted.version}),/PLATFORM_CONFLICT/);
+  await self(winner,'schedule.save',{...seen.schedule,expectedVersion:seen.version,bookingBufferMinutes:20});
+  assert.equal((await availability(id,'get',{},operator)).schedule.bookingBufferMinutes,20);
+  await db.query("update platform_private.merchant_admin_grants set action_grants=$2 where tenant_id=$1",[shop.id,['booking.roster']]);
+  await assert.rejects(setParams({...input,expectedVersion:after.version}),/BUSINESS_FORBIDDEN/);
+  const hash='a'.repeat(64),handoff='b'.repeat(64);
+  await call("select public.platform_root_merchant_workbench_handoff($1,'schedule-shop',clock_timestamp(),clock_timestamp()+interval '10 minutes','admin',$2) result",[h.root,handoff]);
+  await call("select public.platform_root_merchant_workbench_exchange('schedule-shop','admin',$1,$2) result",[handoff,hash]);
+  const rootAdmin=(operation,body={})=>call("select public.platform_root_native_technician_availability('schedule-shop',$1,$2,$3,$4) result",[hash,operation,id,body]);
+  const rootRead=await rootAdmin('get');
+  assert.equal(rootRead.canEditParameters,true);
+  assert.equal(rootRead.schedule.bookingBufferMinutes,20);
+  const zero=await rootAdmin('parameters.save',{expectedVersion:rootRead.version,bookingBufferMinutes:0,maxEndOverrunMinutes:0});
+  assert.equal(zero.schedule.maxEndOverrunMinutes,0);
+  assert.equal(zero.schedule.bookingBufferMinutes,0);
+  assert.equal((await self(winner)).schedule.bookingBufferMinutes,0);
+  const legacy=(action,token=null,data={})=>call(
+    "select public.platform_root_merchant_technician_schedule($1,'schedule-shop',clock_timestamp(),$2,$3,$4,$5) result",
+    [h.root,action,id,token,data]);
+  const legacyView=await legacy('get');
+  assert.equal(legacyView.schedule.earlyBookingMinutes,30);
+  assert.equal(legacyView.canEditParameters,true);
+  const latest=await legacy('parameters.save',legacyView.version,{earlyBookingMinutes:0,bookingBufferMinutes:120,maxEndOverrunMinutes:180});
+  assert.equal(latest.schedule.earlyBookingMinutes,0);
+  assert.equal((await self(winner)).schedule.bookingBufferMinutes,120);
+  const version=(await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[shop.id]))?.version??0;
+  const grant=(v,features,actions)=>call(
+    'select public.platform_root_save_merchant_owner_permissions($1,$2,$3,$4,$5,$6) result',
+    [h.root,shop.id,owner,v,features,actions]);
+  const enabled=await grant(version,{booking:true},[right]);
+  const ownerView=await availability(id);
+  assert.equal(ownerView.canEditParameters,true);
+  assert.equal(ownerView.schedule.maxEndOverrunMinutes,180);
+  await setParams({...input,expectedVersion:ownerView.version},owner);
+  const {id:unrostered}=await one(`insert into ${s}.booking_technicians(name,gender) values('67','male') returning id`);
+  await assert.rejects(availability(unrostered,'parameters.save',{...input,expectedVersion:(await availability(unrostered)).version}),/TECHNICIAN_SCHEDULE_REQUIRED/);
+  await grant(enabled.version,null,null);
+  assert.equal((await availability(id)).canEditParameters,false);
+  await assert.rejects(setParams({...input,expectedVersion:(await availability(id)).version},owner),/BUSINESS_FORBIDDEN/);
+  // A temporarily unpublished technician's already lawful leave survives.
+  // If a colleague then takes that day, publishing the technician again
+  // makes the day full, never removes existing leave and admits no third.
+  const {reopen}=await one("select ($1::date+4)::text as reopen",[a]);
+  const active=(idx,flag)=>db.query(`update ${s}.booking_technicians set is_active=$2 where id=$1`,[pairs[idx][1],flag]);
+  const holiday=async idx=>{
+    const tid=pairs[idx][1];
+    const current=await availability(tid);
+    return availability(tid,'vacation.save',{expectedVersion:current.version,addDates:[reopen],removeDates:[]});
+  };
+  await holiday(winner);
+  await active(winner,false);
+  await holiday(loser);
+  await active(winner,true);
+  assert.equal((await one('select count(*)::int as n from platform_private.technician_vacations where tenant_id=$1 and archived_at is null and start_date=$2',[shop.id,reopen])).n,2);
+  assert.ok((await calendar(loser,reopen)).fullDates.includes(reopen));
+  await db.query(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  const noHours=(await one('select platform_private.technician_leave_profile(t,$2) profile from platform_private.tenants t where t.id=$1',[shop.id,unrostered])).profile;
+  assert.equal(noHours.shift,null);
+  assert.deepEqual(noHours.shiftQuotas,[]);
+  const firstHours=await availability(unrostered,'schedule.save',{expectedVersion:(await availability(unrostered)).version,workStartTime:'09:00',workEndTime:'19:00'});
+  await assert.rejects(availability(unrostered,'vacation.save',{expectedVersion:firstHours.version,addDates:[reopen],removeDates:[]}),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  const lastPolicy=await policy();
+  const allMonths=await policy('save',{version:lastPolicy.version,policy:{...lastPolicy.policy,maxMonths:24}});
+  assert.equal(allMonths.policy.maxMonths,24);
+  const longHorizon=await self(2);
+  const {last}=await one("select platform_private.technician_leave_through((clock_timestamp() at time zone 'Asia/Taipei')::date,24)::text last");
+  assert.equal(longHorizon.leavePolicy.latestDate,last);
+  await edit(2,longHorizon,[last]);
+  assert.equal((await legacy('get')).vacationHorizon,last);
+  assert.equal((await rootAdmin('get')).vacationHorizon,last);
+  const lastSeen=await availability(third);
+  assert.equal(lastSeen.vacationHorizon,last);
+  // A later month reduction cannot strand previously lawful leave.
+  const adminAssigned=await availability(id,'vacation.save',{
+    expectedVersion:(await availability(id)).version,addDates:[last],removeDates:[]});
+  const short=await policy('save',{version:allMonths.version,policy:{...allMonths.policy,maxMonths:1}});
+  const shorter=await self(2);
+  assert.equal(shorter.leavePolicy.latestDate,through);
+  assert.ok(Array.isArray((await calendar(2,last)).blockedDates));
+  await edit(2,shorter,[],[last]);
+  await assert.rejects(edit(2,await self(2),[last]),/TECHNICIAN_LEAVE_MONTH_LIMIT|PLATFORM_INVALID_INPUT/);
+  await policy('save',{version:short.version,policy:{...short.policy,enabled:false}});
+  const removed=await availability(id,'vacation.save',{expectedVersion:adminAssigned.version,addDates:[],removeDates:[last]});
+  assert.ok(!removed.vacations.some(v=>v.endDate===last));
+  await assert.rejects(availability(id,'vacation.save',{expectedVersion:removed.version,addDates:[],removeDates:[last]}),/PLATFORM_CONFLICT/);
 });

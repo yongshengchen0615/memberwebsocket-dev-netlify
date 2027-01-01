@@ -15,6 +15,8 @@ const actions = new Map(Object.entries({
   'platform.technician.roster.remove':'roster.remove',
   'platform.technician.roster.remove-review':'roster.remove-review',
   'platform.technician.availability.get':'availability.get',
+  'platform.technician.availability.parameters.save':'availability.parameters.save',
+  'platform.technician.availability.vacation.grant':'availability.vacation.grant',
   'platform.technician.availability.schedule.save':'availability.schedule.save',
   'platform.technician.availability.vacation.add':'availability.vacation.add',
   'platform.technician.availability.vacation.save':'availability.vacation.save',
@@ -131,10 +133,29 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
     if (!id(technicianId) || (target!=='get'&&!match(expectedVersion,/^[a-f0-9]{64}$/)))
       throw invalid('請重新讀取這位技師的排班資料再試。');
     const form=target==='get'?{}:{expectedVersion};
-    if (target==='schedule.save') {
+    if(target==='parameters.save'){
+      const {bookingBufferMinutes,maxEndOverrunMinutes}=body;
+      const setsBuffer=Object.hasOwn(body,'bookingBufferMinutes');
+      if ((setsBuffer&&(!Number.isInteger(bookingBufferMinutes)||bookingBufferMinutes<0||bookingBufferMinutes>120))||
+          !Number.isInteger(maxEndOverrunMinutes)||maxEndOverrunMinutes<0||maxEndOverrunMinutes>180)
+        throw invalid('請確認預約緩衝與可超過下班的分鐘數。');
+      if (Object.hasOwn(body,'earlyBookingMinutes')) {
+        const minutes=body.earlyBookingMinutes;
+        if(!Number.isInteger(minutes)||minutes<0||minutes>180)throw invalid('請確認上班前可預約的分鐘數。');
+        Object.assign(form,{earlyBookingMinutes:minutes});
+      }
+      if(setsBuffer)form.bookingBufferMinutes=bookingBufferMinutes;
+      form.maxEndOverrunMinutes=maxEndOverrunMinutes;
+    } else if(target==='vacation.grant'){
+      const {temporaryEditVersion}=body;
+      if(!Number.isSafeInteger(temporaryEditVersion)||temporaryEditVersion<0)throw invalid('請重新載入技師的休假設定。');
+      Object.assign(form,{temporaryEditVersion});
+    } else if (target==='schedule.save') {
       const clock=/^([01][0-9]|2[0-3]):[0-5][0-9]$/;
       if (!match(workStartTime,clock)||!match(workEndTime,clock)||workStartTime===workEndTime)
         throw invalid('請填寫不同的開始與結束時間。');
+      if (['earlyBookingMinutes','bookingBufferMinutes','maxEndOverrunMinutes'].some(key=>Object.hasOwn(body,key)))
+        throw invalid('請從預約參數區分開儲存設定。');
       Object.assign(form,{workStartTime,workEndTime});
     } else if (target==='vacation.add') {
       const day=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;

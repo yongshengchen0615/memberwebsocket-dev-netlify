@@ -115,7 +115,7 @@ async function mockPortal(page, overrides = {}) {
       schedule: fixture.application?.linked ? fixture.schedule : null,
       vacations: fixture.application?.linked ? fixture.vacations : [],
       version: 'a'.repeat(64),
-      ...(fixture.leavePolicy?{leavePolicy:fixture.leavePolicy}:{})
+      leavePolicy:fixture.leavePolicy ?? {editingOpen:true,enabled:false}
     });
     if (input.action === 'technician.bootstrap') return reply(200, { ok: true, data: output() });
     if (input.action === 'technician.apply' && (!fixture.application || fixture.application.canReapply === true)) {
@@ -127,7 +127,7 @@ async function mockPortal(page, overrides = {}) {
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
     if (input.action === 'technician.booking.month') {
       await fixture.waitForBookingMonth?.(input.month);
-      return reply(200,{ok:true,data:fixture.bookingMonths?.[input.month] ?? {month:input.month,dates:[]}});
+      return reply(200,{ok:true,data:{blockedDates:[],fullDates:[],...(fixture.bookingMonths?.[input.month] ?? {month:input.month,dates:[]})}});
     }
     if (input.action === 'technician.booking.day') {
       await fixture.waitForDay?.(input.date);
@@ -162,6 +162,10 @@ async function mockPortal(page, overrides = {}) {
       }
     } else if (input.action === 'technician.vacation.save') {
       expect(input.expectedVersion).toBe('a'.repeat(64));
+      if(fixture.leavePolicy?.temporaryEditOpen){
+        expect(input.temporaryEditVersion).toBe(fixture.leavePolicy.temporaryEditVersion);
+        fixture.leavePolicy={...fixture.leavePolicy,temporaryEditOpen:false,temporaryEditVersion:input.temporaryEditVersion+1};
+      }else expect(input).not.toHaveProperty('temporaryEditVersion');
       fixture.vacations = fixture.vacations.filter(vacation => !input.removeDates.includes(vacation.startDate));
       fixture.vacations.push(...input.addDates.map((date,index)=>({
         id:'10000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),
@@ -346,7 +350,8 @@ test('AC-TECH-UI-002: approved own schedule supports overnight, rejects equal ti
   await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
   expect(fixture.schedule).toEqual({ workStartTime: '18:00', workEndTime: '02:00' });
   const saved = fixture.requests.find(input => input.action === 'technician.schedule.save');
-  expect(Object.keys(saved).sort()).toEqual(['action', 'business', 'idToken', 'requestId', 'workEndTime', 'workStartTime']);
+  expect(Object.keys(saved).sort()).toEqual(['action', 'business', 'expectedVersion', 'idToken', 'requestId', 'workEndTime', 'workStartTime']);
+  expect(saved.expectedVersion).toBe('a'.repeat(64));
   fixture.error = { action: 'technician.schedule.save', status: 409, code: 'TECHNICIAN_BOOKING_CONFLICT', message: '已有預約與新工時衝突。' };
   await page.getByLabel('開始時間').fill('20:00');
   await page.getByRole('button', { name: '儲存工作時間' }).click();
@@ -378,6 +383,7 @@ test('independent booking buffer and overtime load, keep their draft through a l
   await save.click();
   expect(scheduleCalls()).toHaveLength(0);
   await overtime.fill('180');
+  await page.locator('#vacationEdit').click();
   await page.locator('[data-vacation-date="2026-12-05"]').click();
   await page.getByRole('button',{name:'儲存休假日'}).click();
   await expect(page.locator('#portalStatus')).toContainText('已儲存');
@@ -430,6 +436,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   fixture.vacations = [{id:'existing',startDate:'2026-12-06',endDate:'2026-12-06',reason:'<img src=x onerror=alert(1)>'}];
   await page.goto(origin + '/technician/?business=shop-a');
   await expect(page.getByRole('heading', { name:'休假設定' })).toBeVisible();
+  await page.locator('#vacationEdit').click();
   const day = iso=>page.locator('[data-vacation-date="'+iso+'"]');
   const save = page.getByRole('button',{name:'儲存休假日'});
   const calls = ()=>fixture.requests.filter(input=>input.action==='technician.vacation.save');
@@ -499,7 +506,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   expect(fixture.vacations.map(v=>v.startDate).sort()).toEqual(['2026-12-06','2026-12-07','2027-01-07']);
 });
 
-test('AC-TECH-UI-011: saved vacation dates appear only on the calendar without new requests', async ({ page }) => {
+test('AC-TECH-UI-011: saved vacation dates appear only on the shared calendar without separate leave requests', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
   const fixture = await mockPortal(page, { width:320 });
   fixture.application = { status:'approved', linked:true, displayName:'測試技師' };
@@ -509,6 +516,7 @@ test('AC-TECH-UI-011: saved vacation dates appear only on the calendar without n
     {id:'jan',startDate:'2027-01-07',endDate:'2027-01-07'},
   ];
   await page.goto(origin + '/technician/?business=shop-a');
+  await page.locator('#vacationEdit').click();
   const panel=page.locator('#vacationsPanel');
   const saved=panel.locator('[data-vacation-date][data-saved="true"]');
   const dates=async()=>saved.evaluateAll(items=>items.map(el=>el.dataset.vacationDate));
@@ -518,20 +526,29 @@ test('AC-TECH-UI-011: saved vacation dates appear only on the calendar without n
   expect(await dates()).toEqual(['2026-12-06','2026-12-31']);
   await expect(panel.locator('#vacationList, #vacationEmpty, #vacationListHeading')).toHaveCount(0);
   await expect(panel.getByRole('heading',{name:'已設定的休假'})).toHaveCount(0);
-  const initialCalls=fixture.requests.length;
+  const unrelated=()=>fixture.requests.filter(input=>input.action!=='technician.booking.month');
+  const initialCalls=unrelated().length;
+  await expect(page.locator('#bookingMonthStatus')).toBeEmpty();
   await next.click();
+  await expect(page.locator('#bookingMonthStatus')).toBeEmpty();
   await expect(saved).toHaveCount(3);
   expect(await dates()).toEqual(['2027-01-01','2027-01-02','2027-01-07']);
   await expect(page.locator('[data-vacation-date="2027-01-01"]')).toHaveAttribute('data-saved','true');
   await next.click();
+  await expect(page.locator('#bookingMonthStatus')).toBeEmpty();
   await expect(saved).toHaveCount(0);
   await expect(panel).not.toContainText('本月沒有已設定的休假');
   await prev.click();
+  await expect(page.locator('#bookingMonthStatus')).toBeEmpty();
   await expect(saved).toHaveCount(3);
   await prev.click();
+  await expect(page.locator('#bookingMonthStatus')).toBeEmpty();
   await expect(saved).toHaveCount(2);
   expect(await dates()).toEqual(['2026-12-06','2026-12-31']);
-  expect(fixture.requests).toHaveLength(initialCalls);
+  await expect(page.locator('#bookingMonthStatus')).toBeEmpty();
+  expect(unrelated()).toHaveLength(initialCalls);
+  expect(fixture.requests.filter(input=>input.action==='technician.booking.month').map(input=>input.month))
+    .toEqual(['2026-12-01','2027-01-01','2027-02-01','2027-01-01','2026-12-01']);
 });
 
 test('AC-TECH-UI-004: revocation clears private content and never falls back to other portal identities', async ({ page }) => {
@@ -545,7 +562,7 @@ test('AC-TECH-UI-004: revocation clears private content and never falls back to 
   fixture.error = { action: 'technician.bootstrap', status: 403, code: 'TECHNICIAN_SUSPENDED', message: '目前沒有權限。' };
   await page.getByRole('button', { name: '重新整理' }).click();
   await expect(page.locator('#portalStatus')).toHaveText('目前沒有權限。');
-  await expect(page.locator('#vacationCalendar')).toBeEmpty();
+  await expect(page.locator('#bookingCalendarDates')).toBeEmpty();
   await expect(page.locator('#vacationsPanel')).toBeHidden();
   await expect(page.locator('#technicianName')).toBeEmpty();
   await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeHidden();
@@ -643,6 +660,7 @@ test('admin-managed holidays are labelled, visually distinct and read-only for t
     {id:'legacy',startDate:'2027-01-05',endDate:'2027-01-05',source:'legacy',canRemove:false},
   ];
   await page.goto(origin + '/technician/?business=shop-a');
+  await page.locator('#vacationEdit').click();
   const managed=page.getByRole('button',{name:'2026-12-31（管理端設定，不可移除）'});
   const mine=page.getByRole('button',{name:'2026-12-06（已儲存休假）'});
   await expect(managed).toBeDisabled();
@@ -776,21 +794,23 @@ test('AC-LEAVE-POLICY-002: closed leave window retains calendar viewing and reje
  await page.goto(origin+'/technician/?business=shop-a');
  await expect(page.locator('#vacationPolicyStatus')).toContainText('目前未開放排休');
  await expect(page.locator('#vacationPolicyStatus')).toContainText('09:00（台灣時間）');
- await expect(page.locator('#vacationNextMonth')).toBeEnabled();
+  await page.locator('#vacationEdit').click();
+ await expect(page.locator('#bookingCalendarNext')).toBeEnabled();
  await expect(page.locator('#saveVacation')).toBeDisabled();
- await page.locator('#vacationNextMonth').click();
- await expect(page.locator('#vacationPreviousMonth')).toBeEnabled();
- await page.locator('#vacationPreviousMonth').click();
+ await page.locator('#bookingCalendarNext').click();
+ await expect(page.locator('#bookingCalendarPrevious')).toBeEnabled();
+ await page.locator('#bookingCalendarPrevious').click();
  expect(f.requests.filter(x=>x.action==='technician.vacation.save')).toHaveLength(0);
  f.leavePolicy={editingOpen:true,latestDate:day(2)};
  await page.reload();
  await expect(page.locator('#vacationPolicyStatus')).toContainText('可新增休假至 '+day(2));
+  await page.locator('#vacationEdit').click();
  await expect(page.locator('[data-vacation-date="'+day(0)+'"]')).toBeEnabled();
  const distant=page.locator('[data-vacation-date="'+day(5)+'"]');
- if(await distant.count()===0)await page.locator('#vacationNextMonth').click();
+ if(await distant.count()===0)await page.locator('#bookingCalendarNext').click();
  await expect(distant).toBeEnabled(); // An already saved day beyond the new horizon can be released.
  const newDay=page.locator('[data-vacation-date="'+day(6)+'"]');
- if(await newDay.count()===0)await page.locator('#vacationNextMonth').click();
+ if(await newDay.count()===0)await page.locator('#bookingCalendarNext').click();
  await expect(newDay).toBeDisabled();
 });
 
@@ -984,7 +1004,9 @@ test('date width technician '+width+': date tap and keyboard month switching', a
   await expect(marked).toHaveAttribute('aria-current','date');
   await expect(marked).toHaveCSS('background-color','rgb(254, 243, 199)');
   await expect(calendar.locator('[data-booking-date="'+empty+'"]')).toHaveAccessibleName(empty);
-  await expect(page.locator('#vacationCalendar [aria-label$="有預約"]')).toHaveCount(0);
+  await expect(page.locator('#vacationCalendar')).toHaveCount(0);
+  await expect(page.locator('.vacation-calendar')).toHaveCount(1);
+  await expect(marked).toHaveAttribute('data-vacation-date',today);
   await marked.scrollIntoViewIfNeeded();
   const box=await marked.boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
@@ -1085,4 +1107,140 @@ test('AC429-TECH — paired technician sees the pending application in the read-
   await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>window.written[0])).toContain('【登記預約申請・待確認】');
   expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(1);
+});
+
+for (const width of [320,768,1280]) test('AC452-01/02/04/06/07: one protected shift calendar at '+width,async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-29T11:00:00+08:00'));
+  const f=await mockPortal(page,{width});
+  f.application={status:'approved',linked:true,displayName:'技師一'};
+  f.schedule={workStartTime:'19:00',workEndTime:'03:00'};
+  f.leavePolicy={enabled:true,editingOpen:true,restrictWindows:true,temporaryEditOpen:true,temporaryEditVersion:9,
+    shift:{startTime:'19:00',endTime:'03:00'},
+    windows:[{opensAt:'2026-12-29T09:00',closesAt:'2026-12-29T12:00'}],maxMonths:1,latestDate:'2027-01-31',
+    shiftQuotas:[{startTime:'19:00',endTime:'03:00',maxPeople:2},{startTime:'09:00',endTime:'19:00',maxPeople:7}]};
+  f.bookingMonths={'2026-12-01':{month:'2026-12-01',dates:['2026-12-29'],blockedDates:['2026-12-29','2026-12-30']},
+    '2027-01-01':{month:'2027-01-01',dates:[],blockedDates:['2027-01-01'],fullDates:['2027-01-02']}};
+  f.vacations=[{id:'existing',startDate:'2026-12-31',endDate:'2026-12-31',source:'admin',canRemove:false}];
+  f.bookingDays={'2026-12-29':{date:'2026-12-29',complete:true,bookings:[
+    {status:'confirmed',bookingName:'會員姓名'.repeat(12),assignments:[{startAt:'2026-12-29T23:30:00',endAt:'2026-12-30T01:00:00',items:['足部保養']}]}
+  ]}};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const calendar=page.locator('#bookingCalendarDates'),slot=date=>calendar.locator('[data-booking-date="'+date+'"]');
+  const rules=page.locator('#vacationRules'),grant=page.locator('#vacationGrant');
+  const writes=()=>f.requests.filter(input=>input.action==='technician.vacation.save');
+  await expect(page.locator('.vacation-calendar')).toHaveCount(1);
+  await expect(page.locator('#shiftHours')).toContainText('19:00–隔日 03:00');
+  await expect(rules).toContainText('2026-12-29 09:00 至 2026-12-29 12:00');
+  await expect(rules).toContainText('每日最多 2 人');
+  await expect(rules).not.toContainText('7 人');
+  await expect(grant).toContainText('已開放一次');
+  await slot('2026-12-29').click();
+  const card=page.locator('#bookingDayList .booking-assignment');
+  await expect(card.locator('dt')).toHaveText(['時間','項目']);
+  await expect(card.locator('dd')).toHaveText(['2026-12-29 23:30 至 2026-12-30 01:00','足部保養']);
+  await expect(page.locator('#vacationSelection')).toHaveText('尚未選擇日期');
+  for(const theme of ['light','dark']){
+    await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    expect(await calendar.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await expect(slot('2026-12-29')).toHaveCSS('background-color',theme==='dark'?'rgb(250, 204, 21)':'rgb(254, 243, 199)');
+    await expect(slot('2026-12-29')).toHaveCSS('text-decoration-line','none');
+    await expect(slot('2026-12-31')).toHaveCSS('text-decoration-line','underline');
+  }
+  await page.locator('#vacationEdit').press('Enter');
+  await expect(slot('2026-12-29')).toBeDisabled();
+  await expect(slot('2026-12-29')).toHaveAccessibleName(/有預約，不可排休/);
+  // Overnight service also occupies the next date, without disclosing an unlisted appointment.
+  await expect(slot('2026-12-30')).toHaveAccessibleName('2026-12-30（不可排休）');
+  await expect(slot('2026-12-30')).toBeDisabled();
+  await expect(slot('2026-12-31')).toBeEnabled();
+  await slot('2026-12-31').click();
+  const next=page.locator('#bookingCalendarNext'),previous=page.locator('#bookingCalendarPrevious');
+  await next.click();
+  await expect(slot('2027-01-01')).toBeDisabled();
+  await expect(slot('2027-01-01')).toHaveAccessibleName('2027-01-01（不可排休）');
+  await expect(slot('2027-01-02')).toBeDisabled();
+  await expect(slot('2027-01-02')).toHaveAccessibleName(/額滿/);
+  await slot('2027-01-31').click();
+  await next.click();
+  await expect(slot('2027-02-01')).toHaveAccessibleName(/超出可排休日期/);
+  await expect(slot('2027-02-01')).toBeDisabled();
+  await previous.click();
+  await expect(page.locator('#vacationSelection')).toContainText('待新增 1 天，待取消 1 天');
+  expect(writes()).toHaveLength(0);
+  f.error={action:'technician.vacation.save',status:409,code:'TECHNICIAN_BOOKING_CONFLICT',message:'已有預約'};
+  await page.locator('#saveVacation').click();
+  await expect(page.locator('#portalStatus')).toHaveText('已有預約');
+  await expect(grant).toBeVisible();
+  await page.locator('#saveVacation').click();
+  await expect(grant).toBeHidden();
+  await expect(page.locator('#saveVacation')).toBeDisabled();
+  expect(writes()).toHaveLength(2);
+  for(const write of writes())expect(write).toMatchObject({addDates:['2027-01-31'],removeDates:['2026-12-31'],temporaryEditVersion:9});
+  f.leavePolicy={...f.leavePolicy,shift:null};
+  await page.locator('#refreshPortal').click();
+  await expect(page.locator('#shiftHours')).toHaveText('尚未設定上班時段');
+  await expect(page.locator('#workStartTime')).toHaveValue('19:00');
+  await expect(rules).toContainText('2026-12-29 09:00');
+  await expect(rules).not.toContainText('每日最多');
+  f.leavePolicy={enabled:false,editingOpen:true,temporaryEditOpen:false};
+  await page.locator('#refreshPortal').click();
+  await expect(rules).toBeHidden();
+  await expect(rules).toBeEmpty();
+  await expect(page.locator('#vacationPolicyStatus')).toContainText('未啟用');
+  await expect(page.locator('#shiftHours')).toContainText('19:00–隔日 03:00');
+});
+
+test('AC452-02: a missing month read blocks editing but permits viewing and retry',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-30T11:00:00+08:00'));
+  const f=await mockPortal(page);
+  f.application={status:'approved',linked:true,displayName:'技師一'};
+  f.error={action:'technician.booking.month',status:503,code:'UNAVAILABLE',message:'暫時無法載入'};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const date=page.locator('[data-booking-date="2026-12-31"]');
+  await expect(page.locator('#bookingMonthRetry')).toBeVisible();
+  await date.click();
+  await expect(page.locator('#bookingDayStatus')).toContainText('沒有預約');
+  await page.locator('#vacationEdit').click();
+  await expect(date).toBeDisabled();
+  await page.locator('#bookingMonthRetry').click();
+  await expect(date).toBeEnabled();
+  await date.click();
+  await expect(date).toHaveAttribute('data-change','add');
+  f.bookingMonths={'2026-12-01':{month:'2026-12-01',dates:['2026-12-31']}};
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#refreshPortal').click();
+  await expect(date).toHaveAccessibleName(/有預約，不可排休/);
+  await expect(date).toBeDisabled();
+  await expect(page.locator('#saveVacation')).toBeDisabled();
+  expect(f.requests.filter(x=>x.action==='technician.vacation.save')).toEqual([]);
+});
+
+test('AC452-02: shortening or disabling month 24 preserves only the existing leave removal',async({page})=>{
+  await page.clock.setFixedTime(new Date('2027-01-01T11:00:00+08:00'));
+  const f=await mockPortal(page,{width:320});
+  f.application={status:'approved',linked:true,displayName:'技師一'};
+  f.leavePolicy={editingOpen:true,enabled:true,latestDate:'2029-01-31'};
+  f.vacations=[{id:'old-shift',startDate:'2029-01-31',endDate:'2029-01-31',canRemove:true,source:'technician'}];
+  await page.goto(origin+'/technician/?business=shop-a');
+  await page.locator('#vacationEdit').click();
+  await page.locator('#bookingCalendarNext').evaluate(next=>{for(let i=0;i<24;i++)next.click();});
+  const fresh=page.locator('[data-vacation-date="2029-01-30"]');
+  const old=page.locator('[data-vacation-date="2029-01-31"]');
+  await expect(fresh).toBeEnabled();
+  for(const policy of [{enabled:true,latestDate:'2027-02-28'},{enabled:false}]){
+    f.leavePolicy={editingOpen:true,...policy};
+    await page.locator('#refreshPortal').click();
+    await expect(page.locator('#vacationPolicyStatus')).toContainText(policy.enabled?'2027-02-28':'未啟用');
+    await expect(old).toBeEnabled();
+    await expect(fresh).toBeDisabled();
+  }
+  await old.click();
+  await expect(old).toHaveAttribute('data-change','remove');
+  await page.locator('#saveVacation').click();
+  await expect(old).toHaveAttribute('data-saved','false');
+  await expect(old).toBeDisabled();
+  expect(f.requests.filter(input=>input.action==='technician.vacation.save')).toEqual([
+    expect.objectContaining({addDates:[],removeDates:['2029-01-31']}),
+  ]);
 });

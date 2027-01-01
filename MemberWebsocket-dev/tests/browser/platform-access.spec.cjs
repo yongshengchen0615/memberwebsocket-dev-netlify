@@ -2575,6 +2575,59 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onLeaveCalen
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
 
+test('AC452-05/06/07/08/09: native root shares the technician editor with the selected business only',async({page})=>{
+ const shop='native-shift-calendar',technicianId='70000000-0000-4000-8000-000000000452';
+ const technicians=[{technicianId,name:'合成早班技師',gender:'male',allowedServiceIds:[],isActive:true,sortOrder:1,updatedAt:'2026-12-31T01:00:00Z'}];
+ await page.route('https://**',route=>route.abort());
+ await openRootPending(page,{shop,featureOverrides:{technician:true},resources:{technicians}});
+ const saved=[],shifts=[{startTime:'09:00',endTime:'19:00'}];
+ const policy={enabled:true,restrictWindows:false,windows:[],maxMonths:1,quotas:[],shiftQuotas:[{...shifts[0],maxPeople:2}]};
+ const schedule={workStartTime:'09:00',workEndTime:'19:00',earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:15};
+ const data={technicianId,version:'d'.repeat(64),schedule,vacations:[],canEditParameters:true,
+   canGrantTemporaryEdit:true,temporaryEditOpen:false,temporaryEditVersion:5};
+ await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+  const body=route.request().postDataJSON();
+  if(!body.action.startsWith('platform.technician.'))return route.fallback();
+  expect(body).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
+  expect(body).not.toHaveProperty('idToken');
+  const ok=data=>route.fulfill({headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(body.action==='platform.technician.get')return ok({canReview:true,technicians:[],applications:[]});
+  if(body.action==='platform.technician.leave-policy.get')return ok({version:1,canSave:true,shifts,policy});
+  expect(body.technicianId).toBe(technicianId);
+  if(body.action==='platform.technician.availability.get')return ok(data);
+  expect(body.expectedVersion).toBe(data.version);
+  if(body.action==='platform.technician.availability.parameters.save'){
+   expect(body).toMatchObject({earlyBookingMinutes:30,bookingBufferMinutes:20,maxEndOverrunMinutes:15});
+   expect(body).not.toHaveProperty('workStartTime');
+   data.version='e'.repeat(64);data.schedule.bookingBufferMinutes=body.bookingBufferMinutes;
+  }else{
+   expect(body.action).toBe('platform.technician.availability.vacation.grant');
+   expect(body.temporaryEditVersion).toBe(5);
+   data.temporaryEditOpen=true;data.temporaryEditVersion++;
+  }
+  saved.push(body.action);
+  return ok(data);
+ });
+ await page.locator('#technicianTab').click();
+ await page.locator('#bookingAdminTechniciansSubtab').click();
+ const leave=page.locator('[data-technician-leave-policy]');
+ await leave.locator('summary').click();
+ await expect(leave.getByRole('combobox',{name:'上班時段'})).toHaveValue('09:00|19:00');
+ await expect(leave.getByLabel('最多可休假人數')).toHaveValue('2');
+ await page.locator('#bookingAdminTechnicianList').getByRole('button',{name:/修改技師 合成早班技師/}).click();
+ const panel=page.locator('#bookingAdminTechnicianAvailability');
+ await panel.locator(':scope > summary').click();
+ await expect(panel.getByLabel('上班開始')).toHaveValue('09:00');
+ await expect(panel.locator('[name=earlyBookingMinutes]')).toHaveValue('30');
+ await panel.locator('[name=bookingBufferMinutes]').fill('20');
+ await panel.getByRole('button',{name:'儲存預約參數'}).click();
+ await expect(panel.locator('[data-status]')).toHaveText('已儲存預約參數。');
+ await panel.getByRole('button',{name:'開放臨時改假'}).click();
+ await expect(panel.getByRole('button',{name:'已開放臨時改假'})).toBeDisabled();
+ expect(saved).toEqual(['platform.technician.availability.parameters.save','platform.technician.availability.vacation.grant']);
+ expect(await page.evaluate(()=>window.testMerchantLiffUsed)).toBeUndefined();
+});
+
 test('AC-RELAY-ROOT-ROOMS-003: root compact records retain successful history after forwarding stops; authorization loss clears labels',async({page})=>{
  const createdId='70000000-0000-4000-8000-000000000021',cancelledId='70000000-0000-4000-8000-000000000036';
  const anotherId='70000000-0000-4000-8000-000000000022';
