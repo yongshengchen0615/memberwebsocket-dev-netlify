@@ -143,3 +143,44 @@ for(const [path,role] of [['/member/','member'],['/points/','member'],['/event/'
  h.calls[0].resolve(reply('shop-a',{member:7,admin:23}));await pending;assert.equal(cfg.portalIdleMinutes,role==='admin'?23:7);
  const next=h.context.refresh(cfg);await h.flush();h.calls[1].resolve(reply('shop-a',{member:null,admin:null}));await next;assert.equal(cfg.portalIdleMinutes,null);
 });
+test('AC-493-07: only a matching window denial suspends the current shop and stale reads cannot reopen it',async()=>{
+ for(const page of ['member','points','event','calendar','booking']){
+  const h=harness('/'+page+'/'),c=h.config(),context=h.context;
+  const allow=i=>h.calls[i].resolve({ok:true,json:async()=>({ok:true,data:{business:'shop-a',
+    features:{membership:true,points:true,events:true,calendar:true,booking:true}}})});
+  const start=context.configure(c);await h.flush();allow(0);await start;
+  const old=context.refresh(c);await h.flush();
+  context.suspendWindow({...c});
+  assert.equal(context.awaitingStart,false);
+  const before=context.generation;
+  context.suspendWindow(c);context.suspendWindow(c);
+  assert.equal(context.generation,before+1);
+  assert.equal(context.awaitingStart,true);
+  assert.deepEqual(Object.values(c.grantedFeatures),[false,false,false,false,false]);
+  allow(1);await assert.rejects(old,/入口已變更/);
+  assert.equal(context.awaitingStart,true);
+  const valid=context.refresh(c);await h.flush();allow(2);await valid;
+  assert.equal(context.awaitingStart,false);
+  if(page==='event'){
+   assert.equal(context.allows('events'),false);
+   context.confirmEventBootstrap(c);
+  }
+  assert.ok(Object.values(c.grantedFeatures).every(Boolean));
+  const late=context.refresh(c);await h.flush();
+  context.set('shop-b');
+  h.calls[3].resolve({ok:false,status:403,json:async()=>({ok:false,error:{code:'TENANT_NOT_STARTED'}})});
+  await assert.rejects(late,e=>e.code==='TENANT_NOT_STARTED');
+  context.suspendWindow(c);
+  assert.equal(context.awaitingStart,false);
+ }
+});
+test('AC-493-09: a second config cannot lift the hold on the original merchant screen',async()=>{
+ const h=harness('/booking/'),config=h.config(),context=h.context;
+ const begin=context.configure(config);await h.flush();h.succeed(0);await begin;
+ context.suspendWindow(config);
+ const unrelated=context.refresh({...config});await h.flush();h.succeed(1);
+ await assert.rejects(unrelated,/入口已變更/);
+ assert.equal(context.awaitingStart,true);assert.equal(context.allows('events'),false);
+ const fresh=context.refresh(config);await h.flush();h.succeed(2);await fresh;
+ assert.equal(context.awaitingStart,false);assert.equal(context.allows('events'),true);
+});

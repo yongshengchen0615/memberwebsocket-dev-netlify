@@ -140,9 +140,10 @@
   function formDescription(form) {
     if (form.classList?.contains('booking-risk-policy-form')) return '';
     // Member lookup is read-only. Keep confirmation on the subsequent write.
-    if (form.querySelector?.('[data-member-query]')) return '';
+    if (form.querySelector?.('[data-member-query]')||
+        (form.querySelector?.('[data-booking-identity]')&&!form.querySelector('[type="submit"]'))) return '';
     const proxyMember=form.querySelector?.('[data-proxy-member]');
-    if(proxyMember)return '替 '+String(proxyMember.textContent).trim().slice(0,100)+' 送出登記預約申請';
+    if(proxyMember)return '替 '+String(proxyMember.textContent).trim()+' 送出登記預約申請';
     if (form.querySelector?.('[data-correction-fields]')) return '';
     if (formLabels[form.id]) return formLabels[form.id];
     if (form.closest?.('#bookingAdminCrudModal')) {

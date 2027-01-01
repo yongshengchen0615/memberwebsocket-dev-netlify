@@ -1,5 +1,5 @@
 import { membershipRewardsEnabled } from './membership-reward-settings.mjs';
-import { tenantExpired } from './tenant-access.mjs';
+import { tenantExpired, assertTenantStarted } from './tenant-access.mjs';
 import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
 import { platinumActions, platinumGrants, memberRecordsAllowed, membershipOperatorCapabilities, directEventAwardActions, canDirectlyAwardMemberEventTicket } from './merchant-operator-policy.mjs';
 // One server-side action map for every existing management/member endpoint.
@@ -71,6 +71,7 @@ export function actionFeatures(action,body={}) {
 }
 export function assertBusinessAction(context,action,body={},now=Date.now()) {
  if(context.status!=='active'||!/^business_[a-f0-9]{32}$/.test(context.runtime_schema||''))throw Object.assign(Error('此商家已停用或尚未完成開通。'),{code:'TENANT_SUSPENDED',status:403});
+ assertTenantStarted(context,now);
  if(tenantExpired(context,now))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
  const features=actionFeatures(action,body);
  if(usesPlatinum(action)&&!hasPlatinum(context))throw disabled();
@@ -152,6 +153,7 @@ export function businessBootstrap(data,context){
    serviceCatalog:f.booking===true&&has('booking.settings'),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster'),
+   technicianParameters:technicians&&Array.isArray(grants)&&grants.includes('booking.technician-parameters'),
    technicianProfile:technicians&&has('booking.technician-profile'),
    technicianServices:technicians&&has('booking.technician-services')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}

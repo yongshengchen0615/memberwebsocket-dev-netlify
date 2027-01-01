@@ -371,7 +371,7 @@ test('AC518 merchant opt-in isolates shops, preserves hidden choices, checks liv
   for (const name of ['20261104160600_member_verified_phone_binding','20261201180500_member_profile_14_day_confirmation','20261229173047_optional_member_birthday'])
     await db.exec(sql(name));
   await require('../fixtures/member-preference-migrations.cjs')(db,[a.runtime_schema,b.runtime_schema]);
-  await db.exec(sql('20270101151801_member_join_technician_settings'));
+  await db.exec(sql('20270101161301_member_join_technician_settings'));
   const rpc='platform_admin_member_join_technicians';
   const admin=(input={},actor=owner,rev=null,shop=a.id,role='service_role')=>h.call(rpc,[shop,actor,issued,rev,input],role);
   const native=(input={},slug=a.slug)=>h.call('platform_root_native_member_join_technicians',[slug,session,input]);

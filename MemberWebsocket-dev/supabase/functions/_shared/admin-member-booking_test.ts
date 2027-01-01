@@ -59,7 +59,18 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
       commands.push(op);
       if (args.p_actor!==actor||args.p_tenant_id!==tenantId||!args.p_issued_at||
         (op!=="members"&&args.p_input.memberId!==memberId)) violations.push("RPC authority mismatch");
-      if (op==="members") return Response.json({members:[{memberId}]});
+      if (op==="members") {
+        const row={memberId,memberCode:"AB00025",displayName:"陳小姐"};
+        if (args.p_input.page) {
+          if (args.p_input.after!=="AB00020") violations.push("wrong cursor");
+          return Response.json({members:[row],nextCursor:null});
+        }
+        if (args.p_input.memberId) {
+          if (args.p_input.memberId!==memberId) violations.push("wrong member");
+          return Response.json({members:[{...row,salutation:"ms"}],activeTechnicianIds:[technicianId]});
+        }
+        return Response.json({members:[row]});
+      }
       if (op==="create") {
         writes++;
         if (headers.get("x-booking-price-check")!=="1"||
@@ -94,6 +105,10 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
   try {
     const found = await send("members",{query:"Synthetic"});
     check(found.data?.members[0].memberId===memberId,JSON.stringify({found,paths}));
+    const page = await send("members",{page:true,after:"AB00020"});
+    check(page.data?.members[0].memberCode==="AB00025"&&page.data.nextCursor===null,JSON.stringify({page,paths}));
+    const pick = await send("members",{memberId});
+    check(pick.data?.members[0].memberId===memberId&&pick.data.activeTechnicianIds[0]===technicianId,JSON.stringify({pick,paths}));
     const denied = await send("slots",{...proposal,clientType:"member"});
     check(denied.ok===false,"member access accepted");
     const invalid = await send("slots",{...proposal,participants:[{...participants[0],technicianId:bookingId}]});
@@ -103,7 +118,7 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
       && quote.data.storeServiceMinutes===10&&quote.data.totalDurationMinutes===40,JSON.stringify({quote,paths}));
     const created = await send("create",{...proposal,startTime:"10:00",requestId,expectedPrices});
     check(created.data?.bookingId===bookingId&&created.data.status==="pending",JSON.stringify({created,paths}));
-    check(commands.join(",")==="members,profile,profile,inspect,create"&&writes===1&&dispatches===1,JSON.stringify({commands,writes,dispatches}));
+    check(commands.join(",")==="members,members,members,profile,profile,inspect,create"&&writes===1&&dispatches===1,JSON.stringify({commands,writes,dispatches}));
     check(!violations.length,violations.join(","));
   } finally {
     Deno.env.get = oldEnv;

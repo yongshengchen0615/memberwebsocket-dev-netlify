@@ -209,7 +209,7 @@ Deno.test('AC-181-002/AC-184-03: production verification rejects old provider-ve
  const previousEnv=Deno.env.get,previous=globalThis.fetch;
  Deno.env.get=(key:string)=>({SUPABASE_URL:'https://runtime-fixture.supabase.co',SUPABASE_PUBLIC_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture'} as Record<string,string>)[key];
  let issued=Math.floor(Date.now()/1000)-30;const cutoff=new Date((issued+10)*1000).toISOString();
- let expired=false,executed=0;
+ let expired=false,executed=0,starts_at:string|null=null;
  globalThis.fetch=(async(input:RequestInfo|URL)=>{
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
@@ -222,7 +222,7 @@ Deno.test('AC-181-002/AC-184-03: production verification rejects old provider-ve
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const path=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).pathname;
   const response=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
-  if(path.endsWith('/platform_business_context_v2'))return response({...a,access_revoked_before:cutoff,expires_at:expired?'2000-01-01T00:00:00Z':null});
+  if(path.endsWith('/platform_business_context_v2'))return response({...a,access_revoked_before:cutoff,starts_at,expires_at:expired?'2000-01-01T00:00:00Z':null});
   if(path==='/oauth2/v2.1/verify')return response({sub:ownerA,aud:'2010791619',iss:'https://access.line.me',iat:issued,exp:Math.floor(Date.now()/1000)+300,name:'fixture'});
   if(path.endsWith('/admins'))return response({role:'admin',status:'active'});
   return response(null);
@@ -235,6 +235,10 @@ Deno.test('AC-181-002/AC-184-03: production verification rejects old provider-ve
   const req=()=>new Request('https://api.test',{method:'POST',body:JSON.stringify({business:'merchant-a',action:'admin.bootstrap',idToken:token(ownerA)})});
   const old=await handler(req());assert(old.status===401);assert((await old.json()).error.code==='TENANT_REAUTH_REQUIRED');assert(executed===0);
   issued+=20;assert((await handler(req())).status===200);assert(executed===1);
+  starts_at='2099-01-01T00:00:00Z';
+  const blocked=await handler(req());assert(blocked.status===403);
+  assert((await blocked.json()).error.code==='TENANT_NOT_STARTED');assert(executed===1);
+  starts_at='2000-01-01T00:00:00Z';
   expired=true;assert((await handler(req())).status===403);assert(executed===1);
  }finally{Deno.env.get=previousEnv;globalThis.fetch=previous;}
 });

@@ -52,6 +52,14 @@
   if(!container||!usage||!Object.hasOwn(usage,'expiresAt')){summary?.remove();return;}
   const expires=usage.expiresAt===null?null:new Date(usage.expiresAt);
   let text='使用期限：'+(expires===null?'無期限':Number.isFinite(+expires)?usageDate.format(expires):'目前無法確認');
+  const start=Date.parse(usage.startsAt);
+  if(Number.isFinite(start)){
+   text='開始時間：'+usageDate.format(new Date(start))+'｜'+text;
+   if(expires!==null&&Number.isFinite(+expires)){
+    const days=Math.max(0,Math.ceil((+expires-Math.max(Date.now(),start))/86400000));
+    text+=days?'｜剩餘 '+days+' 天':'｜已到期';
+   }
+  }
   const quota=usage.forwardingQuota;
   if(quota?.unlimited===true)text+='｜可轉傳點數：不限';
   else if(quota?.unlimited===false&&Number.isSafeInteger(quota.available)&&quota.available>=0)
@@ -188,6 +196,10 @@
   return Boolean(data?.features?.booking===true&&data.features.technician!==false&&
     data.business?.slug&&(!selected||data.business.slug===selected));
  }
+ function canEditTechnicianParameters(data=latest){
+  return permitsTechnicianOperations(data) && (data.operatorCapabilities?.technicianParameters===true ||
+   (data.authorization==='platform-root'&&Boolean(window.NativeAdminWorkbench)));
+ }
  function canManageTechnicianRoster(data=latest){
   if(!data?.business?.slug&&!window.BusinessContext?.slug)
    return data?.operatorCapabilities?.technicianRoster!==false;
@@ -314,7 +326,7 @@
     +(data.features?.technician===false?'0':'1')+(canConfigureNative('membership',data)?'m':'')+(canConfigureNative('points',data)?'p':'')+(canConfigureNative('booking',data)?'b':'')+(canConfigureNative('events',data)?'e':'')+(canUseNativeTicketVisibility(data)?'v':'')+(closedEventDefinitions(data)?'d':'')+(closedActivityDefinitions(data)?'a':'')
     +(data.operatorCapabilities?.memberRecords===false?'0':'1')
     +(canManageTechnicianRoster(data)?'1':'0')
-    +['technicianProfile','technicianServices'].map(key=>data.operatorCapabilities?.[key]===true?'1':'0').join('')
+    +['technicianProfile','technicianServices','technicianParameters'].map(key=>data.operatorCapabilities?.[key]===true?'1':'0').join('')
     +(data.operatorCapabilities?.directEventAward===true?'1':'0')
     +Object.keys(grantFeatures).map(key=>canUseGrantOption(key,data)?'1':'0').join('')
     +['manage','grant'].map(key=>canUsePointsAction(key,data)?'1':'0').join('')
@@ -325,6 +337,13 @@
     +['status','remove','forceLogout','grantPresets','manualGrant'].map(key=>canUseMemberAction(key,data)?'1':'0').join('');
   const changed=signature!==grantSignature;grantSignature=signature;
   const fresh=data!==latest;
+  // A different merchant can have exactly the same permissions. Discard the
+  // prior identity and roster before rendering even in that case.
+  if(latest?.business?.slug&&latest.business.slug!==data.business?.slug){
+   const modal=document.getElementById('bookingAdminCrudModal');
+   if(modal?.querySelector('[data-phone-booking-form]'))
+    modal.dispatchEvent(new CustomEvent('business-access-revoked',{bubbles:true}));
+  }
   latest=data;
   if(fresh)window.AdminPlatinumExchange?.apply(data);
   if(fresh)window.MemberWorkspaceTabs?.applyRewards?.(data);
@@ -562,6 +581,6 @@
   if(latest?.authorization==='platform-root'&&window.NativeAdminWorkbench)
    renderMerchantUsage(business,usage,observedAt);
  }
- window.BusinessWorkspace=Object.freeze({apply,canCancelBooking,observeNativeMerchantUsage,setLineSettingsAccess,canEditServiceCatalog,canUseBookingSetting,canUseGrantOption,canUsePointsAction,canConfigureMembershipSetting,canReadMemberRecords:()=>latest?.operatorCapabilities?.memberRecords!==false,canUseMemberAction,canDirectlyAwardMemberEventTicket:()=>latest?.operatorCapabilities?.directEventAward===true,canUseRosterMemberAction:action=>canUseMemberAction(action)&&latest?.operatorCapabilities?.memberActions?.[action]===true,canReviewTechnicians:()=>latest?.operatorCapabilities?.technicianReview!==false,hasTechnicianMerchantScope:()=>Boolean(latest?.business?.slug),allowsTechnicianOperations:()=>permitsTechnicianOperations(),canManageTechnicianRoster,canEditTechnicianDetails:kind=>["profile","services"].includes(kind)&&latest?.operatorCapabilities?.[kind==="profile"?"technicianProfile":"technicianServices"]===true,offerRuleScope:feature=>latest?.operatorCapabilities?.offerRules?.[feature]||null,syncBookingDialogAccess,canConfigureGrantPresets:()=>canManagePresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),allowsNormalRootTechnicianDraft:()=>normalRootTechnicianDraft(latest),allowsTechnicianSchedulePreparation:()=>nativeGrantPresets(latest)&&latest.configurableFeatures?.booking===true&&
+ window.BusinessWorkspace=Object.freeze({apply,canCancelBooking,observeNativeMerchantUsage,setLineSettingsAccess,canEditServiceCatalog,canUseBookingSetting,canUseGrantOption,canUsePointsAction,canConfigureMembershipSetting,canReadMemberRecords:()=>latest?.operatorCapabilities?.memberRecords!==false,canUseMemberAction,canDirectlyAwardMemberEventTicket:()=>latest?.operatorCapabilities?.directEventAward===true,canUseRosterMemberAction:action=>canUseMemberAction(action)&&latest?.operatorCapabilities?.memberActions?.[action]===true,canReviewTechnicians:()=>latest?.operatorCapabilities?.technicianReview!==false,hasTechnicianMerchantScope:()=>Boolean(latest?.business?.slug),allowsTechnicianOperations:()=>permitsTechnicianOperations(),canManageTechnicianRoster,canEditTechnicianParameters,canEditTechnicianDetails:kind=>["profile","services"].includes(kind)&&latest?.operatorCapabilities?.[kind==="profile"?"technicianProfile":"technicianServices"]===true,offerRuleScope:feature=>latest?.operatorCapabilities?.offerRules?.[feature]||null,syncBookingDialogAccess,canConfigureGrantPresets:()=>canManagePresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),allowsNormalRootTechnicianDraft:()=>normalRootTechnicianDraft(latest),allowsTechnicianSchedulePreparation:()=>nativeGrantPresets(latest)&&latest.configurableFeatures?.booking===true&&
   ((window.NativeAdminWorkbench?.isPreparingFeatures?.()===true&&latest.features?.booking!==true)||window.NativeAdminWorkbench?.isPreparingTechnicianSchedule?.()===true),canConfigure:feature=>!latest||latest.features?.[feature]===true||canConfigureNative(feature,latest),allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
 })();

@@ -36,6 +36,7 @@ test.beforeEach(async({page},info)=>{
     for(const endpoint of ['booking-api','booking-admin-api','booking-group-api','booking-contact-api','booking-group-details-api'])
       await page.route(host.base+'/functions/v1/'+endpoint,handleFixtureRoute);
   }
+  if (info.title.startsWith('AC429-06')) await page.route(host.base+'/functions/v1/booking-api',handleFixtureRoute);
   if (info.title.startsWith('AC-ADMIN-REGISTER-007')) await page.route(host.base+'/functions/v1/booking-group-api',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
@@ -1320,8 +1321,8 @@ test('BOOKING_TECHNICIAN — create, edit, disable, restore and primary protecti
       await services.locator('input[value="long-service-29"]').uncheck();
     }
   }
-  await fill(p,'bookingAdminTechnicianName','QA added technician');await fill(p,'bookingAdminTechnicianSortOrder','10');await p.locator('#bookingAdminTechnicianGender').selectOption('female');await p.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
-  expect(info.fixture.technicians.find(t=>t.name==='QA added technician')).toMatchObject({gender:'female',allowedServiceIds:['service-1']});const row=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA added technician'});await row.locator('[data-booking-admin-action="edit-technician"]').click();
+  await fill(p,'bookingAdminTechnicianName','QA added technician');await expect(p.locator('#bookingAdminTechnicianSortOrder')).toHaveCount(0);await p.locator('#bookingAdminTechnicianGender').selectOption('female');await p.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
+  expect(info.fixture.technicians.find(t=>t.name==='QA added technician')).toMatchObject({gender:'female',sortOrder:2,allowedServiceIds:['service-1']});const row=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA added technician'});await row.locator('[data-booking-admin-action="edit-technician"]').click();
   if (realBrowser) expect(await services.evaluate(el=>el.scrollHeight>el.clientHeight && getComputedStyle(el).overflowY==='auto')).toBe(true);
   await fill(p,'bookingAdminTechnicianName','QA edited technician');await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
   await p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA edited technician'}).getByRole('button',{name:'停用'}).click();await click(p,'bookingAdminTechnicianDisabledTab');await p.locator('#bookingAdminTechnicianList').getByRole('button',{name:'恢復公開'}).click();await click(p,'bookingAdminTechnicianActiveTab');await expect(p.locator('#bookingAdminTechnicianList')).toContainText('QA edited technician');expect(info.fixture.technicians.find(t=>t.name==='QA edited technician')?.isActive).toBe(true);
@@ -3442,10 +3443,12 @@ test('AC429-01 — select an eligible member, restrict technicians, submit just 
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   expect(calls(info.fixture,'admin.booking.proxy.members')).toHaveLength(0);
-  await form.getByRole('button',{name:'選會員代約'}).click();
-  await expect(form.getByRole('button',{name:'送出登記預約申請'})).toHaveCount(0);
-  await form.locator('[data-member-query]').fill('TEST1');
-  await form.getByRole('button',{name:'搜尋會員'}).click();
+  await expect(form.getByRole('button',{name:'既有會員'})).toBeVisible();
+  await expect(form.getByRole('button',{name:'非會員登記'})).toBeVisible();
+  await expect(form.locator('[data-phone-surname],button[type=submit]')).toHaveCount(0);
+  await form.getByRole('button',{name:'既有會員'}).click();
+  await expect(form.locator('[data-phone-surname],[data-member-query],button[type=submit]')).toHaveCount(0);
+  await form.getByRole('button',{name:'請選擇會員'}).click();
   await form.getByRole('button',{name:/QA Member 1.*TEST1/}).click();
   await expect(form.locator('[data-phone-surname]')).toBeHidden();
   await expect(form.locator('[data-phone-salutation]')).toBeDisabled();
@@ -3475,52 +3478,220 @@ test('AC429-03 — member usage permissions leave normal phone registration avai
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
-  await expect(form.locator('[data-proxy-select]')).toHaveCount(0);
+  await expect(form.locator('[data-proxy-select],[data-member-results]')).toHaveCount(0);
+  await expect(form.getByRole('button',{name:'既有會員'})).toHaveCount(0);
+  await expect(form.locator('[data-phone-surname]')).toBeVisible();
   await expect(form.getByRole('button',{name:'確認登記'})).toBeVisible();
   expect(calls(info.fixture,'admin.booking.proxy.members')).toHaveLength(0);
 });
 
-test('AC429-04 — a stale search cannot replace the new member and returning to phone mode clears the member',async({page:p},info)=>{
+test('AC429-04 — stale page and selection, revocation and switching back to guest or member',async({page:p},info)=>{
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
-  await form.getByRole('button',{name:'選會員代約'}).click();
   const action='admin.booking.proxy.members';
+  const button=name=>form.getByRole('button',{name,exact:true});
+  const open=async()=>{
+    await button('既有會員').click();
+    await expect(form.locator('[data-phone-surname]')).toHaveCount(0);
+    await button('請選擇會員').click();
+  };
+  await button('非會員登記').click();
+  await form.locator('[data-phone-surname]').fill('林');
+  await form.locator('[data-phone-note]').fill('舊備註');
+  expect(calls(info.fixture,action)).toHaveLength(0);
   let release;
   info.fixture.hold={action,wait:new Promise(resolve=>{release=resolve;})};
-  const search=async code=>{
-    await form.locator('[data-member-query]').fill(code);
-    await form.getByRole('button',{name:'搜尋會員'}).click();
-  };
   try{
-    await search('TEST1');
+    await open();
     await expect.poll(()=>calls(info.fixture,action).length).toBe(1);
-    await search('TEST2');
+    await button('非會員登記').click();
+    await expect(form.locator('[data-phone-surname]')).toHaveValue('');
+    await expect(form.locator('[data-phone-note]')).toHaveValue('');
+    await open();
     await form.getByRole('button',{name:/QA Member 2.*TEST2/}).click();
+    await expect(form.locator('[data-proxy-member]')).toContainText('TEST2');
   }finally{release();}
-  await expect(form.locator('[data-proxy-member]')).toContainText('TEST2');
-  await form.getByRole('button',{name:'重選會員'}).click();
-  await form.getByRole('button',{name:'改用一般登記'}).click();
-  await expect(form.locator('[data-proxy-member]')).toHaveCount(0);
-  await expect(form.getByRole('button',{name:'確認登記'})).toBeDisabled();
+  await button('重選會員').click();
+  await expect(form.locator('[data-phone-surname],[data-proxy-member],button[type=submit]')).toHaveCount(0);
+  info.fixture.hold={action,wait:new Promise(resolve=>{release=resolve;})};
+  try{
+    await form.getByRole('button',{name:/QA Member 1.*TEST1/}).click();
+    await expect.poll(()=>calls(info.fixture,action).at(-1).payload.memberId).toBe('member-1');
+    await button('非會員登記').click();
+  }finally{release();}
+  await expect(form.locator('[data-proxy-member],[data-member-results]')).toHaveCount(0);
+  await expect(button('確認登記')).toBeDisabled();
+  await expect(form.locator('[data-phone-surname]')).toHaveValue('');
   const apply=permissions=>p.evaluate(operatorCapabilities=>window.BusinessWorkspace.apply({
     business:{slug:'fixture-merchant'},features:{booking:true,membership:true,points:true,events:true,calendar:true},
     operatorCapabilities,
   }),permissions);
-  await form.getByRole('button',{name:'選會員代約'}).click();
-  await search('TEST1');
+  await open();
   await expect(form.locator('[data-member-results]')).toContainText('TEST1');
   await apply({bookingCancel:true,memberRecords:false});
   await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   await expect(form.locator('[data-member-results]')).toHaveCount(0);
   await apply({bookingCancel:true,memberRecords:true});
   await click(p,'bookingAdminPhoneCreateButton');
-  await form.getByRole('button',{name:'選會員代約'}).click();
-  await search('TEST2');
+  await open();
   await form.getByRole('button',{name:/QA Member 2.*TEST2/}).click();
   await expect(form.locator('[data-proxy-member]')).toContainText('TEST2');
   await apply({bookingCancel:false,memberRecords:true});
   await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   await expect(form.locator('[data-proxy-member]')).toHaveCount(0);
   expect(calls(info.fixture,'admin.booking.proxy.create')).toHaveLength(0);
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
+function bookingMembers(count) {
+  return Array.from({length:count},(_,i)=>({
+    memberId:'member-'+(i+1),memberCode:'AB'+String(i+1).padStart(5,'0'),
+    displayName:i===0?'長名稱'.repeat(30):'陳小姐',
+  }));
+}
+
+test('AC429-05 — scroll for the 25th member, retry a page once, reselect and change store',async({page:p},info)=>{
+  await p.setViewportSize?.({width:320,height:730});
+  info.fixture.proxyMembers=bookingMembers(35);
+  const action='admin.booking.proxy.members';
+  await booking(p,'bookingAdminQueueSubtab');
+  if(p.setViewportSize){
+    await p.addScriptTag({url:'/dialog-accessibility.js'});
+    const opener=p.locator('#bookingAdminPhoneCreateButton');
+    await expect(opener).toBeEnabled();
+    await opener.focus();
+    await p.keyboard.press('Enter');
+    await expect(p.locator('[data-proxy-select]')).toBeFocused();
+    await p.keyboard.press('Escape');
+    await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+    await expect(opener).toBeFocused();
+  }
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  await form.getByRole('button',{name:'既有會員'}).click();
+  const toggle=form.locator('[data-member-toggle]');
+  const list=form.locator('[data-member-results]');
+  await expect(toggle).toBeFocused();
+  expect(calls(info.fixture,action)).toHaveLength(0);
+  await toggle.click();
+  await expect(list.locator('button')).toHaveCount(20);
+  await expect(list).toContainText('陳小姐（AB00002）');
+  await expect(list).toContainText('陳小姐（AB00020）');
+  if(p.setViewportSize){
+    await p.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
+    expect(await list.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&n.scrollHeight>n.clientHeight)).toBe(true);
+  }
+  await toggle.focus();
+  await p.keyboard.press('ArrowDown');
+  await expect(list.locator('button').first()).toBeFocused();
+  await p.keyboard.press('Escape');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await toggle.click();
+  info.fixture.fault={action,code:'TEMPORARY_ERROR',status:503};
+  await list.evaluate(n=>{
+    n.scrollTop=n.scrollHeight;
+    n.dispatchEvent(new Event('scroll'));
+    n.dispatchEvent(new Event('scroll'));
+  });
+  await expect(form.locator('[data-load-more]')).toHaveText('重新載入');
+  await expect(list.locator('button')).toHaveCount(20);
+  await form.locator('[data-load-more]').click();
+  await expect(list.locator('button')).toHaveCount(35);
+  await expect(form.locator('[data-load-more]')).toBeHidden();
+  await list.getByRole('button',{name:'陳小姐（AB00025）'}).click();
+  await expect(form.locator('[data-proxy-member]')).toHaveText('陳小姐（AB00025）');
+  const requests=calls(info.fixture,action).map(c=>c.payload);
+  expect(requests.map(r=>r.after||r.memberId||r.page)).toEqual([true,'member-20','member-20','member-25']);
+  expect(requests.some(r=>Object.hasOwn(r,'query'))).toBe(false);
+  await form.locator('[data-phone-note]').fill('會員專屬');
+  await form.getByRole('button',{name:'重選會員'}).click();
+  await expect(form.locator('[data-phone-surname],[data-phone-note],[data-proxy-member]')).toHaveCount(0);
+  await list.getByRole('button',{name:'陳小姐（AB00002）'}).click();
+  await expect(form.locator('[data-proxy-member]')).toHaveText('陳小姐（AB00002）');
+  await expect(form.locator('[data-phone-note]')).toHaveValue('');
+  await p.evaluate(()=>window.BusinessWorkspace.apply({
+    business:{slug:'other-merchant'},features:{booking:true,membership:true,points:true,events:true,calendar:true},
+    operatorCapabilities:{bookingCancel:true,memberRecords:true},
+  }));
+  await expect(form).toHaveCount(0);
+  expect(calls(info.fixture,'admin.booking.proxy.create')).toHaveLength(0);
+});
+
+test('AC429-06 — empty and unavailable members never become a guest booking',async({page:p},info)=>{
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  const action='admin.booking.proxy.members';
+  const open=async()=>{
+    await form.getByRole('button',{name:'既有會員'}).click();
+    await form.locator('[data-member-toggle]').click();
+  };
+  info.fixture.proxyMembers=[];
+  await open();
+  await expect(form.locator('[role=status]')).toContainText('沒有符合預約資格的會員');
+  await expect(form.locator('button[type=submit],[data-phone-surname]')).toHaveCount(0);
+  await form.getByRole('button',{name:'非會員登記'}).click();
+  info.fixture.proxyMembers=bookingMembers(35);
+  await open();
+  const list=form.locator('[data-member-results]');
+  await expect(list.locator('button')).toHaveCount(20);
+  let release;
+  info.fixture.hold={action,wait:new Promise(resolve=>{release=resolve;})};
+  try{
+    await form.locator('[data-load-more]').click();
+    await expect.poll(()=>calls(info.fixture,action).length).toBe(3);
+    info.fixture.proxyMembers.splice(1,1);
+    await list.getByRole('button',{name:'陳小姐（AB00002）'}).click();
+    await expect(form.locator('[role=status]')).toContainText('已不符合預約資格');
+    await expect(list.locator('button')).toHaveCount(0);
+    await expect(form.locator('[data-load-more]')).toBeEnabled();
+  }finally{release();}
+  await form.locator('[data-load-more]').click();
+  await expect(list.locator('button')).toHaveCount(20);
+  await expect(list).toContainText('AB00021');
+  await expect(list.getByRole('button',{name:'陳小姐（AB00002）'})).toHaveCount(0);
+  info.fixture.fault={action,status:403,code:'BUSINESS_FORBIDDEN'};
+  await form.locator('[data-load-more]').click();
+  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  await expect(form).toHaveCount(0);
+  expect(calls(info.fixture,'admin.booking.proxy.create')).toHaveLength(0);
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
+test('AC429-07 — switching to guest discards the member quote and submits a single confirmed registration',async({page:p},info)=>{
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  await form.getByRole('button',{name:'既有會員'}).click();
+  await form.locator('[data-member-toggle]').click();
+  await form.getByRole('button',{name:/QA Member 1.*TEST1/}).click();
+  await expect(form.locator('[data-proxy-member]')).toContainText('TEST1');
+  await form.locator('[data-phone-note]').fill('會員備註');
+  const add=()=>form.locator('button[aria-label="增加 QA service"]').click();
+  let release;
+  info.fixture.hold={action:'admin.booking.proxy.slots',wait:new Promise(resolve=>{release=resolve;})};
+  try{
+    await add();
+    await expect.poll(()=>calls(info.fixture,'admin.booking.proxy.slots').length).toBe(1);
+    await form.getByRole('button',{name:'非會員登記'}).click();
+  }finally{release();}
+  await expect(form.locator('[data-proxy-member],[data-member-results],[data-phone-technician],.booking-phone-slot')).toHaveCount(0);
+  await expect(form.locator('[data-phone-surname]')).toHaveValue('');
+  await expect(form.locator('[data-phone-note]')).toHaveValue('');
+  await expect(form.getByRole('button',{name:'確認登記'})).toBeDisabled();
+  await form.locator('[data-phone-surname]').fill('林');
+  await add();
+  await form.locator('.booking-phone-slot').filter({hasText:'10:00'}).click();
+  await form.getByRole('button',{name:'確認登記'}).click();
+  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  expect(calls(info.fixture,'admin.booking.proxy.members')).toHaveLength(2);
+  expect(calls(info.fixture,'admin.booking.proxy.create')).toHaveLength(0);
+  expect(calls(info.fixture,'admin.booking.phone.slots')).toHaveLength(1);
+  const writes=calls(info.fixture,'admin.booking.phone.create');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload).toMatchObject({contactSurname:'林',contactSalutation:'mr',adminNote:''});
+  for(const k of ['memberId','memberCode','lineUserId','benefits'])expect(Object.hasOwn(writes[0].payload,k)).toBe(false);
+  expect(info.fixture.bookings.find(b=>b.requestId===writes[0].payload.requestId)).toMatchObject({memberId:null,status:'confirmed'});
 });

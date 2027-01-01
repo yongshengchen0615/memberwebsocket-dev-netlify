@@ -86,6 +86,24 @@ test('AC429-01 price publishing uses the admin transport for search, slots and c
     assert.equal(calls.length,6);
   }
 });
+test('AC429-R1 page and revalidate one member on either surface without accepting mixed requests',async()=>{
+  for (const native of [false,true]) {
+    const {invoke,calls}=await harness({native});
+    const base={action:'admin.booking.proxy.members',business:'shop',pricePublishing:true,expectedPrices:[],
+      ...native?{surface:'admin',workbenchSession:'a'.repeat(64)}:{clientType:'admin',idToken:'synthetic'}};
+    for (const args of [{page:true},{page:true,after:'AB00020'},{memberId}]) {
+      await invoke({...base,...args});
+      assert.deepEqual(calls.pop(),{operation:'members',...args});
+    }
+    for (const args of [{},{page:'true'},{page:false},{page:true,limit:100},{page:true,query:''},
+      {page:true,memberId},{memberId,query:'陳'},{memberId:'not-an-id'},{memberId,after:'AB00001'},
+      {after:'AB00010'},{page:true,tenantId:memberId},{page:true,actor:'other'},
+      ...[null,[],{},false,'','  ','AB\0','A'.repeat(4097)].map(after=>({page:true,after}))]) {
+      await assert.rejects(invoke({...base,...args}),{code:'INVALID_PROXY_BOOKING'});
+    }
+    assert.deepEqual(calls,[]);
+  }
+});
 test('AC429-01 no member impersonation, editing, forbidden benefits or policy fields on either surface',async()=>{
   for(const native of [true,false]){
     const {invoke,calls}=await harness({native});

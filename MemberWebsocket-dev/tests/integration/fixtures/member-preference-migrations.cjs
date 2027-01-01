@@ -20,6 +20,6 @@ module.exports = async (db,schemas) => {
     await db.exec(sql('20261226031000_booking_activity_exclusive_settings.sql'));
     await installRoster('public');
     for (const schema of schemas) await installRoster(schema);
-    await db.exec(sql('20270101151800_member_preferred_technicians.sql'));
+    await db.exec(sql('20270101161300_member_preferred_technicians.sql'));
     return installRoster;
 };

@@ -132,7 +132,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const editor=page.locator('#bookingAdminTechnicianModal');
   const opener=page.locator('[data-booking-admin-action="edit-technician"]').first();
   const name=editor.getByLabel('技師名稱');
-  const sort=editor.getByLabel('顯示排序');
+  await expect(editor.getByLabel('顯示排序')).toHaveCount(0);
   const gender=editor.getByLabel('技師性別');
   const close=editor.getByRole('button',{name:'關閉'});
   const save=editor.getByRole('button',{name:'儲存修改'});
@@ -152,12 +152,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await name.fill('測試名稱');
   await expect(name).toHaveValue('測試名稱');
   await page.keyboard.press('Tab');
-  await expect(sort).toBeFocused();
-  await sort.fill('');
-  await save.click();
-  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('技師排序必須是 0–9999 的整數。');
-  await sort.fill('2');
-  await expect(sort).toHaveValue('2');
+  await expect(editor.getByLabel('分配已核准的 LINE 帳號')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(gender).toBeFocused();
   await expect(gender).toHaveValue('');
   await save.click();
   await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('請選擇技師性別。');
@@ -238,7 +235,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await save.click();
   await expect(editor).toBeHidden();
   expect(saves()).toHaveLength(before+1);
-  expect(saves().at(-1).payload).toMatchObject({name:'QA primary renewed',availability:{
+  expect(saves().at(-1).payload).toMatchObject({name:'QA primary renewed',sortOrder:0,availability:{
     workStartTime:'19:00',workEndTime:'02:00',vacationDates:[nextDay],removeVacationDates:[today],expectedVersion:'a'.repeat(64)
   }});
   await page.getByRole('button',{name:'修改技師 QA primary renewed',exact:true}).click();
@@ -277,7 +274,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await review.getByRole('button',{name:'核准並建立技師'}).click();
   await expect(review.getByText('審核狀態：已核准')).toBeVisible();
   expect(writes[0]).toMatchObject({action:'platform.technician.review',applicationId:'app-pending',
-    expectedVersion:1,status:'approved',roster:{name:'新技師',gender:'female',sortOrder:0,allowedServiceIds:['service-1']}});
+    expectedVersion:1,status:'approved',roster:{name:'新技師',gender:'female',allowedServiceIds:['service-1']}});
   expect(writes[1]).toEqual(writes[0]);
   expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save'&&c.payload.technicianId!=='tech-1')).toHaveLength(0);
   const rosterRow=page.locator('.booking-admin-technician-row').filter({hasText:'新技師'});
@@ -396,6 +393,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(newManual.getByText('要移除這位技師，請先停用，再到「停用」清單。')).toBeVisible();
   const manualWrites=host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save');
   expect(manualWrites).toHaveLength(manualWritesBefore+1);
+  expect(manualWrites.at(-1).payload).not.toHaveProperty('sortOrder');
   expect(manualWrites.at(-1).payload.availability).toEqual({workStartTime:'18:00',workEndTime:'02:00',vacationDates:[firstDay,secondDay]});
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
   await manualEdit.click();
@@ -572,7 +570,9 @@ test('snapshot settings and review appear only if there is a booking benefit gra
 test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month horizon, and a shift quota',async({page},info)=>{
  await page.setViewportSize({width:320,height:844});
  const run=String(info.testId),calls=[];
- let data={version:0,canSave:true,policy:{enabled:false,restrictWindows:false,windows:[],maxMonths:null,quotas:[]}};
+ const shifts=[{startTime:'09:00',endTime:'12:00'},{startTime:'19:00',endTime:'02:00'}];
+ const legacy=[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}];
+ let data={version:0,canSave:true,shifts,policy:{enabled:false,restrictWindows:false,windows:[],maxMonths:null,quotas:legacy,shiftQuotas:[]}};
  await page.route('https://**',r=>r.abort());
  await page.route(host.base+'/fixture.js',async route=>{
   const response=await route.fetch();
@@ -585,7 +585,7 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
   if(p.action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:[]}}});
   if(!p.action.startsWith('platform.technician.leave-policy.'))throw Error('unexpected '+p.action);
   calls.push(p);
-  if(p.action.endsWith('.save')){expect(p.version).toBe(data.version);data={version:data.version+1,canSave:true,policy:p.policy};}
+  if(p.action.endsWith('.save')){expect(p.version).toBe(data.version);data={version:data.version+1,canSave:true,shifts,policy:p.policy};}
   await route.fulfill({json:{ok:true,data}});
  });
  await page.goto(host.base+'/admin/?run='+run);
@@ -601,7 +601,7 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await expect(panel.locator('[data-leave-summary]')).toHaveText('未啟用');
  await expect(panel.getByRole('heading',{name:'1. 什麼時候可以自行排休'})).toBeVisible();
  await expect(panel.getByRole('heading',{name:'2. 最多能排到多久以後'})).toBeVisible();
- await expect(panel.getByRole('heading',{name:'3. 某天某時段最多幾位休假'})).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'3. 各上班時段最多幾位休假'})).toBeVisible();
  await panel.evaluate(el=>{el.style.fontSize='175%';});
  const overflow=await panel.evaluate(el=>[...el.querySelectorAll('*')]
   .filter(node=>node.getClientRects().length&&node.scrollWidth>node.clientWidth+2&&node.clientWidth>0)
@@ -616,9 +616,10 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  }
  await panel.getByLabel('最多可排幾個月').fill('2');
  await panel.getByRole('button',{name:'新增時段人數限制'}).click();
- await panel.getByLabel('日期（留空為每日）').fill('2027-02-03');
- await panel.getByLabel('上班時段開始').fill('09:00');
- await panel.getByLabel('上班時段結束').fill('12:00');
+ await expect(panel.locator('[data-leave-legacy]')).toContainText('2027-02-03 09:00–12:00 最多 3 人');
+ await expect(panel.locator('[data-leave-quotas] input[type=date], [data-leave-quotas] input[type=time]')).toHaveCount(0);
+ await expect(panel.getByRole('combobox',{name:'上班時段',exact:true}).locator('option')).toHaveText(['09:00–12:00','19:00–隔日 02:00']);
+ await panel.getByRole('combobox',{name:'上班時段',exact:true}).selectOption('09:00|12:00');
  await panel.getByLabel('最多可休假人數').fill('3');
  expect(await panel.evaluate(el=>{
   const right=el.getBoundingClientRect().right;
@@ -635,6 +636,22 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await end.fill('2027-01-12T11:00');
  await expect(end).not.toHaveAttribute('aria-invalid');
  await panel.getByRole('button',{name:'新增時段人數限制'}).click();
+ const second=panel.getByRole('combobox',{name:'上班時段',exact:true}).last();
+ await expect(second).toHaveValue('19:00|02:00');
+ // A collapsed native select truncates the end of a shift at 320px. Keep the complete selection visible.
+ const titles=panel.locator('[data-leave-quotas] legend');
+ await expect(titles.first()).toContainText('09:00–12:00');
+ await expect(titles.last()).toContainText('19:00–隔日 02:00');
+ await expect(titles.last()).toBeVisible();
+ expect(await titles.evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1&&
+   node.getBoundingClientRect().right<=node.parentElement.getBoundingClientRect().right+1))).toBe(true);
+ await second.selectOption('09:00|12:00');
+ await expect(titles.last()).toContainText('09:00–12:00');
+ await expect(titles.last()).not.toContainText('隔日');
+ await panel.getByLabel('最多可休假人數').last().fill('0');
+ await panel.getByRole('button',{name:'儲存排休設定'}).click();
+ await expect(panel.locator('[data-leave-quotas] [aria-invalid="true"]').first()).toBeFocused();
+ expect(calls).toHaveLength(1);
  await panel.getByRole('button',{name:'移除這個人數限制：人數限制 2'}).press('Enter');
  await expect(panel.getByRole('button',{name:'新增時段人數限制'})).toBeFocused();
  await panel.locator('summary').press('Enter');
@@ -659,7 +676,7 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  const overview=panel.locator('[data-leave-overview]');
  await panel.locator('summary').press('Enter');
  await expect(overview).toBeVisible();
- await expect(overview).toHaveText('開放時段 2 組・最多 2 個月・人數限制 1 筆');
+ await expect(overview).toHaveText('開放時段 2 組・最多 2 個月・人數限制 2 筆');
  for(const width of [320,390]){
   await page.setViewportSize({width,height:844});
   expect(await overview.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBe(true);
@@ -668,13 +685,17 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  expect(calls).toHaveLength(2);
  expect(calls[1]).toMatchObject({version:0,policy:{enabled:true,restrictWindows:true,maxMonths:2,
   windows:['2027-01-03','2027-01-12'].map(day=>({opensAt:day+'T09:00',closesAt:day+'T11:00'})),
-  quotas:[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}]}});
+  quotas:[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}],
+  shiftQuotas:[{startTime:'09:00',endTime:'12:00',maxPeople:3}]}});
+ expect(calls[1].policy.shiftQuotas[0]).not.toHaveProperty('date');
  await panel.getByLabel('啟用技師排休限制').uncheck();
  await panel.getByRole('button',{name:'儲存排休設定'}).click();
  await expect.poll(()=>data.version).toBe(2);
  expect(data.policy.enabled).toBe(false);
  expect(data.policy.windows).toHaveLength(2);
  expect(data.policy.quotas).toHaveLength(1);
+ expect(data.policy.quotas).toEqual(legacy);
+ expect(data.policy.shiftQuotas).toEqual([{startTime:'09:00',endTime:'12:00',maxPeople:3}]);
  await expect(overview).toBeHidden();
  await panel.getByLabel('最多可排幾個月').fill('4');
  await reloadDraft.click();
@@ -786,4 +807,177 @@ test('application review removes a stopped entry in place without changing open 
   await bound.getByRole('button',{name:'移除',exact:true}).click();
   await expect(bound).toHaveCount(0);
   await expect(live).toBeVisible();
+});
+
+async function orderFixture(page,info){
+  const run=String(info.testId),data=fixture(),writes=[];
+  const operatorCapabilities={technicianRoster:true,technicianProfile:true,technicianServices:true};
+  data.operatorCapabilities=operatorCapabilities;
+  data.technicians=['10','停用','37','50'].map((name,i)=>({
+    name,technicianId:'tech-'+(i+1),isActive:name!=='停用',gender:'female',sortOrder:i,updatedAt:version,
+  }));
+  Object.assign(data.settings,{primaryTechnicianId:'tech-1',primaryTechnicianIds:['tech-1']});
+  host.sessions.set(run,data);
+  await page.route('https://**',route=>route.abort());
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace("const config={supabaseUrl:","const config={business:'shop-a',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabaseUrl:");
+    await route.fulfill({response,body});
+  });
+  await page.route(host.base+'/functions/v1/platform-api',route=>route.fulfill({json:{ok:true,data:{technicians:[],applications:[]}}}));
+  await page.route(host.base+'/functions/v1/booking-group-api',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.action!=='admin.booking.resources.technician.reorder')return route.continue();
+    writes.push(body);
+    if(data.fail)return route.fulfill({status:data.fail==='CONFLICT'?409:503,json:{ok:false,error:{code:data.fail,message:'暫時無法儲存'}}});
+    const rows=body.rows.map(([technicianId],sortOrder)=>({technicianId,sortOrder,updatedAt:'2027-01-01T08:00:00.123456Z'}));
+    data.technicians=rows.map(row=>({...data.technicians.find(t=>t.technicianId===row.technicianId),...row}));
+    return route.fulfill({json:{ok:true,data:{rows}}});
+  });
+  const load=async()=>{
+    await page.goto(host.base+'/admin/?run='+run);
+    await expect(page.locator('#adminView')).toBeVisible();
+    await page.evaluate(operatorCapabilities=>window.BusinessWorkspace.apply({
+      business:{slug:'shop-a',name:'合成測試商家'},features:{booking:true},operatorCapabilities,
+    }),operatorCapabilities);
+    await page.locator('#technicianTab').click();
+    await expect(page.locator('#bookingAdminTechnicianList .booking-admin-technician-row')).toHaveCount(3);
+    await expect(page.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();
+  };
+  await load();
+  return {data,writes,load,names:page.locator('#bookingAdminTechnicianList .booking-admin-technician-row-main strong'),
+    handles:page.locator('[data-technician-order-handle]'),
+    save:page.getByRole('button',{name:'儲存排序',exact:true}),reset:page.getByRole('button',{name:'恢復排序',exact:true})};
+}
+
+test('AC499-02/03: drag, keyboard, restore and inactive slots',async({page},info)=>{
+  await page.setViewportSize({width:1280,height:960});
+  const {writes,names,handles,save,reset}=await orderFixture(page,info);
+  await expect(names).toHaveText(['10','37','50']);
+  await expect(handles).toHaveCount(3);
+  await expect(save).toBeHidden();
+  await expect(reset).toBeHidden();
+  await handles.last().dragTo(handles.first());
+  await expect(names).toHaveText(['50','10','37']);
+  await expect(save).toBeVisible();
+  await expect(reset).toBeVisible();
+  await reset.click();
+  await expect(names).toHaveText(['10','37','50']);
+  await expect(save).toBeHidden();
+  await handles.last().press('Home');
+  await expect(handles.first()).toBeFocused();
+  await handles.first().press('End');
+  await expect(names).toHaveText(['10','37','50']);
+  await expect(reset).toBeHidden();
+  await handles.last().press('ArrowUp');
+  await expect(names).toHaveText(['10','50','37']);
+  await handles.nth(1).press('ArrowUp');
+  await expect(names).toHaveText(['50','10','37']);
+  await page.locator('#bookingAdminTechnicianDisabledTab').click();
+  await expect(names).toHaveText(['停用']);
+  await expect(handles).toHaveCount(0);
+  await expect(save).toBeVisible();
+  await page.locator('#bookingAdminTechnicianActiveTab').click();
+  await expect(names).toHaveText(['50','10','37']);
+  expect(writes).toHaveLength(0);
+  await handles.first().dragTo(handles.last());
+  await expect(names).toHaveText(['10','37','50']);
+  await expect(save).toBeHidden();
+  await expect(reset).toBeHidden();
+  expect(writes).toHaveLength(0);
+});
+
+test('AC499-03: full roster retry, selection and reload',async({page},info)=>{
+  const {data,writes,load,names,handles,save,reset}=await orderFixture(page,info);
+  await handles.last().press('Home');
+  await expect(names).toHaveText(['50','10','37']);
+  const exclusive=page.locator('[data-activity-exclusive-choices] input');
+  await expect(exclusive.first()).toBeChecked();
+  await exclusive.nth(1).check();
+  data.fail='SERVICE_ERROR';
+  await save.click();
+  await expect(page.locator('#bookingAdminTechnicianOrderStatus')).toContainText('重試');
+  await expect(save).toBeEnabled();
+  await expect(names).toHaveText(['50','10','37']);
+  expect(writes).toHaveLength(1);
+  data.fail=null;
+  await save.click();
+  await expect(save).toBeHidden();
+  await expect(reset).toBeHidden();
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[1]).toMatchObject({business:'shop-a',requestId:expect.any(String),
+    rows:['tech-4','tech-2','tech-1','tech-3'].map(id=>[id,version])});
+  await expect(exclusive.first()).not.toBeChecked();
+  await expect(exclusive.nth(1)).toBeChecked();
+  await expect(exclusive.last()).toBeChecked();
+  await load();
+  await expect(names).toHaveText(['50','10','37']);
+  await expect(exclusive.nth(1)).toBeChecked();
+  await expect(exclusive.last()).not.toBeChecked();
+  await expect(page.locator('.booking-admin-technician-row').filter({hasText:'10'}).locator('[data-booking-admin-action="disable-technician"]')).toBeDisabled();
+});
+
+test('AC499-04: 320px tap alternative, changed roster, version conflict and revocation',async({page},info)=>{
+  await page.setViewportSize({width:320,height:844});
+  const {data,writes,names,handles,save,reset}=await orderFixture(page,info);
+  await expect(handles).toHaveCount(3);
+  expect(await handles.first().evaluate(el=>Math.min(el.offsetHeight,el.offsetWidth))).toBeGreaterThanOrEqual(44);
+  await handles.last().click();
+  await page.getByRole('button',{name:'上移',exact:true}).click();
+  await expect(names).toHaveText(['10','50','37']);
+  expect(await page.locator('#bookingAdminTechnicianList').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  data.technicians.push({technicianId:'tech-5',name:'68',isActive:true,gender:'male',sortOrder:68,updatedAt:version});
+  await page.locator('#bookingAdminResourceRefreshButton').click();
+  await expect(names).toHaveText(['10','37','50','68']);
+  await expect(save).toBeHidden();
+  await handles.last().press('Home');
+  data.fail='CONFLICT';
+  await save.click();
+  await expect(names).toHaveText(['10','37','50','68']);
+  await expect(reset).toBeHidden();
+  await handles.last().press('ArrowUp');
+  await expect(save).toBeVisible();
+  await page.evaluate(()=>window.BusinessWorkspace.apply({
+    business:{slug:'shop-a',name:'合成測試商家'},features:{booking:true},
+    operatorCapabilities:{technicianRoster:false,technicianProfile:true},
+  }));
+  await expect(handles).toHaveCount(0);
+  await expect(save).toBeHidden();
+  await expect(reset).toBeHidden();
+  expect(writes).toHaveLength(1);
+});
+
+test.describe('AC499-02 touch reorder',()=>{
+  test.use({hasTouch:true,viewport:{width:768,height:1024},colorScheme:'dark'});
+  test('horizontal and cancelled gestures keep order, vertical touch drag moves only a row',async({page},info)=>{
+    const {names,handles,writes,save}=await orderFixture(page,info);
+    await expect(handles).toHaveCount(3);
+    await page.locator('#bookingAdminTechnicianList').evaluate(el=>el.scrollIntoView({block:'center'}));
+    const client=await page.context().newCDPSession(page);
+    const gesture=async(mode)=>{
+      const start=await handles.last().boundingBox();
+      const end=await handles.first().boundingBox();
+      const x=start.x+start.width/2,y=start.y+start.height/2;
+      const dx=mode==='horizontal'?80:0,dy=mode==='horizontal'?0:end.y+end.height/2-y;
+      for(let step=0;step<=6;step++){
+        await client.send('Input.dispatchTouchEvent',{type:step?'touchMove':'touchStart',
+          touchPoints:[{x:x+dx*step/6,y:y+dy*step/6,id:1}]});
+      }
+      await client.send('Input.dispatchTouchEvent',{type:mode==='cancel'?'touchCancel':'touchEnd',touchPoints:[]});
+    };
+    try{
+      for(const mode of ['horizontal','cancel']){
+        await gesture(mode);
+        await expect(names).toHaveText(['10','37','50']);
+        await expect(save).toBeHidden();
+        await expect(handles.last()).toHaveAttribute('aria-expanded','false');
+      }
+      await gesture('reorder');
+      await expect(names).toHaveText(['50','10','37']);
+      await expect(save).toBeVisible();
+      await expect(page.locator('#bookingAdminTechnicianModal')).toBeHidden();
+      expect(writes).toHaveLength(0);
+    }finally{await client.detach();}
+  });
 });

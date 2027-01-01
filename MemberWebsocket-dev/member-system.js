@@ -513,6 +513,8 @@
     // Like the booking client, let the widget share monthly reads within one
     // binding only. The wire payload has no month or feature-grant revision.
     if (action === 'user.member.monthly-tier-benefits') return sendRequest(config, clientType, idToken, action, payload);
+    // The usage view owns in-flight pages, including reselects after a grant change.
+    if (action === 'admin.member-records.list' && payload.usagePage) return sendRequest(config, clientType, idToken, action, payload);
     const endpoint = requestEndpoint(config, clientType, action);
     const business = window.BusinessContext?.slug || config.business || '';
     const key = JSON.stringify([endpoint, config.supabasePublishableKey, business, window.BusinessContext?.generation || 0, clientType, idToken, action, payload]);
@@ -621,6 +623,8 @@
           const error = clientError(data && data.error && data.error.code || 'API_ERROR', data && data.error && data.error.message || '資料服務拒絕此請求。');
           error.status = Number(data && data.status || fetched.response.status || 0);
           error.details = data && data.error && data.error.details || null;
+          if (error.code === 'TENANT_NOT_STARTED' && error.status === 403 && clientType !== 'admin' &&
+              startingSession && startingSession.idToken === idToken) window.BusinessContext?.suspendWindow?.(config);
           if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(error.code)) {
             const current = sessions.get(clientType);
             const currentScope = current && JSON.stringify([current.config.supabaseUrl, current.config.supabaseFunctionUrl,
@@ -823,6 +827,9 @@
           if (typeof current.revision !== 'string' || current.revision.length > 120) throw Error('INVALID_SYNC_REVISION');
           const observedDeadline = sessionDataDeadlines.get(active);
           if (observedDeadline?.at <= Date.now()) deadlineRefreshPending = true;
+          // Do not acknowledge recovery until the authenticated projection
+          // completes, even if public discovery succeeds on the first attempt.
+          if (clientType !== 'admin' && window.BusinessContext?.awaitingStart) revision = undefined;
           const changed = revision !== current.revision || resumed || dataDay !== taipeiDay() || deadlineRefreshPending
             || (clientType === 'member' && config.grantedFeatures?.membership === false);
           if (changed) {

@@ -162,3 +162,29 @@ test('AC-TECH-BOOKING-SYNC: failed availability refresh does not acknowledge the
     assert.equal(attempts.length, 3, 'accepted revision must not trigger unnecessary rebuilds');
   } finally { stop(); }
 });
+
+for (const kind of ['member','booking']) {
+  test(`AC-493-08 ${kind}: retry the first failed same-revision projection after opening`, async () => {
+    const h = await businessSyncHarness(kind);
+    let refreshes = 0;
+    const context = h.window.BusinessContext = {
+      awaitingStart: false,
+      async refresh() { this.awaitingStart = false; },
+    };
+    const stop = h.subscribe(h.config, async () => {
+      if (++refreshes === 2) throw Error('SYNTHETIC_INCOMPLETE_REFRESH');
+    });
+    try {
+      await h.tick();
+      assert.equal(refreshes, 1);
+      context.awaitingStart = true;
+      h.emit('online'); await h.tick();
+      assert.equal(refreshes, 2);
+      assert.equal(context.awaitingStart, false);
+      await h.tick(60000);
+      assert.equal(refreshes, 3);
+      await h.tick(60000);
+      assert.equal(refreshes, 3);
+    } finally { stop(); }
+  });
+}

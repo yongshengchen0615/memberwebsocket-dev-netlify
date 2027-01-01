@@ -20,10 +20,11 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => new Promise(resolve=>server.close(resolve)));
 
-for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'points-live', 'closed-technicians', 'closed-technicians-revoke', 'prepare-technicians', 'forged-preparation', 'closed-features', 'closed-all-tiers', 'prepare-features', 'forged-features']) {
+for (const feature of ['technician-order', 'points', 'events', 'calendar', 'none', 'membership', 'points-live', 'closed-technicians', 'closed-technicians-revoke', 'prepare-technicians', 'forged-preparation', 'closed-features', 'closed-all-tiers', 'prepare-features', 'forged-features']) {
   test('AC-ROOT-SNAPSHOT-001: workbench snapshot eligibility with only '+feature, async ({page}) => {
     const business = 'native-snapshot-parity';
     const features = {booking:true, membership:false, points:false, events:false, calendar:false,frontdesk:feature==='points'};
+    const sorting=feature==='technician-order';
     const live = feature === 'points-live';
     const prep = feature === 'prepare-technicians';
     const prepFeatures = feature === 'prepare-features';
@@ -33,6 +34,7 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
     const revokeDraft=feature==='closed-technicians-revoke';
     const closedTechnicians = feature === 'closed-technicians' || revokeDraft || prep || mismatch;
     if (closedTechnicians) features.technician=false;
+    else if(sorting)features.technician=true;
     else if (!closedFeatures && feature !== 'none') features[live?'points':feature] = true;
     let revision = '1';
     let forwardingAvailable=2;
@@ -40,6 +42,12 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
     let workStartTime='09:00';
     let resourceSettings={updatedAt:'2026-12-01T00:00:00Z',maxPartySize:2,primaryTechnicianId:'',requirePrimaryTechnician:false,allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:true};
     const liveTechnician={technicianId:'cccccccc-cccc-4ccc-accc-cccccccccccc',name:'原有技師',gender:'female',sortOrder:2,isActive:true,allowedServiceIds:[],updatedAt:'2026-12-01T00:00:00Z'};
+    if(feature==='closed-technicians'||prep){
+      liveTechnician.sortOrder=9999;
+      draftRow={...draftRow,sortOrder:9999,pendingOrdinal:1};
+    }
+    let ordered=['10','37','50'].map((name,i)=>({...liveTechnician,name,sortOrder:i,
+      technicianId:'cccccccc-cccc-4ccc-accc-ccccccccccc'+i}));
     if (live||revokeDraft) await page.clock.install();
     const seen = [];
     await page.route(/^https:\/\//,route=>route.abort());
@@ -79,6 +87,13 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
         role:'總管理員',features,...(feature==='closed-all-tiers'?{entitlements:{membershipTierEnabled:false,membershipTiers:[]}}:{}),configurableFeatures:{booking:true,membership:feature!=='closed-all-tiers',points:true,events:true,eventDefinitions:true,activityDefinitions:true},memberPage:{page:1,pageSize:100,total:0,totalPages:1},syncRevision:revision,stats:{todayEntryCount:revision==='1'?7:9},
         bookingSummary:{pendingCount:revision==='1'?2:4,confirmedCount:revision==='1'?6:8,accessibleReceiptPendingCount:feature==='none'||closedTechnicians?0:3},
         members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[],...(live?{merchantUsage:{expiresAt:null,forwardingQuota:{unlimited:false,available:forwardingAvailable,reserved:0}}}:{})});
+      if(sorting&&body.action==='admin.booking.resources.bootstrap')return ok({settings:resourceSettings,technicians:ordered,services:[]});
+      if(sorting&&body.action==='platform.technician.get')return ok({applications:[],technicians:[]});
+      if(sorting&&body.action==='admin.booking.resources.technician.reorder'){
+        expect(body.rows).toEqual([ordered[2],ordered[0],ordered[1]].map(row=>[row.technicianId,row.updatedAt]));
+        ordered=body.rows.map(([id],sortOrder)=>({...ordered.find(row=>row.technicianId===id),sortOrder,updatedAt:'2027-01-01T01:00:00.452901Z'}));
+        return ok({rows:ordered.map(({technicianId,sortOrder,updatedAt})=>({technicianId,sortOrder,updatedAt}))});
+      }
       if(body.action==='admin.booking.manage.bootstrap'||body.action==='admin.booking.resources.bootstrap')
         return ok({services:(closedTechnicians||closedFeatures)?[{serviceId:'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',name:'合成項目',isActive:true}]:[],technicians:body.action==='admin.booking.resources.bootstrap'&&(closedTechnicians||closedFeatures)?[...(draftRow?[draftRow]:[]),liveTechnician]:[],config:{},settings:body.action==='admin.booking.resources.bootstrap'?resourceSettings:{},bookings:[]});
       if(body.action==='admin.booking.resources.settings.save'){
@@ -86,7 +101,7 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
         return ok({settings:resourceSettings});
       }
       if(body.action==='admin.booking.resources.technician.save'){
-        draftRow={technicianId:body.technicianId,name:body.name,gender:body.gender,sortOrder:body.sortOrder,isActive:body.isActive,allowedServiceIds:body.allowedServiceIds,pendingActivation:true,updatedAt:'2026-12-02T00:00:00Z'};
+        draftRow={...draftRow,technicianId:body.technicianId,name:body.name,gender:body.gender,sortOrder:body.sortOrder,isActive:body.isActive,allowedServiceIds:body.allowedServiceIds,pendingActivation:true,updatedAt:'2026-12-02T00:00:00Z'};
         return ok({technician:draftRow});
       }
       if(body.action==='admin.booking.resources.technician.discard-draft'){
@@ -119,6 +134,31 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
       return;
     }
     await expect(page.locator('#adminView')).toBeVisible();
+    if(sorting){
+      const names=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row-main strong'),handles=page.locator('[data-technician-order-handle]');
+      const save=page.getByRole('button',{name:'儲存排序'});
+      const reset=page.getByRole('button',{name:'恢復排序'});
+      const writes=()=>seen.filter(body=>body.action==='admin.booking.resources.technician.reorder');
+      await page.locator('#technicianTab').click();
+      await expect(names).toHaveText(['10','37','50']);
+      await expect(handles).toHaveCount(3);
+      await handles.last().dragTo(handles.first());
+      await expect(names).toHaveText(['50','10','37']);
+      await reset.click();
+      await expect(names).toHaveText(['10','37','50']);
+      await expect(save).toBeHidden();
+      await handles.last().dragTo(handles.first());
+      expect(writes()).toHaveLength(0);
+      await save.click();
+      await expect(save).toBeHidden();
+      await expect(reset).toBeHidden();
+      expect(writes()).toHaveLength(1);
+      await page.reload();
+      await page.locator('#technicianTab').click();
+      await expect(names).toHaveText(['50','10','37']);
+      expect(writes()).toHaveLength(1);
+      return;
+    }
     const frontdeskEntry=page.locator('[data-frontdesk-settings-entry]');
     // 12/22 clarified that the real root retains all merchant management
     // entries. Disabled storefront modules are visible as disabled status,
@@ -179,12 +219,29 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
       if(prep) {
         await expect(schedule).toBeVisible();
         await expect(page.locator('[data-technician-leave-policy]')).toBeVisible();
+        await schedule.click();
+        const panel=page.locator('[data-root-technician-scheduling]');
+        const select=panel.locator(':scope > label > select');
+        await select.selectOption(draftRow.technicianId);
+        await panel.locator('[data-closed-edit-profile]').click();
+        await page.locator('#bookingAdminTechnicianName').fill('合成班表技師');
+        page.once('dialog',dialog=>dialog.accept());
+        await page.locator('#bookingAdminSaveTechnicianButton').click();
+        await expect(panel.locator('[data-load-status]')).toContainText('已預存技師設定');
+        const writes=seen.filter(x=>x.action==='admin.booking.resources.technician.save');
+        expect(writes).toHaveLength(1);
+        expect(writes[0]).toMatchObject({technicianId:draftRow.technicianId,sortOrder:9999,name:'合成班表技師'});
+        expect(writes[0]).not.toHaveProperty('pendingOrdinal');
+        await expect(select.locator('option')).toHaveText(['請選擇技師','原有技師','合成班表技師（預存）']);
       } else {
         await expect(schedule).toBeHidden();
         await expect(page.locator('#bookingAdminTechniciansSubtab')).toBeVisible();
         await page.locator('#bookingAdminTechniciansSubtab').click();
         const edit=page.getByRole('button',{name:'修改技師 合成預存技師'});
         await expect(edit).toBeVisible();
+        const rosterNames=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row-main strong');
+        if(!revokeDraft)await expect(rosterNames).toHaveText(['原有技師','合成預存技師']);
+        await expect(page.locator('[data-technician-order-handle]')).toHaveCount(0);
         await expect(page.locator('[data-booking-admin-action="disable-technician"]')).toHaveCount(0);
         const rules=page.locator('#bookingAdminPartySizeForm');
         await expect(rules).toBeVisible();
@@ -218,6 +275,9 @@ for (const feature of ['points', 'events', 'calendar', 'none', 'membership', 'po
         const writes=seen.filter(x=>x.action==='admin.booking.resources.technician.save');
         expect(writes).toHaveLength(1);
         expect(writes[0]).toMatchObject({technicianId:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',expectedUpdatedAt:'2026-12-01T00:00:00Z',name:'合成技師改名'});
+        expect(writes[0].sortOrder).toBe(9999);
+        expect(writes[0]).not.toHaveProperty('pendingOrdinal');
+        await expect(rosterNames).toHaveText(['原有技師','合成技師改名']);
         expect(seen.some(x=>x.action==='platform.technician.roster.update')).toBe(false);
         await page.getByRole('button',{name:'修改技師 合成技師改名'}).click();
         const availability=page.locator('#bookingAdminTechnicianAvailability');

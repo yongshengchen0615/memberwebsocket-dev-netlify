@@ -803,6 +803,55 @@ async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserId
 }
 
 
+// Only the usage workspace opts into this read. Keep the existing 360 and
+// older clients' single-member contract separate from the shop-wide timeline.
+async function adminMemberUsagePage(supabase: SupabaseClient, body: Json, features: Record<string,boolean> | undefined): Promise<Json> {
+  if (features?.membership !== true) throw new ApiError(403,"FEATURE_DISABLED","此商家尚未開通會員卡。");
+  const invalid = () => new ApiError(400,"INVALID_USAGE_PAGE","使用紀錄篩選或頁次不正確，請重新查詢。");
+  const {lineUserId} = body;
+  if (lineUserId !== undefined && (typeof lineUserId !== "string" || !/^U[0-9a-f]{32}$/.test(lineUserId))) throw invalid();
+  const page = body.usagePage as Json;
+  if (!page || typeof page !== "object" || Array.isArray(page) ||
+      Object.keys(page).some(k=>!["filter","subfilter","cursor"].includes(k))) throw invalid();
+  const {filter,subfilter,cursor} = page;
+  const filters:Record<string,string[]> = {
+    all:[],presence:["online","offline"],calendar:["event","holiday"],
+    pointCards:["grant","earn","redeem","booking_reward","calendar_bonus","adjustment","transfer_in","transfer_out","point_ticket"],
+    eventTickets:["coupon","lottery","referral","membership_join"],
+    bookings:["pending","confirmed","cancellation_requested","cancelled","completed","rejected","no_show"],
+  };
+  if (typeof filter!=="string" || !Object.hasOwn(filters,filter) || typeof subfilter!=="string" ||
+      (subfilter!=="all" && (filter==="all" || (subfilter!=="other" && !filters[filter].includes(subfilter))))) throw invalid();
+
+  let before = null;
+  if (cursor !== undefined) {
+    if (typeof cursor !== "string" || cursor.length > 512) throw invalid();
+    try { before = JSON.parse(cursor); } catch { throw invalid(); }
+    if (!Array.isArray(before) || before.length!==4 || typeof before[0]!=="string" ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(before[0]) || !Number.isFinite(Date.parse(before[0])) ||
+        new Date(before[0]).toISOString().slice(0,19)!==before[0].slice(0,19) ||
+        !Number.isInteger(before[1]) || before[1]<1 || before[1]>6 ||
+        typeof before[2]!=="string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(before[2]) ||
+        typeof before[3]!=="string" || !before[3] || before[3].length>120) throw invalid();
+  }
+  // Both callers already hold a service client bound to the verified schema.
+  // Never choose a schema, feature grant or page size from the request.
+  const {data,error} = await supabase.rpc("member_usage_page", {
+    p_line_user_id:lineUserId??null,p_filter:filter,p_subfilter:subfilter,p_before:before,
+    p_features:{points:features.points===true,events:features.events===true,calendar:features.calendar===true,booking:features.booking===true},
+  });
+  const unavailable = () => new ApiError(503,"USAGE_UNAVAILABLE","使用紀錄暫時無法載入，請重試。");
+  if (error || !Array.isArray(data?.items) || data.items.length>20) throw unavailable();
+  const records:Record<string,Json[]> = {};
+  for (const [pageOrder,row] of data.items.entries()) {
+    const bucket=row?.recordCategory;
+    if (typeof bucket!=="string" || bucket==="all" || !Object.hasOwn(filters,bucket) || !row.recordId) throw unavailable();
+    (records[bucket]??=[]).push({...row,pageOrder});
+  }
+  // Keep PostgreSQL's microseconds intact. Date.toISOString() loses ties.
+  return {records,nextCursor:data.next ? JSON.stringify(data.next) : null,calendarTracking:"linked_records_only"};
+}
+
 async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, nativeFeatures?: Record<string,boolean>): Promise<Json> {
   const lookup = supabase.from("members")
     .select("id,line_user_id,display_name,member_code,is_test_account")
@@ -3073,6 +3122,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return await memberPresenceForLineUserIds(supabase,lineUserIds);
   }
   if (action === "admin.member-records.list") {
+    if (body.usagePage !== undefined) return await adminMemberUsagePage(supabase,body,businessContext()?.features);
     return await adminMemberRecords(supabase,requireText(body.lineUserId,"會員識別",120));
   }
   if (action === "admin.member.remove") {
@@ -3635,6 +3685,8 @@ async function readNativeAdminMemberWorkspace(supabase:SupabaseClient,action:str
         asText(body.memberQuery,100),'real',undefined,true);
     if(action==='admin.members.presence.list')
       return await memberPresenceForLineUserIds(supabase,body.lineUserIds as string[],true);
+    if(action==='admin.member-records.list' && body.usagePage!==undefined)
+      return await adminMemberUsagePage(supabase,body,features);
     if(action==='admin.member-records.list')
       return await adminMemberRecords(supabase,requireText(body.lineUserId,'會員識別',120),features);
     throw new ApiError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');

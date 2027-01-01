@@ -19,7 +19,7 @@ import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { normalizePortalIdlePolicy } from './portal-idle-policy.mjs';
 import { verifyPortalIdle } from './portal-idle-session.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
-import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
+import { assertTenantIdentity, normalizeAccessWindow } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
 import { isTechnicianAdminAction, technicianAdmin } from './technician-admin.mjs';
 import { technicianDatabaseError, technicianSetupInput } from './technician-handler.mjs';
@@ -193,7 +193,7 @@ const SQL_ERRORS = {
   CONFIRMATION_MISMATCH:[400,'會員編號不符，尚未開始移除。'],
   REMOVAL_STORAGE_PENDING:[503,'會員已停用，私人檔案尚未清除，請重試移除。'],
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
-  PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
+  PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_NOT_STARTED:[403,'此商家尚未到使用開始時間。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   FEATURE_DISABLED:[403,'這次結算所需的會員或票券功能尚未開通。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
   RELAY_CONFIG_CONFLICT:[409,'聊天室或轉傳額度已有變動，請重新載入再儲存。'],
@@ -305,6 +305,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         if(!result.data)throw new PlatformError(404,'BUSINESS_NOT_FOUND','找不到商家入口。');
         const tenant=publicTenant(result.data);
+        if(tenant.notStarted)throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if(tenant.expired)throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
@@ -387,6 +388,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readTechnicianReview=body.action==='platform.technician.get'&&body.includeReviewServices===true;
         const readTechnicianLine=body.action==='platform.technician.get'&&!readTechnicianReview;
         const writeTechnicianLine=body.action==='platform.technician.settings.save';
+        const writeRosterOrder=body.action==='admin.booking.resources.technician.reorder';
         const writeRosterProfile=body.action==='admin.booking.resources.technician.save';
         const discardRosterProfile=body.action==='admin.booking.resources.technician.discard-draft';
         const writeTechnicianLifecycle=['platform.technician.roster.unlink','platform.technician.roster.remove','platform.technician.roster.remove-review'].includes(body.action);
@@ -394,6 +396,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readTechnician=readTechnicianLine||['platform.technician.leave-policy.get','platform.technician.availability.get'].includes(body.action);
         const discardTechnicianVacation=body.action==='platform.technician.availability.vacation.discard-draft';
         const writeTechnician=discardTechnicianVacation||writeTechnicianLine||writeTechnicianLifecycle||writeTechnicianReview||['platform.technician.leave-policy.save','platform.technician.availability.schedule.save',
+          'platform.technician.availability.parameters.save','platform.technician.availability.vacation.grant',
           'platform.technician.availability.vacation.add','platform.technician.availability.vacation.save',
           'platform.technician.availability.vacation.remove','platform.technician.availability.vacation.month-confirm'].includes(body.action);
         const ticketRules=new Map([
@@ -459,8 +462,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||readProxy||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readSentRooms||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readJoinTechnicians||readMembershipRewards||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||writeProxy||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingNoShowRestore||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeJoinTechnicians||writeMembershipRewards||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(readBookingReceiptList||readBookingReceiptUrl||readBookingReceiptOptions||readBookingCompletionPreview||readPhoneSlots||readProxy||bookingEditList||bookingServiceRead||bookingTechnicianRead||readRecordDetail||readCompletedCorrection||readBookingBenefits||readStatusRecords||readSentRooms||readCancellationRecords||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readNoticePresets||readMembershipRewards||readJoinTechnicians||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.sync.status','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writeBookingReceiptRegister||writeBookingReceiptDismiss||writePhoneRegistration||writeProxy||bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeCompletedCorrection||writeBookingBenefits||writeBookingCancel||writeBookingNoShow||writeBookingNoShowRestore||writeBookingComplete||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeMembershipRewards||writeJoinTechnicians||writeGrantPreset||writeRosterOrder||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -512,7 +515,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const [revision,relayDeliveryRevision,merchantUsage]=await Promise.all([
             readNativeSyncRevision(tenant),
             rootRelayMarker(),
-            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}),
+            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,startsAt:tenant.startsAt,expiresAt:tenant.expiresAt}),
           ]);
           return json({ok:true,data:{revision,...(relayDeliveryRevision?{relayDeliveryRevision}:{}),...(merchantUsage===null?{}:{merchantUsage})}});
         }
@@ -842,7 +845,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return json({ok:true,data});
           }
           if(readPhoneSlots||writePhoneRegistration){
-            const fields=new Set(['action','business','surface','workbenchSession','bookingDate','expectedPrices',
+            const fields=new Set(['action','business','surface','workbenchSession','bookingDate','expectedPrices','pricePublishing',
               'items','participants','contactSalutation',
               ...(writePhoneRegistration?['requestId','startTime','contactSurname','contactPhone','adminNote']:[])]);
             const plain=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
@@ -852,7 +855,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               items.every(item=>plain(item,itemFields)&&typeof item.serviceId==='string'&&uuid.test(item.serviceId)&&
                 item.serviceId.toLowerCase()!=='00000000-0000-4000-8000-000000000010'&&item.quantity===1)&&
               new Set(items.map(item=>item.serviceId.toLowerCase())).size===items.length;
-            if(!validBookingCopyDate(body.bookingDate)||Object.keys(body).some(key=>!fields.has(key)))
+            if(!validBookingCopyDate(body.bookingDate)||Object.keys(body).some(key=>!fields.has(key))||
+              (body.pricePublishing!==undefined&&body.pricePublishing!==true))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認登記預約的日期及項目。');
             if(tenant.features?.booking!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
@@ -870,8 +874,20 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 throw new PlatformError(400,'INVALID_BOOKING_ITEMS','請確認服務項目與數量。');
               Object.assign(input,{items:body.items});
             }
-            if(body.expectedPrices!==undefined){
-              try{bookingPriceOptions({expectedPrices:body.expectedPrices});}
+            if(body.pricePublishing===true||body.expectedPrices!==undefined){
+              // The browser marker carries no authority. Require one quote per
+              // selected service, even when it appears in several participants.
+              try{
+                bookingPriceOptions({expectedPrices:body.expectedPrices});
+                if(body.pricePublishing===true){
+                  const selected=input.items??input.participants.flatMap(person=>person.items);
+                  const ids=new Set(selected.map(item=>item.serviceId.toLowerCase()));
+                  if(!Array.isArray(body.expectedPrices)||body.expectedPrices.length!==ids.size||
+                    !body.expectedPrices.every(row=>plain(row,['serviceId','priceVersion','priceAmount'])&&
+                      typeof row.priceVersion==='string'&&typeof row.serviceId==='string'&&ids.delete(row.serviceId.toLowerCase())))
+                    throw new Error('INVALID_BOOKING_PRICE_QUOTE');
+                }
+              }
               catch{throw new PlatformError(400,'INVALID_BOOKING_PRICE_QUOTE','服務價格資料不正確，請重新整理。');}
               Object.assign(input,{expectedPrices:body.expectedPrices});
             }
@@ -1111,7 +1127,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法確認會員工作台資料。');
             const directory=body.action==='admin.members.list';
             const presence=body.action==='admin.members.presence.list';
-            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:presence?['lineUserIds']:['lineUserId'];
+            const page=!directory&&!presence&&body.usagePage!==undefined;
+            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:presence?['lineUserIds']:
+              page?['lineUserId','usagePage']:['lineUserId'];
             const allowed=new Set(['action','business','surface','workbenchSession',...fields]);
             if(Object.keys(body).some(key=>!allowed.has(key)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員查詢條件不正確。');
@@ -1126,7 +1144,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               if(!Array.isArray(input.lineUserIds)||input.lineUserIds.length>100||
                 input.lineUserIds.some(id=>typeof id!=='string'||!/^U[0-9a-f]{32}$/.test(id)))
                 throw new PlatformError(400,'PLATFORM_INVALID_INPUT','一次最多查詢 100 位會員上線狀態。');
-            }else if(typeof input.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(input.lineUserId)){
+            }else if((!page||input.lineUserId!==undefined)&&(typeof input.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(input.lineUserId))){
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員識別不正確。');
             }
             const data=await readNativeMemberWorkspace(tenant,body.action,input);
@@ -1141,6 +1159,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
             if(live.features?.membership!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            if(page&&['points','events','booking','calendar'].some(k=>live.features[k]!==tenant.features[k]))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','商家功能已調整，請重新載入使用紀錄。');
             return json({ok:true,data:businessResponse(data,live,body.action)});
           }
           const verifyMemberGrantNotice=async(required)=>{
@@ -1393,6 +1413,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(result.error)throw databaseError(result.error);
             return json({ok:true,data:result.data});
           }
+          if(writeRosterOrder){
+            if(tenant.features?.booking!==true||tenant.features?.technician===false)
+              throw new PlatformError(403,'FEATURE_DISABLED','此商家的技師功能尚未開通。');
+            const result=await db.rpc('platform_root_reorder_technicians',{
+              p_slug:tenant.business,p_session_hash:digest,p_input:{requestId:body.requestId,rows:body.rows},
+            });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
+          }
           if(writeRosterProfile){
             const {technicianId,expectedUpdatedAt,isActive,name,sortOrder,gender,allowedServiceIds,requestId}=body;
             const lifecycleOnly=body.lifecycleOnly===true;
@@ -1403,14 +1432,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             const input={technicianId:technicianId??null,expectedUpdatedAt:expectedUpdatedAt??null,isActive,lifecycleOnly};
             if(!lifecycleOnly){
               if(typeof name!=='string'||!name.trim()||name.trim().length>80||/[\u0000-\u001f\u007f]/.test(name)||
-                 !['male','female'].includes(gender)||!Number.isSafeInteger(sortOrder)||sortOrder<0||sortOrder>9999||
+                 !['male','female'].includes(gender)||((technicianId!=null||sortOrder!==undefined)&&(!Number.isSafeInteger(sortOrder)||sortOrder<0||sortOrder>9999))||
                  !Array.isArray(allowedServiceIds)||allowedServiceIds.length>200||allowedServiceIds.some(id=>!uuid.test(id||''))||
                  !uuid.test(requestId||''))
-                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認技師名稱、性別、排序或服務項目。');
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認技師名稱、性別或服務項目。');
               const operating=tenant.features?.booking===true&&tenant.features?.technician!==false;
               const availability=operating&&body.availability!==undefined?technicianSetupInput(body.availability,Boolean(technicianId)):undefined;
               if (availability===null) throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請檢查上班時間與休假日期。');
-              Object.assign(input,{requestId,profile:{name:name.trim(),gender,sortOrder,active:isActive,serviceIds:allowedServiceIds,
+              Object.assign(input,{requestId,profile:{name:name.trim(),gender,...(sortOrder===undefined?{}:{sortOrder}),active:isActive,serviceIds:allowedServiceIds,
                 ...(availability?{availability}:{})}});
               input.hash=await payloadHash(input);
             }
@@ -1548,7 +1577,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           }
           if(readTechnician||writeTechnician){
             const technicianOps={
-              'platform_admin_technician_availability':['get','schedule.save','vacation.add','vacation.save','vacation.remove','vacation.month-confirm'],
+              'platform_admin_technician_availability':['get','schedule.save','parameters.save','vacation.grant','vacation.add','vacation.save','vacation.remove','vacation.month-confirm'],
             };
             let reviewNotice;
             const bridge={rpc:async(name,args)=>{
@@ -1779,7 +1808,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               f?.points===true?points('admin.pointcards.list',{}).then(nativePointsDto):{},
               f?.events===true?offers('admin.event-tickets.list'):{},
               f?.calendar===true?offers('admin.calendar-items.list'):{},
-              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
+              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,startsAt:tenant.startsAt,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
             ]);
             if(mayReadPoints||mayReadBooking){
               const confirmed=await db.rpc('platform_root_merchant_workbench_session',{
@@ -1798,6 +1827,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 f?.membership===true&&f?.booking===true){
               data.operatorCapabilities={...data.operatorCapabilities,
                 membershipSettings:{...data.operatorCapabilities?.membershipSettings,joinTechnicians:true}};
+            }
+            if(tenant.settingsOnly!==true&&tenant.features?.booking===true&&tenant.features.technician!==false){
+              data.operatorCapabilities={...data.operatorCapabilities,technicianParameters:true};
             }
             if(membershipRewardsEnabled&&tenant.settingsOnly!==true&&tenant.features?.membership===true&&f?.membership===true){
               data.operatorCapabilities={...data.operatorCapabilities,
@@ -1970,6 +2002,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
         scopedMerchantId=business.id;scopedBusiness=business;scopedIdlePolicy=context.data.portal_idle_policy??null;
+        if (business.notStarted) throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
         // A forged request body cannot select a Channel or grant an owner ID.
@@ -2175,6 +2208,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const tenant=publicTenant(row);
         if(settings.owner&&settings.permissions.memberLineSettings===true)return tenant;
         const limited={id:tenant.id,name:tenant.name,slug:tenant.slug,status:tenant.status,expired:tenant.expired,
+          ...(tenant.startsAt?{startsAt:tenant.startsAt,expiresAt:tenant.expiresAt,createdAt:tenant.createdAt,expiryMode:tenant.expiryMode,notStarted:tenant.notStarted}:{}),
           version:tenant.version,...(settings.permissions.clientPageTitle===true?{
             siteTitle:tenant.siteTitle,clientVersionVisibility:tenant.clientVersionVisibility,
             ...(tenant.clientVersionVisibility?{clientVersionFeatures:CLIENT_VERSION_SURFACES.filter(feature=>tenant.features?.[feature]===true)}:{}),
@@ -2232,7 +2266,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(scoped.error)throw databaseError(scoped.error);
         if(!scoped.data)throw new PlatformError(404,'BUSINESS_NOT_FOUND','商家不存在。');
         const selected=publicTenant(scoped.data);
-        if(selected.status!=='active'||selected.expired)
+        if(selected.status!=='active'||selected.notStarted||selected.expired)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家已停用或使用期限已到。');
         const issuedAt=new Date(identity.issuedAtMs).toISOString();
         const tenantId=selected.id;
@@ -2684,6 +2718,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
            'platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-roster.save',
            'platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get',
            'platform.root.merchant-entry.technician-schedule.schedule.save','platform.root.merchant-entry.technician-schedule.vacation.save',
+           'platform.root.merchant-entry.technician-schedule.parameters.save','platform.root.merchant-entry.technician-schedule.vacation.grant',
            'platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.frontdesk-share.save'].includes(body.action)) {
         // Root settings use only platform-verified LINE. Do not add these
         // to applicantAction or accept actor/tenant IDs from the caller.
@@ -2924,7 +2959,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const params={...base};
           if(body.action.endsWith('.save')){
             const profile=body.profile, editing=body.technicianId!=null;
-            const keys=['name','gender','sortOrder','active','serviceIds'];
+            const keys=['name','gender','active','serviceIds'];
+            if(editing||profile?.sortOrder!==undefined)keys.push('sortOrder');
             if(!uuid.test(body.requestId||'')||!profile||typeof profile!=='object'||Array.isArray(profile)
               ||Object.keys(profile).length!==keys.length||!keys.every(k=>Object.hasOwn(profile,k))
               ||(editing&&(!uuid.test(body.technicianId)||typeof body.expectedUpdatedAt!=='string'
@@ -2961,13 +2997,24 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(typeof body.expectedVersion!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersion))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入技師的班表或休假。');
             params.p_version=body.expectedVersion;
-            params.p_body=command==='schedule.save'
-              ? {workStartTime:body.workStartTime,workEndTime:body.workEndTime}
-              : {addDates:body.addDates,removeDates:body.removeDates};
+            if(command==='parameters.save'){
+              params.p_body={maxEndOverrunMinutes:body.maxEndOverrunMinutes,
+                ...(Object.hasOwn(body,'bookingBufferMinutes')?{bookingBufferMinutes:body.bookingBufferMinutes}:{}),
+                ...(body.earlyBookingMinutes!==undefined?{earlyBookingMinutes:body.earlyBookingMinutes}:{})};
+            }else if(command==='vacation.grant'){
+              params.p_body={temporaryEditVersion:body.temporaryEditVersion};
+            }else if(command==='schedule.save'){
+              params.p_body={workStartTime:body.workStartTime,workEndTime:body.workEndTime};
+            }else{
+              params.p_body={addDates:body.addDates,removeDates:body.removeDates};
+            }
           }
           const r=await db.rpc('platform_root_merchant_technician_schedule',params);
           if(r.error){
             for(const [code,status,message] of [
+              ['TECHNICIAN_SCHEDULE_REQUIRED',409,'請先建立這位技師的工作時間，再儲存預約參數。'],
+              ['TECHNICIAN_LEAVE_QUOTA_EXCEEDED',409,'這個上班時段的排休人數已滿。'],
+              ['TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED',409,'更改工作時間後，已排休的日期會超過排休上限。'],
               ['TECHNICIAN_BOOKING_CONFLICT',409,'班表或休假與已存在的預約衝突。'],
               ['TECHNICIAN_VACATION_OVERLAP',409,'此休假與已設定的休假重疊。'],
               ['TECHNICIAN_NOT_FOUND',404,'找不到這位技師。'],
@@ -3147,7 +3194,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           Object.entries(visibility).some(([key,value])=>!CLIENT_VERSION_SURFACES.includes(key)||typeof value!=='boolean')))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請為已開放的用戶端選擇是否顯示版本號。');
         const workspace=await settingWorkspace('clientPageTitle'),current=workspace.tenant;
-        if (!current || workspace.application?.status !== 'approved' || current.status !== 'active' || current.expired)
+        if (!current || workspace.application?.status !== 'approved' || current.status !== 'active' || current.notStarted || current.expired)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','目前無法修改此商家的網頁抬頭。');
         const title=body.title.trim() || null;
         const hash=await payloadHash({expectedVersion:body.expectedVersion,title,...(visibility?{visibility}:{})});
@@ -3230,7 +3277,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           tenant:scopedBusiness,body})});
       }
       if (technicianAction) {
-        if (!scopedBusiness?.id || scopedBusiness.status!=='active' || scopedBusiness.expired ||
+        if (!scopedBusiness?.id || scopedBusiness.status!=='active' || scopedBusiness.notStarted || scopedBusiness.expired ||
             scopedBusiness.onboarding?.adminReady!==true)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','請從已開通商家的管理端操作技師功能。');
         try { assertTenantIdentity({access_revoked_before:scopedBusiness.accessRevokedBefore},identity); }
@@ -3241,7 +3288,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       }
       if (frontdeskAction) {
         const tenant=scopedBusiness || (body.action!=='platform.frontdesk.access' && body.business===undefined ? (await mine()).tenant : null);
-        if(!tenant?.id || tenant.status!=='active' || tenant.expired || tenant.onboarding?.adminReady!==true)
+        if(!tenant?.id || tenant.status!=='active' || tenant.notStarted || tenant.expired || tenant.onboarding?.adminReady!==true)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放櫃檯設定或已停用。');
         if(tenant.features?.booking!==true || tenant.features?.frontdesk!==true)
           throw new PlatformError(403,'FEATURE_DISABLED','此商家尚未開通櫃檯設定或預約功能。');
@@ -3388,7 +3435,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             '無法確認登入環境，請稍後再試。');
         const workspace=await mine(),current=workspace.tenant;
         if (!current || workspace.application?.status!=='approved'
-          || current.status!=='active' || current.expired
+          || current.status!=='active' || current.notStarted || current.expired
           || !workspace.application?.qualificationId)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放共用登入設定。');
         const combined=body.action==='platform.shared-login-notification.save';
@@ -3443,6 +3490,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','請先等待總管理員核准。');
         if (workspace.tenant.status === 'suspended')
           throw new PlatformError(403,'TENANT_SUSPENDED','此商家已被停用。');
+        if (workspace.tenant.notStarted)throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
@@ -4030,8 +4078,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','商家 ID、版本或操作識別碼不正確。');
         let change={status:'active'};
         if(body.action==='platform.tenant.expiry.save') {
-          try { change={expiresAt:normalizeExpiry(body.expiresAt)}; }
-          catch { throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供有效期限（含時區），或選擇無到期日。'); }
+          try { change=normalizeAccessWindow(body); }
+          catch { throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供有效的使用起訖時間與期限方式。'); }
         }
         const result=await db.rpc('platform_update_tenant_access',{p_actor:actor,p_tenant_id:body.tenantId,
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_change:change});

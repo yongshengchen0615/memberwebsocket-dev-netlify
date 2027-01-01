@@ -265,7 +265,7 @@ test('AC449-DELIVERY-08 recheck after timeout can accept the original receipt or
 });
 
 test('AC449-DELIVERY-09 explicit authorization loss and an unavailable clock never authorize a send', async () => {
-  for (const reason of [{ status: 401 }, { status: 403 }, { code: 'BUSINESS_FORBIDDEN' }, { code: 'TENANT_EXPIRED' },
+  for (const reason of [{ status: 401 }, { status: 403 }, { code: 'BUSINESS_FORBIDDEN' }, { code: 'TENANT_NOT_STARTED' }, { code: 'TENANT_EXPIRED' },
     { code: 'FEATURE_DISABLED' }, { code: 'PLATFORM_FEATURE_DISABLED' }]) {
     const h = fixture();
     h.deps.readCurrent = async () => { throw Object.assign(Error('synthetic revocation'), reason); };

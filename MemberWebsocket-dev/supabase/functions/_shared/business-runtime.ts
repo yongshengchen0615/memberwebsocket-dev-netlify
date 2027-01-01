@@ -5,7 +5,7 @@ import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,
 import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
 import { openCredentials } from './platform-crypto.mjs';
 import { resolvePlatformEncryptionKey } from './platform-key.mjs';
-import { tenantExpired, assertTenantIdentity } from './tenant-access.mjs';
+import { tenantExpired, tenantNotStarted, assertTenantStarted, assertTenantIdentity } from './tenant-access.mjs';
 import { verifyMerchantAdminIdToken, createDeploymentLineVerifiers, lineTokenAudienceHint } from './platform-auth.mjs';
 import { merchantOnboarding, featureLineReady } from './merchant-onboarding.mjs';
 import { scheduleBookingNotificationWake } from './booking-notification-wake.mjs';
@@ -271,7 +271,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    if(name==='platform_member_platinum_exchange')return control().rpc(name,{
     p_tenant_id:current.id,p_actor:params?.p_actor,p_member_id:params?.p_member_id,p_input:params?.p_input,
    });
-   if(name==='platform_admin_member_join_technicians'||name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'){
+   if(name==='platform_admin_member_join_technicians'||name==='platform_admin_membership_reward_settings'||name==='platform_admin_platinum_exchange'||name==='platform_admin_reorder_technicians'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
     return control().rpc(name,{p_tenant_id:current.id,p_actor:current.verifiedAdmin.actor,
@@ -472,7 +472,7 @@ export async function withNativeGrantNotice<T>(
   await authorizeWorkbench();
   const result=await control().rpc('platform_business_context_v2',{p_actor:null,p_slug:target.business});
   const c=result.data as Context|null;
-  if(result.error||!c||c.id!==target.tenantId||c.slug!==target.business||c.status!=='active'||tenantExpired(c)||
+  if(result.error||!c||c.id!==target.tenantId||c.slug!==target.business||c.status!=='active'||tenantNotStarted(c)||tenantExpired(c)||
     c.runtime_schema!=='business_'+target.tenantId.replaceAll('-','')||!c.isolation_verified_at||
     c.isolation_version!=='business-v1-20261019'||!Number.isSafeInteger(c.version)||
     required.some(key=>c.features?.[key]!==true))throw Error('WORKBENCH_NOTICE_SCOPE_CHANGED');
@@ -561,13 +561,14 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
      const active=await control().rpc('platform_active_businesses');
      if(active.error)throw Error('BUSINESS_JOBS_UNAVAILABLE');
      for(const tenant of active.data||[]){
-      if(!jobAllowed(name,tenant))continue;
+      if(tenantNotStarted(tenant)||!jobAllowed(name,tenant))continue;
       await credentials(tenant,requestModule(name,body));
       await scope.run(tenant,()=>handler(new Request(request.url,{method:'POST',headers:request.headers,body:JSON.stringify({...body,business:tenant.slug})})));
      }
     }
     return response;
    }
+   assertTenantStarted(c);
    const action=policyAction(name,body),admin=[body.action,body.operation,action].some(value=>String(value||'').startsWith('admin.'));
    // Internal request context is set after routing, never accepted as a rate category from the client.
    c.rateAction=action;
@@ -633,7 +634,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     const data=payload?.data;
     if(payload?.ok===true&&typeof data?.revision==='string'){
      const usage=readMerchantForwardingUsage({db:control(),verified:Boolean(c.verifiedAdmin),tenantId:c.id,
-      projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),expiresAt:c.expires_at});
+      projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),startsAt:c.starts_at??c.created_at,expiresAt:c.expires_at});
      const allowed=adminCanReviewTechnicians(c);
      // Revision observes grant changes, not application counts: a new
      // application must not reload the unrelated membership or booking panels.
@@ -654,7 +655,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     const payload=await response.clone().json();if(payload.ok&&payload.data){
      payload.data=businessResponse(payload.data,c,action);
      if(action==='admin.bootstrap'&&c.verifiedAdmin)payload.data.merchantUsage=await readMerchantForwardingUsage({
-      db:control(),verified:true,tenantId:c.id,projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),expiresAt:c.expires_at});
+      db:control(),verified:true,tenantId:c.id,projectUrl:rawEnv('SUPABASE_PUBLIC_URL')||rawEnv('SUPABASE_URL'),startsAt:c.starts_at??c.created_at,expiresAt:c.expires_at});
      return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});
     }
    }
