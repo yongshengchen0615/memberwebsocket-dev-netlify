@@ -124,9 +124,14 @@ for (const entry of entryPages) {
   // A merged config.json can contain the other project's URL. Normalize
   // both known project origins in CSP and receipt HTML to the selected build.
   const template = await readFile(page, 'utf8');
-  const html = (entry === 'index.html' ? renderLandingPage(template, runtimeConfig) : template)
+  let html = (entry === 'index.html' ? renderLandingPage(template, runtimeConfig) : template)
     .replaceAll(runtimeConfig.supabaseUrl, publishedConfig.supabaseUrl)
     .replace(/https:\/\/(?:dbuquirnaskrwcamdxki|bmwhojszsnxliekkhrka)\.supabase\.co/g, publishedConfig.supabaseUrl);
+  // Temporary production-only presentation rule. Never change cancellation or API privileges.
+  if (entry === 'booking/index.html' && publishedConfig.supabaseUrl === 'https://dbuquirnaskrwcamdxki.supabase.co') {
+    html = html.replace('<html ', '<html data-hide-member-edit="true" ')
+      .replace('不必展開卡片即可使用可用的修改、取消或收據操作。', '');
+  }
   if (!html.includes('</head>') || !html.includes('</body>')) {
     throw new Error(`Missing HTML head or body: ${entry}`);
   }
