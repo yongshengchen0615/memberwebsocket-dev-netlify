@@ -2451,13 +2451,13 @@
       'booking.risk':'預約管理：爽約與線上限制',
       'booking.customer':'預約管理：用戶預約',
       'booking.technician-review':'技師：技師申請審核',
-      'booking.technician-profile':'編輯技師基本資料（名稱、性別、排序）',
+      'booking.technician-profile':'編輯技師基本資料（名稱、性別）',
       'booking.technician-services':'編輯個別技師可服務的項目',
       'booking.review':'確認、拒絕預約與標記未到',
       'booking.edit':'新增、修改與取消預約',
       'booking.complete':'確認服務完成與處理收據',
       'booking.settings':'管理預約規則、服務項目與通知文案',
-      'booking.roster':'管理技師、班表與排休',
+      'booking.roster':'管理技師、清單排序、班表與排休',
       'frontdesk.manage':'管理櫃檯人員及設定',
       'testing.manage':'執行測試及管理測試資料'
     };

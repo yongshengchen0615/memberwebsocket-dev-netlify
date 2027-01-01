@@ -41,4 +41,4 @@ cd MemberWebsocket-dev/tests/browser
 npm test -- --workers=1 -g 'AC499|technician-order|TECH-ROSTER-001|AC-TA-003|BOOKING_TECHNICIAN|root catalog, snapshot policy and technician scheduling'
 ```
 
-發布依原受保護 TEST 流程先資料庫、再 Edge、最後管理端靜態入口，使用 `technician-order=20270101-1`。需回復時先撤回前端排序入口，再還原兩個 Edge 入口，保留已儲存順序、請求與稽核紀錄。舊版明確序號仍可用。資料庫若需修正，另以向前遷移處理，不回放舊名單或修改已套用的遷移檔案。
+發布依原受保護 TEST 流程先資料庫、再 Edge、最後管理端靜態入口，使用 `technician-order=20270101-1`（總管腳本為 `20270101-2`）。需回復時先撤回前端排序入口，再還原兩個 Edge 入口，保留已儲存順序、請求與稽核紀錄。舊版明確序號仍可用。資料庫若需修正，另以向前遷移處理，不回放舊名單或修改已套用的遷移檔案。
