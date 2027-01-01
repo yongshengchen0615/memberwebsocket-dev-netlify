@@ -186,6 +186,14 @@ test('TECH-007 review with profile validates once and sends only the authorized 
   assert.deepEqual(calls[1],['platform_technician_review_provisioning',{
     p_actor:lineUserId,p_tenant_id:tenant.id,p_issued_at:new Date(issuedAtMs).toISOString(),p_action:'get',p_body:{}
   }]);
+  const append={...profile};
+  delete append.sortOrder;
+  await fn({...form,roster:append});
+  assert.equal(Object.hasOwn(calls[2][1].p_body.roster,'sortOrder'),false);
+  await fn({action:'platform.technician.roster.create',requestId:form.requestId,...append,isActive:true});
+  assert.equal(Object.hasOwn(calls[3][1].p_body,'sortOrder'),false);
+  await assert.rejects(fn({...form,roster:{...append,sortOrder:-1}}),e=>e.status===400);
+  assert.equal(calls.length,4);
 });
 
 test('TECH-008 merchant availability accepts only the intended roster fields and requires a current version',async()=>{

@@ -588,6 +588,15 @@
     });
     window.addEventListener('member-admin-session-ready', handleAdminSessionReady);
     window.addEventListener('member-admin:frontdesk-rejection-settings-updated', () => void refreshAll(false));
+    window.addEventListener('member-admin:technician-order-saved',({detail})=>{
+      if(!canConfigureBooking() || detail?.generation!==window.BusinessContext?.generation ||
+        detail?.business!==(window.BusinessContext?.slug||state.config?.business) || !Array.isArray(detail?.rows))return;
+      if(state.loading)state.refreshQueued=true;
+      const positions=new Map(detail.rows.map(row=>[row.technicianId,row.sortOrder]));
+      // Preserve this panel's own permission filters and entity versions.
+      state.booking.technicians=state.booking.technicians.map(row=>positions.has(row.technicianId)
+        ? {...row,sortOrder:positions.get(row.technicianId)} : row).sort((a,b)=>a.sortOrder-b.sortOrder);
+    });
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
     window.addEventListener('member-admin:booking-focus', handleOperationalBookingFocus);
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);

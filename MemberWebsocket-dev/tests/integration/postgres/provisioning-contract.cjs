@@ -938,3 +938,128 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
     for(const role of ['anon','authenticated','service_role'])assert.equal((await one('select has_function_privilege($1,$2,$3) ok',[role,fn,'execute'])).ok,role==='service_role');
   }
 });
+
+test('PG17 AC499-01/05: append, reorder, conflict, retry and live authority on the complete merchant roster',async t=>{
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const migrations=loadReleasePlan(root,'testing').migrations.filter(m=>m.version<='20270101061000');
+  const h=await fixture({...await database(),beforeVisibility:true});
+  const {db}=h;
+  t.after(()=>db.close());
+  const owner='U'+'2'.repeat(32),operator='U'+'6'.repeat(32);
+  const shop=await h.approve(owner,'order-shop'),other=await h.approve('U'+'5'.repeat(32),'other-shop');
+  const s=shop.runtime_schema;
+  // Model an older profile, created before gender was required on new rows.
+  await db.query(`insert into ${other.runtime_schema}.booking_technicians(name,sort_order,created_by)
+    values ('歷史技師',12,$1)`,[h.root]);
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'a'.repeat(40)));
+  const one=async(text,args)=>(await db.query(text,args)).rows[0];
+  const call=(text,args)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const {version}=await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[shop.id])||{};
+  const admin=(input,actor=owner,grant=version??null,tenant=shop.id)=>call(
+    'select public.platform_admin_reorder_technicians($1,$2,clock_timestamp(),$3,$4) result',[tenant,actor,grant,input]);
+  const key='a'.repeat(64),handoff='b'.repeat(64);
+  const native=(input,slug='order-shop')=>call('select public.platform_root_reorder_technicians($1,$2,$3) result',[slug,key,input]);
+  const roster=async(schema=s)=>(await db.query(`select name,jsonb_build_array(id,updated_at) pair,sort_order,
+     to_jsonb(k)-array['updated_at','sort_order'] fields from ${schema}.booking_technicians k
+     where removed_at is null order by sort_order,name,id`)).rows;
+  const payload=rows=>({rows:rows.map(r=>r.pair),requestId:randomUUID()});
+  const names=async()=> (await roster()).map(r=>r.name);
+  await db.query(`insert into ${s}.booking_technicians(name,sort_order,gender,is_active)
+    values ('10',10,'female',true),('37',37,'male',true),('50',50,'female',true),('停用',39,'female',false)`);
+  await db.query(`insert into ${other.runtime_schema}.booking_technicians(name,sort_order,gender) values ('甲',1,'male')`);
+  const baseline=await roster(),elsewhere=await roster(other.runtime_schema);
+  assert.deepEqual(await names(),['10','37','停用','50']);
+  const [a,b,c,d]=baseline;
+  await db.query(`update ${s}.booking_settings set require_primary_technician=true,primary_technician_id=$1,
+    primary_technician_ids=array[$1::uuid] where id=1`,[a.pair[0]]);
+  const request=payload([d,a,c,b]);
+  await assert.rejects(native(request),/WORKBENCH_SESSION_INVALID/);
+  await call("select public.platform_root_merchant_workbench_handoff($1,'order-shop',clock_timestamp(),clock_timestamp()+interval '10 minutes','admin',$2) result",[h.root,handoff]);
+  await call("select public.platform_root_merchant_workbench_exchange('order-shop','admin',$1,$2) result",[handoff,key]);
+  await assert.rejects(native(request,'other-shop'),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(admin(request,owner,12345),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(admin(request,operator),/FORBIDDEN|ADMIN_REQUIRED/);
+  await assert.rejects(admin(payload([d,a,b])),/PLATFORM_CONFLICT/);
+  await assert.rejects(admin(payload([d,a,a,b])),/INVALID_INPUT/);
+  await assert.rejects(admin(payload([d,a,elsewhere[0],b])),/PLATFORM_CONFLICT/);
+  await assert.rejects(admin({...request,rows:[['malformed','now']]}),/INVALID_INPUT/);
+  assert.deepEqual(await roster(),baseline);
+  await db.exec(`create function public.stop_transaction() returns trigger language plpgsql as $$begin
+     raise exception 'SIMULATED_WRITE_FAILURE'; end$$;
+    create trigger simulate_failure after update of sort_order on ${s}.booking_technicians
+     for each row when (new.name='37') execute function public.stop_transaction();`);
+  await assert.rejects(native(request),/SIMULATED_WRITE_FAILURE/);
+  assert.deepEqual(await roster(),baseline);
+  assert.equal((await one('select count(*)::int n from platform_private.requests where request_id=$1',[request.requestId])).n,0);
+  await db.exec(`drop trigger simulate_failure on ${s}.booking_technicians;drop function public.stop_transaction()`);
+  const success=await native(request);
+  assert.deepEqual(success.rows.map(r=>[r.technicianId,r.sortOrder]),request.rows.map(([id],i)=>[id,i]));
+  assert.deepEqual(await names(),['50','10','停用','37']);
+  const changed=await roster();
+  const visible=await call('select public.platform_member_booking_active_technicians($1) result',[shop.id]);
+  const desk=await one('select platform_private.frontdesk_active_technicians($1) result',[s]);
+  for(const rows of [visible,desk.result])assert.deepEqual(rows.map(row=>row.name),['50','10','37']);
+  assert.deepEqual(changed.map(r=>r.fields),[d,a,c,b].map(r=>r.fields));
+  assert.deepEqual(changed.map(r=>r.pair[1]),success.rows.map(r=>r.updatedAt));
+  assert.deepEqual((await one(`select primary_technician_ids ids from ${s}.booking_settings where id=1`)).ids,[a.pair[0]]);
+  assert.deepEqual(await native(request),success);
+  await assert.rejects(native({...request,rows:request.rows.slice().reverse()}),/CONFLICT/);
+  await assert.rejects(admin(request),/CONFLICT/);
+  await assert.rejects(admin(payload(baseline)),/CONFLICT/);
+  assert.deepEqual(await roster(),changed);
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[shop.id,operator,{booking:true},['booking.roster']]);
+  const delegated=payload(changed.slice().reverse());
+  await assert.rejects(admin(delegated,operator,1),/ADMIN_REQUIRED/);
+  await db.query(`insert into ${s}.admins(line_user_id,display_name,role,status) values($1,'Test','admin','active')`,[operator]);
+  const saved=await admin(delegated,operator,1);
+  assert.deepEqual(await admin(delegated,operator,1),saved);
+  await db.query('update platform_private.merchant_admin_grants set action_grants=$3 where tenant_id=$1 and login_line_user_id=$2',
+    [shop.id,operator,['booking.technician-profile']]);
+  await assert.rejects(admin(delegated,operator,1),/FORBIDDEN/);
+  const before=await roster();
+  const profile={name:'68',gender:'male',active:false,serviceIds:[],
+    availability:{workStartTime:'09:00',workEndTime:'18:00',vacationDates:[]}};
+  const add=()=>call('select public.platform_root_native_roster_profile($1,$2,$3) result',
+    ['order-shop',key,{requestId:nonce,hash:'d'.repeat(64),profile,isActive:false}]);
+  const nonce=randomUUID();
+  assert.equal((await add()).technician.sortOrder,4);
+  assert.equal((await add()).technician.sortOrder,4);
+  assert.deepEqual((await roster()).slice(0,-1),before);
+  await assert.rejects(admin(payload(before)),/CONFLICT/);
+  const after=await roster();
+  await db.query(`update ${s}.booking_technicians set updated_at=clock_timestamp() where name='68'`);
+  await assert.rejects(admin(payload(after.slice().reverse())),/CONFLICT/);
+  assert.deepEqual(await names(),['37','停用','10','50','68']);
+  const final=payload((await roster()).reverse());
+  await admin(final);
+  assert.deepEqual(await names(),['68','50','10','停用','37']);
+  assert.deepEqual(await roster(other.runtime_schema),elsewhere);
+  const manual=body=>call("select public.platform_technician_admin($1,$2,clock_timestamp(),'roster.create',$3) result",
+    [owner,shop.id,body]);
+  const create={requestId:randomUUID(),name:'91',gender:'female',isActive:false,
+    serviceIds:[],availability:profile.availability,requireSetup:true};
+  const createResult=await manual(create);
+  assert.equal(createResult.technician.sortOrder,5);
+  assert.deepEqual(await manual(create),createResult);
+  await db.query(`update ${s}.booking_technicians set sort_order=9999,updated_at=clock_timestamp() where name='91'`);
+  assert.equal((await manual({...create,requestId:randomUUID(),name:'92'})).technician.sortOrder,6);
+  assert.deepEqual(await names(),['68','50','10','停用','37','91','92']);
+  await assert.rejects(native(request),/PLATFORM_CONFLICT/);
+  await assert.rejects(db.exec(`update ${other.runtime_schema}.booking_technicians set name='姓名未設定'
+    where name='歷史技師'`),/INVALID_TECHNICIAN_GENDER/);
+  const otherGrant=(await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[other.id]))?.version??null;
+  await admin(payload(elsewhere.slice().reverse()),'U'+'5'.repeat(32),otherGrant,other.id);
+  assert.deepEqual((await roster(other.runtime_schema)).map(row=>row.fields),elsewhere.slice().reverse().map(row=>row.fields));
+  assert.deepEqual(await names(),['68','50','10','停用','37','91','92']);
+  for(const name of ['platform_admin_reorder_technicians','platform_root_reorder_technicians','apply_technician_order','next_technician_order']){
+    assert.deepEqual(await one(`select has_function_privilege('anon',oid,'execute') a,
+      has_function_privilege('authenticated',oid,'execute') u,has_function_privilege('service_role',oid,'execute') r
+      from pg_proc where proname=$1`,[name]),{a:false,u:false,r:name!=='apply_technician_order'});
+  }
+});

@@ -11,6 +11,7 @@
     savingSettings: false,
     savingTechnician: false,
     technicianTab: 'active',
+    technicianOrder: null,
     restoringTechnicianId: '',
     disablingTechnicianId: '',
     initialized: false,
@@ -61,7 +62,6 @@
     technicianId: 'bookingAdminTechnicianId',
     technicianExpectedUpdatedAt: 'bookingAdminTechnicianExpectedUpdatedAt',
     technicianName: 'bookingAdminTechnicianName',
-    technicianSortOrder: 'bookingAdminTechnicianSortOrder',
     technicianGender: 'bookingAdminTechnicianGender',
     technicianServices: 'bookingAdminTechnicianServices',
     technicianActive: 'bookingAdminTechnicianActive',
@@ -279,12 +279,21 @@
           已停用 <span id="${ids.technicianDisabledCount}">0</span>
         </button>
       </div>
+      <div id="bookingAdminTechnicianOrder" hidden>
+        <p id="bookingAdminTechnicianOrderHint" data-order-hint>上下拖曳把手或點選上移、下移，也可用鍵盤 ↑ ↓ 調整。</p>
+        <p id="bookingAdminTechnicianOrderStatus" role="status" aria-live="polite"></p>
+        <div data-order-controls hidden>
+          <button type="button" class="button button-dark" data-order-save>儲存排序</button>
+          <button type="button" class="button button-outline" data-order-reset>恢復排序</button>
+        </div>
+      </div>
       <div id="${ids.technicianList}" class="booking-admin-technician-list" role="tabpanel"></div>
       <div id="${ids.technicianEmpty}" class="empty-state compact hidden">
         <span aria-hidden="true">○</span><p id="${ids.technicianEmptyText}">目前沒有已公開的技師。</p>
       </div>`;
 
     host.appendChild(section);
+    bindTechnicianOrder(section);
     bindLeavePolicy(section.querySelector('[data-technician-leave-policy]'));
     mountClosedTechnicianScheduling(host.closest('#technicianRosterRoot'));
     mountNormalRootDraftRoster();
@@ -315,10 +324,6 @@
               <div class="booking-admin-form-grid booking-admin-technician-identity-fields">
                 <label>技師名稱
                   <input id="${ids.technicianName}" type="text" maxlength="80" placeholder="例如：小林" required>
-                </label>
-                <label>顯示排序
-                  <input id="${ids.technicianSortOrder}" type="number" min="0" max="9999" step="1" value="0" required>
-                  <small>數字越小，顯示越前面。</small>
                 </label>
               </div>
               <div id="bookingAdminTechnicianUnlink" hidden></div>
@@ -744,6 +749,8 @@
     }
     if(state.normalDraftRoster?.enabled()) { if(state.normalDraftRoster.allowed()) await state.normalDraftRoster.reload(showFeedback); return; }
     if (state.loading) return;
+    if (state.technicianOrder?.saving) { state.technicianOrder.refreshAfterSave=true; return; }
+    const orderScope=technicianOrderScope();
     state.loading = true;
     const catalogRevision = state.serviceCatalogRevision;
     const scopeGeneration = window.BusinessContext?.generation;
@@ -756,7 +763,7 @@
       if (scopeGeneration !== window.BusinessContext?.generation) return;
       if (!bookingGranted()) { state.data = null; return; }
       state.data = {
-        settings: data.settings || {},
+        orderScope,settings: data.settings || {},
         technicians: technicianOperations && technicianAccessRevision === state.technicianAccessRevision && technicianOperationsAvailable() && Array.isArray(data.technicians) ? data.technicians : [],
       };
       // A pre-save resource response can arrive after the newer catalog event.
@@ -778,6 +785,11 @@
         if(bookingGranted()&&scopeGeneration===window.BusinessContext?.generation)void refresh(false);
       }
     }
+  }
+
+  function technicianOrderScope() {
+    return JSON.stringify([window.BusinessContext?.slug || state.config?.business,
+      window.BusinessContext?.generation,state.technicianAccessRevision,Boolean(window.NativeAdminWorkbench)]);
   }
 
   function renderResourceFields(settings) {
@@ -1051,12 +1063,10 @@
     const rosterOnly = mode === 'roster';
     if (mode === 'edit' && !canUseCombinedTechnicianEditor()) return closeTechnicianModal(true);
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
-    const sortOrder = document.getElementById(ids.technicianSortOrder)?.valueAsNumber;
     const genderField = document.getElementById(ids.technicianGender);
     const gender = genderField?.value;
     const allowedServiceIds = [...(document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]:checked') || [])].map((node) => node.value);
     if (!rosterOnly && !name) return showTechnicianModalMessage('請輸入技師名稱。', 'error');
-    if (!rosterOnly && (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999)) return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。', 'error');
     if (!rosterOnly && !['male','female'].includes(gender)) {
       showTechnicianModalMessage('請選擇技師性別。', 'error');
       genderField?.focus();
@@ -1136,7 +1146,11 @@
     if(document.getElementById(ids.technicianForm)?.contains(editingField)&&
       editingField.matches('input:not([type="checkbox"]),textarea'))editingField.blur();
     try {
-      const fields = rosterOnly ? {rosterOnly:true} : { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
+      const existing=editor?.technician || draftRoster?.rows?.find(row=>row.technicianId===technicianId);
+      // Live and parked merchants append in SQL. Only the legacy standalone surface lacks the tenant RPC.
+      const order=technicianId ? {sortOrder:Number(existing?.sortOrder)||0}
+        : merchantBooking() || draftRoster ? {} : {sortOrder:Math.max(-1,...(state.data?.technicians||[]).map(row=>Number(row.sortOrder)||0))+1};
+      const fields = rosterOnly ? {rosterOnly:true} : { name, ...order, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
       const payload = { technicianId, expectedUpdatedAt, ...fields, ...(availability ? { availability } : {}) };
       let result;
       if (draftRoster) {
@@ -1181,6 +1195,8 @@
       state.data = state.data || { settings: {}, technicians: [] };
       const rows = Array.isArray(state.data.technicians) ? state.data.technicians : [];
       const index = rows.findIndex((item) => item.technicianId === saved.technicianId);
+      // Only a legacy order at the old upper bound can require key compaction.
+      const compacted=!technicianId && rows.some(row=>Number(row.sortOrder)>=9999);
       if (index >= 0) rows[index] = saved; else rows.push(saved);
       rows.sort(sortTechnicians);
       state.data.technicians = rows;
@@ -1204,6 +1220,7 @@
           .find((element) => element?.isConnected && element.getClientRects().length);
         target?.focus({preventScroll:true});
       }
+      if(compacted)void refresh(false);
       showMessage(selected ? '技師設定與 LINE 分配已儲存。' : '技師設定已儲存。', 'success');
     } catch (error) {
       if (!stillCurrent()) return;
@@ -1274,18 +1291,14 @@
     let fields;
     if (kind==='profile') {
       const name=document.getElementById(ids.technicianName);
-      const order=document.getElementById(ids.technicianSortOrder);
       const gender=document.getElementById(ids.technicianGender);
       if (!name.value.trim() || !name.checkValidity()) {
         name.focus(); return showTechnicianModalMessage('請輸入有效的技師名稱。','error');
       }
-      if (!order.checkValidity()) {
-        order.focus(); return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。','error');
-      }
       if (!['male','female'].includes(gender.value)) {
         gender.focus(); return showTechnicianModalMessage('請選擇技師性別。','error');
       }
-      fields={name:name.value.trim(),sortOrder:order.valueAsNumber,gender:gender.value};
+      fields={name:name.value.trim(),sortOrder:Number(technician.sortOrder)||0,gender:gender.value};
     } else {
       if (!['male','female'].includes(technician.gender)) return;
       const serviceIds=technicianServiceIds();
@@ -1341,6 +1354,237 @@
     }
   }
 
+  function orderVersion(rows) {
+    return JSON.stringify(rows.map(row=>[row.technicianId,row.updatedAt,row.isActive,row.sortOrder]));
+  }
+
+  function orderCurrent(order) {
+    return order && state.technicianOrder===order && rosterEditable() && !normalDraftAllowed()
+      && order.scope===technicianOrderScope() && order.scope===state.data?.orderScope
+      && order.version===orderVersion(state.data.technicians.slice().sort(sortTechnicians));
+  }
+
+  function arrangeTechnicianRows(rows,enabled) {
+    const panel=document.getElementById('bookingAdminTechnicianOrder');
+    const status=document.getElementById('bookingAdminTechnicianOrderStatus');
+    const controls=panel.querySelector('[data-order-controls]');
+    const scope=technicianOrderScope();
+    const previous=state.technicianOrder;
+    previous?.cancelDrag?.();
+    const byId=new Map(rows.map(row=>[row.technicianId,row]));
+    const available=enabled && merchantBooking() && state.idToken && scope===state.data?.orderScope
+      && rows.length>1 && byId.size===rows.length && rows.every(row=>row.technicianId && row.updatedAt && !row.pendingActivation);
+    const version=orderVersion(rows);
+    if(!available || previous?.scope!==scope || previous?.version!==version){
+      state.technicianOrder=available ? {scope,version,ids:[...byId.keys()],dirty:false} : null;
+      status.textContent=available && previous?.scope===scope && previous.dirty
+        ? '技師清單已變更，請重新確認排序。' : '';
+    }
+    const order=state.technicianOrder;
+    const result=order ? order.ids.map(id=>byId.get(id)) : rows;
+    if(order)order.dirty=result.some((row,i)=>row!==rows[i]);
+    const sortable=order && result.filter(row=>Boolean(row.isActive)===(state.technicianTab==='active')).length>1;
+    panel.hidden=!sortable && !order?.dirty && !status.textContent;
+    panel.querySelector('[data-order-hint]').hidden=!sortable;
+    controls.hidden=!order?.dirty;
+    for(const button of controls.querySelectorAll('button'))button.disabled=Boolean(order?.saving);
+    return result;
+  }
+
+  function bindTechnicianOrder(section) {
+    section.querySelector('[data-order-save]').addEventListener('click',saveTechnicianOrder);
+    section.querySelector('[data-order-reset]').addEventListener('click',()=>{
+      const order=state.technicianOrder;
+      if(!orderCurrent(order) || order.saving)return;
+      state.technicianOrder=null;
+      renderTechnicians();
+      document.getElementById('bookingAdminTechnicianOrderStatus').textContent='已恢復上次儲存的排序。';
+      focusTechnicianHandle(order.lastMoved);
+    });
+    window.addEventListener('blur',()=>state.technicianOrder?.cancelDrag?.());
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape')state.technicianOrder?.cancelDrag?.();
+    });
+  }
+
+  function focusTechnicianHandle(id) {
+    const handles=[...document.querySelectorAll('[data-technician-order-handle]')];
+    const target=handles.find(button=>button.dataset.technicianOrderHandle===id)
+      || handles[0] || document.getElementById(state.technicianTab==='active'?ids.technicianActiveTab:ids.technicianDisabledTab);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+
+  function technicianOrderHandle(order,rows,index,row) {
+    const technician=rows[index];
+    const group=document.createElement('div');
+    group.className='booking-admin-order-grip';
+    const handle=document.createElement('button');
+    handle.type='button';
+    handle.dataset.technicianOrderHandle=technician.technicianId;
+    handle.setAttribute('aria-label',`調整 ${technician.name} 的排序，第 ${index+1} 位，共 ${rows.length} 位`);
+    handle.setAttribute('aria-describedby','bookingAdminTechnicianOrderHint');
+    handle.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End');
+    handle.setAttribute('aria-expanded','false');
+    handle.title='上下拖曳或點選移動';
+    let suppressClick=false;
+    const actions=document.createElement('div');
+    actions.hidden=true;
+    group.append(handle,actions);
+
+    // Only visible positions move. An inactive technician keeps its slot when an
+    // active one moves and vice versa. Save still carries the whole roster.
+    const move=to=>{
+      if(order.saving || !handle.isConnected || !orderCurrent(order) || to===index || to<0 || to>=rows.length)return;
+      const visible=rows.map(item=>item.technicianId);
+      const slots=new Set(visible);
+      visible.splice(to,0,visible.splice(index,1)[0]);
+      let next=0;
+      order.ids=order.ids.map(id=>slots.has(id)?visible[next++]:id);
+      order.lastMoved=technician.technicianId;
+      order.requestId=null;
+      renderTechnicians();
+      document.getElementById('bookingAdminTechnicianOrderStatus').textContent=order.dirty
+        ? `${technician.name} 已移至第 ${to+1} 位，尚未儲存。` : '已回到上次儲存的排序。';
+      focusTechnicianHandle(order.lastMoved);
+    };
+    for(const [label,to] of [['上移',index-1],['下移',index+1]]){
+      const button=document.createElement('button');
+      button.type='button';button.textContent=label;
+      button.disabled=to<0 || to>=rows.length;
+      button.addEventListener('click',()=>move(to));
+      actions.append(button);
+    }
+    function toggle(open) {
+      handle.setAttribute('aria-expanded',String(open));
+      actions.hidden=!open;
+    }
+    handle.addEventListener('click',event=>{
+      if(!suppressClick || event.detail===0)toggle(actions.hidden);
+      suppressClick=false;
+    });
+    group.addEventListener('focusout',event=>{
+      if(!group.contains(event.relatedTarget))toggle(false);
+    });
+    group.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){toggle(false);handle.focus();return;}
+      const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:rows.length-1}[event.key];
+      if(!Number.isInteger(to))return;
+      event.preventDefault();
+      move(to);
+    });
+    handle.addEventListener('pointerdown',event=>{
+      if(!event.isPrimary || event.button!==0 || order.saving || order.cancelDrag || !orderCurrent(order))return;
+      suppressClick=false;
+      const pointer=event.pointerId;
+      const items=[...row.parentElement.children];
+      const bounds=items.map(item=>item.getBoundingClientRect());
+      const scroll=window.scrollY;
+      let target=index,dragging=false;
+      const cancel=()=>{
+        row.classList.remove('order-moving');
+        items[target]?.classList.remove('order-before','order-after');
+        handle.removeEventListener('pointermove',preview);
+        handle.removeEventListener('pointerup',drop);
+        handle.removeEventListener('pointercancel',cancel);
+        handle.removeEventListener('lostpointercapture',cancel);
+        if(handle.hasPointerCapture(pointer))handle.releasePointerCapture(pointer);
+        order.cancelDrag=null;
+      };
+      const preview=e=>{
+        if(e.pointerId!==pointer)return;
+        if(Math.abs(e.clientX-event.clientX)>=6)suppressClick=true;
+        if(!dragging && Math.abs(e.clientY-event.clientY)<6)return;
+        suppressClick=true;
+        dragging=true;
+        row.classList.add('order-moving');
+        const y=e.clientY+window.scrollY-scroll;
+        items[target].classList.remove('order-before','order-after');
+        target=bounds.findIndex(box=>y<box.bottom);
+        if(target<0)target=items.length-1;
+        if(target!==index)items[target].classList.add(target<index?'order-before':'order-after');
+        if(e.clientY<36 && target>0)window.scrollBy(0,-24);
+        if(e.clientY>window.innerHeight-36 && target<items.length-1)window.scrollBy(0,24);
+      };
+      const drop=e=>{
+        if(e.pointerId!==pointer)return;
+        cancel();
+        if(dragging)move(target);
+      };
+      order.cancelDrag=cancel;
+      handle.setPointerCapture(pointer);
+      handle.addEventListener('pointermove',preview);
+      handle.addEventListener('pointerup',drop);
+      handle.addEventListener('pointercancel',cancel);
+      handle.addEventListener('lostpointercapture',cancel);
+    });
+    return group;
+  }
+
+  async function saveTechnicianOrder() {
+    const order=state.technicianOrder;
+    if(!orderCurrent(order) || !order.dirty || order.saving || !state.idToken)return;
+    const status=document.getElementById('bookingAdminTechnicianOrderStatus');
+    if(state.loading || state.savingTechnician || state.lifecycleBusy || state.restoringTechnicianId || state.disablingTechnicianId){
+      status.textContent='技師清單更新中，請稍後再儲存。';
+      return;
+    }
+    const byId=new Map(state.data.technicians.map(row=>[row.technicianId,row]));
+    const rows=order.ids.map(id=>[id,byId.get(id).updatedAt]);
+    order.requestId ||= crypto.randomUUID();
+    order.saving=true;
+    status.textContent='正在儲存排序…';
+    const finish=window.AdminBookingUX?.begin?.();
+    renderTechnicians();
+    try{
+      const result=await request('admin.booking.resources.technician.reorder',{rows,requestId:order.requestId},true);
+      if(!orderCurrent(order))return;
+      if(!Array.isArray(result.rows) || result.rows.length!==rows.length || result.rows.some((row,i)=>
+        row?.technicianId!==order.ids[i] || row.sortOrder!==i || !row.updatedAt)){
+        throw clientError('API_RESPONSE_ERROR','尚未確認儲存結果。');
+      }
+      state.data.technicians=result.rows.map(({technicianId,sortOrder,updatedAt})=>({
+        ...byId.get(technicianId),sortOrder,updatedAt,
+      }));
+      state.technicianOrder=null;
+      // Reorder the choices while preserving any unsaved exclusive selection.
+      const selection=Array.isArray(state.primarySelection) ? {primaryTechnicianIds:state.primarySelection}
+        : {primaryTechnicianId:document.getElementById(ids.primaryTechnician).value};
+      renderPrimaryOptions({...state.data,settings:{...state.data.settings,...selection}});
+      renderTechnicians();
+      status.parentElement.hidden=false;
+      status.textContent='已儲存排序。';
+      if(document.activeElement===document.body || status.parentElement.contains(document.activeElement))
+        focusTechnicianHandle(order.lastMoved);
+      window.dispatchEvent(new CustomEvent('member-admin:technician-order-saved',{detail:{
+        business:window.BusinessContext?.slug||state.config?.business,generation:window.BusinessContext?.generation,rows:result.rows,
+      }}));
+    }catch(error){
+      if(!orderCurrent(order))return;
+      if(['CONFLICT','PLATFORM_CONFLICT','PLATFORM_REQUEST_CONFLICT'].includes(error.code)){
+        state.technicianOrder=null;
+        state.data.technicians=[];
+        renderPrimaryOptions();
+        renderTechnicians();
+        await refresh(false);
+        if(order.scope===technicianOrderScope())showMessage('技師清單已變更，請重新確認排序。','error');
+      }else if(/FORBIDDEN|ADMIN_REQUIRED|FEATURE_DISABLED|TECHNICIAN_UNAVAILABLE|SESSION_INVALID/.test(error.code)){
+        state.technicianOrder=null;
+        state.data.technicians=[];
+        renderPrimaryOptions();
+        renderTechnicians();
+        showMessage('技師權限已變更，請重新載入。','error');
+      }else{
+        status.textContent='尚未確認儲存結果，已保留排序，請重試。';
+      }
+    }finally{
+      order.saving=false;
+      finish?.();
+      if(state.technicianOrder===order)renderTechnicians();
+      if(order.refreshAfterSave && order.scope===technicianOrderScope() && rosterEditable())void refresh(false);
+    }
+  }
+
   function renderTechnicians(focusTechnicianId = null) {
     let focusButton = null;
     const access = technicianEditorAccess();
@@ -1365,7 +1609,10 @@
     }
 
     const source=normalDraftAllowed()?(draft?.rows||[]):state.data?.technicians;
-    const allRows = Array.isArray(source) ? source.slice().sort(sortTechnicians) : [];
+    const allRows=arrangeTechnicianRows(Array.isArray(source)?source.slice().sort(sortTechnicians):[],editable && !draft);
+    const order=state.technicianOrder;
+    list.inert=Boolean(order?.saving);
+    if(add)add.disabled=Boolean(order?.saving);
     const activeRows = allRows.filter((item) => item.isActive);
     const disabledRows = allRows.filter((item) => !item.isActive);
     const rows = state.technicianTab === 'disabled' ? disabledRows : activeRows;
@@ -1396,10 +1643,14 @@
         : '目前沒有已公開的技師。';
     }
 
-    rows.forEach((technician) => {
+    rows.forEach((technician,index) => {
       const row = document.createElement('div');
       row.className = `booking-admin-technician-row${technician.isActive ? '' : ' inactive'}`;
 
+      if(order && rows.length>1) {
+        row.classList.add('booking-admin-order-row');
+        row.append(technicianOrderHandle(order,rows,index,row));
+      }
       const edit = document.createElement(canOpenEditor ? 'button' : 'div');
       edit.className = 'booking-admin-technician-row-main';
       if (canOpenEditor) {
@@ -1414,7 +1665,7 @@
       const name = document.createElement('strong');
       name.textContent = String(technician.name || '未命名技師');
       const meta = document.createElement('small');
-      const tags = [`排序 ${Number(technician.sortOrder) || 0}`, technician.isActive ? (draft?'設定公開':'已公開') : '已停用'];
+      const tags = [technician.isActive ? (draft?'設定公開':'已公開') : '已停用'];
       if (primaryIds.includes(technician.technicianId)) tags.push(designationName);
       if(draft&&technician.pendingActivation===true)tags.push('預存・未生效');
       tags.push(technician.gender === 'female' ? '女性技師' : technician.gender === 'male' ? '男性技師' : '性別未設定');
@@ -1772,7 +2023,6 @@
     renderLinkedTechnician();
     document.getElementById(ids.technicianExpectedUpdatedAt).value = String(technician.updatedAt || '');
     document.getElementById(ids.technicianName).value = String(technician.name || '');
-    document.getElementById(ids.technicianSortOrder).value = String(Number(technician.sortOrder) || 0);
     document.getElementById(ids.technicianActive).checked = Boolean(technician.isActive);
     document.getElementById(ids.technicianGender).value = ['male','female'].includes(technician.gender) ? technician.gender : '';
     if (!editor || editor.services) renderTechnicianServiceChoices(technician.allowedServiceIds);
@@ -1803,7 +2053,6 @@
     document.getElementById(ids.technicianId).value = '';
     renderLinkedTechnician();
     document.getElementById(ids.technicianExpectedUpdatedAt).value = '';
-    document.getElementById(ids.technicianSortOrder).value = '0';
     document.getElementById(ids.technicianActive).checked = true;
     document.getElementById(ids.technicianGender).value = '';
     renderTechnicianServiceChoices([]);

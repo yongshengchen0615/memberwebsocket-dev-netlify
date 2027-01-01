@@ -1904,7 +1904,6 @@
     const row=data.technicians.find(item=>item.id===id);
     f.name.value=row?.name??'';
     f.gender.value=['male','female'].includes(row?.gender)?row.gender:'';
-    f.sortOrder.value=row?.sortOrder??0;
     f.active.checked=row?.active??false;
     const services=el('rootMerchantTechnicianRosterServices');
     services.replaceChildren();
@@ -1934,7 +1933,7 @@
       const serviceIds=[...form.querySelectorAll('[name=serviceIds]:checked')].map(input=>input.value).sort();
       if(f.active.checked&&!serviceIds.length){status.textContent='啟用技師前請選擇至少一個可服務項目。';return;}
       payload={...payload,technicianId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,
-        profile:{name:f.name.value.trim(),gender:f.gender.value,sortOrder:f.sortOrder.valueAsNumber,active:f.active.checked,serviceIds}};
+        profile:{name:f.name.value.trim(),gender:f.gender.value,...(row?{sortOrder:row.sortOrder}:{}),active:f.active.checked,serviceIds}};
       const key=JSON.stringify(payload);
       if(snap.rosterPending?.key!==key)snap.rosterPending={key,id:crypto.randomUUID()};
       payload.requestId=snap.rosterPending.id;

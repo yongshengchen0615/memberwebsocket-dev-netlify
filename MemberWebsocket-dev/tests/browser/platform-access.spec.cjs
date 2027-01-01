@@ -699,6 +699,8 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   // exercises the same SQL together with provisioning, transfers and drafts.
   await h.db.exec(migration('20261229150500_friend_ticket_transfer_policy.sql')
     .match(/DO \$ticket_editor\$[\s\S]+?END \$ticket_editor\$;/)[0]);
+  const append=migration('20270101061000_technician_display_order.sql');
+  await h.db.exec(append.slice(0,append.indexOf('END $catalog_append$;')+'END $catalog_append$;'.length));
   const technicianPortal=migration('20261204161000_technician_line_portal.sql');
   const eventGuard=migration('20261205162100_event_ticket_type_issuance.sql')
     .match(/CREATE FUNCTION platform_private\.activity_ticket_type_enabled\([\s\S]+?\$\$;/)[0];
@@ -1127,7 +1129,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   const rosterForm=page.locator('#rootMerchantTechnicianRosterForm');
   await rosterForm.getByLabel('技師名稱').fill('總管理測試技師');
   await rosterForm.getByLabel('技師性別').selectOption('female');
-  await rosterForm.getByLabel('技師排序').fill('7');
+  await expect(rosterForm.getByLabel('技師排序')).toHaveCount(0);
   await rosterForm.getByLabel('啟用技師').check();
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
   await expect(status).toHaveText('啟用技師前請選擇至少一個可服務項目。');
@@ -1136,6 +1138,7 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已儲存技師資料。');
   const tech=await rosterForm.locator('[name=technicianId]').inputValue();
   const rosterCreate=requests.find(r=>r.action.endsWith('technician-roster.save'));
+  expect(rosterCreate.profile).not.toHaveProperty('sortOrder');
   expect((await h.call(rosterCreate)).body.data.id).toBe(tech);
   expect((await h.call({...rosterCreate,business:second.slug})).status).toBe(409);
   expect((await h.call({...rosterCreate,business:second.slug,requestId:crypto.randomUUID()})).status).toBe(409);
@@ -1164,11 +1167,12 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
   await expect(status).toHaveText('請先將這位技師解除活動專屬技師，再停用。');
   await rosterForm.getByLabel('啟用技師').check();
-  await rosterForm.getByLabel('技師排序').fill('8');
+  await expect(rosterForm.getByLabel('技師排序')).toHaveCount(0);
+  await rosterForm.getByLabel('技師名稱').fill('總管理改名技師');
   await rosterForm.getByRole('button',{name:'儲存技師資料'}).click();
   await expect(status).toHaveText('已儲存技師資料。');
   const roster=(await h.call({action:'platform.root.merchant-entry.technician-roster.get',business:first.slug})).body.data;
-  expect(roster.technicians[0]).toMatchObject({id:tech,gender:'female',sortOrder:8,active:true,allowedServiceIds:[id]});
+  expect(roster.technicians[0]).toMatchObject({id:tech,name:'總管理改名技師',gender:'female',sortOrder:0,active:true,allowedServiceIds:[id]});
   expect(roster.technicians[0]).not.toHaveProperty('applicantId');
   expect(roster.technicians[0]).not.toHaveProperty('lineUserId');
   expect((await h.call({action:'platform.root.merchant-entry.technician-roster.get',business:second.slug})).body.data.technicians).toEqual([]);
