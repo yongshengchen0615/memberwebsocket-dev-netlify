@@ -63,6 +63,7 @@ begin
  join platform_private.mobilerun_dispatch_events e on e.tenant_id=t.id and e.booking_id=j.booking_id
   and e.event_kind='created' and e.reply_reference=r.reference_id
  where t.id=r.tenant_id and t.status='active' and t.runtime_schema='business_'||replace(t.id::text,'-','')
+  and (t.starts_at is null or t.starts_at<=clock_timestamp())
   and (t.expires_at is null or t.expires_at>clock_timestamp())
   and not exists(select 1 from platform_private.mobilerun_booking_relay_jobs x
     where x.tenant_id=t.id and x.booking_id=j.booking_id

@@ -5205,7 +5205,7 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
     create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer)
      returns bigint language sql as $$select 1::bigint$$;
     set search_path=platform_private;
-    create table tenants(id uuid,status text,expires_at timestamptz,runtime_schema text);
+    create table tenants(id uuid,status text,expires_at timestamptz,runtime_schema text,starts_at timestamptz);
     create table mobilerun_llm_hourly_policy(singleton boolean,enabled boolean,cycle_until timestamptz);
     create table mobilerun_booking_relay_lanes(tenant_id uuid,enabled boolean,phase text,lease_id uuid,lease_until timestamptz);
     create table mobilerun_route_modes(tenant_id uuid,mode text,epoch uuid);
@@ -5222,7 +5222,7 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
     create function mobilerun_desk_lookup_id(uuid,text) returns uuid language sql as $$
       select booking_id from platform_private.mobilerun_dispatch_events
       where tenant_id=$1 and left(replace(reply_reference::text,'-',''),10)=$2$$;
-    insert into tenants values('${tenant}','active',null,'${shop}');
+    insert into tenants values('${tenant}','active',null,'${shop}',null);
     insert into mobilerun_llm_hourly_policy values(true,false,null);
     insert into mobilerun_booking_relay_lanes values('${tenant}',true,'off',null,null);
     insert into mobilerun_route_modes values('${tenant}','dedicated',gen_random_uuid());
@@ -5278,6 +5278,7 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   await assert.rejects(a.request());
   await assert.rejects(review(ticket,{...evidence,replyIndex:1}));
   for(const [table,off,on] of [
+    ['platform_private.tenants',"starts_at=now()+interval '1 day'",'starts_at=null'],
     ['platform_private.test_line_booking_policy','enabled=false','enabled=true'],
     ['platform_private.mobilerun_booking_relay_lanes',"phase='owned'","phase='off'"],
     ['platform_private.mobilerun_destination_bindings','active=false','active=true'],

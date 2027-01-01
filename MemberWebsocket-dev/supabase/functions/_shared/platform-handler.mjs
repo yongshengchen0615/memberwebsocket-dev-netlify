@@ -18,7 +18,7 @@ import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { normalizePortalIdlePolicy } from './portal-idle-policy.mjs';
 import { verifyPortalIdle } from './portal-idle-session.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
-import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
+import { assertTenantIdentity, normalizeAccessWindow } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
 import { isTechnicianAdminAction, technicianAdmin } from './technician-admin.mjs';
 import { technicianDatabaseError, technicianSetupInput } from './technician-handler.mjs';
@@ -192,7 +192,7 @@ const SQL_ERRORS = {
   CONFIRMATION_MISMATCH:[400,'會員編號不符，尚未開始移除。'],
   REMOVAL_STORAGE_PENDING:[503,'會員已停用，私人檔案尚未清除，請重試移除。'],
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
-  PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
+  PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_NOT_STARTED:[403,'此商家尚未到使用開始時間。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   FEATURE_DISABLED:[403,'這次結算所需的會員或票券功能尚未開通。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
   RELAY_CONFIG_CONFLICT:[409,'聊天室或轉傳額度已有變動，請重新載入再儲存。'],
@@ -304,6 +304,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         if(!result.data)throw new PlatformError(404,'BUSINESS_NOT_FOUND','找不到商家入口。');
         const tenant=publicTenant(result.data);
+        if(tenant.notStarted)throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if(tenant.expired)throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
@@ -511,7 +512,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const [revision,relayDeliveryRevision,merchantUsage]=await Promise.all([
             readNativeSyncRevision(tenant),
             rootRelayMarker(),
-            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}),
+            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,startsAt:tenant.startsAt,expiresAt:tenant.expiresAt}),
           ]);
           return json({ok:true,data:{revision,...(relayDeliveryRevision?{relayDeliveryRevision}:{}),...(merchantUsage===null?{}:{merchantUsage})}});
         }
@@ -1794,7 +1795,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               f?.points===true?points('admin.pointcards.list',{}).then(nativePointsDto):{},
               f?.events===true?offers('admin.event-tickets.list'):{},
               f?.calendar===true?offers('admin.calendar-items.list'):{},
-              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
+              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,startsAt:tenant.startsAt,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
             ]);
             if(mayReadPoints||mayReadBooking){
               const confirmed=await db.rpc('platform_root_merchant_workbench_session',{
@@ -1983,6 +1984,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
         scopedMerchantId=business.id;scopedBusiness=business;scopedIdlePolicy=context.data.portal_idle_policy??null;
+        if (business.notStarted) throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
         // A forged request body cannot select a Channel or grant an owner ID.
@@ -2188,6 +2190,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const tenant=publicTenant(row);
         if(settings.owner&&settings.permissions.memberLineSettings===true)return tenant;
         const limited={id:tenant.id,name:tenant.name,slug:tenant.slug,status:tenant.status,expired:tenant.expired,
+          ...(tenant.startsAt?{startsAt:tenant.startsAt,expiresAt:tenant.expiresAt,createdAt:tenant.createdAt,expiryMode:tenant.expiryMode,notStarted:tenant.notStarted}:{}),
           version:tenant.version,...(settings.permissions.clientPageTitle===true?{
             siteTitle:tenant.siteTitle,clientVersionVisibility:tenant.clientVersionVisibility,
             ...(tenant.clientVersionVisibility?{clientVersionFeatures:CLIENT_VERSION_SURFACES.filter(feature=>tenant.features?.[feature]===true)}:{}),
@@ -2245,7 +2248,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(scoped.error)throw databaseError(scoped.error);
         if(!scoped.data)throw new PlatformError(404,'BUSINESS_NOT_FOUND','商家不存在。');
         const selected=publicTenant(scoped.data);
-        if(selected.status!=='active'||selected.expired)
+        if(selected.status!=='active'||selected.notStarted||selected.expired)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家已停用或使用期限已到。');
         const issuedAt=new Date(identity.issuedAtMs).toISOString();
         const tenantId=selected.id;
@@ -3173,7 +3176,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           Object.entries(visibility).some(([key,value])=>!CLIENT_VERSION_SURFACES.includes(key)||typeof value!=='boolean')))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請為已開放的用戶端選擇是否顯示版本號。');
         const workspace=await settingWorkspace('clientPageTitle'),current=workspace.tenant;
-        if (!current || workspace.application?.status !== 'approved' || current.status !== 'active' || current.expired)
+        if (!current || workspace.application?.status !== 'approved' || current.status !== 'active' || current.notStarted || current.expired)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','目前無法修改此商家的網頁抬頭。');
         const title=body.title.trim() || null;
         const hash=await payloadHash({expectedVersion:body.expectedVersion,title,...(visibility?{visibility}:{})});
@@ -3256,7 +3259,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           tenant:scopedBusiness,body})});
       }
       if (technicianAction) {
-        if (!scopedBusiness?.id || scopedBusiness.status!=='active' || scopedBusiness.expired ||
+        if (!scopedBusiness?.id || scopedBusiness.status!=='active' || scopedBusiness.notStarted || scopedBusiness.expired ||
             scopedBusiness.onboarding?.adminReady!==true)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','請從已開通商家的管理端操作技師功能。');
         try { assertTenantIdentity({access_revoked_before:scopedBusiness.accessRevokedBefore},identity); }
@@ -3267,7 +3270,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       }
       if (frontdeskAction) {
         const tenant=scopedBusiness || (body.action!=='platform.frontdesk.access' && body.business===undefined ? (await mine()).tenant : null);
-        if(!tenant?.id || tenant.status!=='active' || tenant.expired || tenant.onboarding?.adminReady!==true)
+        if(!tenant?.id || tenant.status!=='active' || tenant.notStarted || tenant.expired || tenant.onboarding?.adminReady!==true)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放櫃檯設定或已停用。');
         if(tenant.features?.booking!==true || tenant.features?.frontdesk!==true)
           throw new PlatformError(403,'FEATURE_DISABLED','此商家尚未開通櫃檯設定或預約功能。');
@@ -3414,7 +3417,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             '無法確認登入環境，請稍後再試。');
         const workspace=await mine(),current=workspace.tenant;
         if (!current || workspace.application?.status!=='approved'
-          || current.status!=='active' || current.expired
+          || current.status!=='active' || current.notStarted || current.expired
           || !workspace.application?.qualificationId)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放共用登入設定。');
         const combined=body.action==='platform.shared-login-notification.save';
@@ -3469,6 +3472,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','請先等待總管理員核准。');
         if (workspace.tenant.status === 'suspended')
           throw new PlatformError(403,'TENANT_SUSPENDED','此商家已被停用。');
+        if (workspace.tenant.notStarted)throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
@@ -4056,8 +4060,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','商家 ID、版本或操作識別碼不正確。');
         let change={status:'active'};
         if(body.action==='platform.tenant.expiry.save') {
-          try { change={expiresAt:normalizeExpiry(body.expiresAt)}; }
-          catch { throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供有效期限（含時區），或選擇無到期日。'); }
+          try { change=normalizeAccessWindow(body); }
+          catch { throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供有效的使用起訖時間與期限方式。'); }
         }
         const result=await db.rpc('platform_update_tenant_access',{p_actor:actor,p_tenant_id:body.tenantId,
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_change:change});
