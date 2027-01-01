@@ -52,6 +52,8 @@ test.beforeEach(async({page},info)=>{
     scenario.features={booking:true,membership:true,points:true,events:true,calendar:true};
     scenario.operatorCapabilities={bookingCancel:true};
   }
+  // The initial booking resources request may finish before the tab opens.
+  if(info.title.startsWith('AC505-064 '))scenario.settings.primaryTechnicianIds=['tech-1'];
   if(info.title.startsWith('AC429-')){
     scenario.features={booking:true,membership:true,points:true,events:true,calendar:true};
     scenario.operatorCapabilities={bookingCancel:true,memberRecords:!info.title.startsWith('AC429-03')};
@@ -3179,7 +3181,6 @@ for(const id of ['bookingAdminSettingsSubtab','bookingAdminStandardMode'])test(`
 });
 
 test('AC505-064 — activity-exclusive roster accepts multiple active choices and retains selection after save/reload',async({page:p},info)=>{
- info.fixture.settings.primaryTechnicianIds=['tech-1'];
  await p.setViewportSize?.({width:320,height:740});await booking(p,'bookingAdminTechniciansSubtab');
  const group=p.locator('#bookingAdminActivityExclusiveTechnicians');
  const a=group.locator('input[value="tech-1"]'),b=group.locator('input[value="tech-2"]');
