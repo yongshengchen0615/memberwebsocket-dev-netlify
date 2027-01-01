@@ -26,12 +26,12 @@
     'admin.calendar-items.batch','admin.calendar-items.save','admin.calendar-items.delete',
     'admin.member.update','admin.grant-message-presets.save',
     'admin.service-grants.add','admin.member-grants.add',
-    'admin.terms.draft.save','admin.terms.activate','admin.membership-rewards.save',
+    'admin.terms.draft.save','admin.terms.activate','admin.membership-rewards.save','admin.member-join-technicians.save',
     'admin.fixed-tickets.save','admin.fixed-tickets.run',
     'admin.fixed-tickets.delete','admin.settings.save',
   ]);
   const platformWrites = new Set([
-    'platform.title.save','platform.line.save','admin.membership-rewards.save',
+    'platform.title.save','platform.line.save','admin.membership-rewards.save','admin.member-join-technicians.save',
     'platform.notifications.save','platform.notifications.test',
     'platform.frontdesk.settings.save','platform.frontdesk.preferences.save',
     'platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save',
@@ -69,7 +69,9 @@
   function begin(action) {
     pending += 1;
     const screen = overlay();
-    screen.textContent = action === 'admin.membership-rewards.save'
+    screen.textContent = action === 'admin.member-join-technicians.save'
+      ? '正在儲存入會設定，請稍候。'
+      : action === 'admin.membership-rewards.save'
       ? '正在儲存會員獎勵，請稍候。'
       : '正在處理預約操作… 請勿重複點擊，正在等待處理結果。';
     screen.hidden = false;

@@ -43,7 +43,7 @@
     'user.pointcard.bootstrap', 'user.pointcard.detail', 'user.pointcard.booking-selections.detail',
     'user.event.bootstrap', 'user.event.ticket.detail', 'user.event.booking-selections.detail', 'user.event.member-activities',
     'user.calendar.bootstrap', 'user.calendar.date.details', 'user.booking.benefits',
-    'admin.bootstrap', 'admin.terms.list', 'admin.platinum.get', 'admin.membership-rewards.get', 'admin.members.list', 'admin.members.presence.list',
+    'admin.bootstrap', 'admin.terms.list', 'admin.platinum.get', 'admin.member-join-technicians.get', 'admin.membership-rewards.get', 'admin.members.list', 'admin.members.presence.list',
     'admin.member-records.list', 'admin.pointcards.list', 'admin.event-tickets.list',
     'admin.calendar-items.list', 'admin.summary', 'admin.integration-overview',
     'admin.ticket-visibility.get', 'admin.service-grants.catalog', 'admin.service-grants.preview',

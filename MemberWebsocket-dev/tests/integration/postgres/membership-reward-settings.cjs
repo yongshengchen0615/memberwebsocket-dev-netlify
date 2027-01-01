@@ -301,7 +301,7 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
    assert.deepEqual(await records(),before);
   });
   await t.test('AC-011 owner and native root compete for the first revision of the same source',async()=>{
-   const c=(await h.review(await h.submit(owner,'reward-c','Reward C'),'approved',modules)).tenant;
+   const c=(await h.review(await h.submit(owner,'reward-c','Reward C'),'approved',active)).tenant;
    const hash='e'.repeat(64);
    await h.call('platform_root_merchant_workbench_handoff',[root,c.slug,issued,new Date(Date.now()+600000).toISOString(),'admin','d'.repeat(64)]);
    await h.call('platform_root_merchant_workbench_exchange',[c.slug,'admin','d'.repeat(64),hash]);

@@ -392,8 +392,8 @@ for (const [width,theme] of [[320,'dark'],[320,'light'],[1280,'dark'],[1280,'lig
  });
 }
 
-for (const revoked of [false,true]) {
- test('AC518: join without choices after '+(revoked?'revocation':'skipping an optional list'),async({page})=>{
+for (const mode of ['revocation', 'skipping an optional list', 'all hidden', 'failed read']) {
+ test('AC518: join without choices after '+mode,async({page})=>{
    const choice={technicianId:'10000000-0000-4000-8000-000000000010',name:'10 號',exclusive:false};
    const writes=[];
    await page.exposeFunction('qaProfile',(action,payload)=>{
@@ -403,12 +403,15 @@ for (const revoked of [false,true]) {
        Object.assign(profile,{surname:payload.surname,salutation:payload.salutation,phone:payload.phone,
          membershipRequired:false,profileComplete:true,joinedAt:'2025-01-01T00:00:00Z',memberCode:'QA-518'});
      }
-     return {profile,terms,consentRequired:false,technicianChoices:[choice]};
+     return {profile,terms,consentRequired:false,technicianChoices:mode==='failed read'?undefined:mode==='all hidden'?[]:[choice]};
    });
    await page.goto(base+'/member-join');
    const choices=page.locator('#joinPreferredTechnicians');
-   await expect(choices).toBeVisible();
-   if(revoked){
+   if(mode==='all hidden'||mode==='failed read'){
+     await expect(choices).toBeHidden();
+     await expect(choices.locator('input')).toHaveCount(0);
+   }else await expect(choices).toBeVisible();
+   if(mode==='revocation'){
      await choices.getByLabel('10 號').check();
      await page.evaluate(()=>window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features:{booking:false}}})));
      await expect(choices).toBeHidden();
@@ -421,3 +424,29 @@ for (const revoked of [false,true]) {
    expect(writes[0]).not.toHaveProperty('preferredTechnicianIds');
  });
 }
+
+for(const returning of [false,true])test('AC518: acknowledge unavailable preferences without another join, return='+returning,async({page})=>{
+ const choices=[{technicianId:'10000000-0000-4000-8000-000000000037',name:'37 號'}];
+ const writes=[];
+ await page.exposeFunction('qaProfile',(action,payload)=>{
+   const profile={...incomplete,lineUserId:'U-qa-518'};
+   if(action==='user.member.profile.save'){
+     writes.push(payload);
+     Object.assign(profile,{surname:payload.surname,salutation:payload.salutation,phone:payload.phone,
+       membershipRequired:false,profileComplete:true,joinedAt:'2025-01-01T00:00:00Z',memberCode:'QA-518'});
+     return {profile,joinTechniciansAdjusted:true};
+   }
+   return {profile,terms,consentRequired:false,technicianChoices:choices};
+ });
+ await page.route(base+'/calendar/',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<h1>原活動入口</h1>'}));
+ await page.goto(base+'/member-join'+(returning?'?joinFrom=calendar':''));
+ await page.locator('#joinPreferredTechnicians').getByLabel('37 號').check();
+ await fillRequiredJoinFields(page);
+ await page.locator('#saveProfileButton').click();
+ const dialog=page.getByRole('dialog',{name:'已加入會員'});
+ await expect(dialog).toContainText('已略過不再開放的常預約技師');
+ await dialog.getByRole('button',{name:'我知道了'}).click();
+ if(returning)await expect(page).toHaveURL(base+'/calendar/');
+ else await expect(page.locator('#memberView')).toBeVisible();
+ expect(writes).toHaveLength(1);
+});

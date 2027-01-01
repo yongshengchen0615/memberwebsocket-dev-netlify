@@ -219,17 +219,22 @@ test('native booking settlement never retries or mistakes a gateway timeout for 
   }
 });
 
-test('#449 native reward settings distinguish read failure from an ambiguous write', async () => {
-  const calls = [];
-  const { api } = await fixture(async (_url, { body }) => {
-    calls.push(JSON.parse(body));
-    if (calls.length === 1) throw new Error('Synthetic network loss');
-    return Response.json({ ok: false, error: { code: 'GATEWAY' } }, { status: 503 });
+for (const [action, label, ticket] of [
+  ['admin.membership-rewards', '會員獎勵', '#449'],
+  ['admin.member-join-technicians', '入會設定', 'AC518'],
+]) {
+  test(ticket + ' ' + label + ' native settings distinguish read failure from an ambiguous write', async () => {
+    const calls = [];
+    const { api } = await fixture(async (_url, { body }) => {
+      calls.push(JSON.parse(body));
+      if (calls.length === 1) throw new Error('Synthetic network loss');
+      return Response.json({ ok: false, error: { code: 'GATEWAY' } }, { status: 503 });
+    });
+    await assert.rejects(api.request(action + '.get', {}), { code: 'NETWORK_ERROR' });
+    await assert.rejects(api.request(action + '.save', { requestId: 'qa-id', business: 'other' }),
+      { code: 'API_RESPONSE_UNCERTAIN' });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].business, business);
+    assert.equal(calls[1].requestId, 'qa-id');
   });
-  await assert.rejects(api.request('admin.membership-rewards.get', {}), { code: 'NETWORK_ERROR' });
-  await assert.rejects(api.request('admin.membership-rewards.save', { requestId: 'qa-id', business: 'other' }),
-    { code: 'API_RESPONSE_UNCERTAIN' });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].business, business);
-  assert.equal(calls[1].requestId, 'qa-id');
-});
+}

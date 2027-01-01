@@ -87,7 +87,26 @@
       state.config.grantedFeatures?.[joinDestinations[saved.entry]] === false) return null;
     return saved;
   }
+  // Keep any original LIFF return pending until the member sees what was
+  // saved. A successful enrollment must never require submitting it again.
+  let joinNotice;
+  async function acknowledgeJoinChange() {
+    const dialog = document.getElementById('joinTechniciansAdjustedDialog');
+    if (!dialog?.showModal || signupScopeExpired) return;
+    const dismiss = () => dialog.close();
+    joinNotice = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    window.addEventListener('member:access-ended', dismiss, { once: true });
+    try {
+      dialog.showModal();
+      await joinNotice;
+    } finally {
+      window.removeEventListener('member:access-ended', dismiss);
+      joinNotice = null;
+    }
+  }
   async function returnAfterJoin(profile) {
+    if (joinNotice) await joinNotice;
+    if (signupScopeExpired) return false;
     const isComplete = value => value?.profileComplete === true &&
       value.membershipRequired === false && value.status === 'active';
     if (!isComplete(profile)) return false;
@@ -777,7 +796,8 @@
         ...window.MemberTechnicianPreferences?.changes('joinPreferredTechnicians', state.profile),
         ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
-      if (await returnAfterJoin(state.profile)) return;
+      if (result.joinTechniciansAdjusted === true) await acknowledgeJoinChange();
+      if (signupScopeExpired || await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');
       announceTourReady(state.profile);

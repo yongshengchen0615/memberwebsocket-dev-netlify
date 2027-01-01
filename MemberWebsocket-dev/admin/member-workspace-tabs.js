@@ -17,6 +17,9 @@
 
     if (items.some((item) => !item.tab || !item.panel)) return;
 
+    const joinTab = document.getElementById('memberJoinSettingsTab');
+    const joinPanel = document.getElementById('memberJoinSettingsPanel');
+    if (joinTab && joinPanel) items.push({ key: 'joinTechnicians', tab: joinTab, panel: joinPanel });
     const tab = document.getElementById('memberRewardsTab');
     const panel = document.getElementById('memberRewardsPanel');
     if (tab && panel) items.push({ key: 'rewards', tab, panel });
@@ -34,8 +37,9 @@
       });
       window.dispatchEvent(new CustomEvent('member-workspace-selected', { detail: { workspace: next } }));
     };
-    const applyRewards = tab && panel ? bindRewards(tab, panel, selectWorkspace) : undefined;
-    window.MemberWorkspaceTabs = Object.freeze({ select: (key) => selectWorkspace(key), applyRewards });
+    const applyRewards = tab && panel ? bindSettings(tab, panel, selectWorkspace, 'rewards') : undefined;
+    const applyJoinTechnicians = joinTab && joinPanel ? bindSettings(joinTab, joinPanel, selectWorkspace, 'joinTechnicians') : undefined;
+    window.MemberWorkspaceTabs = Object.freeze({ select: (key) => selectWorkspace(key), applyRewards, applyJoinTechnicians });
 
     items.forEach((item, index) => {
       item.tab.addEventListener('click', () => selectWorkspace(item.key));
@@ -59,8 +63,11 @@
 
   // Only a fresh merchant bootstrap grants access. Opening the tab loads the
   // editor once, and no settings request runs as part of the admin startup.
-  function bindRewards(tab, panel, selectWorkspace) {
-    const list = panel.querySelector('.member-reward-list');
+  function bindSettings(tab, panel, selectWorkspace, key) {
+    const joining = key === 'joinTechnicians';
+    const title = joining ? '入會設定' : '會員獎勵';
+    const editor = () => joining ? window.AdminMemberJoinSettings : window.AdminMembershipRewards;
+    const list = panel.querySelector(joining ? '.member-join-content' : '.member-reward-list');
     let scope = null;
     let pending = null;
     let loading = null;
@@ -86,11 +93,11 @@
     }
 
     function loadEditor() {
-      if (window.AdminMembershipRewards) return Promise.resolve();
+      if (editor()) return Promise.resolve();
       if (!loading) loading = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = './membership-rewards.js?v=20261228-2';
-        script.onload = () => window.AdminMembershipRewards ? resolve() : reject();
+        script.src = joining ? './member-join-settings.js?v=20270101-1' : './membership-rewards.js?v=20261228-2';
+        script.onload = () => editor() ? resolve() : reject();
         script.onerror = () => { script.remove(); reject(); };
         document.head.append(script);
       }).finally(() => { loading = null; });
@@ -100,14 +107,14 @@
     async function open(owner) {
       if (!current(owner) || owner.editor || owner.opening) return;
       owner.opening = true;
-      list.textContent = '正在載入會員獎勵…';
+      list.textContent = '正在載入' + title + '…';
       try {
         await loadEditor();
         if (!current(owner)) return;
-        owner.editor = window.AdminMembershipRewards.mount(list, owner, () => current(owner), clear);
+        owner.editor = editor().mount(list, owner, () => current(owner), clear);
       } catch {
         if (!current(owner)) return;
-        list.textContent = '無法載入會員獎勵。';
+        list.textContent = '無法載入' + title + '。';
         const retry = document.createElement('button');
         retry.className = 'button button-outline';
         retry.type = 'button';
@@ -128,7 +135,7 @@
       if (current(scope) && scope.points === access.points && scope.serviceTime === access.serviceTime &&
           scope.business === access.business && scope.platform === access.platform) {
         scope.cards = access.cards;
-        scope.editor?.updateCards(true);
+        scope.editor?.updateCards?.(true);
         return;
       }
       clear();
@@ -146,7 +153,7 @@
     document.addEventListener('visibilitychange', refreshVisible);
     document.getElementById('membersTab')?.addEventListener('click', () => queueMicrotask(refreshVisible));
     window.addEventListener('member-workspace-selected', event => {
-      if (event.detail?.workspace === 'rewards') {
+      if (event.detail?.workspace === key) {
         void open(scope);
         refreshVisible();
       }
@@ -161,7 +168,11 @@
     return data => {
       const capabilities = data.operatorCapabilities;
       if (!data.business?.slug || data.features?.membership !== true ||
-          capabilities?.membershipSettings?.rewards !== true) return clear();
+          capabilities?.membershipSettings?.[key] !== true || (joining && data.features.booking !== true)) return clear();
+      if (joining) return activate({
+        business: data.business.slug, generation: window.BusinessContext?.generation,
+        platform: data.authorization === 'platform-root',
+      });
       const points = data.features.points === true && capabilities.memberGrantOptions?.points === true;
       activate({
         business: data.business.slug, generation: window.BusinessContext?.generation,
