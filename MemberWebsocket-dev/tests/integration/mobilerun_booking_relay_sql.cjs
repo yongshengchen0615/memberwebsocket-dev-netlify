@@ -5192,8 +5192,7 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   t.after(()=>db.close());
   const tenant=crypto.randomUUID(),shop='business_'+tenant.replaceAll('-',''),destination=crypto.randomUUID();
   const round=crypto.randomUUID(),reader=crypto.randomUUID();
-  const evidence={originalIndex:1,replyIndex:2,kind:'batch',phrase:'已登記',
-    originalAt:'2026-12-01T10:00',replyAt:'2026-12-01T10:00'};
+  const evidence={originalIndex:1,replyIndex:2,kind:'batch',phrase:'已登記'};
   const query=async(sql,args=[])=>(await db.query(sql,args)).rows[0]?.v;
   // External delivery, existing route policy and canonical transaction are fixtures.
   // Actual new functions and privileges are installed verbatim.
@@ -5216,7 +5215,8 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
     create table mobilerun_dispatch_events(tenant_id uuid,booking_id uuid,event_kind text,reply_reference uuid);
     create table mobilerun_booking_relay_jobs(id uuid,tenant_id uuid,booking_id uuid,event_kind text,
      booking_version timestamptz,destination_id uuid,route_epoch uuid,chat_name text,provider_task_id text,status text,
-     created_at timestamptz default now(),stop_review_pending boolean default false,review_lease uuid,pending_room_cancel uuid);
+     created_at timestamptz default now()-interval '6 minutes',updated_at timestamptz default now()-interval '5 minutes',
+     stop_review_pending boolean default false,review_lease uuid,pending_room_cancel uuid);
     create function mobilerun_llm_configured_source_matches(uuid,uuid,uuid,uuid,uuid,text,timestamptz)
       returns boolean language sql as $$select true$$;
     create function mobilerun_desk_lookup_id(uuid,text) returns uuid language sql as $$
@@ -5252,6 +5252,10 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   const instruction=(r,d=destination)=>query('select public.test_line_booking_reader_instruction($1,$2,$3) v',[r,tenant,d]);
   const previous=await instruction(round);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101205000_test_line_booking_reader_v2.sql'),'utf8'));
+  const v2=await instruction(round);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101223000_test_line_booking_reader_codes.sql'),'utf8'));
+  evidence.readerStartedAt=await query("select to_jsonb(now()-interval '3 minutes') v");
+  evidence.readerFinishedAt=await query("select to_jsonb(now()-interval '1 minute') v");
   for(const role of ['anon','authenticated','service_role']){
     assert.equal(await query("select has_function_privilege($1,'public.test_line_booking_reader_instruction(uuid,uuid,uuid)','EXECUTE') v",[role]),false);
     assert.equal(await query("select has_function_privilege($1,'public.test_request_line_booking_confirmation(uuid,uuid,uuid,uuid,timestamptz,timestamp,text,uuid)','EXECUTE') v",[role]),false);
@@ -5279,11 +5283,15 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   await assert.rejects(a.request(tenant,destination,'123'));
   const task=await instruction(round);
   assert.notEqual(task,previous);
-  assert.equal(task.split('。')[0],previous.split('。')[0].replace('v1','v2'));
-  assert.match(task,/^LINE 唯讀查驗 v2，範圍 [0-9a-f]{64}。/);
+  assert.equal(v2.split('。')[0],previous.split('。')[0].replace('v1','v2'));
+  assert.match(v2,/^LINE 唯讀查驗 v2，範圍 [0-9a-f]{64}。/);
+  assert.equal(task.split('。')[0],previous.split('。')[0].replace('v1','v3'));
+  assert.match(task,/^LINE 唯讀查驗 v3，範圍 [0-9a-f]{64}。/);
+  assert.match(task,/只擷取「預約識別碼」後完整十碼/);
+  assert.doesNotMatch(task,/originalAt|replyAt|latestAt|\bstart\b|YYYY-MM-DD/);
   for(const rule of ['每屏一次','70%～80%','可辨識的重疊','不為整理報告回捲','跨日','不限時間',
     '十碼','分界前最近五筆','引用只涵蓋','取消','不補第六筆','禁止猜碼','不抄原單']){
-    assert.ok(task.includes(rule),rule);
+    assert.ok(v2.includes(rule)&&task.includes(rule),rule);
   }
   assert.equal(await instruction(round),task);
   await assert.rejects(instruction(null),/SCHEDULE_INVALID_ROUND/);
@@ -5293,8 +5301,15 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   const ticket=await a.request();
   assert.equal((await review(ticket)).instruction,task);
   assert.equal((await review(ticket)).code,a.code);
+  assert.equal((await review(ticket)).start,'2099-01-01T09:30');
   await assert.rejects(a.request());
   await assert.rejects(review(ticket,{...evidence,replyIndex:1}));
+  for(const change of [{originalAt:'2026-12-01T10:00'}, {readerStartedAt:null},
+    {readerStartedAt:await query("select to_jsonb(now()-interval '7 minutes') v")},
+    {readerFinishedAt:await query("select to_jsonb(now()+interval '1 day') v")},
+    {readerFinishedAt:await query("select to_jsonb(now()-interval '4 minutes') v")}]){
+    await assert.rejects(review(ticket,{...evidence,...change}),/SCHEDULE_BAD_EVIDENCE/);
+  }
   for(const [table,off,on] of [
     ['platform_private.tenants',"starts_at=now()+interval '1 day'",'starts_at=null'],
     ['platform_private.test_line_booking_policy','enabled=false','enabled=true'],
@@ -5314,6 +5329,7 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   assert.equal(await query('select status v from '+shop+'.bookings'),'pending');
   await db.exec('truncate '+shop+'.notice_outbox');
   assert.equal((await review(ticket,evidence)).confirmed,true);
+  assert.deepEqual(await query('select evidence v from platform_private.test_line_booking_requests where id=$1',[ticket]),evidence);
   await assert.rejects(review(ticket,evidence));
   assert.equal(await query('select count(*)::int v from '+shop+'.notice_outbox'),1);
   const b=await fixture();
