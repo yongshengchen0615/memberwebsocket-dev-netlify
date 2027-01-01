@@ -7,7 +7,7 @@ const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'�
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
 async function fixture(page,{memberOptions={},calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,offerDetails=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null,nativeTierView=false,practiceTicket=null,companionFriends=[]}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
- if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}});});
+ if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}}});});
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -2576,10 +2576,19 @@ for (const [edit,receipt] of [[true,false],[false,true],[false,false]]) {
   const h=await fixture(page,{nativeSnapshot:{required:false,linked:true},nativeHistory:true,lazyHistory:true,optionalPrimary:true,
    snapshotGrant:true,memberOptions:{allowMemberBookingEdit:edit,bookingReceiptReviewEnabled:receipt}});
   try {
-   h.hold.release();h.historyHold.release();
-   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
-   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
    const row=page.locator('#bookingDayModal [data-booking-id="old-day"]');
+   const day=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+   // Day history may finish before the shop's editing and receipt policies.
+   await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible();
+   await day.click();
+   h.historyHold.release();
+   await expect(row).toBeVisible();
+   const hint=page.getByText(/可用的修改、取消或收據操作/);
+   await expect(hint).toBeHidden();
+   await page.locator('#closeBookingDayButton').click();
+   h.hold.release();
+   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+   await day.click();
    await expect(row.getByRole('button',{name:'取消預約',exact:true})).toBeVisible();
    await page.evaluate(()=>window.BookingReceipts.refresh());
    await expect(row.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(edit?1:0);

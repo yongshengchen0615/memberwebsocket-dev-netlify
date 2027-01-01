@@ -2183,8 +2183,9 @@
 
   function updateBookingActionsHint(settings = state.data.settings) {
     const hint = document.getElementById('bookingActionsHint');
-    if (hint) hint.hidden = state.hideMemberEdit || !settings ||
-      settings.allowMemberBookingEdit === false || settings.bookingReceiptReviewEnabled === false;
+    // The history response can arrive before the shop's initial settings.
+    if (hint) hint.hidden = state.hideMemberEdit || !state.data.today ||
+      settings?.allowMemberBookingEdit !== true || settings?.bookingReceiptReviewEnabled !== true;
   }
 
   function renderBookings({ recordsOnly = false } = {}) {
