@@ -35,6 +35,7 @@ Deno.serve(async request => {
     return data;
   };
   async function run(deviceHint=false,readyHint=false) {
+    const started=globalThis.performance?.now();
     const ordinaryWork = deviceHint?await rpc('mobilerun_relay_ready_hint_work',{p_ready:readyHint}):await rpc('mobilerun_relay_next_work');
     const id = ordinaryWork?.tenantId;
     if(!id)return;
@@ -42,14 +43,36 @@ Deno.serve(async request => {
       rpc('mobilerun_relay_worker',{p_tenant:id,p_action,p_lease,p_job,p_value});
     const authorize = (lease: string, job: string, destination: string) =>
       rpc('mobilerun_relay_authorize_destination',{p_tenant:id,p_lease:lease,p_job:job,p_chat:destination});
+    // Only read-only pre-submit RPCs. A null payload or revoked grant is
+    // definitive. A transport failure may use one extra read in this tick.
+    let retried=false;
+    const readBeforeSubmit = async (name:'mobilerun_relay_claimed_payload'|'mobilerun_relay_authorize_dispatch',args:Record<string,unknown>) => {
+      let response;
+      try{response=await db.rpc(name,args);}
+      catch(error){
+        // Supabase usually reports transport errors with HTTP status 0.
+        // A thrown fetch failure may also occur before receiving any status.
+        if(!error||typeof error!=='object'||'status' in error||!('name' in error))throw error;
+        const fetchFailure=error.name==='TypeError'&&'message' in error&&
+          /^(?:fetch failed|failed to fetch|error sending request)\b/i.test(String(error.message));
+        if(!fetchFailure&&error.name!=='NetworkError'&&error.name!=='TimeoutError')throw error;
+        response={status:0,error:true,data:null};
+      }
+      if(!response.error)return response.data;
+      const elapsed=globalThis.performance?.now()-started;
+      if(retried||!(elapsed>=0&&elapsed<=12000)||![0,502,503,504].includes(response.status))
+        throw Error('RELAY_DB_CALL_FAILED');
+      retried=true;
+      return await rpc(name,args);
+    };
     const authorizeDispatch = (entry: {dispatchLease:string,id:string,destination:string,ordinaryFormat?:boolean}) =>
-      rpc('mobilerun_relay_authorize_dispatch',{p_tenant:id,p_lease:entry.dispatchLease,p_job:entry.id,
+      readBeforeSubmit('mobilerun_relay_authorize_dispatch',{p_tenant:id,p_lease:entry.dispatchLease,p_job:entry.id,
         p_chat:entry.destination,p_has_contact:entry.ordinaryFormat===true});
     const claimEntry = async (l: string, finished?:string) => {
       const job=finished?await rpc('mobilerun_relay_claim_warm',{p_tenant:id,p_lease:l,p_finished:finished}):await call('claim',l);
       if(!job)return null;
       const reference=refOf(job.id);
-      const source=await rpc('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
+      const source=await readBeforeSubmit('mobilerun_relay_claimed_payload',{p_tenant:id,p_lease:l,p_job:job.id});
       const {contact,frontdeskContact,...facts}=source??{};
       // Contact requires a live lease and a current grant for this job and destination.
       const ordinaryFormat=Boolean(contact);
@@ -78,6 +101,7 @@ Deno.serve(async request => {
       reserveResume: (l: string) => deviceHint?Promise.resolve(false):call('resume',l),
       claim: (l: string)=>claimEntry(l),
       claimWarm: (l: string,finished:string)=>claimEntry(l,finished),
+      deferUnposted: (l:string,j:string,chat:string)=>call('defer_unposted',l,j,chat),
       recordTask: (l: string,j: string,task: string) => call('record_task',l,j,task),
       finish: (l: string,j: string,status: string,reason: string|null=null) =>
         rpc('mobilerun_relay_record_outcome',{p_tenant:id,p_lease:l,p_job:j,p_status:status,
@@ -98,7 +122,9 @@ Deno.serve(async request => {
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});
     await relayTick({queue,phone,
-      onWarmContinuation:({elapsedMs,outcome}:{elapsedMs:number,outcome:string})=>console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome})),
+      // A requested header check does not prove how the provider navigated.
+      onWarmContinuation:({elapsedMs,outcome,verifyCurrentRoom}:{elapsedMs:number,outcome:string,verifyCurrentRoom?:boolean})=>
+        console.info(JSON.stringify({event:'mobilerun_relay_warm_continuation',stage:'receipt_to_next_dispatch',elapsedMs,outcome,verifyCurrentRoom})),
       onQueueWait:(elapsedMs: number)=>console.info(JSON.stringify({event:'mobilerun_relay_queue_wait',stage:'enqueue_to_claim',elapsedMs})),
       onTaskMetrics: ({outcome,providerQueueMs,providerRunMs,steps,taskCredits}: {outcome:string,providerQueueMs?:number,providerRunMs?:number,steps?:number,taskCredits?:number})=>console.info(JSON.stringify({event:'mobilerun_relay_provider_task_metrics',outcome,providerQueueMs,providerRunMs,steps,taskCredits})),
       onPhaseObservation: ({stage,elapsedMs}: {stage:string,elapsedMs:number})=>console.info(JSON.stringify({event:'mobilerun_relay_phase_timing',stage,elapsedMs})),
