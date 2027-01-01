@@ -134,6 +134,7 @@ for (const surface of ['booking','member','points','event']) {
         return box.left>=0 && box.right<=innerWidth && el.scrollWidth<=el.clientWidth;
       })).toBe(true);
     }
+    if(surface==='booking')await page.locator('[data-booking-practice-path="tier"]').click();
     await general.click();
     await expect(general).toHaveAttribute('aria-pressed','true');
     await details.nth(1).locator('summary').click();
@@ -171,6 +172,7 @@ for (const surface of ['booking','member','points','event']) {
     if (scenario==='restart') {
       await launch.click();
       await expect(notice).toBeVisible();
+      if(surface==='booking')await page.locator('[data-booking-practice-path="tier"]').click();
       expect(await active(page,surface)).toEqual(expected);
       await expect(tabs).toHaveCount(0);
     }

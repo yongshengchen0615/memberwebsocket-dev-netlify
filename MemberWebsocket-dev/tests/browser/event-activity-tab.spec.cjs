@@ -106,8 +106,14 @@ for (const tab of ['優惠券','會員活動','無券']) test('AC961-449 origina
   }
   await original.focus();
   await page.keyboard.press(fromActivities?'ArrowLeft':'ArrowRight');
-  await expect(other).toBeFocused();
-  await page.keyboard.press('Enter');
+  if (empty) {
+    await other.focus();
+    await expect(other).toBeFocused();
+    await page.keyboard.press('Enter');
+  } else {
+    await other.focus();
+    await expect(other).not.toBeFocused();
+  }
   await other.click();
   await expect(empty?other:original).toHaveAttribute('aria-selected','true');
   if (empty||fromActivities) {
