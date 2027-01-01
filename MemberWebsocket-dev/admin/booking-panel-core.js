@@ -443,6 +443,10 @@
 
     cacheElements();
     bindEvents();
+    window.MemberAdminProxyBooking=Object.freeze({
+      open:openMemberBooking,allowed:canBookForMember,pending:()=>Boolean(proxyView),cancel:cancelMemberBooking,
+    });
+    window.dispatchEvent(new CustomEvent('member-admin:proxy-booking-ready'));
     syncServiceCatalogAccess();
     syncSnapshotModeAvailability();
     setSubtab(state.subtab);
@@ -567,7 +571,12 @@
     els.bookingAdminBatchDeleteButton?.addEventListener('click', batchDelete);
     els.bookingAdminCrudModalClose.addEventListener('click', closeModal);
     els.bookingAdminCrudModal.addEventListener('click', (event) => { if (event.target === els.bookingAdminCrudModal && window.matchMedia('(max-width:768px)').matches) closeModal(); });
-    document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
+    document.addEventListener('keydown', event => {
+      if(event.key!=='Escape' || event.defaultPrevented || els.bookingAdminCrudModal.classList.contains('hidden'))return;
+      // The profile can reappear before its own Escape listener runs.
+      if(proxyView?.opened)event.preventDefault();
+      closeModal();
+    });
     document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => {
       const filter = button.dataset.bookingFilter || 'pending';
       const native = rootBookingQueueVisible();
@@ -1110,7 +1119,8 @@
 
   async function requestFunction(name, action, payload = {}, write = false, expectedScope) {
     const { config, idToken } = await context();
-    if (expectedScope && ((window.NativeAdminWorkbench || null) !== (expectedScope.native || null) ||
+    if (expectedScope && ((expectedScope.current && !expectedScope.current()) ||
+      (window.NativeAdminWorkbench || null) !== (expectedScope.native || null) ||
       window.BusinessContext?.generation !== expectedScope.generation ||
       config.business !== expectedScope.business || idToken !== expectedScope.idToken ||
       (action === 'admin.booking.technician-leave.calendar' && (
@@ -1128,7 +1138,7 @@
       const settingsOnly = parkedBooking() && (action === 'admin.booking.service.discard-draft' || (draftOps?.length > 0 && draftOps.every(op =>
         op.op === 'create' || state.catalog.services.some(service => service.serviceId === op.serviceId && editableService(service,op.op==='delete')))));
       const prepared = config.pricePublishing === true && !settingsOnly
-        ? window.BookingPricePublishing.payload(config, payload, state.catalog.services) : payload;
+        ? window.BookingPricePublishing.payload(config, payload, expectedScope?.services ?? state.catalog.services) : payload;
       return window.NativeAdminWorkbench.request(action, prepared);
     }
     const endpoint = `${String(config.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/${name}`;
@@ -1138,7 +1148,7 @@
       const response = await fetch(endpoint, {
         method: 'POST', cache: 'no-store', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', apikey: String(config.supabasePublishableKey || '') },
-        body: JSON.stringify({ ...(config.pricePublishing === true ? window.BookingPricePublishing.payload(config, payload, state.catalog.services) : payload), action, clientType: 'admin', idToken }),
+        body: JSON.stringify({ ...(config.pricePublishing === true ? window.BookingPricePublishing.payload(config, payload, expectedScope?.services ?? state.catalog.services) : payload), action, clientType: 'admin', idToken }),
       });
       const text = await response.text();
       let data;
@@ -2177,7 +2187,7 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
-    if (els.bookingAdminCrudModalBody && !canBookForMember()) clearProxyAccess();
+    if (proxyView && !proxyView.current()) cancelMemberBooking();
     const benefitsForm=els.bookingAdminCrudModalBody?.querySelector('[data-native-booking-benefits]');
     if(benefitsForm && benefitsForm.dataset.nativeBookingBenefits!==nativeBookingBenefitsRights())closeModal(true);
     if(els.bookingAdminQueue && (window.NativeAdminWorkbench ? rootBookingQueueVisible() : state.booking.bookings.length))renderBookings();
@@ -2922,206 +2932,80 @@
     return [401,403].includes(error?.status)||['BUSINESS_FORBIDDEN','ADMIN_REQUIRED','OPERATOR_ACTION_FORBIDDEN'].includes(error?.code);
   }
 
-  function clearProxyAccess() {
-    const form=els.bookingAdminCrudModalBody?.querySelector('[data-phone-booking-form]');
-    if(!form)return;
-    if(form.querySelector('[data-phone-surname]'))form.querySelector('[data-booking-identity]')?.remove();
-    else closeModal(true);
+  // The member profile owns this short-lived form, independent of which
+  // booking tab was last open. Keep its quote out of the background queue.
+  let proxyView=null;
+  function finishMemberBooking(view,message,success=false) {
+    if(proxyView!==view)return;
+    proxyView=null;
+    if(view.sameSession())view.parent.finish(message,success);
+  }
+  function cancelMemberBooking() {
+    if(!proxyView)return;
+    if(proxyView.opened)closeModal(true);
+    else finishMemberBooking(proxyView);
   }
   function closeRegistration() {
+    cancelMemberBooking();
     if(els.bookingAdminCrudModalBody?.querySelector('[data-phone-booking-form]'))closeModal(true);
   }
   window.addEventListener('member-admin-session-cleared',closeRegistration);
   window.addEventListener('member-admin-session-ready',closeRegistration);
 
-  function bookingIdentityButtons(mode) {
-    return '<div data-booking-identity role="group" aria-label="預約人身分">'+
-      '<button class="button button-outline" type="button" data-proxy-select aria-pressed="'+(mode==='member')+'">既有會員</button>'+
-      '<button class="button button-outline" type="button" data-guest-select aria-pressed="'+(mode==='guest')+'">非會員登記</button></div>';
+  async function openMemberBooking(profile,parent) {
+    const source=window.MemberAdminSession?.get?.();
+    const native=window.NativeAdminWorkbench;
+    if(!source?.idToken || proxyView || state.busy || !canBookForMember() || !parent.current() ||
+       !els.bookingAdminCrudModal.classList.contains('hidden'))return;
+    const view={parent,native,generation:window.BusinessContext?.generation,business:source.config.business,idToken:source.idToken};
+    view.sameSession=()=>native===window.NativeAdminWorkbench && (!native || Boolean(native.getSession())) &&
+      view.generation===window.BusinessContext?.generation && view.idToken===window.MemberAdminSession?.get?.()?.idToken &&
+      view.business===window.MemberAdminSession?.get?.()?.config?.business;
+    view.current=()=>proxyView===view && view.sameSession() && canBookForMember() && parent.current();
+    proxyView=view;
+    parent.loading();
+    try{
+      const [result,catalog,resources]=await Promise.all([
+        requestFunction('booking-api','admin.booking.proxy.members',{memberId:profile.memberId},false,view),
+        requestFunction('booking-admin-api','admin.booking.manage.bootstrap',{},false,view),
+        requestFunction('booking-group-api','admin.booking.resources.bootstrap',{},false,view),
+      ]);
+      if(!view.current())return;
+      const row=result.members?.[0];
+      if(result.members?.length!==1 || row?.memberId!==profile.memberId || row.memberCode!==profile.memberCode ||
+         !['mr','ms'].includes(row.salutation) || !Array.isArray(result.activeTechnicianIds))
+        throw clientError('PROXY_MEMBER_UNAVAILABLE','無法核對這位會員，請重新開啟會員 360。');
+      view.catalog=catalogProjection(catalog);
+      view.services=view.catalog.services;
+      view.booking={settings:{...catalog.settings,...resources.settings},technicians:resources.technicians,
+        primaryTechnicianId:resources.settings?.primaryTechnicianId};
+      const label=(row.displayName?.trim()||'會員')+'（'+row.memberCode+'）';
+      if(!els.bookingAdminCrudModal.classList.contains('hidden') || !parent.show())return;
+      view.opened=true;
+      openPhoneBookingModal({...row,label,activeTechnicianIds:result.activeTechnicianIds},view);
+    }catch(error){
+      if(proxyView!==view)return;
+      view.error=error?.message || '無法載入代約資料，請再試一次。';
+      if(view.opened)closeModal(true);
+    }finally{
+      if(!view.opened)finishMemberBooking(view,view.error);
+    }
   }
 
-  // A new form owns every identity and selection. Removed forms must never
-  // accept a late page, member profile or time quote from the previous one.
-  function bindBookingIdentity(form,current) {
-    const identity=form.querySelector('[data-booking-identity]');
-    if(!identity)return;
-    identity.addEventListener('click',event=>{
-      const button=event.target.closest('button');
-      if(!button||button.getAttribute('aria-pressed')==='true'||state.busy||!form.isConnected||!current())return;
-      openPhoneBookingModal(button.hasAttribute('data-proxy-select')?'member':'guest');
-    });
-    form.querySelector('[data-reselect-member]')?.addEventListener('click',()=>{
-      if(!state.busy&&form.isConnected&&current())openPhoneBookingModal('member',null,true);
-    });
-  }
-
-  function openBookingIdentity(mode,request,current,expanded) {
-    const memberMode=mode==='member';
-    els.bookingAdminCrudModalTitle.textContent='登記預約';
-    els.bookingAdminCrudModalBody.innerHTML=[
-      '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
-      bookingIdentityButtons(mode),
-      memberMode?
-        '<div data-member-picker><button type="button" class="button button-outline" data-member-toggle aria-controls="bookingMemberChoices" aria-expanded="false">請選擇會員</button>'+
-        '<div id="bookingMemberChoices" hidden><div data-member-results role="group" aria-label="本店可預約會員"></div>'+
-        '<p role="status" class="booking-phone-help"></p><button type="button" class="button button-outline" data-load-more hidden>載入更多會員</button></div></div>':
-        '<p class="booking-phone-help">請先選擇預約人身分。</p>',
-      '<div class="booking-admin-modal-actions"><button type="button" class="button button-outline" data-cancel>取消</button></div></form>',
-    ].join('');
-    const form=els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
-    if(window.NativeAdminWorkbench)form.setAttribute('data-native-phone-registration','');
-    form.addEventListener('submit',event=>event.preventDefault());
-    form.querySelector('[data-cancel]').addEventListener('click',()=>closeModal());
-    bindBookingIdentity(form,current);
-    if(!showModal())return;
-    if(!memberMode){
-      // Let the shared dialog observer remember the opener before moving focus.
-      queueMicrotask(()=>{
-        if(form.isConnected)form.querySelector('[data-proxy-select]').focus({preventScroll:true});
-      });
-      return;
-    }
-
-    const toggle=form.querySelector('[data-member-toggle]');
-    const panel=document.getElementById(toggle.getAttribute('aria-controls'));
-    const list=form.querySelector('[data-member-results]');
-    const hint=form.querySelector('[role=status]');
-    const more=form.querySelector('[data-load-more]');
-    const live=()=>form.isConnected&&!els.bookingAdminCrudModal.classList.contains('hidden')&&current();
-    const seen=new Set();
-    let cursor,loading=false,choosing=false,failed=false,pageVersion=0;
-    const label=m=>(m.displayName?.trim()||'會員')+'（'+m.memberCode.trim().toUpperCase()+'）';
-    const valid=m=>typeof m?.memberId==='string'&&m.memberId&&typeof m.memberCode==='string'&&m.memberCode.trim();
-    async function choose(row) {
-      if(!live()||state.busy||choosing||panel.hidden)return;
-      choosing=true;
-      ++pageVersion;
-      loading=false;
-      more.disabled=false;
-      toggle.disabled=true;
-      list.inert=true;
-      more.hidden=true;
-      hint.textContent='正在確認會員預約資格…';
-      try {
-        const result=await request('members',{memberId:row.memberId});
-        if(!live())return;
-        const member=result.members?.[0];
-        if(!valid(member)||result.members.length!==1||member.memberId!==row.memberId||
-           !['mr','ms'].includes(member.salutation)||!Array.isArray(result.activeTechnicianIds)){
-          throw clientError('PROXY_MEMBER_UNAVAILABLE','無法確認會員資格。');
-        }
-        openPhoneBookingModal('member',{...member,label:label(member),activeTechnicianIds:result.activeTechnicianIds});
-      } catch(error) {
-        if(!live())return;
-        if(proxyAccessDenied(error))return closeModal(true);
-        choosing=false;
-        toggle.disabled=false;
-        list.inert=false;
-        list.replaceChildren();
-        seen.clear();
-        cursor=undefined;
-        failed=true;
-        hint.textContent=error?.code==='PROXY_MEMBER_UNAVAILABLE'?'此會員已不符合預約資格，請重新載入名單。':'無法確認會員資格，請重新載入名單。';
-        more.textContent='重新載入';
-        more.hidden=false;
-        more.focus();
-      }
-    }
-    async function loadPage() {
-      if(!live()||panel.hidden||loading||choosing||cursor===null)return;
-      const version=++pageVersion;
-      const focusNext=document.activeElement===more;
-      loading=true;
-      failed=false;
-      more.disabled=true;
-      hint.textContent='正在載入會員…';
-      try {
-        const result=await request('members',{page:true,...(cursor?{after:cursor}:{})});
-        if(!live()||version!==pageVersion)return;
-        const {members,nextCursor}=result;
-        if(!Array.isArray(members)||!members.every(valid)||
-           (nextCursor!==null&&(typeof nextCursor!=='string'||!nextCursor||nextCursor===cursor||!members.length)))
-          throw clientError('INVALID_MEMBER_PAGE','會員名單格式錯誤。');
-        const batch=document.createDocumentFragment();
-        for(const row of members){
-          if(seen.has(row.memberId))continue;
-          const option=document.createElement('button');
-          option.type='button';
-          option.textContent=label(row);
-          option.addEventListener('click',()=>choose(row));
-          batch.append(option);
-          seen.add(row.memberId);
-        }
-        const first=batch.firstElementChild;
-        list.append(batch);
-        cursor=nextCursor;
-        more.textContent='載入更多會員';
-        more.hidden=cursor===null;
-        hint.textContent=seen.size?(cursor?'往下捲動可載入更多會員。':'已顯示全部 '+seen.size+' 位會員。'):'本店目前沒有符合預約資格的會員。';
-        if(!panel.hidden&&focusNext&&document.activeElement===document.body)first?.focus();
-      } catch(error) {
-        if(!live()||version!==pageVersion)return;
-        if(proxyAccessDenied(error))return closeModal(true);
-        failed=true;
-        hint.textContent='無法載入會員名單，請重試。';
-        more.hidden=false;
-        more.textContent='重新載入';
-      } finally {
-        if(version===pageVersion){
-          loading=false;
-          more.disabled=false;
-        }
-      }
-    }
-    function setExpanded(open) {
-      if(!live()||choosing)return;
-      panel.hidden=!open;
-      toggle.setAttribute('aria-expanded',String(open));
-      if(open&&cursor===undefined&&!failed)void loadPage();
-    }
-    toggle.addEventListener('click',()=>setExpanded(panel.hidden));
-    more.addEventListener('click',loadPage);
-    list.addEventListener('scroll',()=>{
-      if(!failed&&list.scrollTop+list.clientHeight>=list.scrollHeight-48)void loadPage();
-    },{passive:true});
-    form.addEventListener('keydown',event=>{
-      if(event.key==='Escape'&&!panel.hidden&&!choosing){
-        event.preventDefault();
-        event.stopPropagation();
-        setExpanded(false);
-        toggle.focus();
-      }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
-        if(event.target!==toggle&&!list.contains(event.target))return;
-        event.preventDefault();
-        if(panel.hidden)setExpanded(true);
-        const next=event.target===toggle?list.firstElementChild:
-          event.key==='ArrowDown'?event.target.nextElementSibling:event.target.previousElementSibling||toggle;
-        next?.focus();
-      }
-    });
-    toggle.focus({preventScroll:true});
-    if(expanded)setExpanded(true);
-  }
-
-  function openPhoneBookingModal(mode='',member=null,expanded=false) {
+  function openPhoneBookingModal(member=null,view=null) {
     const native = window.NativeAdminWorkbench;
     const scope = window.BusinessContext?.generation;
     const queueGeneration = state.rootQueueGeneration;
-    const nativeCurrent = () => !native || (rootBookingQueueVisible() && Boolean(native.getSession()) &&
+    const nativeCurrent = () => member ? view.current() : !native || (rootBookingQueueVisible() && Boolean(native.getSession()) &&
       scope === window.BusinessContext?.generation && queueGeneration === state.rootQueueGeneration);
-    if ((!mode && els.bookingAdminPhoneCreateButton.disabled) || !canConfigureBooking() || parkedBooking() || !nativeCurrent()) return;
-    const source=window.MemberAdminSession?.get?.();
-    const expectedScope={native,generation:scope,business:source?.config?.business,idToken:source?.idToken};
-    const proxyCurrent=()=>nativeCurrent()&&canBookForMember()&&scope===window.BusinessContext?.generation&&
-      expectedScope.idToken===window.MemberAdminSession?.get?.()?.idToken&&
-      expectedScope.business===window.MemberAdminSession?.get?.()?.config?.business;
-    const proxyRequest=(operation,payload)=>requestFunction('booking-api','admin.booking.proxy.'+operation,payload,operation==='create',expectedScope);
-    if(mode==='member'&&!proxyCurrent())return;
+    if ((!member && els.bookingAdminPhoneCreateButton.disabled) || !canConfigureBooking() || parkedBooking() || !nativeCurrent())return;
+    const booking=view?.booking ?? state.booking;
+    const catalog=view?.catalog ?? state.catalog;
+    const proxyRequest=(operation,payload)=>requestFunction('booking-api','admin.booking.proxy.'+operation,payload,operation==='create',view);
     phoneRequiredGuard?.clear();
     phoneMissingFields=undefined;
     els.bookingAdminCrudModal.querySelector('.booking-admin-modal-card').scrollTop=0;
-    if(!member&&mode!=='guest'&&proxyCurrent())return openBookingIdentity(mode,proxyRequest,proxyCurrent,expanded);
-    const services = (state.catalog.services || []).filter((service) =>
+    const services = (catalog.services || []).filter((service) =>
       service.isActive !== false && service.serviceId && service.serviceId !== STORE_SERVICE_ID
     );
     const localParts = {};
@@ -3131,7 +3015,7 @@
       if (part.type !== 'literal') localParts[part.type] = part.value;
     });
     const today = localParts.year + '-' + localParts.month + '-' + localParts.day;
-    const settings = {...state.booking.settings};
+    const settings = {...booking.settings};
     if(member&&typeof member.requirePrimaryTechnician==='boolean')settings.requirePrimaryTechnician=member.requirePrimaryTechnician;
     const addDays = (value, count) => {
       const date = new Date(value + 'T00:00:00Z');
@@ -3139,7 +3023,7 @@
       return date.toISOString().slice(0, 10);
     };
     const roster = !!member || settings.technicianHoursEnabled === true;
-    const primaryId = state.booking.primaryTechnicianId;
+    const primaryId = booking.primaryTechnicianId;
     const modernDesignation = Array.isArray(settings.primaryTechnicianIds);
     const designationIds = modernDesignation
       ? [...new Set(settings.primaryTechnicianIds.filter(id => typeof id === 'string' && id))]
@@ -3147,7 +3031,7 @@
     const designationLabel = '活動專屬技師';
     const maxPeople = Math.min(10, Math.max(1, Number(settings.maxPartySize) || 1));
     const restricted=member&&member.allowedTechnicianIds!==null;
-    const technicians = (state.booking.technicians || []).filter(tech => {
+    const technicians = (booking.technicians || []).filter(tech => {
       const id=tech.technicianId||tech.id;
       return tech.isActive!==false&&(!member||(member.activeTechnicianIds.includes(id)&&
         (!restricted||member.allowedTechnicianIds?.includes(id))));
@@ -3167,8 +3051,6 @@
     else els.bookingAdminCrudModalTitle.textContent = '登記預約';
     els.bookingAdminCrudModalBody.innerHTML = [
       '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
-      proxyCurrent()?bookingIdentityButtons(member?'member':'guest'):'',
-      member?'<button data-reselect-member type="button" class="button button-outline">重選會員</button>':'',
       member?'<p class="booking-admin-time">代約會員 <strong data-proxy-member></strong>。送出後等待確認，不會替會員使用票券。</p>':
       '<p class="booking-admin-time">比照用戶端選擇預約項目及開始時段。灰色表示已被預約、已過期或不可使用；必須取消原預約後才會開放。新登記不建立 LINE 會員、點數或票券。</p>',
       roster ? '<fieldset class="booking-phone-fieldset"><legend>預約人與技師</legend>' +
@@ -3190,7 +3072,7 @@
       '<button class="button button-dark" type="submit" disabled>'+(member?'送出登記預約申請':'確認登記')+'</button></div></form>',
     ].join('');
     const form = els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
-    if (native) form.setAttribute('data-native-phone-registration','');
+    if (native && !member) form.setAttribute('data-native-phone-registration','');
     const durationLabel = form.querySelector('[data-phone-duration]');
     const dateInput = form.querySelector('[data-phone-date]');
     const slotGrid = form.querySelector('[data-phone-slot-grid]');
@@ -3198,7 +3080,6 @@
     const submit = form.querySelector('button[type="submit"]');
     const message = form.querySelector('[data-modal-message]');
     const salutationInput = form.querySelector('[data-phone-salutation]');
-    bindBookingIdentity(form,proxyCurrent);
     if(member){
       form.querySelector('[data-proxy-member]').textContent=member.label;
       salutationInput.value=member.salutation;
@@ -3473,13 +3354,13 @@
         return sum + Number(service?.durationMinutes || 0) * quantity;
       }, 0)));
 
-    const canSubmit = () => form.isConnected && (member?proxyCurrent():nativeCurrent()) && (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
+    const canSubmit = () => form.isConnected && nativeCurrent() && (roster ? validPeople() : selected.size > 0) && !!selectedSlot && !loadingSlots && Number.isInteger(totalMinutes)
       && quotedDate === dateInput.value && dateInput.validity.valid
       && totalMinutes > 0 && totalMinutes <= 1439 && !state.busy;
     const updateSubmit = () => { submit.disabled = !canSubmit(); };
     const showDuration = () => {
       const minutes = itemMinutes();
-      const storeName = String(state.booking.settings?.storeServiceName || '店內服務');
+      const storeName = String(booking.settings?.storeServiceName || '店內服務');
       if (Number.isInteger(totalMinutes) && Number.isInteger(storeMinutes)) {
         durationLabel.textContent = '總服務時間：' + totalMinutes + ' 分鐘（' + (roster ? '最長一位的項目 ' : '項目 ') + minutes +
           ' 分鐘＋' + storeName + ' ' + storeMinutes + ' 分鐘，依系統計算）';
@@ -3491,7 +3372,7 @@
     };
     const groups = new Map();
     const sorter = window.BookingServicePriceSort;
-    const serviceTypeNames = (state.catalog.serviceTypes || []).map(type => type.name);
+    const serviceTypeNames = (catalog.serviceTypes || []).map(type => type.name);
     services.forEach((service) => {
       const key = typeKey(service);
       if (!groups.has(key)) groups.set(key, { name: category(service), label: category(service), rows: [] });
@@ -3742,7 +3623,7 @@
       }
     };
     async function refreshSlots() {
-      if(!form.isConnected||!nativeCurrent()||(member&&!proxyCurrent()))return;
+      if(!form.isConnected||!nativeCurrent())return;
       const seq = ++slotRequestSequence;
       const date = dateInput.value;
       observedDate = date;
@@ -3764,7 +3645,6 @@
       try {
         const payload={ bookingDate:date,...quotePayload() };
         const result = member?await proxyRequest('slots',payload):await bookingRequest('admin.booking.phone.slots',payload);
-        if(member&&!proxyCurrent())return;
         if (seq !== slotRequestSequence || !nativeCurrent() || !form.isConnected || els.bookingAdminCrudModal.classList.contains('hidden')) return;
         const total = Number(result.totalDurationMinutes);
         const store = Number(result.storeServiceMinutes);
@@ -3833,12 +3713,18 @@
         try {
           const result=member?await proxyRequest('create',payload):
             await bookingRequest('admin.booking.phone.create', window.BookingPricePublishing?.payload(state.config,payload,services) || payload, true);
-          if(member&&(!proxyCurrent()||!form.isConnected))return false;
+          if(member&&(!nativeCurrent()||!form.isConnected))return false;
           if(member&&(!result?.bookingId||result.status!=='pending'))
             throw clientError('API_RESPONSE_UNCERTAIN','請先確認待審核清單，避免重複登記。');
+          if(member){
+            view.submitted=true;
+            invalidateRootRead();
+            if(native)window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
+            return;
+          }
           if(native){
             if(!nativeCurrent() || !form.isConnected) return false;
-            if(typeof result?.bookingId!=='string'||!result.bookingId||result.status!==(member?'pending':'confirmed'))
+            if(typeof result?.bookingId!=='string'||!result.bookingId||result.status!=='confirmed')
               throw clientError('API_RESPONSE_UNCERTAIN','無法核對登記結果，請先查當日預約。');
             invalidateRootRead();
             window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
@@ -3846,15 +3732,15 @@
             const loaded=await loadRootEditDay(payload.bookingDate);
             if(!nativeCurrent() || !form.isConnected) return false;
             const visible=loaded && state.rootEditDay?.byId.has(result.bookingId);
-            showMessage(els.bookingAdminQueueMessage,visible?(member?'已送出登記預約申請，等待確認。':'已完成登記預約。'):
+            showMessage(els.bookingAdminQueueMessage,visible?'已完成登記預約。':
               '已完成登記，但目前沒有讀回該筆。請查詢當日預約，不用重送。',visible?'success':'error');
           }
         } catch (error) {
-          if(member&&form.isConnected&&proxyAccessDenied(error))closeModal(true);
+          if(member&&form.isConnected&&proxyAccessDenied(error)){view.error=error.message;closeModal(true);}
           if (['PHONE_BOOKING_CONFLICT','BOOKING_SLOT_TAKEN','BOOKING_TECHNICIAN_UNAVAILABLE'].includes(error?.code)) refreshSlots();
           throw error;
         }
-      });
+      },!member);
     });
     const requestId = window.crypto.randomUUID();
     if (roster) {
@@ -3864,7 +3750,10 @@
     } else mountPhoneServicePicker(form.querySelector('[data-phone-person-services]'), selected).render();
     if (showModal()) {
       const dialog = els.bookingAdminCrudModal;
-      form.querySelector(member?'[data-reselect-member]':'[data-guest-select]')?.focus({preventScroll:true});
+      if(member){
+        els.bookingAdminCrudModalTitle.tabIndex=-1;
+        els.bookingAdminCrudModalTitle.focus({preventScroll:true});
+      }else salutationInput.focus({preventScroll:true});
       phoneMissingFields = missingFields;
       phoneRequiredGuard ??= window.BookingRequiredScroll?.install(
         dialog.querySelector('.booking-admin-modal-card'),
@@ -6031,6 +5920,8 @@
     delete dialog.dataset.serviceCatalogEditor;
     delete dialog.dataset.bookingSettingsForm;
     window.BusinessWorkspace?.syncBookingDialogAccess?.();
+    if(proxyView?.opened)finishMemberBooking(proxyView,
+      proxyView.submitted?'已送出登記預約申請，等待確認。':proxyView.error,proxyView.submitted);
   }
   document.addEventListener('business-access-revoked',event=>{if(event.target.id==='bookingAdminCrudModal')closeModal(true);});
   function setSyncStatus(message, error) { els.bookingAdminSyncStatus.textContent = message; els.bookingAdminSyncStatus.classList.toggle('error', Boolean(error)); }

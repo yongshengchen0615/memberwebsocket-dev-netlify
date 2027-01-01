@@ -425,6 +425,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const bookingTechnicianRead=body.action==='admin.booking.participants.technicians.list';
         const readProxy=body.action==='admin.booking.proxy.members'||body.action==='admin.booking.proxy.slots';
         const writeProxy=body.action==='admin.booking.proxy.create';
+        const proxyAllowed=t=>t?.settingsOnly!==true&&t?.features?.booking===true&&t.features.membership===true;
         const readPhoneSlots=body.action==='admin.booking.phone.slots';
         const writePhoneRegistration=body.action==='admin.booking.phone.create';
         const readBookingDay=body.action==='admin.booking.calendar.day-copy';
@@ -824,8 +825,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return json({ok:true,data:updated.data});
           }
           if(readProxy||writeProxy){
-            const allowed=t=>t?.settingsOnly!==true&&t?.features?.booking===true&&t.features.membership===true;
-            if(!allowed(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員與預約功能。');
+            if(!proxyAllowed(tenant))throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員與預約功能。');
             if(!nativeMemberProxy||!uuid.test(tenant.tenantId))
               throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','暫時無法登記會員預約。');
             const data=await nativeMemberProxy(tenant,body,digest);
@@ -835,7 +835,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               });
               if(current.error)throw databaseError(current.error);
               const live=current.data;
-              if(!allowed(live)||live.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
+              if(!proxyAllowed(live)||live.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
                 throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
             }
             return json({ok:true,data});
@@ -1157,7 +1157,12 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
             if(page&&['points','events','booking','calendar'].some(k=>live.features[k]!==tenant.features[k]))
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','商家功能已調整，請重新載入使用紀錄。');
-            return json({ok:true,data:businessResponse(data,live,body.action)});
+            const result=businessResponse(data,live,body.action);
+            if(result.member?.memberId&&(!proxyAllowed(tenant)||!proxyAllowed(live))){
+              result.member={...result.member};
+              delete result.member.memberId;
+            }
+            return json({ok:true,data:result});
           }
           const verifyMemberGrantNotice=async(required)=>{
             const live=await db.rpc('platform_root_merchant_workbench_session',{
