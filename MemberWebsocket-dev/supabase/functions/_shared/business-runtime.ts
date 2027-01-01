@@ -160,9 +160,29 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      const adminRoute=current.module_line?.booking?.notifications?.admin;
      if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
        return Promise.resolve({data:null,error:null});
-     return control().rpc(name,{
+     const db=control();
+     const recipient=db.rpc(name,{
        p_tenant_id:current.id,p_actor:params.p_actor,
        p_messaging_channel_id:adminRoute.channelId
+     });
+     if(!Object.hasOwn(params,'p_first_attempt_at'))return recipient;
+     // Only the outbox worker supplies this timestamp. Resolve the current
+     // destination first, then check its verified binding. Never redirect a
+     // prior attempt to a replacement, even under the same management login.
+     const first=params.p_first_attempt_at;
+     if(typeof first!=='string'||!Number.isFinite(Date.parse(first)))return Promise.resolve({data:null,error:null});
+     return recipient.then(async result=>{
+       if(result.error||!result.data?.recipientId)return result;
+       const status=await db.rpc('platform_notification_recipient_status',{
+         p_tenant_id:current.id,p_actor:params.p_actor,p_issued_at:first
+       });
+       if(status.error)return {data:null,error:status.error};
+       const binding=status.data;
+       // Postgres timestamps can have finer precision than JS milliseconds.
+       // On a tie the binding may have changed after the original send.
+       return binding?.bound===true&&binding.messagingChannelId===adminRoute.channelId&&
+         typeof binding.verifiedAt==='string'&&Date.parse(binding.verifiedAt)<Date.parse(first)
+         ?result:{data:null,error:null};
      });
    }
    if(name==='platform_technician_booking_delivery'||name==='platform_admin_technician_edit_delivery'||name==='platform_admin_technician_cancel_delivery'){

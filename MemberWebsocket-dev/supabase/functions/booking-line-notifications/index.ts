@@ -6,6 +6,7 @@ import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBooki
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
+import { adminQuotaDiagnostic, adminRateLimit } from './admin-quota.ts';
 import { hasMemberBookingEditSections, isMemberBookingEditEvent, sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
 import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { loadBookingReminderMessage } from './reminder.ts';
@@ -34,6 +35,12 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     if (!expectedSecret || !secureEqual(expectedSecret, suppliedSecret)) return json({ ok: false }, 401);
 
     const body = await request.json().catch(() => ({} as Record<string, unknown>));
+    if (body?.action === 'admin-line-quota') {
+      const tenant = businessContext();
+      if (tenant?.module_line?.booking?.notifications?.admin?.mode !== 'custom') return json({ ok: false }, 403);
+      const quota = await adminQuotaDiagnostic(body, tenant.slug, config.data);
+      return quota ? json({ ok: true, quota }) : json({ ok: false }, 403);
+    }
     if (body && typeof body === 'object' && !Array.isArray(body) && body.action === 'preview-confirmation') {
       const requestedBookingId = String(body.bookingId || '').trim();
       if (requestedBookingId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedBookingId)) {
@@ -164,6 +171,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
       });
     }
 
+    // A malformed diagnostic action must never fall through to real delivery.
+    if (body?.action != null) return json({ ok: false }, 400);
     // Never accept caller-provided recipient, message, channel or token for actual delivery.
     // Replicate new owner-admin notices to approved, independently bound
     // notification-only managers before claiming the durable outbox.
@@ -176,7 +185,9 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     if (claim.error?.code === 'PGRST202') claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
     if (claim.error) return json({ ok: false }, 503);
     const jobs = claim.data || [];
+    const adminDelay = adminRateLimit(config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN || '');
     let accepted = 0;
+    let deferred = 0;
     let failed = 0;
     let skipped = 0;
     // Deduplicate trusted booking reads across member/admin/frontdesk outbox jobs.
@@ -319,7 +330,10 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           // Private queue stores the management identity, not the OA recipient.
           // Never send to that identity unless its current merchant-specific
           // LINE notification binding is independently authenticated.
-          const bound = await db.rpc('platform_notification_delivery_recipient', {p_actor:job.recipient});
+          const bound = await db.rpc('platform_notification_delivery_recipient', {
+            p_actor:job.recipient,
+            ...(job.attempt_count > 1 ? {p_first_attempt_at:job.first_attempt_at} : {}),
+          });
           if (bound.error) { failed++; return; }
           if (!/^U[0-9a-f]{32}$/.test(bound.data?.recipientId || '')) {
             const dropped = await db.from('notice_outbox')
@@ -453,9 +467,25 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             return;
           }
         }
+        // Persist a limit on the original job only while this exact attempt
+        // owns its lease. A failed write leaves the lease for normal recovery.
+        const deferAdmin = async (result?: Awaited<ReturnType<typeof deliver>>) => {
+          if (!verifiedAdminRecipient) return false;
+          const update = await adminDelay(job, result);
+          if (!update) return false;
+          const saved = await db.from('notice_outbox').update(update)
+            .eq('id',job.id).eq('channel','admin').eq('status','sending')
+            .eq('attempt_count',job.attempt_count).eq('next_attempt_at',job.next_attempt_at)
+            .gt('next_attempt_at',new Date().toISOString()).select('id');
+          if (!saved.error && saved.data?.length === 1 && update.status === 'pending') deferred++;
+          else failed++;
+          return true;
+        };
+        if (verifiedAdminRecipient && await deferAdmin()) return;
         const result = await deliver(verifiedAdminRecipient
           ? {...deliveryJob,recipient:verifiedAdminRecipient}
           : deliveryJob, token || '');
+        if (result.status === 429 && await deferAdmin(result)) return;
         const finish = await db.rpc('finish_booking_notification', {
           p_id: job.id, p_attempt: job.attempt_count, p_accepted: result.accepted,
           p_retryable: result.retryable, p_status: result.status, p_line_request_id: result.lineRequestId,
@@ -465,7 +495,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         // Failed finalization leaves a leased row for safe retry with the same LINE UUID.
       }));
     }
-    return json({ ok: true, claimed: jobs.length, accepted, failed, skipped });
+    return json({ ok: true, claimed: jobs.length, accepted, failed, skipped, deferred });
   } catch {
     return json({ ok: false }, 503);
   }

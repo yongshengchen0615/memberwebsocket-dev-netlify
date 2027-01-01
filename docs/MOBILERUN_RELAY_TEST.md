@@ -1,4 +1,16 @@
 # TEST-only LINE booking relay
+
+## 2026-12-31 · #513 單機轉傳（取代下方歷史辨識與試行規格）
+
+- 僅用既有 TEST 轉傳入口與第一部手機。它只處理已授權商家、目的地及可轉傳的新預約／取消，不讀取確認回覆，不處理櫃檯預約，不發確認成功通知。人工櫃檯搜尋、確認及正常通知維持原權限。
+- 保留轉傳排程、回呼、額度、去重及安全停機。移除定時辨識、第二機交接、舊試行與一次性確認入口；即使舊設定或環境變數仍存在也不能開啟。歷史資料保留，不移除裝置。舊版辨識模組僅供隔離回歸，非啟用選項。
+- AC-001：新增一筆 TEST 預約，等原聊天室出現含十碼的新單，才取消同筆。原聊天室只收到各一則；新單尚未送出就取消則不補傳。核對兩次事件各自的目的地、時間、回執和停機，不以 API 受理當作實收。
+- AC-002：舊開關、過期回呼或訊息「已登記」均不能啟動辨識或第二機。總管只保留轉傳設定，舊版設定請求會被拒絕。
+- AC-003：人工櫃檯依既有權限查詢同店完整十碼。未命中、無權、取消、已確認或版本過期均不可寫入；有效待確認單仍須人工操作。
+- 發布先確認自動流程已結束；若有在途工作須等其正常收尾，不得強制關機或重放。回退使用受審核的前向修復，保持只轉傳，不恢復停用的權限。
+
+## 歷史設定紀錄（不得據此重啟試行）
+
 Scope: existing TEST member-facing booking and completed cancellation for the 預約測試 merchant only, delivered to 櫃檯通知(測試). Nothing in production runs this relay. Account names and telephone numbers in this TEST message are deliberately synthetic; the appointment date, time, number of guests and per-person service selections are populated from the committed booking. Cancellation uses the same queue as creation, a distinct idempotency key and the same original-booking reference, with a cancellation label. A pending or rejected cancellation review is not a completed cancellation. No real contact data, user notes, or other chat content should be exported during acceptance.
 
 ## Activation checklist
