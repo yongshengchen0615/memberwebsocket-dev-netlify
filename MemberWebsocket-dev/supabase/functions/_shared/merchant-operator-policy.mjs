@@ -76,7 +76,7 @@ const operatorActionGroups={
   'admin.booking.price.cancel','admin.booking.price.reschedule','admin.booking.legacy-closures.archive',
   'admin.booking.risk.release','admin.booking.risk.revoke','admin.booking.risk.save',
  ],
- 'booking.roster':['admin.booking.resources.settings.save','admin.booking.resources.technician.save'],
+ 'booking.roster':['admin.booking.resources.settings.save','admin.booking.resources.technician.save','admin.booking.resources.technician.reorder'],
  'booking.technician-profile':['admin.booking.resources.technician.profile.update'],
  'booking.technician-services':['admin.booking.resources.technician.services.update'],
  'testing.manage':[

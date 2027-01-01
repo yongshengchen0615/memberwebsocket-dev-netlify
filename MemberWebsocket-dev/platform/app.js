@@ -1904,7 +1904,6 @@
     const row=data.technicians.find(item=>item.id===id);
     f.name.value=row?.name??'';
     f.gender.value=['male','female'].includes(row?.gender)?row.gender:'';
-    f.sortOrder.value=row?.sortOrder??0;
     f.active.checked=row?.active??false;
     const services=el('rootMerchantTechnicianRosterServices');
     services.replaceChildren();
@@ -1934,7 +1933,7 @@
       const serviceIds=[...form.querySelectorAll('[name=serviceIds]:checked')].map(input=>input.value).sort();
       if(f.active.checked&&!serviceIds.length){status.textContent='啟用技師前請選擇至少一個可服務項目。';return;}
       payload={...payload,technicianId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,
-        profile:{name:f.name.value.trim(),gender:f.gender.value,sortOrder:f.sortOrder.valueAsNumber,active:f.active.checked,serviceIds}};
+        profile:{name:f.name.value.trim(),gender:f.gender.value,...(row?{sortOrder:row.sortOrder}:{}),active:f.active.checked,serviceIds}};
       const key=JSON.stringify(payload);
       if(snap.rosterPending?.key!==key)snap.rosterPending={key,id:crypto.randomUUID()};
       payload.requestId=snap.rosterPending.id;
@@ -2452,13 +2451,13 @@
       'booking.risk':'預約管理：爽約與線上限制',
       'booking.customer':'預約管理：用戶預約',
       'booking.technician-review':'技師：技師申請審核',
-      'booking.technician-profile':'編輯技師基本資料（名稱、性別、排序）',
+      'booking.technician-profile':'編輯技師基本資料（名稱、性別）',
       'booking.technician-services':'編輯個別技師可服務的項目',
       'booking.review':'確認、拒絕預約與標記未到',
       'booking.edit':'新增、修改與取消預約',
       'booking.complete':'確認服務完成與處理收據',
       'booking.settings':'管理預約規則、服務項目與通知文案',
-      'booking.roster':'管理技師、班表與排休',
+      'booking.roster':'管理技師、清單排序、班表與排休',
       'frontdesk.manage':'管理櫃檯人員及設定',
       'testing.manage':'執行測試及管理測試資料'
     };
