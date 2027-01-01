@@ -2966,7 +2966,10 @@
     bindBookingIdentity(form,current);
     if(!showModal())return;
     if(!memberMode){
-      form.querySelector('[data-proxy-select]').focus({preventScroll:true});
+      // Let the shared dialog observer remember the opener before moving focus.
+      queueMicrotask(()=>{
+        if(form.isConnected)form.querySelector('[data-proxy-select]').focus({preventScroll:true});
+      });
       return;
     }
 

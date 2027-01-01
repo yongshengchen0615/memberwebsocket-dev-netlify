@@ -3556,6 +3556,17 @@ test('AC429-05 — scroll for the 25th member, retry a page once, reselect and c
   info.fixture.proxyMembers=bookingMembers(35);
   const action='admin.booking.proxy.members';
   await booking(p,'bookingAdminQueueSubtab');
+  if(p.setViewportSize){
+    await p.addScriptTag({url:'/dialog-accessibility.js'});
+    const opener=p.locator('#bookingAdminPhoneCreateButton');
+    await expect(opener).toBeEnabled();
+    await opener.focus();
+    await p.keyboard.press('Enter');
+    await expect(p.locator('[data-proxy-select]')).toBeFocused();
+    await p.keyboard.press('Escape');
+    await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+    await expect(opener).toBeFocused();
+  }
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   await form.getByRole('button',{name:'既有會員'}).click();
