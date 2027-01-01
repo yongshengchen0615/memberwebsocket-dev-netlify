@@ -354,9 +354,13 @@ test('Mobilerun relay is not in the protected production release plan', () => {
     assert.equal(testPlan.migrations.filter(m=>m.filename===file).length,1,'AC516: publish each migration once in TEST');
     assert.ok(!prod.migrations.some(m=>m.filename===file),'AC516: custom windows and warm checks remain TEST only');
   }
-  for(const roomScan of ['20261229162000_line513_room_scan.sql','20261230031500_line513_bounded_room_recheck.sql','20261230061000_line519_frontdesk_handoff.sql','20261230091500_line519_verified_handoff.sql','20261230105000_line513_skip_reviewed_replies.sql','20261230125200_line513_scheduled_desk_start.sql','20261230141800_line513_message_backtracking.sql','20261231012300_line513_pending_notice.sql','20261231034000_line513_relay_only.sql','20261231053844_line513_forwarding_only.sql','20270101013500_line895_relay_room_continuity.sql']){
+  for(const roomScan of ['20261229162000_line513_room_scan.sql','20261230031500_line513_bounded_room_recheck.sql','20261230061000_line519_frontdesk_handoff.sql','20261230091500_line519_verified_handoff.sql','20261230105000_line513_skip_reviewed_replies.sql','20261230125200_line513_scheduled_desk_start.sql','20261230141800_line513_message_backtracking.sql','20261231012300_line513_pending_notice.sql','20261231034000_line513_relay_only.sql','20261231053844_line513_forwarding_only.sql']){
     assert.equal(testPlan.migrations.filter(m=>m.filename===roomScan).length,1,'AC513-ROOM: deploy once in TEST');
     assert.ok(!prod.migrations.some(m=>m.filename===roomScan),'AC513-ROOM: no production change');
+  }
+  for(const continuation of ['20270101012500_mobilerun_same_room_continuation.sql','20270101013500_line895_relay_room_continuity.sql']){
+    assert.equal(testPlan.migrations.filter(m=>m.filename===continuation).length,1,'AC-895-R5: publish only once in TEST');
+    assert.ok(!prod.migrations.some(m=>m.filename===continuation),'AC-895-R5: no production change');
   }
   const ordered='20261226203500_mobilerun_ordered_forwarding.sql';
   assert.equal(relayMigrations.filter(m=>m.filename===ordered).length,1,'AC-895-R4-11: ordered forwarding once in TEST');

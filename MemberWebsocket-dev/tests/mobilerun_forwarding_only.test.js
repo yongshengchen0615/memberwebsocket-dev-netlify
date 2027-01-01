@@ -81,10 +81,10 @@ async function forwardingFixture(){
    }});
  async function submit(destination,eventKind,sameRoom){
    const id=crypto.randomUUID(),reference='TEST-'+id.replaceAll('-','').slice(0,16).toUpperCase();
-   const entry={id,reference,destination,eventKind,sameRoom,dispatchLease:'lease',frontdeskFormat:true,ordinaryFormat:true,allowContact:true,
+   const entry={id,reference,destination,eventKind,continueCurrentRoom:sameRoom,dispatchLease:'lease',frontdeskFormat:true,ordinaryFormat:true,allowContact:true,
      booking:{reference,eventKind,replyReference:crypto.randomUUID(),bookingDate:'2030-02-02',startTime:'09:00',
        name:'合成',phone:'0000000000',partySize:1,participants:[{position:1,gender:'male',technicianName:'10',items:[{serviceTitle:'合成',quantity:1}]}]}};
-   const taskId=await phone.submit(entry,formatRelayBooking(entry.booking,entry));
+   const taskId=await phone.submit(entry,formatRelayBooking(entry.booking,entry),false,{continueCurrentRoom:sameRoom});
    state.receipt={id:taskId,deviceId:device,ownerId:'test-owner',source:'api',status:'completed',succeeded:true,terminal:true,
      task:posts.at(-1),createdAt:'2030-01-01T01:00:00Z',finishedAt:'2030-01-01T01:00:09Z',output:null,
      message:'outcome: sent_observed\nreference: '+reference+'\nchat: '+destination};
@@ -98,7 +98,7 @@ test('AC-895-R5-ROOM five plus two dispatches only need two fresh chat lookups, 
    for(let i=0;i<count;i++)await submit(room,i===count-1?'cancelled':'created',i>0);
  }
  assert.equal(posts.filter(p=>p.includes('Find exactly one existing chat')).length,2);
- assert.equal(posts.filter(p=>p.includes('do not leave or search again')).length,5);
+ assert.equal(posts.filter(p=>p.includes('without searching again')).length,5);
  for(const prompt of posts){
    assert.match(prompt,/draft/i);assert.match(prompt,/Verify a new outgoing bubble/);
    assert.match(prompt,/Never send twice/);
