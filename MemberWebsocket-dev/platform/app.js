@@ -269,7 +269,9 @@
       el('rootMerchantTechnicianScheduleChoice').hidden=true;
       const pick=el('rootMerchantTechnicianScheduleId');
       pick.replaceChildren();pick.disabled=false;
-      for(const id of ['rootMerchantTechnicianScheduleForm','rootMerchantTechnicianVacationForm']){
+      el('rootMerchantTemporaryEdit').hidden=true;
+      el('rootMerchantTechnicianParametersForm').querySelector('[data-inherited-buffer] span').textContent='';
+      for(const id of ['rootMerchantTechnicianScheduleForm','rootMerchantTechnicianVacationForm','rootMerchantTechnicianParametersForm']){
         const form=el(id);form.reset();form.hidden=true;form.querySelector('fieldset').disabled=false;
       }
       el('rootMerchantTechnicianVacationDays').replaceChildren();
@@ -297,6 +299,7 @@
     if(el('rootMerchantBookingCommon'))el('rootMerchantBookingCommon').hidden=true;
     if(el('rootMerchantLoadBookingCommon'))el('rootMerchantLoadBookingCommon').disabled=false;
     el('rootLeaveWindows')?.replaceChildren();el('rootLeaveQuotas')?.replaceChildren();
+    for(const id of ['rootLeaveLegacy','rootLeaveSaved','rootLeaveDraft'])el(id)?.replaceChildren();
     el('rootFrontdeskNewReasons')?.replaceChildren();el('rootFrontdeskModificationReasons')?.replaceChildren();
     const visibility=el('rootMerchantVersionVisibility');
     for(const label of visibility?.querySelectorAll('label')||[])label.remove();
@@ -329,25 +332,56 @@
     row.append(remove);parent.append(row);
     return row;
   }
+  const shiftLabel=shift=>shift.startTime+'–'+(shift.endTime<=shift.startTime?'隔日 ':'')+shift.endTime;
+  function rootLeaveDraft(){
+    const enabled=el('rootMerchantTechnicianLeaveForm').elements.leaveEnabled.checked;
+    el('rootLeaveDraft').textContent='有未儲存修改 · '+(enabled?'儲存後啟用':'儲存後停用，保留原設定');
+  }
+  function rootLeaveSummary(policy){
+    el('rootLeaveDraft').textContent='';
+    el('rootLeaveSaved').textContent=['已儲存',policy.enabled?'已啟用':'未啟用',
+      policy.maxMonths==null?'不限制月份':'最遠到 '+policy.maxMonths+' 個月後的月底',
+      ...(policy.restrictWindows?(policy.windows?.length?policy.windows.map(item=>item.opensAt.replace('T',' ')+' 至 '+item.closesAt.replace('T',' ')):['未開放自行排休']):['不限制開放時段']),
+      ...(policy.shiftQuotas||[]).map(item=>shiftLabel(item)+' 最多 '+item.maxPeople+' 人')].join(' · ');
+  }
   function addRootLeaveRow(kind,value={}){
     const parent=el(kind==='window'?'rootLeaveWindows':'rootLeaveQuotas');
-    if(parent.childElementCount>=32){el('rootMerchantSettingsStatus').textContent='每種設定最多 32 組。';return null;}
+    const limit=kind==='window'?32:128;
+    if(parent.childElementCount>=limit){el('rootMerchantSettingsStatus').textContent='此組最多 '+limit+' 筆。';return null;}
     const fields=kind==='window'?
       [['opensAt','開放開始','datetime-local'],['closesAt','開放截止','datetime-local']]
-      :[['date','休假日期（留空為每日）','date'],['startTime','上班開始','time'],['endTime','上班結束','time'],['maxPeople','最多可休假人數','number']];
+      :[['maxPeople','最多可休假人數','number']];
     const row=document.createElement('fieldset'),legend=document.createElement('legend');
     legend.textContent=kind==='window'?'開放時段':'人數限制';row.append(legend);
+    if(kind==='quota'){
+      const label=document.createElement('label'),select=document.createElement('select');
+      label.textContent='上班時段';select.required=true;
+      const key=q=>q.startTime+'|'+q.endTime,selected=value.startTime?key(value):'';
+      const used=new Set([...parent.querySelectorAll('select')].map(item=>item.value));
+      for(const shift of rootSettingsState.shifts)select.add(new Option(shiftLabel(shift),key(shift)));
+      if(selected&&![...select.options].some(option=>option.value===selected))
+        select.add(new Option(shiftLabel(value)+'（原班別）',selected));
+      select.value=selected||[...select.options].find(option=>!used.has(option.value))?.value||'';
+      if(!select.value)return;
+      const showShift=()=>{
+        const shift=select.selectedOptions[0]?.textContent;
+        legend.textContent=shift?'人數限制 · '+shift:'人數限制';
+      };
+      select.addEventListener('change',showShift);
+      showShift();
+      label.append(select);row.append(label);
+    }
     for(const [key,title,type] of fields){
       const label=document.createElement('label'),input=document.createElement('input');
       label.textContent=title;
-      input.type=type;input.dataset.key=key;input.value=value[key]??'';input.required=key!=='date';
+      input.type=type;input.dataset.key=key;input.value=value[key]??'';input.required=true;
       if(type==='number'){input.min='0';input.max='999';input.step='1';}
       label.append(input);row.append(label);
     }
     const remove=document.createElement('button');
     remove.type='button';remove.className='secondary';
     remove.textContent=kind==='window'?'移除此開放時段':'移除此人數限制';
-    remove.addEventListener('click',()=>{row.remove();el(kind==='window'?'rootLeaveAddWindow':'rootLeaveAddQuota').focus();});
+    remove.addEventListener('click',()=>{row.remove();rootLeaveDraft();el(kind==='window'?'rootLeaveAddWindow':'rootLeaveAddQuota').focus();});
     row.append(remove);parent.append(row);
     return row;
   }
@@ -946,7 +980,9 @@
     const month=form.elements.month.value,today=rootTaipeiDate();
     rows.replaceChildren();
     if(!/^\d{4}-\d{2}$/.test(month)||!snap.technicianSchedule)return;
-    const cutoff=new Date(Date.parse(today+'T00:00:00Z')+730*86400000).toISOString().slice(0,10);
+    const horizon=snap.technicianSchedule.vacationHorizon;
+    const cutoff=/^\d{4}-\d{2}-\d{2}$/.test(horizon)?horizon:new Date(Date.parse(today+'T00:00:00Z')+730*86400000).toISOString().slice(0,10);
+    form.elements.month.max=snap.technicianSchedule.vacations.reduce((end,v)=>v.endDate>end?v.endDate:end,cutoff).slice(0,7);
     const last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
     for(let day=1;day<=last;day++){
       const iso=month+'-'+String(day).padStart(2,'0');
@@ -955,7 +991,7 @@
       const button=document.createElement('button');button.type='button';button.className='secondary';
       button.textContent=day;button.setAttribute('aria-label',iso+' 休假');button.setAttribute('aria-pressed',String(off));
       if(snap.technicianVacationDraft.has(iso))button.dataset.changed='true';
-      button.disabled=iso<today||iso>cutoff;
+      button.disabled=iso<today||(!wasOff&&iso>cutoff);
       button.addEventListener('click',()=>{
         if(rootSettingsState!==snap||snap.busy)return;
         const next=!(snap.technicianVacationDraft.get(iso)??wasOff);
@@ -974,13 +1010,24 @@
     el('rootMerchantTechnicianVacationDraft').textContent=total?'尚有 '+total+' 個日期待儲存。':'沒有未儲存的變更。';
     el('rootMerchantTechnicianVacationForm').querySelector('button[type=submit]').disabled=!total;
   }
+  function rootBookingParameterControls(){
+    const form=el('rootMerchantTechnicianParametersForm');
+    const visible=!form.querySelector('[data-early]').hidden&&form.elements.allowEarly.checked;
+    form.querySelector('[data-early-input]').hidden=!visible;
+    form.elements.earlyBookingMinutes.disabled=!visible;
+    const inherits=!form.querySelector('[data-inherited-buffer]').hidden&&form.elements.inheritBuffer.checked;
+    form.elements.bookingBufferMinutes.disabled=inherits;
+    if(inherits)form.elements.bookingBufferMinutes.value=rootSettingsState.technicianSchedule.schedule.bookingBufferMinutes;
+  }
   async function rootTechnicianScheduleRequest(event,command){
     event.preventDefault();
     const snap=rootSettingsState,generation=rootBrowseGeneration;
     if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantTechnicianSchedule').hidden)return;
     const form=el('rootMerchantTechnicianScheduleForm'),vacationForm=el('rootMerchantTechnicianVacationForm');
     const load=el('rootMerchantTechnicianScheduleList'),pick=el('rootMerchantTechnicianScheduleId');
-    const status=el('rootMerchantSettingsStatus'),controls=[load,pick,form.querySelector('fieldset'),vacationForm.querySelector('fieldset')];
+    const parameters=el('rootMerchantTechnicianParametersForm'),grant=el('rootMerchantTemporaryEdit');
+    const grantButton=el('rootMerchantGrantVacation');
+    const status=el('rootMerchantSettingsStatus'),controls=[load,pick,form.querySelector('fieldset'),vacationForm.querySelector('fieldset'),parameters.querySelector('fieldset')];
     const payload={business:rootMerchantSlug};
     const read=command==='list'||command==='get';
     if(read && snap.technicianVacationDraft?.size && !window.confirm('這位技師仍有未儲存的排休變更，要捨棄嗎？')){
@@ -989,7 +1036,7 @@
     }
     if(command!=='list'){
       if(!pick.value){
-        form.hidden=vacationForm.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();
+        form.hidden=vacationForm.hidden=parameters.hidden=grant.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();
         return;
       }
       payload.technicianId=pick.value;
@@ -1001,6 +1048,15 @@
       if(command==='schedule.save'){
         payload.workStartTime=form.elements.workStartTime.value;
         payload.workEndTime=form.elements.workEndTime.value;
+      }else if(command==='parameters.save'){
+        if(parameters.hidden||data.canEditParameters!==true||!parameters.reportValidity())return;
+        payload.earlyBookingMinutes=parameters.elements.allowEarly.checked?parameters.elements.earlyBookingMinutes.valueAsNumber:0;
+        if(data.inheritsBookingBuffer!==true||!parameters.elements.inheritBuffer.checked)
+          payload.bookingBufferMinutes=parameters.elements.bookingBufferMinutes.valueAsNumber;
+        payload.maxEndOverrunMinutes=parameters.elements.maxEndOverrunMinutes.valueAsNumber;
+      }else if(command==='vacation.grant'){
+        if(grant.hidden||data.canGrantTemporaryEdit!==true||data.temporaryEditOpen||!Number.isSafeInteger(data.temporaryEditVersion))return;
+        payload.temporaryEditVersion=data.temporaryEditVersion;
       }else{
         const draft=[...snap.technicianVacationDraft];
         payload.addDates=draft.filter(([,off])=>off).map(([date])=>date);
@@ -1009,6 +1065,7 @@
       }
     }
     snap.busy=true;for(const control of controls)control.disabled=true;
+    grantButton.disabled=true;
     try{
       const data=await request('platform.root.merchant-entry.technician-schedule.'+command,payload);
       if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
@@ -1018,7 +1075,7 @@
         const option=(id,label)=>{const o=document.createElement('option');o.value=id;o.textContent=label;return o;};
         pick.replaceChildren(option('','選擇技師'),...data.technicians.map(t=>option(t.id,t.name+(t.active?'':'（停用）'))));
         el('rootMerchantTechnicianScheduleChoice').hidden=false;
-        form.hidden=vacationForm.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();
+        form.hidden=vacationForm.hidden=parameters.hidden=grant.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();
         status.textContent=data.technicians.length?'請選擇要設定的技師。':'這個商家還沒有技師。';
       }else{
         if(data.technicianId!==payload.technicianId||!data.schedule||!Array.isArray(data.vacations)||typeof data.version!=='string')
@@ -1026,8 +1083,29 @@
         snap.technicianSchedule=data;
         if(command==='get'||command==='vacation.save')snap.technicianVacationDraft=new Map();
         if(command==='get')vacationForm.elements.month.value=rootTaipeiDate().slice(0,7);
-        form.elements.workStartTime.value=data.schedule.workStartTime||'';
-        form.elements.workEndTime.value=data.schedule.workEndTime||'';
+        if(command==='get'||command==='schedule.save'){
+          form.elements.workStartTime.value=data.schedule.workStartTime||'';
+          form.elements.workEndTime.value=data.schedule.workEndTime||'';
+        }
+        parameters.hidden=data.canEditParameters!==true||!Number.isInteger(data.schedule.earlyBookingMinutes);
+        if(parameters.hidden)parameters.reset();
+        else if(command==='get'||command==='parameters.save'){
+          const minutes=data.schedule.earlyBookingMinutes;
+          parameters.querySelector('[data-early]').hidden=!Number.isInteger(minutes)||minutes<0||minutes>180;
+          parameters.elements.allowEarly.checked=minutes>0;
+          parameters.elements.earlyBookingMinutes.value=minutes>0?String(minutes):'';
+          const inherited=parameters.querySelector('[data-inherited-buffer]');
+          inherited.hidden=data.inheritsBookingBuffer!==true;
+          parameters.elements.inheritBuffer.checked=!inherited.hidden;
+          inherited.querySelector('span').textContent=inherited.hidden?'':'沿用商家預約緩衝設定（目前 '+data.schedule.bookingBufferMinutes+' 分鐘）';
+          rootBookingParameterControls();
+          for(const key of ['bookingBufferMinutes','maxEndOverrunMinutes'])
+            parameters.elements[key].value=data.schedule[key]??'';
+        }
+        grant.hidden=typeof data.canGrantTemporaryEdit!=='boolean';
+        grantButton.textContent=data.temporaryEditOpen?'已開放臨時改假':'開放臨時改假';
+        grant.querySelector('p').textContent=data.canGrantTemporaryEdit||data.temporaryEditOpen
+          ?'限一次異動，成功儲存後收回。仍須符合原排休與預約限制。':'需先綁定已核准的技師帳號，才能開放臨時改假。';
         paintRootTechnicianVacationDays(snap);
         form.hidden=vacationForm.hidden=false;
         status.textContent=read?'已載入技師班表與休假。':'已儲存此商家的設定。';
@@ -1037,11 +1115,15 @@
       if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
       if(read||error?.uncertain||error?.code==='PLATFORM_CONFLICT'){
         if(read&&snap.technicianSchedule)pick.value=snap.technicianSchedule.technicianId;
-        else if(!read){form.hidden=vacationForm.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();pick.value='';}
+        else if(!read){form.hidden=vacationForm.hidden=parameters.hidden=grant.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();pick.value='';}
       }
       status.textContent=error?.uncertain?'尚未確認儲存結果，請重新選擇技師載入現有班表。':error?.message||'無法更新技師班表。';
     }finally{
-      if(snap===rootSettingsState){snap.busy=false;for(const control of controls)control.disabled=false;}
+      if(snap===rootSettingsState){
+        snap.busy=false;for(const control of controls)control.disabled=false;
+        const current=snap.technicianSchedule;
+        grantButton.disabled=!current?.canGrantTemporaryEdit||current.temporaryEditOpen||!Number.isSafeInteger(current.temporaryEditVersion);
+      }
     }
   }
   const rootEditorOption=(value,name)=>{const o=document.createElement('option');o.value=value;o.textContent=name;return o;};
@@ -1904,7 +1986,6 @@
     const row=data.technicians.find(item=>item.id===id);
     f.name.value=row?.name??'';
     f.gender.value=['male','female'].includes(row?.gender)?row.gender:'';
-    f.sortOrder.value=row?.sortOrder??0;
     f.active.checked=row?.active??false;
     const services=el('rootMerchantTechnicianRosterServices');
     services.replaceChildren();
@@ -1934,7 +2015,7 @@
       const serviceIds=[...form.querySelectorAll('[name=serviceIds]:checked')].map(input=>input.value).sort();
       if(f.active.checked&&!serviceIds.length){status.textContent='啟用技師前請選擇至少一個可服務項目。';return;}
       payload={...payload,technicianId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,
-        profile:{name:f.name.value.trim(),gender:f.gender.value,sortOrder:f.sortOrder.valueAsNumber,active:f.active.checked,serviceIds}};
+        profile:{name:f.name.value.trim(),gender:f.gender.value,...(row?{sortOrder:row.sortOrder}:{}),active:f.active.checked,serviceIds}};
       const key=JSON.stringify(payload);
       if(snap.rosterPending?.key!==key)snap.rosterPending={key,id:crypto.randomUUID()};
       payload.requestId=snap.rosterPending.id;
@@ -2015,7 +2096,17 @@
       target.elements.restrictWindows.checked=p.restrictWindows===true;
       target.elements.maxMonths.value=p.maxMonths??'';
       for(const value of p.windows||[])addRootLeaveRow('window',value);
-      for(const value of p.quotas||[])addRootLeaveRow('quota',value);
+      rootSettingsState.supportsShiftQuotas=Array.isArray(data.technicianLeave.shifts)||Array.isArray(p.shiftQuotas);
+      rootSettingsState.shifts=Array.isArray(data.technicianLeave.shifts)?data.technicianLeave.shifts:[];
+      rootSettingsState.legacyQuotas=p.quotas||[];
+      rootLeaveSummary(p);
+      el('rootLeaveLegacy').hidden=!rootSettingsState.legacyQuotas.length;
+      el('rootLeaveLegacy').textContent=el('rootLeaveLegacy').hidden?'':'原有限制（保留） '+rootSettingsState.legacyQuotas
+        .map(q=>(q.date||'每日')+' '+shiftLabel(q)+' 最多 '+q.maxPeople+' 人').join('；');
+      el('rootLeaveAddQuota').disabled=!rootSettingsState.shifts.length;
+      el('rootLeaveNoShift').hidden=Boolean(rootSettingsState.shifts.length);
+      el('rootLeaveNoShift').textContent=Array.isArray(data.technicianLeave.shifts)?'請先為技師儲存上班時段。':'暫時無法確認班別，請重新載入。';
+      for(const value of p.shiftQuotas||[])addRootLeaveRow('quota',value);
       target.hidden=false;
     }
     if(data.canEditFrontdeskDisplay===true && data.surface==='frontdesk'){
@@ -2069,13 +2160,22 @@
     }else if(isLeave){
       const rows=id=>[...el(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('input')]
         .map(x=>[x.dataset.key,x.value])));
-      const windows=rows('rootLeaveWindows'),quotas=rows('rootLeaveQuotas');
-      if(windows.some(x=>x.opensAt>=x.closesAt)||quotas.some(x=>x.endTime!=='00:00'&&x.startTime>=x.endTime)){
+      const windows=rows('rootLeaveWindows');
+      const shifts=[...el('rootLeaveQuotas').querySelectorAll('select')];
+      if(new Set(shifts.map(item=>item.value)).size!==shifts.length){
+        feedback.textContent='同一班別只能設定一次。';return;
+      }
+      const shiftQuotas=shifts.map(select=>{
+        const [startTime,endTime]=select.value.split('|');
+        return {startTime,endTime,maxPeople:select.closest('fieldset').querySelector('input').valueAsNumber};
+      });
+      if(windows.some(x=>x.opensAt>=x.closesAt)){
         feedback.textContent='請確認排休設定的開始與截止時間。';return;
       }
       base.policy={enabled:form.elements.leaveEnabled.checked,restrictWindows:form.elements.restrictWindows.checked,
         maxMonths:form.elements.maxMonths.value===''?null:form.elements.maxMonths.valueAsNumber,windows,
-        quotas:quotas.map(q=>({...q,date:q.date||null,maxPeople:Number(q.maxPeople)}))};
+        quotas:snapshot.legacyQuotas};
+      if(snapshot.supportsShiftQuotas)base.policy.shiftQuotas=shiftQuotas;
     }else{
       base.preferences={pageTitle:form.elements.pageTitle.value};
       if(form.elements.editCadence.checked){
@@ -2098,6 +2198,7 @@
       if(result?.business!==rootMerchantSlug||(dateVersion?typeof result.updatedAt!=='string':
         !Number.isSafeInteger(result.version)||result.version<=snapshot[versionField]))throw uncertainError();
       snapshot[versionField]=dateVersion?result.updatedAt:result.version;snapshot.pending=null;
+      if(isLeave)rootLeaveSummary(result.policy||base.policy);
       feedback.textContent='已儲存此商家的設定。';
     }catch(error){
       if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
@@ -2258,6 +2359,10 @@
     el('rootMerchantTechnicianScheduleList')?.addEventListener('click',event=>void rootTechnicianScheduleRequest(event,'list'));
     el('rootMerchantTechnicianScheduleId')?.addEventListener('change',event=>void rootTechnicianScheduleRequest(event,'get'));
     el('rootMerchantTechnicianScheduleForm')?.addEventListener('submit',event=>void rootTechnicianScheduleRequest(event,'schedule.save'));
+    el('rootMerchantTechnicianParametersForm')?.elements.allowEarly.addEventListener('change',rootBookingParameterControls);
+    el('rootMerchantTechnicianParametersForm')?.elements.inheritBuffer.addEventListener('change',rootBookingParameterControls);
+    el('rootMerchantTechnicianParametersForm')?.addEventListener('submit',event=>void rootTechnicianScheduleRequest(event,'parameters.save'));
+    el('rootMerchantGrantVacation')?.addEventListener('click',event=>void rootTechnicianScheduleRequest(event,'vacation.grant'));
     el('rootMerchantTechnicianVacationForm')?.addEventListener('submit',event=>void rootTechnicianScheduleRequest(event,'vacation.save'));
     el('rootMerchantTechnicianVacationForm')?.elements.month.addEventListener('change',()=>{
       if(rootSettingsState?.technicianSchedule)paintRootTechnicianVacationDays(rootSettingsState);
@@ -2265,8 +2370,14 @@
     el('rootMerchantLoadTechnicianLine')?.addEventListener('click',event=>void rootTechnicianLineRequest(event));
     el('rootMerchantTechnicianLineForm')?.addEventListener('submit',event=>void rootTechnicianLineRequest(event,true));
     el('rootMerchantTechnicianLeaveForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'leave'));
-    el('rootLeaveAddWindow')?.addEventListener('click',()=>addRootLeaveRow('window')?.querySelector('input')?.focus());
-    el('rootLeaveAddQuota')?.addEventListener('click',()=>addRootLeaveRow('quota')?.querySelector('input')?.focus());
+    el('rootMerchantTechnicianLeaveForm')?.addEventListener('input',rootLeaveDraft);
+    for(const [id,kind] of [['rootLeaveAddWindow','window'],['rootLeaveAddQuota','quota']]){
+      el(id)?.addEventListener('click',()=>{
+        const row=addRootLeaveRow(kind);
+        if(row){rootLeaveDraft();row.querySelector('input,select')?.focus();}
+        else if(kind==='quota')el('rootLeaveDraft').textContent='目前沒有其他可新增的班別。';
+      });
+    }
     el('rootMerchantFrontdeskForm')?.elements.editCadence.addEventListener('change',event=>{
       const cadence=el('rootMerchantCadence');
       cadence.hidden=cadence.disabled=!event.currentTarget.checked;
@@ -2353,6 +2464,7 @@
       'platform.root.merchant-entry.point-cards.save',
       'platform.root.merchant-entry.technician-roster.save',
       'platform.root.merchant-entry.technician-schedule.schedule.save','platform.root.merchant-entry.technician-schedule.vacation.save',
+      'platform.root.merchant-entry.technician-schedule.parameters.save','platform.root.merchant-entry.technician-schedule.vacation.grant',
       'platform.root.merchant-entry.frontdesk-share.save','platform.root.merchant-entry.module-line.save',
       'platform.root.merchant-entry.module-notification.save','platform.root.merchant-entry.frontdesk-line.save',
       'platform.root.merchant-entry.technician-line.save','platform.root.merchant-entry.membership-terms.draft.save',
@@ -2452,13 +2564,14 @@
       'booking.risk':'預約管理：爽約與線上限制',
       'booking.customer':'預約管理：用戶預約',
       'booking.technician-review':'技師：技師申請審核',
-      'booking.technician-profile':'編輯技師基本資料（名稱、性別、排序）',
+      'booking.technician-profile':'編輯技師基本資料（名稱、性別）',
       'booking.technician-services':'編輯個別技師可服務的項目',
+      'booking.technician-parameters':'編輯技師預約參數',
       'booking.review':'確認、拒絕預約與標記未到',
       'booking.edit':'新增、修改與取消預約',
       'booking.complete':'確認服務完成與處理收據',
       'booking.settings':'管理預約規則、服務項目與通知文案',
-      'booking.roster':'管理技師、班表與排休',
+      'booking.roster':'管理技師、清單排序、班表與排休',
       'frontdesk.manage':'管理櫃檯人員及設定',
       'testing.manage':'執行測試及管理測試資料'
     };
@@ -2468,13 +2581,13 @@
       'booking':'預約與櫃檯','frontdesk':'預約與櫃檯',
       'testing':'測試','integrations':'整合服務',
     };
-    const detailGroupName=key=>['booking.technician-review','booking.technician-profile','booking.technician-services','booking.roster'].includes(key)
+    const detailGroupName=key=>['booking.technician-review','booking.technician-profile','booking.technician-services','booking.technician-parameters','booking.roster'].includes(key)
       ?'技師':detailGroupLabels[key.split('.')[0]]||'其他操作';
     const detailGroupDescriptions={
       '會員與集點':'會員資料、服務時數與點數',
       '活動與票券':'活動使用條件、票券規則與發放',
       '預約與櫃檯':'預約處理、服務規則與櫃檯設定',
-      '技師':'申請審核、基本資料、服務項目與班表排休',
+      '技師':'申請審核、基本資料、服務項目、預約參數與班表排休',
       '測試':'測試功能與測試資料'
     };
     let detailPanelSequence=0;
@@ -2742,7 +2855,7 @@
         const feature=key.split('.')[0];
         if(!featureInputs.has(feature)
            ||(key==='events.member360-direct-award'&&!featureInputs.has('membership'))
-           ||(['booking.technician-review','booking.technician-profile','booking.technician-services'].includes(key)&&item.tenantFeatures?.technician===false))continue;
+           ||(['booking.technician-review','booking.technician-profile','booking.technician-services','booking.technician-parameters'].includes(key)&&item.tenantFeatures?.technician===false))continue;
         const row=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.value=key;
         input.checked=key==='membership.records'

@@ -1,3 +1,4 @@
+import { privateChangeStream } from './frontdesk-alert-stream.mjs';
 import { verifyPortalIdle } from './portal-idle-session.mjs';
 import { PlatformError } from './platform-policy.mjs';
 import { verifyTechnicianIdToken } from './platform-auth.mjs';
@@ -51,6 +52,7 @@ const errors = [
   ['TECHNICIAN_AUTH_INVALID',401,'技師登入已失效，請重新登入。'],
   ['TECHNICIAN_OA_STALE',409,'技師官方帳號設定已更新，請重新開啟後申請。'],
   ['TECHNICIAN_ROUTE_STALE',409,'技師 LINE 設定已變更，請重新開啟。'],
+  ['TECHNICIAN_SCHEDULE_REQUIRED',409,'請先建立這位技師的工作時間，再儲存預約參數。'],
   ['TECHNICIAN_BOOKING_CONFLICT',409,'這段時間已有預約，請先聯絡管理員處理。'],
   ['TECHNICIAN_LEAVE_WINDOW_CLOSED',409,'目前未開放技師排休。請在管理端設定的開放時段再操作。'],
   ['TECHNICIAN_LEAVE_MONTH_LIMIT',409,'選擇日期超出可排休的月份範圍。'],
@@ -86,7 +88,7 @@ export async function technicianRpc(db, name, args) {
 }
 
 const actions = new Map(Object.entries({
-  'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap','technician.idle':'idle',
+  'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap','technician.idle':'idle','technician.leave.watch':'leave.watch',
   'technician.booking.list':'booking.list','technician.booking.day':'booking.day','technician.booking.month':'booking.month','technician.booking.preview':'booking.preview',
   'technician.booking.complete':'booking.complete','technician.booking.no_show':'booking.no_show',
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
@@ -102,7 +104,7 @@ export function vacationDateChanges(body) {
   return {addDates:[...addDates].sort(),removeDates:[...removeDates].sort(),expectedVersion};
 }
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
-const bookingReadActions = new Set(['bootstrap','idle','booking.list','booking.day','booking.month','booking.preview']);
+const bookingReadActions = new Set(['bootstrap','idle','leave.watch','booking.list','booking.day','booking.month','booking.preview']);
 const bookingVersion = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/;
 const civilCursorDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$/;
 const bookingInvalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','預約清單或版本不正確，請重新開啟。');
@@ -136,6 +138,10 @@ function requestData(action, body) {
     if (typeof workStartTime!=='string' || typeof workEndTime!=='string' || !time.test(workStartTime) || !time.test(workEndTime) || workStartTime===workEndTime) throw invalid();
     /** @type {Record<string,string|number>} */
     const settings={workStartTime,workEndTime};
+    if (Object.hasOwn(body,'expectedVersion')) {
+      if (typeof body.expectedVersion!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersion)) throw invalid();
+      settings.expectedVersion=body.expectedVersion;
+    }
     for (const [key,max] of [['earlyBookingMinutes',180],['bookingBufferMinutes',120],['maxEndOverrunMinutes',180]]) {
       if (!Object.hasOwn(body,key)) continue;
       const minutes=body[key];
@@ -153,6 +159,11 @@ function requestData(action, body) {
     if (Object.hasOwn(body,'addDates') || Object.hasOwn(body,'removeDates')) {
       const edit=vacationDateChanges(body);
       if (!edit) throw invalid();
+      if (Object.hasOwn(body,'temporaryEditVersion')) {
+        const revision=body.temporaryEditVersion;
+        if(!Number.isSafeInteger(revision)||revision<0)throw invalid();
+        return {...edit,temporaryEditVersion:revision};
+      }
       return edit;
     }
     const {dates}=body;
@@ -175,7 +186,46 @@ export async function technicianCredential({db,encryptionKey,tenantId,messagingC
   });
   return stored?.envelope ? await openCredentials(technicianCredentialScope(tenantId),stored.envelope,await encryptionKey()) : null;
 }
-export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchImpl=fetch,
+const authorizedLeaveReader=data=>data?.application?.status==='approved' && data.application.linked===true &&
+  data.schedule!=null && typeof data.schedule==='object';
+const leaveRevision=data=>Number.isSafeInteger(data?.leavePolicy?.revision)&&data.leavePolicy.revision>=0;
+
+// The private channel is a wake-up hint. Nothing in the request body or the
+// notification can select a store or supply data to the browser.
+async function watchLeave({request,headers,listenLeave,idle,expiresAtMs}){
+  const unavailable=()=>new PlatformError(503,'TECHNICIAN_LEAVE_UNAVAILABLE','目前無法自動更新排休設定。');
+  const requireValidToken=()=>{
+    if(!Number.isFinite(expiresAtMs)||Date.now()>=expiresAtMs)
+      throw new PlatformError(401,'AUTH_INVALID','技師 LINE 登入已失效。');
+  };
+  if(typeof listenLeave!=='function'||!technicianIdPattern.test(idle.tenantId))throw unavailable();
+  if(idle.input!==undefined&&idle.input?.operation!=='check')
+    throw new PlatformError(400,'PORTAL_IDLE_INVALID','無法確認此頁面的登入工作階段。');
+  async function snapshot(){
+    requireValidToken();
+    await verifyPortalIdle({...idle,backgroundOnly:true});
+    const data=await idle.rpc('platform_technician_request',{
+      p_tenant_id:idle.tenantId,p_actor:idle.identity.lineUserId,p_channel_id:idle.channel,
+      p_issued_at:new Date(idle.identity.issuedAtMs).toISOString(),p_action:'bootstrap',p_body:{},
+    });
+    if(!authorizedLeaveReader(data))throw new PlatformError(403,'TECHNICIAN_REVIEW_REQUIRED','請重新確認技師資格。');
+    if(!leaveRevision(data))throw unavailable();
+    requireValidToken();
+    return {type:'revision',revision:data.leavePolicy.revision};
+  }
+  // Authorize before opening a private channel, then read again when ready
+  // to close the gap for a save committed during subscription.
+  await snapshot();
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(idle.tenantId.toLowerCase()));
+  const topic='technician-leave:'+Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  requireValidToken();
+  const duration=Math.max(1,Math.min(90000,expiresAtMs-Date.now()));
+  const signal=AbortSignal.any([request.signal,AbortSignal.timeout(duration)]);
+  const stream=privateChangeStream({signal,snapshot,subscribe:callbacks=>listenLeave(topic,callbacks)});
+  return new Response(stream,{headers:{...headers,'Content-Type':'application/x-ndjson; charset=utf-8'}});
+}
+
+export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchImpl=fetch,listenLeave=null,
   wakeCompletion=async (_tenantId,_response)=>{},
   verifyIdentity=(idToken,channel)=>verifyTechnicianIdToken({idToken,fetchImpl},channel)}) {
   const rate = async (bucket,write,limit) => {
@@ -211,6 +261,8 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
       await rate('technician:actor:'+context.tenantId+':'+identity.lineUserId,!bookingReadActions.has(action),60);
       const idle={rpc:(name,args)=>technicianRpc(db,name,args),tenantId:context.tenantId,role:'technician',identity,channel:context.loginChannelId,
         configuredMinutes:context.portalIdleMinutes??null,input:body.portalIdle,bootstrap:action==='bootstrap',activityEndpoint:action==='idle'};
+      if(action==='leave.watch')
+        return await watchLeave({request,headers,listenLeave,idle,expiresAtMs:identity.expiresAtMs});
       if(action==='idle'){
         if(!body.portalIdle)throw new PlatformError(400,'PORTAL_IDLE_INVALID','無法確認此頁面的登入工作階段。');
         // A touch cannot renew a revoked technician's session. Use existing
@@ -252,7 +304,8 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
       const output=action==='apply' && data?.applicationSubmitted===true
         ? {...data,applicationPageTitle:typeof context.applicationPageTitle==='string' ? context.applicationPageTitle : null}
         : data;
-      const response=json({ok:true,data:output},200);
+      const canWatch=typeof listenLeave==='function'&&authorizedLeaveReader(output)&&leaveRevision(output);
+      const response=json({ok:true,data:canWatch?{...output,leaveWatch:true}:output},200);
       if (action==='booking.complete' && data?.completed===true && data.bookingId===input.bookingId) {
         try { await wakeCompletion(context.tenantId,response); } catch { /* Existing outbox retries independently. */ }
       }

@@ -990,4 +990,514 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   for(const fn of ['public.platform_admin_member_booking(uuid,text,timestamptz,integer,jsonb)','public.platform_root_native_member_booking(text,text,jsonb)']){
     for(const role of ['anon','authenticated','service_role'])assert.equal((await one('select has_function_privilege($1,$2,$3) ok',[role,fn,'execute'])).ok,role==='service_role');
   }
+  // AC452. Both commands use the same technician-day conflict guard. A
+  // pending assignment blocks leave without returning the member's data.
+  const blocked=async date=>(await one(`select platform_private.technician_leave_day_state(t,$2,date_trunc('month',$3::date)::date) result
+    from platform_private.tenants t where t.id=$1`,[shop.id,technicianId,date])).result.blockedDates;
+  const leave=(action='get',body={})=>call(
+    'select public.platform_admin_technician_availability($1,$2,clock_timestamp(),$3,$4,$5) result',
+    [owner,shop.id,technicianId,action,body]);
+  const beforeLeave=await leave();
+  const off=date=>leave('vacation.save',{expectedVersion:beforeLeave.version,addDates:[date],removeDates:[]});
+  assert.deepEqual(await blocked(day),[day]);
+  await assert.rejects(off(day),/TECHNICIAN_BOOKING_CONFLICT/);
+  const {d,e}=await one("select ($1::date+1)::text d,($1::date+2)::text e",[day]);
+  const reserve=date=>admin({...create,requestId:'PROXY-'+randomUUID(),bookingDate:date});
+  const pending=await reserve(d);
+  assert.ok((await blocked(d)).includes(d));
+  await db.query(`update ${s}.bookings set status='cancelled',cancelled_by=$1,cancelled_at=clock_timestamp() where id=$2`,[owner,pending.bookingId]);
+  assert.ok(!(await blocked(d)).includes(d));
+  const race=await Promise.allSettled([reserve(e),off(e)]);
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+  assert.match(race.find(x=>x.status==='rejected').reason.message,/TECHNICIAN_BOOKING_CONFLICT|BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
+  const afterRace=await leave();
+  assert.notEqual((await blocked(e)).includes(e),afterRace.vacations.some(v=>v.startDate===e));
+  const afterCancel=await leave('vacation.save',{expectedVersion:afterRace.version,addDates:[d],removeDates:[]});
+  assert.ok(afterCancel.vacations.some(v=>v.startDate===d));
+
+});
+
+test('PG17 AC452: calendar, shift limits, one edit and independently granted booking parameters',async t=>{
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const {migrations}=loadReleasePlan(root,'testing');
+  const h=await fixture({...await database(),beforeVisibility:true});
+  const {db}=h;
+  t.after(()=>db.close());
+  const owner='U'+'2'.repeat(32);
+  const shop=await h.approve(owner,'schedule-shop');
+  const s=shop.runtime_schema;
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'a'.repeat(40)));
+  const one=async(text,args)=>(await db.query(text,args)).rows[0];
+  const call=(text,args)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const {id:tech}=await one(`insert into ${s}.booking_technicians(name,gender) values('10','female') returning id`);
+  const availability=(id,action='get',body={},who=owner)=>call(
+    'select public.platform_admin_technician_availability($1,$2,clock_timestamp(),$3,$4,$5) result',
+    [who,shop.id,id,action,body]);
+  const policy=(operation='get',input={})=>call(
+    'select public.platform_admin_technician_leave_policy($1,$2,clock_timestamp(),$3,$4) result',
+    [owner,shop.id,operation,input]);
+  const original=await availability(tech);
+  const initialPolicy=await policy();
+  assert.equal(original.canEditParameters,false);
+  assert.ok(Array.isArray(initialPolicy.shifts));
+  assert.equal(original.canGrantTemporaryEdit,false);
+  assert.equal(original.schedule.bookingBufferMinutes,undefined);
+  const pairs=[['10',tech]];
+  const users=['U'+'7'.repeat(32),'U'+'8'.repeat(32),'U'+'9'.repeat(32)];
+  await db.query(`insert into platform_private.technician_routes(tenant_id,messaging_channel_id,envelope,bot_user_id,config)
+    values($1,'2010888878','{}','U'||repeat('3',32),'{"enabled":true,"loginChannelId":"2010888877","messagingChannelId":"2010888878","identityRevision":1}')`,[shop.id]);
+  for (const name of ['37','50']){
+    const {id}=await one(`insert into ${s}.booking_technicians(name,gender) values($1,'female') returning id`,[name]);
+    pairs.push([name,id]);
+  }
+  const [,second,third]=pairs.map(x=>x[1]);
+  for(const [index,[name,id]] of pairs.entries()){
+    await db.query(`insert into platform_private.technician_applications
+     (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision,technician_id,status)
+     values($1,'2010888877',$2,$3,'2010888878',1,$4,'approved')`,[shop.id,users[index],name,id]);
+    await availability(id,'schedule.save',{expectedVersion:(await availability(id)).version,
+     workStartTime:index===2?'18:00':'09:00',workEndTime:index===2?'02:00':'19:00'});
+  }
+  const self=(index,op='bootstrap',input={})=>call(
+   "select public.platform_technician_request($1,$2,'2010888877',clock_timestamp(),$3,$4) result",
+   [shop.id,users[index],op,input]);
+  const calendar=(index,day)=>call(
+   "select public.platform_technician_booking_workspace($1,$2,'2010888877',clock_timestamp(),'booking.month',$3) result",
+   [shop.id,users[index],{month:day.slice(0,7)+'-01'}]);
+  const {a,b,c,through,outside}=await one(`select (d+2)::text a,(d+3)::text b,(d+4)::text c,
+    platform_private.technician_leave_through(d,1)::text as through,(platform_private.technician_leave_through(d,1)+1)::text as outside
+    from (select (clock_timestamp() at time zone 'Asia/Taipei')::date d) days`);
+  assert.deepEqual(await one(`select platform_private.technician_leave_through('2027-12-15',1)::text jan,
+    platform_private.technician_leave_through('2028-01-31',1)::text feb`),{jan:'2028-01-31',feb:'2028-02-29'});
+  // A different roster entry may have exactly the same hours and no
+  // vacations. A draft opened for the original assignment cannot follow
+  // the login to the new one. Exercise both writes without persisting a swap.
+  const assigned=await self(0);
+  const replaceLink=async(action,values)=>db.transaction(async tx=>{
+    await tx.query(`update platform_private.technician_applications
+      set technician_id=null,version=version+1 where tenant_id=$1 and technician_id in ($2,$3)`,[shop.id,tech,second]);
+    await tx.query(`update platform_private.technician_applications
+      set technician_id=$3,version=version+1 where tenant_id=$1 and line_user_id=$2`,[shop.id,users[0],second]);
+    await tx.exec('set local role service_role');
+    const ask=async(op,params)=>(await tx.query(
+     "select public.platform_technician_request($1,$2,'2010888877',clock_timestamp(),$3,$4) result",
+     [shop.id,users[0],op,params])).rows[0].result;
+    const replacement=await ask('bootstrap',{});
+    assert.deepEqual(replacement.schedule,assigned.schedule);
+    assert.deepEqual(replacement.vacations,assigned.vacations);
+    assert.equal(replacement.application.linked,true);
+    assert.ok(!JSON.stringify(replacement).includes(second));
+    await ask(action,{...values,expectedVersion:assigned.version});
+    throw new Error('old assignment accepted a draft');
+  });
+  await assert.rejects(replaceLink('schedule.save',{workStartTime:'09:15',workEndTime:'19:00'}),/PLATFORM_CONFLICT/);
+  await assert.rejects(replaceLink('vacation.edit',{addDates:[a],removeDates:[]}),/PLATFORM_CONFLICT/);
+  // Stand in for Supabase Realtime in this isolated database. No transport
+  // data is allowed beyond an empty private invalidation for the right shop.
+  assert.equal((await self(0)).leavePolicy.revision,0);
+  await db.exec(`create schema if not exists realtime;
+    create table realtime.policy_frames(payload jsonb,event text,topic text,private boolean);
+    create function realtime.send(jsonb,text,text,boolean) returns void language sql as
+     'insert into realtime.policy_frames values($1,$2,$3,$4)';`);
+  const read=await policy();
+  const shiftQuotas=[{startTime:'09:00',endTime:'19:00',maxPeople:1},{startTime:'18:00',endTime:'02:00',maxPeople:1}];
+  assert.deepEqual(read.shifts,shiftQuotas.map(({startTime,endTime})=>({startTime,endTime})));
+  const settings={...read.policy,enabled:true,maxMonths:1,shiftQuotas};
+  const save=patch=>policy('save',{version:read.version,policy:{...settings,...patch}});
+  await assert.rejects(save({shiftQuotas:[{...shiftQuotas[0],startTime:'05:00'}]}),/TECHNICIAN_LEAVE_INVALID_POLICY/);
+  await assert.rejects(save({shiftQuotas:[shiftQuotas[0],shiftQuotas[0]]}),/TECHNICIAN_LEAVE_INVALID_POLICY/);
+  await save({});
+  await assert.rejects(save({}),/PLATFORM_CONFLICT/);
+  const {rows:frames}=await db.query('select * from realtime.policy_frames');
+  const digest=require('node:crypto').createHash('sha256').update(shop.id).digest('hex');
+  assert.deepEqual(frames,[{payload:{},event:'invalidate',topic:'technician-leave:'+digest,private:true}]);
+  // Later saves must still succeed and advance the active revision when
+  // the auxiliary delivery service is unavailable.
+  await db.exec('drop function realtime.send(jsonb,text,text,boolean)');
+  const profile=await self(0);
+  assert.equal(profile.leavePolicy.latestDate,through);
+  assert.equal(profile.leavePolicy.revision,read.version+1);
+  assert.deepEqual(profile.leavePolicy.shift,{startTime:'09:00',endTime:'19:00'});
+  assert.deepEqual(profile.leavePolicy.shiftQuotas,[shiftQuotas[0]]);
+  assert.deepEqual((await self(2)).leavePolicy.shiftQuotas,[shiftQuotas[1]]);
+  assert.equal(profile.schedule.earlyBookingMinutes,0);
+  const edit=(i,profile,addDates,removeDates=[])=>self(i,'vacation.edit',{
+    expectedVersion:profile.version,temporaryEditVersion:profile.leavePolicy.temporaryEditVersion,addDates,removeDates});
+  await assert.rejects(edit(0,profile,[outside]),/TECHNICIAN_LEAVE_MONTH_LIMIT/);
+  const contender=await self(1);
+  const outcomes=await Promise.allSettled([edit(0,profile,[a]),edit(1,contender,[a])]);
+  assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(outcomes.find(r=>r.status==='rejected').reason.message,/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  const winner=outcomes[0].status==='fulfilled'?0:1,loser=1-winner;
+  const marked=await calendar(loser,a);
+  assert.ok(marked.fullDates.includes(a));
+  assert.deepEqual(marked.blockedDates,[]);
+  assert.ok(!(await calendar(2,a)).fullDates.includes(a),'overlapping night shift has its own quota');
+  await edit(2,await self(2),[a]);
+  await edit(loser,await self(loser),[b,through]);
+  await assert.rejects(self(2,'schedule.save',{workStartTime:'09:00',workEndTime:'19:00'}),
+    /TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED/);
+  // A move into a full shift is legal if the same form also cancels
+  // the affected leave. A failed addition must roll back both changes.
+  const night=await availability(third);
+  const changeShift=async(vacationDates,verify=false)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    await tx.query('select platform_private.apply_admin_technician_setup(t,$2,$3) from platform_private.tenants t where t.id=$1',
+      [shop.id,third,{expectedVersion:night.version,workStartTime:'09:00',workEndTime:'19:00',
+        vacationDates,removeVacationDates:[a]}]);
+    if(verify){
+      const {rows:[{state}]}=await tx.query('select platform_private.technician_availability_state(t,$2,false) state from platform_private.tenants t where t.id=$1',
+        [shop.id,third]);
+      assert.equal(state.schedule.workStartTime,'09:00');
+      assert.deepEqual(state.vacations.map(x=>x.startDate),[c]);
+      throw new Error('test-only rollback');
+    }
+  });
+  await assert.rejects(changeShift([c],true),/test-only rollback/);
+  await assert.rejects(changeShift([a]),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(changeShift([b]),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  assert.equal((await availability(third)).version,night.version);
+  const id=pairs[winner][1];
+  const give=state=>availability(id,'vacation.grant',{expectedVersion:state.version,temporaryEditVersion:state.temporaryEditVersion});
+  const before=await availability(id);
+  await availability(id,'vacation.save',{expectedVersion:before.version,addDates:[c],removeDates:[]});
+  const locked=await self(winner);
+  await assert.rejects(edit(winner,locked,[],[c]),/TECHNICIAN_VACATION_MANAGED/);
+  const current=await availability(id);
+  const open=await give(current);
+  assert.equal(open.temporaryEditOpen,true);
+  assert.equal((await self(loser)).leavePolicy.temporaryEditOpen,false);
+  await assert.rejects(give(current),/PLATFORM_CONFLICT/);
+  const granted=await self(winner);
+  // Imported legacy dates may lack reliable authorship. The one-use edit
+  // must never silently take ownership of this data.
+  const source=value=>db.query('update platform_private.technician_vacations set source=$4 where tenant_id=$1 and technician_id=$2 and start_date=$3',[shop.id,id,c,value]);
+  await source('legacy');
+  await assert.rejects(edit(winner,await self(winner),[],[c]),/TECHNICIAN_VACATION_MANAGED/);
+  await source('admin');
+  await assert.rejects(edit(winner,granted,[b],[c]),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  await assert.rejects(edit(winner,granted,[]),/PLATFORM_INVALID_INPUT/);
+  assert.deepEqual(await self(winner),granted);
+  const swaps=await Promise.allSettled([edit(winner,granted,[],[c]),edit(winner,granted,[],[c])]);
+  assert.equal(swaps.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(swaps.find(r=>r.status==='rejected').reason.message,/PLATFORM_CONFLICT/);
+  const closed=await availability(id);
+  assert.equal(closed.temporaryEditOpen,false);
+  assert.ok(!closed.vacations.some(v=>v.startDate===c));
+  await give(closed);
+  await assert.rejects(edit(winner,granted,[],[c]),/PLATFORM_CONFLICT/);
+  assert.equal((await self(winner)).leavePolicy.temporaryEditOpen,true);
+  assert.equal((await one("select count(*)::int n from platform_private.audit_events where tenant_id=$1 and action='TECHNICIAN_TEMPORARY_LEAVE_USED'",[shop.id])).n,1);
+  const operator='U'+'6'.repeat(32);
+  const right='booking.technician-parameters';
+  const input={expectedVersion:closed.version,earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:30};
+  assert.equal(closed.schedule.earlyBookingMinutes,undefined);
+  await assert.rejects(availability(id,'schedule.save',{...input,workStartTime:'09:00',workEndTime:'19:00'}),/PLATFORM_INVALID_INPUT/);
+  const setParams=(obj=input,who=operator)=>availability(id,'parameters.save',obj,who);
+  await assert.rejects(setParams(input,owner),/BUSINESS_FORBIDDEN/);
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[shop.id,operator,{booking:true},[right]]);
+  const visible=await availability(id,'get',{},operator);
+  assert.equal(visible.canEditParameters,true);
+  assert.equal(visible.vacations,undefined);
+  assert.equal(visible.schedule.workStartTime,undefined);
+  await assert.rejects(availability(id,'schedule.save',{...input,workStartTime:'12:00',workEndTime:'20:00'},operator),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(setParams({...input,bookingBufferMinutes:121}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(setParams({...input,maxEndOverrunMinutes:181}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(setParams({...input,bookingBufferMinutes:null}),/PLATFORM_INVALID_INPUT/);
+  assert.equal(closed.inheritsBookingBuffer,undefined);
+  assert.equal(visible.inheritsBookingBuffer,true);
+  await db.exec(`update ${s}.booking_settings set slot_buffer_minutes=5 where id=1`);
+  const standard=await availability(id,'get',{},operator);
+  assert.equal(standard.schedule.bookingBufferMinutes,5);
+  const inherited=await setParams({expectedVersion:standard.version,earlyBookingMinutes:30,maxEndOverrunMinutes:30});
+  assert.equal(inherited.inheritsBookingBuffer,true);
+  assert.equal((await one('select booking_buffer_minutes m from platform_private.technician_schedules where tenant_id=$1 and technician_id=$2 and archived_at is null',[shop.id,id])).m,null);
+  await db.exec(`update ${s}.booking_settings set slot_buffer_minutes=10 where id=1`);
+  const refreshed=await availability(id,'get',{},operator);
+  assert.equal(refreshed.schedule.bookingBufferMinutes,10);
+  assert.equal((await self(winner)).schedule.bookingBufferMinutes,10);
+  input.expectedVersion=refreshed.version;
+  const after=await setParams();
+  assert.equal(after.inheritsBookingBuffer,false);
+  await assert.rejects(setParams({expectedVersion:after.version,maxEndOverrunMinutes:5}),/PLATFORM_INVALID_INPUT/);
+  assert.notEqual(after.version,refreshed.version,'pinning the same effective buffer must invalidate stale admin forms');
+  assert.deepEqual(after.schedule,{earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:30});
+  await assert.rejects(setParams(),/PLATFORM_CONFLICT/);
+  const seen=await self(winner);
+  assert.deepEqual(seen.schedule,{workStartTime:'09:00',workEndTime:'19:00',earlyBookingMinutes:30,bookingBufferMinutes:10,maxEndOverrunMinutes:30});
+  await assert.rejects(self(winner,'schedule.save',{...seen.schedule,expectedVersion:granted.version}),/PLATFORM_CONFLICT/);
+  await self(winner,'schedule.save',{...seen.schedule,expectedVersion:seen.version,bookingBufferMinutes:20});
+  assert.equal((await availability(id,'get',{},operator)).schedule.bookingBufferMinutes,20);
+  await db.query("update platform_private.merchant_admin_grants set action_grants=$2 where tenant_id=$1",[shop.id,['booking.roster']]);
+  await assert.rejects(setParams({...input,expectedVersion:after.version}),/BUSINESS_FORBIDDEN/);
+  const hash='a'.repeat(64),handoff='b'.repeat(64);
+  await call("select public.platform_root_merchant_workbench_handoff($1,'schedule-shop',clock_timestamp(),clock_timestamp()+interval '10 minutes','admin',$2) result",[h.root,handoff]);
+  await call("select public.platform_root_merchant_workbench_exchange('schedule-shop','admin',$1,$2) result",[handoff,hash]);
+  const rootAdmin=(operation,body={})=>call("select public.platform_root_native_technician_availability('schedule-shop',$1,$2,$3,$4) result",[hash,operation,id,body]);
+  const rootRead=await rootAdmin('get');
+  assert.equal(rootRead.canEditParameters,true);
+  assert.equal(rootRead.schedule.bookingBufferMinutes,20);
+  const zero=await rootAdmin('parameters.save',{expectedVersion:rootRead.version,bookingBufferMinutes:0,maxEndOverrunMinutes:0});
+  assert.equal(zero.schedule.maxEndOverrunMinutes,0);
+  assert.equal(zero.schedule.bookingBufferMinutes,0);
+  assert.equal((await self(winner)).schedule.bookingBufferMinutes,0);
+  const legacy=(action,token=null,data={})=>call(
+    "select public.platform_root_merchant_technician_schedule($1,'schedule-shop',clock_timestamp(),$2,$3,$4,$5) result",
+    [h.root,action,id,token,data]);
+  const legacyView=await legacy('get');
+  assert.equal(legacyView.schedule.earlyBookingMinutes,30);
+  assert.equal(legacyView.canEditParameters,true);
+  const latest=await legacy('parameters.save',legacyView.version,{earlyBookingMinutes:0,bookingBufferMinutes:120,maxEndOverrunMinutes:180});
+  assert.equal(latest.schedule.earlyBookingMinutes,0);
+  assert.equal((await self(winner)).schedule.bookingBufferMinutes,120);
+  const version=(await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[shop.id]))?.version??0;
+  const grant=(v,features,actions)=>call(
+    'select public.platform_root_save_merchant_owner_permissions($1,$2,$3,$4,$5,$6) result',
+    [h.root,shop.id,owner,v,features,actions]);
+  const enabled=await grant(version,{booking:true},[right]);
+  const ownerView=await availability(id);
+  assert.equal(ownerView.canEditParameters,true);
+  assert.equal(ownerView.schedule.maxEndOverrunMinutes,180);
+  await setParams({...input,expectedVersion:ownerView.version},owner);
+  const {id:unrostered}=await one(`insert into ${s}.booking_technicians(name,gender) values('67','male') returning id`);
+  await assert.rejects(availability(unrostered,'parameters.save',{...input,expectedVersion:(await availability(unrostered)).version}),/TECHNICIAN_SCHEDULE_REQUIRED/);
+  await grant(enabled.version,null,null);
+  assert.equal((await availability(id)).canEditParameters,false);
+  await assert.rejects(setParams({...input,expectedVersion:(await availability(id)).version},owner),/BUSINESS_FORBIDDEN/);
+  // A temporarily unpublished technician's already lawful leave survives.
+  // If a colleague then takes that day, publishing the technician again
+  // makes the day full, never removes existing leave and admits no third.
+  const {reopen}=await one("select ($1::date+4)::text as reopen",[a]);
+  const active=(idx,flag)=>db.query(`update ${s}.booking_technicians set is_active=$2 where id=$1`,[pairs[idx][1],flag]);
+  const holiday=async idx=>{
+    const tid=pairs[idx][1];
+    const current=await availability(tid);
+    return availability(tid,'vacation.save',{expectedVersion:current.version,addDates:[reopen],removeDates:[]});
+  };
+  await holiday(winner);
+  await active(winner,false);
+  await holiday(loser);
+  await active(winner,true);
+  assert.equal((await one('select count(*)::int as n from platform_private.technician_vacations where tenant_id=$1 and archived_at is null and start_date=$2',[shop.id,reopen])).n,2);
+  assert.ok((await calendar(loser,reopen)).fullDates.includes(reopen));
+  await db.query(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  const noHours=(await one('select platform_private.technician_leave_profile(t,$2) profile from platform_private.tenants t where t.id=$1',[shop.id,unrostered])).profile;
+  assert.equal(noHours.shift,null);
+  assert.deepEqual(noHours.shiftQuotas,[]);
+  const firstHours=await availability(unrostered,'schedule.save',{expectedVersion:(await availability(unrostered)).version,workStartTime:'09:00',workEndTime:'19:00'});
+  await assert.rejects(availability(unrostered,'vacation.save',{expectedVersion:firstHours.version,addDates:[reopen],removeDates:[]}),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  const lastPolicy=await policy();
+  const allMonths=await policy('save',{version:lastPolicy.version,policy:{...lastPolicy.policy,maxMonths:24}});
+  assert.equal(allMonths.policy.maxMonths,24);
+  const longHorizon=await self(2);
+  const {last}=await one("select platform_private.technician_leave_through((clock_timestamp() at time zone 'Asia/Taipei')::date,24)::text last");
+  assert.equal(longHorizon.leavePolicy.latestDate,last);
+  await edit(2,longHorizon,[last]);
+  assert.equal((await legacy('get')).vacationHorizon,last);
+  assert.equal((await rootAdmin('get')).vacationHorizon,last);
+  const lastSeen=await availability(third);
+  assert.equal(lastSeen.vacationHorizon,last);
+  // A later month reduction cannot strand previously lawful leave.
+  const adminAssigned=await availability(id,'vacation.save',{
+    expectedVersion:(await availability(id)).version,addDates:[last],removeDates:[]});
+  const short=await policy('save',{version:allMonths.version,policy:{...allMonths.policy,maxMonths:1}});
+  assert.equal((await self(0)).leavePolicy.revision,short.version);
+  const shorter=await self(2);
+  assert.equal(shorter.leavePolicy.latestDate,through);
+  assert.ok(Array.isArray((await calendar(2,last)).blockedDates));
+  await edit(2,shorter,[],[last]);
+  await assert.rejects(edit(2,await self(2),[last]),/TECHNICIAN_LEAVE_MONTH_LIMIT|PLATFORM_INVALID_INPUT/);
+  await policy('save',{version:short.version,policy:{...short.policy,enabled:false}});
+  const removed=await availability(id,'vacation.save',{expectedVersion:adminAssigned.version,addDates:[],removeDates:[last]});
+  assert.ok(!removed.vacations.some(v=>v.endDate===last));
+  await assert.rejects(availability(id,'vacation.save',{expectedVersion:removed.version,addDates:[],removeDates:[last]}),/PLATFORM_CONFLICT/);
+});
+
+test('PG17 AC499-01/05: append, reorder, conflict, retry and live authority on the complete merchant roster',async t=>{
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const migrations=loadReleasePlan(root,'testing').migrations.filter(m=>m.version<='20270101160002');
+  const h=await fixture({...await database(),beforeVisibility:true});
+  const {db}=h;
+  t.after(()=>db.close());
+  const owner='U'+'2'.repeat(32),operator='U'+'6'.repeat(32);
+  const shop=await h.approve(owner,'order-shop'),other=await h.approve('U'+'5'.repeat(32),'other-shop');
+  const s=shop.runtime_schema;
+  // Model an older profile, created before gender was required on new rows.
+  await db.query(`insert into ${other.runtime_schema}.booking_technicians(name,sort_order,created_by)
+    values ('歷史技師',12,$1)`,[h.root]);
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'a'.repeat(40)));
+  const one=async(text,args)=>(await db.query(text,args)).rows[0];
+  const call=(text,args)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const {version}=await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[shop.id])||{};
+  const admin=(input,actor=owner,grant=version??null,tenant=shop.id)=>call(
+    'select public.platform_admin_reorder_technicians($1,$2,clock_timestamp(),$3,$4) result',[tenant,actor,grant,input]);
+  const key='a'.repeat(64),handoff='b'.repeat(64);
+  const native=(input,slug='order-shop')=>call('select public.platform_root_reorder_technicians($1,$2,$3) result',[slug,key,input]);
+  const roster=async(schema=s)=>(await db.query(`select name,jsonb_build_array(id,updated_at) pair,sort_order,
+     to_jsonb(k)-array['updated_at','sort_order'] fields from ${schema}.booking_technicians k
+     where removed_at is null order by sort_order,name,id`)).rows;
+  const payload=rows=>({rows:rows.map(r=>r.pair),requestId:randomUUID()});
+  const names=async()=> (await roster()).map(r=>r.name);
+  await db.query(`insert into ${s}.booking_technicians(name,sort_order,gender,is_active)
+    values ('10',10,'female',true),('37',37,'male',true),('50',50,'female',true),('停用',39,'female',false)`);
+  await db.query(`insert into ${other.runtime_schema}.booking_technicians(name,sort_order,gender) values ('甲',1,'male')`);
+  const baseline=await roster(),elsewhere=await roster(other.runtime_schema);
+  assert.deepEqual(await names(),['10','37','停用','50']);
+  const [a,b,c,d]=baseline;
+  await db.query(`update ${s}.booking_settings set require_primary_technician=true,primary_technician_id=$1,
+    primary_technician_ids=array[$1::uuid] where id=1`,[a.pair[0]]);
+  const request=payload([d,a,c,b]);
+  await assert.rejects(native(request),/WORKBENCH_SESSION_INVALID/);
+  await call("select public.platform_root_merchant_workbench_handoff($1,'order-shop',clock_timestamp(),clock_timestamp()+interval '10 minutes','admin',$2) result",[h.root,handoff]);
+  await call("select public.platform_root_merchant_workbench_exchange('order-shop','admin',$1,$2) result",[handoff,key]);
+  await assert.rejects(native(request,'other-shop'),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(admin(request,owner,12345),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(admin(request,operator),/FORBIDDEN|ADMIN_REQUIRED/);
+  await assert.rejects(admin(payload([d,a,b])),/PLATFORM_CONFLICT/);
+  await assert.rejects(admin(payload([d,a,a,b])),/INVALID_INPUT/);
+  await assert.rejects(admin(payload([d,a,elsewhere[0],b])),/PLATFORM_CONFLICT/);
+  await assert.rejects(admin({...request,rows:[['malformed','now']]}),/INVALID_INPUT/);
+  assert.deepEqual(await roster(),baseline);
+  await db.exec(`create function public.stop_transaction() returns trigger language plpgsql as $$begin
+     raise exception 'SIMULATED_WRITE_FAILURE'; end$$;
+    create trigger simulate_failure after update of sort_order on ${s}.booking_technicians
+     for each row when (new.name='37') execute function public.stop_transaction();`);
+  await assert.rejects(native(request),/SIMULATED_WRITE_FAILURE/);
+  assert.deepEqual(await roster(),baseline);
+  assert.equal((await one('select count(*)::int n from platform_private.requests where request_id=$1',[request.requestId])).n,0);
+  await db.exec(`drop trigger simulate_failure on ${s}.booking_technicians;drop function public.stop_transaction()`);
+  const success=await native(request);
+  assert.deepEqual(success.rows.map(r=>[r.technicianId,r.sortOrder]),request.rows.map(([id],i)=>[id,i]));
+  assert.deepEqual(await names(),['50','10','停用','37']);
+  const changed=await roster();
+  const visible=await call('select public.platform_member_booking_active_technicians($1) result',[shop.id]);
+  const desk=await one('select platform_private.frontdesk_active_technicians($1) result',[s]);
+  for(const rows of [visible,desk.result])assert.deepEqual(rows.map(row=>row.name),['50','10','37']);
+  assert.deepEqual(changed.map(r=>r.fields),[d,a,c,b].map(r=>r.fields));
+  assert.deepEqual(changed.map(r=>r.pair[1]),success.rows.map(r=>r.updatedAt));
+  assert.deepEqual((await one(`select primary_technician_ids ids from ${s}.booking_settings where id=1`)).ids,[a.pair[0]]);
+  assert.deepEqual(await native(request),success);
+  await assert.rejects(native({...request,rows:request.rows.slice().reverse()}),/CONFLICT/);
+  await assert.rejects(admin(request),/CONFLICT/);
+  await assert.rejects(admin(payload(baseline)),/CONFLICT/);
+  assert.deepEqual(await roster(),changed);
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[shop.id,operator,{booking:true},['booking.roster']]);
+  const delegated=payload(changed.slice().reverse());
+  await assert.rejects(admin(delegated,operator,1),/ADMIN_REQUIRED/);
+  await db.query(`insert into ${s}.admins(line_user_id,display_name,role,status) values($1,'Test','admin','active')`,[operator]);
+  const saved=await admin(delegated,operator,1);
+  assert.deepEqual(await admin(delegated,operator,1),saved);
+  await db.query('update platform_private.merchant_admin_grants set action_grants=$3 where tenant_id=$1 and login_line_user_id=$2',
+    [shop.id,operator,['booking.technician-profile']]);
+  await assert.rejects(admin(delegated,operator,1),/FORBIDDEN/);
+  const before=await roster();
+  const profile={name:'68',gender:'male',active:false,serviceIds:[],
+    availability:{workStartTime:'09:00',workEndTime:'18:00',vacationDates:[]}};
+  const add=()=>call('select public.platform_root_native_roster_profile($1,$2,$3) result',
+    ['order-shop',key,{requestId:nonce,hash:'d'.repeat(64),profile,isActive:false}]);
+  const nonce=randomUUID();
+  assert.equal((await add()).technician.sortOrder,4);
+  assert.equal((await add()).technician.sortOrder,4);
+  assert.deepEqual((await roster()).slice(0,-1),before);
+  await assert.rejects(admin(payload(before)),/CONFLICT/);
+  const after=await roster();
+  await db.query(`update ${s}.booking_technicians set updated_at=clock_timestamp() where name='68'`);
+  await assert.rejects(admin(payload(after.slice().reverse())),/CONFLICT/);
+  assert.deepEqual(await names(),['37','停用','10','50','68']);
+  const final=payload((await roster()).reverse());
+  await admin(final);
+  assert.deepEqual(await names(),['68','50','10','停用','37']);
+  assert.deepEqual(await roster(other.runtime_schema),elsewhere);
+  const manual=body=>call("select public.platform_technician_admin($1,$2,clock_timestamp(),'roster.create',$3) result",
+    [owner,shop.id,body]);
+  const create={requestId:randomUUID(),name:'91',gender:'female',isActive:false,
+    serviceIds:[],availability:profile.availability,requireSetup:true};
+  const createResult=await manual(create);
+  assert.equal(createResult.technician.sortOrder,5);
+  assert.deepEqual(await manual(create),createResult);
+  await db.query(`update ${s}.booking_technicians set sort_order=9999,updated_at=clock_timestamp() where name='91'`);
+  assert.equal((await manual({...create,requestId:randomUUID(),name:'92'})).technician.sortOrder,6);
+  assert.deepEqual(await names(),['68','50','10','停用','37','91','92']);
+  await assert.rejects(native(request),/PLATFORM_CONFLICT/);
+  await assert.rejects(db.exec(`update ${other.runtime_schema}.booking_technicians set name='姓名未設定'
+    where name='歷史技師'`),/INVALID_TECHNICIAN_GENDER/);
+  const otherGrant=(await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[other.id]))?.version??null;
+  await admin(payload(elsewhere.slice().reverse()),'U'+'5'.repeat(32),otherGrant,other.id);
+  assert.deepEqual((await roster(other.runtime_schema)).map(row=>row.fields),elsewhere.slice().reverse().map(row=>row.fields));
+  assert.deepEqual(await names(),['68','50','10','停用','37','91','92']);
+
+  for(const maximum of [9999,9998])await t.test(`closed roster appends past ${maximum} without touching live profiles`,async()=>{
+    const feature=maximum===9999?'technician':'booking';
+    const toggle=`update platform_private.tenants set features=jsonb_set(features,'{${feature}}',$2::jsonb,true) where id=$1`;
+    const last=(await roster()).at(-1);
+    await db.query(`update ${s}.booking_technicians set sort_order=$2,updated_at=clock_timestamp() where id=$1`,[last.pair[0],maximum]);
+    await db.query(toggle,[shop.id,'false']);
+    const token=randomUUID().replaceAll('-','').repeat(2);
+    await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
+      values($1,$2,clock_timestamp(),$3,'admin',clock_timestamp()+interval '5 minutes')`,[token,h.root,shop.id]);
+    const snapshot=await roster(),target=snapshot.at(-1);
+    const boot=async()=> (await call("select public.platform_root_native_booking_settings($1,$2,'admin.booking.resources.bootstrap','{}') result",
+      ['order-shop',token])).technicians;
+    const save=input=>call('select public.platform_root_native_roster_profile($1,$2,$3) result',['order-shop',token,input]);
+    const draft=(name,row)=>({requestId:randomUUID(),hash:'c'.repeat(64),isActive:false,
+      ...(row?{technicianId:row.technicianId,expectedUpdatedAt:row.updatedAt}:{}),
+      profile:{name,gender:'female',active:false,serviceIds:[],...(row?{sortOrder:row.sortOrder}:{})}});
+    const forged=draft('F'+maximum);
+    forged.profile.pendingOrdinal=1;
+    await assert.rejects(save(forged),/PLATFORM_INVALID_INPUT/);
+    const added=[];
+    // Names run backwards so falling back to a name or UUID tie-break cannot pass.
+    for(const prefix of ['Z','M','A']){
+      const input=draft(prefix+maximum),saved=await save(input);
+      assert.deepEqual(await save(input),saved);
+      assert.equal(saved.technician.sortOrder,9999);
+      assert.equal(saved.technician.pendingOrdinal??0,maximum+added.length+1-9999);
+      added.push(saved.technician);
+    }
+    const liveEdit=draft('L'+maximum,{technicianId:target.pair[0],updatedAt:target.pair[1],sortOrder:maximum});
+    assert.equal((await save(liveEdit)).technician.pendingActivation,true);
+    const edit=draft('Y'+maximum,added[1]),edited=await save(edit);
+    assert.deepEqual(await save(edit),edited);
+    assert.equal(edited.technician.pendingOrdinal,added[1].pendingOrdinal);
+    await assert.rejects(save({...edit,requestId:randomUUID()}),/PLATFORM_CONFLICT/);
+    await assert.rejects(save({...edit,hash:'9'.repeat(64)}),/PLATFORM_REQUEST_CONFLICT/);
+    const expected=[...snapshot.slice(0,-1).map(r=>r.name),'L'+maximum,'Z'+maximum,'Y'+maximum,'A'+maximum];
+    const staged=await boot();
+    assert.deepEqual(staged.map(row=>row.name),expected);
+    assert.deepEqual(await roster(),snapshot);
+    // A stale live edit must abort activation and preserve every draft, including the overflow.
+    await assert.rejects(db.transaction(async tx=>{
+      await tx.query(`update ${s}.booking_technicians set updated_at=updated_at+interval '1 second' where id=$1`,[target.pair[0]]);
+      await tx.query(toggle,[shop.id,'true']);
+    }),/TECHNICIAN_ROSTER_DRAFT_CONFLICT/);
+    assert.deepEqual(await boot(),staged);
+    assert.deepEqual(await roster(),snapshot);
+    await db.query(toggle,[shop.id,'true']);
+    const activated=await roster();
+    assert.deepEqual(activated.map(row=>row.name),expected);
+    assert.deepEqual(activated.map(row=>row.sort_order),expected.map((_,i)=>i));
+    assert.deepEqual(activated.slice(-3).map(row=>row.pair[0]),added.map(row=>row.technicianId));
+    assert.equal((await one('select count(*)::int n from platform_private.root_technician_roster_drafts where tenant_id=$1',[shop.id])).n,0);
+    for(const role of ['anon','authenticated','service_role']){
+      assert.equal((await one(`select has_column_privilege($1,'platform_private.root_technician_roster_drafts',
+        'append_rank','SELECT,INSERT,UPDATE') allowed`,[role])).allowed,false);
+    }
+  });
+  for(const name of ['platform_admin_reorder_technicians','platform_root_reorder_technicians','apply_technician_order','next_technician_order']){
+    assert.deepEqual(await one(`select has_function_privilege('anon',oid,'execute') a,
+      has_function_privilege('authenticated',oid,'execute') u,has_function_privilege('service_role',oid,'execute') r
+      from pg_proc where proname=$1`,[name]),{a:false,u:false,r:name!=='apply_technician_order'});
+  }
 });

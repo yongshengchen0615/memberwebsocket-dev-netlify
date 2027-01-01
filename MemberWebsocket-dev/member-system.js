@@ -513,6 +513,8 @@
     // Like the booking client, let the widget share monthly reads within one
     // binding only. The wire payload has no month or feature-grant revision.
     if (action === 'user.member.monthly-tier-benefits') return sendRequest(config, clientType, idToken, action, payload);
+    // The usage view owns in-flight pages, including reselects after a grant change.
+    if (action === 'admin.member-records.list' && payload.usagePage) return sendRequest(config, clientType, idToken, action, payload);
     const endpoint = requestEndpoint(config, clientType, action);
     const business = window.BusinessContext?.slug || config.business || '';
     const key = JSON.stringify([endpoint, config.supabasePublishableKey, business, window.BusinessContext?.generation || 0, clientType, idToken, action, payload]);
