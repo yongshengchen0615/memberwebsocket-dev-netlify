@@ -6,6 +6,7 @@
   const defaultSubmitLabel = '上傳收據並送出審核';
   const state = {
     bookingReceiptReviewEnabled: true,
+    decoratedDuringDatePreview: false,
     receiptsByBooking: new Map(),
     metadataByBooking: new Map(),
     accessible: false,
@@ -321,7 +322,7 @@
   }
 
   function openModal(bookingId, expectedUpdatedAt, accessible = false, options = {}) {
-    if (!accessible && !state.bookingReceiptReviewEnabled) return;
+    if (!accessible && !ordinaryReceiptAllowed()) return;
     if(window.NativeBookingPractice?.active?.()&&!window.NativeBookingPractice?.valid?.())return;
     const modal = ensureModal();
     window.dispatchEvent(new Event('booking:receipt-dialog-opening'));
@@ -949,7 +950,7 @@
   async function submitReceipt() {
     if(!receiptVisible())return;
     if(window.NativeBookingPractice?.active?.()&&!validReceiptPractice())return;
-    if (!state.accessible && !state.bookingReceiptReviewEnabled) return;
+    if (!state.accessible && !ordinaryReceiptAllowed()) return;
     if (state.accessible && !snapshotModeAllowed()) return;
     if (state.busy || !state.photoCanSubmit || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }
@@ -996,7 +997,7 @@
       const selectedBenefits = state.accessible ? [...document.querySelectorAll('[data-snapshot-id]:checked')].filter(check=>window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind)!==false).map(check=>({kind:check.dataset.snapshotKind,id:check.dataset.snapshotId})) : [];
       const featureGeneration=state.featureGeneration;
       const assertCurrentFeatures=()=>{
-        if((!state.accessible && !state.bookingReceiptReviewEnabled)||featureGeneration!==state.featureGeneration||window.BusinessContext?.allows?.('booking')===false||(state.accessible&&!snapshotModeAllowed()))throw Object.assign(Error('功能開通設定已更新，請確認可用項目後重新送出；收據照片已保留。'),{code:'FEATURES_CHANGED'});
+        if((!state.accessible && !ordinaryReceiptAllowed())||featureGeneration!==state.featureGeneration||window.BusinessContext?.allows?.('booking')===false||(state.accessible&&!snapshotModeAllowed()))throw Object.assign(Error('功能開通設定已更新，請確認可用項目後重新送出；收據照片已保留。'),{code:'FEATURES_CHANGED'});
       };
       assertCurrentFeatures();
       const requestId = state.requestId || (state.requestId = newRequestId());
@@ -1090,12 +1091,23 @@
         [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
         [retake, discard].forEach(button => { if (button) button.disabled = false; });
         if (submit) submit.textContent = errorRetryLabel;
-        if (state.accessible ? !snapshotModeAllowed() : !state.bookingReceiptReviewEnabled) closeModal();
+        if (state.accessible ? !snapshotModeAllowed() : !ordinaryReceiptAllowed()) closeModal();
       }
     }
   }
 
+  function inDatePreview() {
+    return Boolean(document.getElementById('bookingView')?.hasAttribute?.('data-booking-date-preview'));
+  }
+
+  function ordinaryReceiptAllowed() {
+    return state.bookingReceiptReviewEnabled && !inDatePreview();
+  }
+
   function decorateCards() {
+    // A pageshow refresh can bring the day list back before the shop's settings.
+    state.decoratedDuringDatePreview = inDatePreview();
+    const reviewAllowed = state.bookingReceiptReviewEnabled && !state.decoratedDuringDatePreview;
     document.querySelectorAll('#bookingList [data-booking-id]').forEach((card) => {
       const bookingId = String(card.dataset.bookingId || '');
       const meta = state.metadataByBooking.get(bookingId);
@@ -1120,13 +1132,13 @@
         return;
       }
 
-      const canSubmitReceipt = state.bookingReceiptReviewEnabled && Boolean(meta.canSubmitReceipt ?? meta.canComplete);
+      const canSubmitReceipt = reviewAllowed && Boolean(meta.canSubmitReceipt ?? meta.canComplete);
 
       if (awaitingReview) {
         const note = document.createElement('p');
         note.dataset.bookingReceiptControl = '1';
         note.className = 'booking-receipt-status';
-        note.textContent = state.bookingReceiptReviewEnabled
+        note.textContent = reviewAllowed
           ? '收據已送出 · 等待管理端確認；重新拍攝會覆蓋目前快照'
           : '收據已送出 · 等待管理端確認';
         detailBody.append(note);
@@ -1290,6 +1302,9 @@
   }
   window.addEventListener('booking:settings-updated', event => {
     setBookingReceiptPolicy(event.detail?.settings?.bookingReceiptReviewEnabled);
+  });
+  window.addEventListener('booking:view-shown', () => {
+    if (state.decoratedDuringDatePreview) decorateCards();
   });
   window.addEventListener('booking:bookings-rendered', event => {
     if (event.detail?.recordsOnly) decorateCards();

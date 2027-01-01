@@ -2629,11 +2629,19 @@ for (const [edit,receipt] of [[true,false],[false,true],[false,false]]) {
    await day.click();
    h.historyHold.release();
    await expect(row).toBeVisible();
+   // Returning to the page can refresh ordinary receipt metadata ahead of settings.
+   await page.evaluate(()=>window.BookingReceipts.refresh());
+   await expect(row.getByRole('button',{name:'拍攝收據送出審核',exact:true})).toHaveCount(0);
+   await expect(row.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(0);
    const hint=page.getByText(/可用的修改、取消或收據操作/);
    await expect(hint).toBeHidden();
-   await page.locator('#closeBookingDayButton').click();
+   if(!receipt)await page.locator('#closeBookingDayButton').click();
    h.hold.release();
    await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+   if(receipt){
+    await expect(row.getByRole('button',{name:'拍攝收據送出審核',exact:true})).toBeVisible();
+    await page.locator('#closeBookingDayButton').click();
+   }
    await day.click();
    await expect(row.getByRole('button',{name:'取消預約',exact:true})).toBeVisible();
    await page.evaluate(()=>window.BookingReceipts.refresh());
