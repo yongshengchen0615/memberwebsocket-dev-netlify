@@ -832,3 +832,131 @@ for(const role of ['merchant','settings','root'])for(const mode of ['expired','v
   }finally{h.close();}
  });
 }
+
+const removalButton=h=>[...h.d.querySelectorAll('article button')].find(button=>button.textContent==='移除申請');
+for(const merchant of [true,false])test('AC473-006 '+(merchant?'owner':'reviewer')+': lost response requires explicit retry with the same payload and no extra writes',async()=>{
+ const action=merchant?'platform.merchant-application.remove':'platform.root.merchant-application.remove';
+ let failed=false;
+ const h=await mount({merchant,q:qualification(),applications:[application('a','rejected'),application('b')],handler(input){
+  if(input.action!==action)return;
+  if(!failed){failed=true;return{throw:true};}
+  return{removed:true,id:'a',version:4};
+ }});
+ try{
+  const writes=()=>h.calls.filter(call=>call.action===action);
+  removalButton(h).click();await settle();assert.equal(writes().length,1);
+  removalButton(h).click();await settle();assert.equal(writes().length,2);
+  assert.deepEqual(writes()[1],writes()[0]);assert.equal(writes()[0].applicationId,'a');assert.equal(writes()[0].slug,'merchant-a');
+  assert.equal(h.d.querySelector('[data-application-id="a"]'),null);
+  assert.ok(h.d.querySelector('[data-application-id="b"]'));
+  assert.equal(h.calls.some(call=>['platform.qualification.remove','platform.root.merchant.remove'].includes(call.action)),false);
+ }finally{h.close();}
+});
+
+test('AC473-007: a stale owner refresh cannot restore a removal, reconnect closes only a stale correction',async()=>{
+ let release,reads=0;
+ const apps=[application('a','rejected'),application('b'),application('c','rejected')];
+ const h=await mount({q:qualification(),applications:apps,handler(input){
+  if(input.action==='platform.merchant.list'&&++reads===2)return new Promise(resolve=>{release=()=>resolve({applications:apps});});
+  if(input.action==='platform.merchant-application.remove')return{removed:true,id:'a',version:4};
+ }});
+ try{
+  h.d.getElementById('refreshApplication').click();await settle();
+  removalButton(h).click();await settle();release();await settle();
+  assert.equal(h.d.querySelector('[data-application-id="a"]'),null);
+  h.d.querySelector('[data-application-id="c"] [data-resubmit-merchant]').click();
+  const dialog=h.d.getElementById('merchantApplicationDialog');
+  assert.equal(dialog.open,true);
+  h.setApplications([application('b')]);
+  h.w.dispatchEvent(new h.w.Event('online'));await settle();
+  assert.equal(dialog.open,false);assert.equal(h.d.querySelector('[data-application-id="c"]'),null);
+  assert.ok(h.d.querySelector('[data-application-id="b"] [data-manage-merchant]'));
+  assert.equal(h.calls.some(call=>call.action==='platform.merchant.submit'),false);
+ }finally{h.close();}
+});
+
+for(const outcome of ['remove-404','resubmit-404','remove-409','remove-uncertain'])
+test('AC473-009: '+outcome+' waits for the older account read and reconciles exactly once',async()=>{
+ const rejected=application('a','rejected'),sibling=application('b'),before=[rejected,sibling];
+ const resubmitting=outcome==='resubmit-404',changed=outcome==='remove-409';
+ const action=resubmitting?'platform.merchant.submit':'platform.merchant-application.remove';
+ let reads=0,release;
+ const h=await mount({q:qualification(),applications:before,handler(input){
+  if(input.action==='platform.merchant.list'&&++reads===2)return new Promise(resolve=>{release=()=>resolve({applications:before});});
+  if(input.action===action){
+   if(outcome==='remove-uncertain')return{throw:true};
+   return changed?{status:409,error:{code:'PLATFORM_CONFLICT',message:'申請已更新'}}:
+    {status:404,error:{code:'PLATFORM_APPLICATION_NOT_FOUND',message:'找不到申請'}};
+  }
+ }});
+ try{
+  if(resubmitting)h.d.querySelector('[data-resubmit-merchant]').click();
+  h.d.getElementById('refreshApplication').click();await settle();
+  h.setApplications(changed?[application('a','pending',{version:4}),sibling]:[sibling]);
+  if(resubmitting)submit(h,'merchantApplicationForm');else removalButton(h).click();
+  await settle();assert.equal(reads,2,'no overlapping reads');
+  release();await settle();
+  assert.equal(reads,3,'one fresh list after the stale read');
+  assert.equal(h.calls.filter(input=>input.action===action).length,1);
+  assert.equal(h.d.getElementById('merchantApplicationDialog').open,false);
+  assert.equal(h.d.querySelector('#myMerchantList [data-application-id="a"]'),null);
+  assert.equal(Boolean(h.d.querySelector('#pendingMerchantList [data-application-id="a"]')),changed);
+  assert.ok(h.d.querySelector('[data-application-id="b"] [data-manage-merchant]'));
+  assert.equal(removalButton(h),undefined);
+ }finally{h.close();}
+});
+
+test('AC473-010: a late read cannot hide a new application submitted after a removal',async()=>{
+ const sibling=application('b');
+ let reads=0,release;
+ const h=await mount({q:qualification(),applications:[application('a','rejected'),sibling],handler(input){
+  if(input.action==='platform.merchant.list'&&++reads===2)return new Promise(resolve=>{release=()=>resolve({applications:[sibling]});});
+  if(input.action==='platform.merchant-application.remove')return{removed:true,id:'a',version:4};
+  if(input.action==='platform.merchant.submit')return{application:application('new','pending',{businessName:input.businessName,version:1})};
+ }});
+ try{
+  removalButton(h).click();await settle();
+  h.d.getElementById('newMerchantApplication').click();
+  h.d.getElementById('merchantApplicationForm').elements.namedItem('businessName').value='商家 a';
+  h.d.getElementById('refreshApplication').click();await settle();
+  submit(h,'merchantApplicationForm');await settle();
+  const pending=h.d.querySelector('#pendingMerchantList [data-application-id="new"]');
+  assert.ok(pending);release();await settle();
+  assert.equal(h.d.querySelector('#pendingMerchantList [data-application-id="new"]'),pending);
+  assert.ok(h.d.querySelector('[data-application-id="b"] [data-manage-merchant]'));
+  assert.equal(h.d.querySelector('[data-application-id="a"]'),null);
+  assert.equal(reads,2,'successful writes do not need a new read');
+ }finally{h.close();}
+});
+
+for(const interrupted of ['revoked','reconnected'])
+test('AC473-011: '+interrupted+' during conflict recovery keeps the current account authoritative',async()=>{
+ const before=[application('a','rejected'),application('b')];
+ let release,reads=0;
+ const h=await mount({q:qualification(),applications:before,handler(input){
+  if(input.action==='platform.merchant.list'&&++reads===2)return new Promise(resolve=>{release=resolve;});
+  if(input.action==='platform.merchant.submit')return{status:404,error:{code:'PLATFORM_APPLICATION_NOT_FOUND',message:'找不到申請'}};
+ }});
+ try{
+  h.d.querySelector('[data-resubmit-merchant]').click();
+  if(interrupted==='revoked'){h.d.getElementById('refreshApplication').click();await settle();}
+  submit(h,'merchantApplicationForm');await settle();
+  if(interrupted==='revoked'){
+   release({status:403,error:{code:'PLATFORM_QUALIFICATION_REQUIRED',message:'管理員資格已停用'}});await settle();
+   assert.equal(reads,2);
+   assert.equal(h.d.getElementById('myMerchantsWorkspace').hidden,true);
+   assert.equal(h.d.querySelectorAll('[data-application-id]').length,0);
+   assert.equal(h.d.getElementById('merchantApplicationStatus').textContent,'');
+  }else{
+   h.setApplications([before[1]]);
+   h.w.dispatchEvent(new h.w.Event('offline'));h.w.dispatchEvent(new h.w.Event('online'));
+   release({applications:before});await settle();
+   assert.equal(reads,3);
+   assert.equal(removalButton(h),undefined);
+   assert.ok(h.d.querySelector('[data-application-id="b"] [data-manage-merchant]'));
+   assert.equal(h.d.getElementById('newMerchantApplication').disabled,false);
+  }
+  assert.equal(h.d.getElementById('merchantApplicationDialog').open,false);
+  assert.equal(h.calls.filter(input=>input.action==='platform.merchant.submit').length,1);
+ }finally{h.close();}
+});

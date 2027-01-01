@@ -55,6 +55,13 @@ for (const [file, end] of [
   ['supabase/functions/booking-api/index.ts', 'async function bookingServiceTypes('],
   ['supabase/functions/booking-group-api/index.ts', 'async function memberDayHistory('],
 ]) {
+  test('AC429-03: '+file+' also denies a previously eligible booking after the merchant disables edits', () => {
+    const check = loadGuard(file, end);
+    const valid = { ...settings, min_advance_days:0, booking_receipt_review_enabled:false };
+    assert.doesNotThrow(() => check(original,valid));
+    assert.throws(() => check(original, { ...valid,allow_member_booking_edit:false }), {status:409,code:'MEMBER_BOOKING_EDIT_DISABLED'});
+    assert.doesNotThrow(() => check(original, { ...valid,allow_member_booking_edit:true }));
+  });
   test('AC-004: server '+file+' rejects original appointment when cutoff elapsed and does not require a new booking date', () => {
     const check = loadGuard(file, end);
     assert.throws(() => check(original, settings), { status:409, code:'BOOKING_ONSITE_EDIT_REQUIRED', message: '請到店處理修改。' });

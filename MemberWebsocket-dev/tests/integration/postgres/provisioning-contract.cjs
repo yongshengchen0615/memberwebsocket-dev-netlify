@@ -614,3 +614,327 @@ test('PG17 AC451: accepted friends, isolated ticket settings and one transfer un
     assert.equal(result.member||result.outsider,false);
   }
 });
+
+test('PG17 AC429: independent member controls, stale edit and receipt guards, fresh shop and root parity', async t => {
+  const {loadReleasePlan,migrationSQL} = await import('../../../../scripts/supabase-release.mjs');
+  const {migrations} = loadReleasePlan(root,'testing');
+  const h = await fixture({...await database(),beforeVisibility:true});
+  const {db} = h;
+  t.after(()=>db.close());
+  const owner = 'U'+'2'.repeat(32);
+  const {runtime_schema:s} = await h.approve(owner,'prior-shop');
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'b'.repeat(40)));
+  const one = async (text,args) => (await db.query(text,args)).rows[0];
+  const service = (text,args) => db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const flags = Object.fromEntries(['membership','points','events','calendar','integrations','booking','testing','usage']
+    .map(k => [k,['membership','booking','calendar'].includes(k)]));
+  const application = await service('select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result',
+    [owner,'Synthetic new shop','fresh-shop',randomUUID()]);
+  await service("select public.platform_review_merchant_application($1,$2,$3,'approved','',$4,$5) result",
+    [h.root,application.id,application.version,flags,randomUUID()]);
+  const fresh = (await one("select runtime_schema from platform_private.tenants where slug='fresh-shop'")).runtime_schema;
+  await db.query('insert into public.booking_settings(id,updated_by,min_advance_days) values(1,$1,0) on conflict do nothing',[h.root]);
+  const read = schema=>one(`select allow_member_booking_edit as edit,booking_receipt_review_enabled as receipt,
+    updated_at::text as version from ${schema}.booking_settings where id=1`);
+  const enabled = async schema=>{
+    const {edit,receipt} = await read(schema);
+    assert.deepEqual({edit,receipt},{edit:true,receipt:true});
+  };
+  for (const schema of ['public',s,fresh]) {
+    await enabled(schema);
+    assert.deepEqual(await one(`select has_function_privilege('anon',p.oid,'execute') a,
+      has_function_privilege('authenticated',p.oid,'execute') u,has_function_privilege('service_role',p.oid,'execute') r
+      from pg_proc p where p.proname='save_booking_shared_settings_v16' and p.pronamespace=$1::regnamespace`,
+      [schema]),{a:false,u:false,r:true});
+  }
+  const editCalls = [['update_booking_bundle_with_benefits_reminder',12],['update_booking_bundle_with_benefits_reminder',13],
+    ['update_group_booking_with_benefits_reminder_v2',16],['update_group_booking_with_benefits_reminder_v2',17]];
+  const receiptCalls = [['prepare_booking_receipt_request',6],['finalize_booking_receipt_request',7]];
+  const check = async (schema,calls,expected)=>{
+    for (const [name,count] of calls) {
+      await assert.rejects(service(`select ${schema}.${name}(${Array(count).fill('null').join(',')}) result`),
+        e=>e.code==='P0001' && (expected ? e.message===expected : !/DISABLED/.test(e.message)),name);
+    }
+  };
+  const save = (stamp,edit,receipt,actor=owner,months=null,copy=null) => service(`select ${s}.save_booking_shared_settings_v16(
+    '09:00','18:00',30,0,0,'',10,false,'18:00',$1,$2,false,false,'[]','',null,null,3,null,$5,$6,$7,$3,$4) result`,
+    [stamp,actor,edit,receipt,months,months!==null,copy]);
+  const first = (await read(s)).version;
+  await assert.rejects(save(first,false,false,'U'+'4'.repeat(32)),/ADMIN|FORBIDDEN/);
+  const settings = (await save(first,false,null)).settings;
+  assert.equal(settings.allow_member_booking_edit,false);
+  assert.equal(settings.booking_receipt_review_enabled,true);
+  await assert.rejects(save(first,true,false),/CONFLICT/);
+  await check(s,editCalls,'MEMBER_BOOKING_EDIT_DISABLED');
+  await check(s,receiptCalls);
+  const token = 'a'.repeat(64);
+  await db.query(`insert into platform_private.root_native_workbench_sessions(session_hash,actor,issued_at,tenant_id,surface,expires_at)
+    select $1,$2,clock_timestamp(),id,'admin',clock_timestamp()+interval '5 minutes' from platform_private.tenants where slug='prior-shop'`,[token,h.root]);
+  const native = (args,slug='prior-shop')=>service('select public.platform_root_native_booking_settings($1,$2,$3,$4) result',
+    [slug,token,args?'admin.booking.settings.save':'admin.booking.manage.bootstrap',args??{}]);
+  const boot=(await native()).settings;
+  assert.equal(boot.allowMemberBookingEdit,false);
+  assert.equal(boot.bookingReceiptReviewEnabled,true);
+  const input={workStartTime:'09:00',workEndTime:'18:00',slotIntervalMinutes:30,minAdvanceDays:0,maxAdvanceDays:0,
+    pendingBookingLimit:3,storeServiceMinutes:10,phoneBookingNumber:'',snapshotLocationRequired:false,snapshotLocations:[],
+    expectedUpdatedAt:boot.updatedAt,bookingReceiptReviewEnabled:false};
+  await assert.rejects(native(input,'fresh-shop'),/SESSION|FORBIDDEN|REQUIRED/);
+  await assert.rejects(native({...input,allowMemberBookingEdit:'false'}),/INVALID_INPUT/);
+  const off=(await native(input)).settings;
+  assert.equal(off.allowMemberBookingEdit,false);
+  assert.equal(off.bookingReceiptReviewEnabled,false);
+  await check(s,receiptCalls,'BOOKING_RECEIPT_REVIEW_DISABLED');
+  await check(s,editCalls,'MEMBER_BOOKING_EDIT_DISABLED');
+  await enabled(fresh);
+  await enabled('public');
+  const changed = (await save(off.updatedAt,true,null,owner,2)).settings;
+  assert.equal(changed.max_advance_months,2);
+  assert.equal(changed.booking_receipt_review_enabled,false);
+  const frontdesk = enabled=>db.query(`update platform_private.tenants set features=features||jsonb_build_object('frontdesk',$1::boolean)
+    where runtime_schema=$2`,[enabled,s]);
+  await frontdesk(false);
+  await assert.rejects(save(changed.updated_at,null,true,owner,null,false),/FRONTDESK_UNAVAILABLE/);
+  assert.equal((await read(s)).receipt,false);
+  await frontdesk(true);
+  const both = (await save(changed.updated_at,null,true,owner,null,false)).settings;
+  assert.equal(both.append_frontdesk_copy_link,false);
+  assert.equal(both.max_advance_months,2);
+  assert.equal(both.allow_member_booking_edit,true);
+  await enabled(s);
+  await check(s,editCalls);
+  await check(s,receiptCalls);
+  await db.query(`update ${fresh}.booking_settings set allow_member_booking_edit=false,booking_receipt_review_enabled=false where id=1`);
+  await check(fresh,editCalls,'MEMBER_BOOKING_EDIT_DISABLED');
+  await check(fresh,receiptCalls,'BOOKING_RECEIPT_REVIEW_DISABLED');
+  await enabled(s);
+});
+
+test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking, atomic retry and scoped notices',async t=>{
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const {migrations}=loadReleasePlan(root,'testing');
+  const h=await fixture({...await database(),beforeVisibility:true});
+  const {db}=h;
+  t.after(()=>db.close());
+  const owner='U'+'2'.repeat(32), user='U'+'3'.repeat(32), desk='U'+'4'.repeat(32);
+  const shop=await h.approve(owner,'proxy-shop');
+  const secondOwner='U'+'5'.repeat(32);
+  const elsewhere=await h.approve(secondOwner,'other-shop');
+  const s=shop.runtime_schema;
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'a'.repeat(40)));
+  const one=async(text,args)=>(await db.query(text,args)).rows[0];
+  const call=(text,args)=>db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(text,args)).rows[0].result;
+  });
+  const {version}=await one('select version from platform_private.merchant_owner_permissions where tenant_id=$1',[shop.id])||{};
+  const admin=(input,actor=owner,tenant=shop.id,grant=version??null)=>call(
+    'select public.platform_admin_member_booking($1,$2,clock_timestamp(),$3,$4) result',[tenant,actor,grant,input]);
+  const hash='a'.repeat(64),handoff='b'.repeat(64);
+  const native=(input,key=hash)=>call("select public.platform_root_native_member_booking('proxy-shop',$1,$2) result",[key,input]);
+  const search={operation:'members',query:'AC429'};
+  assert.deepEqual((await admin(search)).members,[]);
+  await assert.rejects(admin(search,user),/BUSINESS_FORBIDDEN|ADMIN_REQUIRED|OPERATOR/);
+  await assert.rejects(admin(search,owner,shop.id,8888),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(native(search),/WORKBENCH_SESSION_INVALID/);
+  await call("select public.platform_root_merchant_workbench_handoff($1,'proxy-shop',clock_timestamp(),clock_timestamp()+interval '10 minutes','admin',$2) result",[h.root,handoff]);
+  await call("select public.platform_root_merchant_workbench_exchange('proxy-shop','admin',$1,$2) result",[handoff,hash]);
+  const {id:technicianId}=await one(`insert into ${s}.booking_technicians(name,gender) values('10','female') returning id`);
+  const {id:otherTech}=await one(`insert into ${s}.booking_technicians(name,gender) values('11','female') returning id`);
+  await db.query(`update ${s}.booking_settings set require_primary_technician=true,primary_technician_id=$1,
+    primary_technician_ids=array[$1::uuid],max_party_size=3,work_start_time='08:00',work_end_time='20:00',
+    min_advance_days=0,max_advance_days=30,slot_interval_minutes=30,technician_hours_enabled=false`,[technicianId]);
+  await db.query(`insert into ${s}.booking_service_types(name) values('AC429')`);
+  const {id:serviceId}=await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by)
+    values('服務 1',30,100,'AC429',$1) returning id`,[owner]);
+  await db.query(`insert into ${s}.frontdesk_notice_recipients(line_user_id) values($1)`,[desk]);
+  const {id:memberId}=await one(`insert into ${s}.members
+    (line_user_id,member_code,display_name,status,membership_status,is_test_account,surname,salutation,booking_allowed_technician_ids)
+    values($1,'AC429-01','陳會員','active','pending',false,'陳','ms',array[$2::uuid]) returning id`,[user,technicianId]);
+  assert.deepEqual((await admin(search)).members,[]);
+  const terms=await one(`select id,version from ${s}.membership_terms where status='active' limit 1`)
+    || await one(`insert into ${s}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
+      values('v1','AC429','Synthetic terms','active',now(),$1,$1) returning id,version`,[owner]);
+  await one(`select ${s}.accept_membership_terms($1,$2,$3,true,'1990-01-01','+886912345678','陳','ms')`,[user,terms.id,terms.version]);
+  const list=await admin(search);
+  assert.deepEqual(list.members.map(m=>m.memberId),[memberId]);
+  assert.deepEqual((await native({...search,query:'陳'})).members,list.members);
+  assert.equal(JSON.stringify(list).includes(user),false);
+  assert.equal(JSON.stringify(list).includes('phone'),false);
+  assert.deepEqual((await admin({...search,query:'%'})).members,[]);
+  assert.deepEqual((await admin(search,secondOwner,elsewhere.id)).members,[]);
+  const operator='U'+'6'.repeat(32);
+  const op=(input,grant=1)=>admin(input,operator,shop.id,grant);
+  const actions=['booking.edit','membership.records-scoped','membership.records'];
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[shop.id,operator,{booking:true,membership:true},actions]);
+  await assert.rejects(op(search),/ADMIN_REQUIRED/);
+  await db.query(`insert into ${s}.admins(line_user_id,display_name,role,status) values($1,'Test','admin','active')`,[operator]);
+  await assert.rejects(op(search,2),/BUSINESS_FORBIDDEN/);
+  assert.deepEqual((await op(search)).members,list.members);
+  const changeGrant=(grants,features={booking:true,membership:true})=>db.query(
+    `update platform_private.merchant_admin_grants set action_grants=$3,feature_grants=$4 where tenant_id=$1 and login_line_user_id=$2`,
+    [shop.id,operator,grants,features]);
+  await changeGrant(actions.slice(0,2));
+  await assert.rejects(op(search),/OPERATOR_ACTION_FORBIDDEN/);
+  await changeGrant(actions.slice(1));
+  await assert.rejects(op(search),/BUSINESS_FORBIDDEN|OPERATOR_ACTION_FORBIDDEN/);
+  await changeGrant(actions,{booking:true});
+  await assert.rejects(op(search),/BUSINESS_FORBIDDEN/);
+  await changeGrant(actions);
+  await db.query(`update ${s}.admins set status='disabled' where line_user_id=$1`,[operator]);
+  await assert.rejects(op(search),/ADMIN_REQUIRED/);
+  const profile={operation:'profile',memberId};
+  await assert.rejects(admin(profile,secondOwner,elsewhere.id),/PROXY_MEMBER_UNAVAILABLE/);
+  await db.query(`update ${s}.members set status='disabled' where id=$1`,[memberId]);
+  assert.deepEqual((await admin(search)).members,[]);
+  await assert.rejects(admin(profile),/PROXY_MEMBER_UNAVAILABLE/);
+  await db.query(`update ${s}.members set status='active' where id=$1`,[memberId]);
+  const {day}=await one("select ((clock_timestamp() at time zone 'Asia/Taipei')::date+5)::text as day");
+  const participants=[{technicianId,gender:'female',items:[{serviceId,quantity:1}]}];
+  const create={operation:'create',memberId,requestId:'PROXY-'+randomUUID(),bookingDate:day,startTime:'10:00',participants,adminNote:'測試'};
+  await assert.rejects(admin({...create,participants:[{...participants[0],technicianId:otherTech}]}),/TECHNICIAN/);
+  await assert.rejects(admin({...create,participants:[{...participants[0],gender:'male'}]}),/GENDER/);
+  await assert.rejects(admin({...create,memberId:randomUUID()}),/PROXY_MEMBER_UNAVAILABLE/);
+  // Hold the qualification row while two independent owner lookups reach
+  // their first contended lock. A shared tenant lock followed by an upgrade
+  // would deadlock here. Use actual PG lock state, no timing assumptions.
+  const access=(await one("select pg_get_functiondef('platform_private.require_merchant_access(text,uuid,timestamptz)'::regprocedure) src")).src;
+  assert.match(access,/from platform_private\.tenants[^;]+for update/i);
+  const blocker=await db.connect(), readers=await Promise.all([db.connect(),db.connect()]);
+  await blocker.query('begin');
+  let checks;
+  try{
+    await blocker.query('select id from platform_private.admin_qualifications where applicant_line_user_id=$1 for update',[owner]);
+    await Promise.all(readers.map(c=>c.query('set role service_role')));
+    checks=Promise.allSettled(readers.map(c=>c.query(
+      'select public.platform_admin_member_booking($1,$2,clock_timestamp(),$3,$4) result',
+      [shop.id,owner,version??null,{...create,operation:'inspect',requestId:'PROXY-'+randomUUID()}])));
+    const until=performance.now()+8000;
+    let waiting=0;
+    do {
+      waiting=(await one("select count(*)::int n from pg_stat_activity where pid in ($1,$2) and wait_event_type='Lock'",
+        readers.map(c=>c.processID))).n;
+    } while(waiting<2&&performance.now()<until);
+    assert.equal(waiting,2);
+    // A qualification writer can still lock the merchant in that order.
+    await blocker.query('select id from platform_private.tenants where id=$1 for update nowait',[shop.id]);
+  }finally{ await blocker.query('rollback'); }
+  for(const check of await checks){
+    if(check.status==='rejected')throw check.reason;
+    assert.equal(check.value.rows[0].result.member.id,memberId);
+  }
+  const results=await Promise.all([admin(create),admin(create)]);
+  const booking=results[0].bookingId;
+  assert.equal(results[1].bookingId,booking);
+  assert.equal(results[0].status,'pending');
+  assert.deepEqual(results.map(x=>x.replayed).sort(),[false,true]);
+  await assert.rejects(admin({...create,startTime:'11:00'}),/REQUEST_ID_CONFLICT/);
+  await assert.rejects(native(create),/REQUEST_ID_CONFLICT/);
+  assert.deepEqual(await one(`select b.member_id,b.status,b.admin_note,b.service_recipient_member_id,p.technician_id,
+    r.is_active from ${s}.bookings b join ${s}.booking_participants p on p.booking_id=b.id
+      join ${s}.booking_participant_reservations r on p.id=r.participant_id where b.id=$1`,[booking]),
+    {member_id:memberId,status:'pending',admin_note:'測試',service_recipient_member_id:null,technician_id:technicianId,is_active:true});
+  const notices=async id=>(await db.query(`select recipient,split_part(message_text,chr(10),1) title from ${s}.notice_outbox
+    where booking_id=$1 and channel='frontdesk'`,[id])).rows;
+  assert.deepEqual(await notices(booking),[{recipient:desk,title:'【登記預約申請】'}]);
+  assert.equal((await one(`select count(*)::int n from ${s}.booking_audit_events where target_id=$1 and actor_line_user_id=$2 and action='BOOKING_PROXY_REQUESTED'`,[booking,owner])).n,1);
+  await db.query(`delete from ${s}.frontdesk_notice_recipients where line_user_id=$1`,[desk]);
+  await db.query(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  await db.query("insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time)values($1,$2,'08:00','20:00')",[shop.id,technicianId]);
+  const next={...create,requestId:'PROXY-'+randomUUID(),startTime:'15:00'};
+  const rootResult=await native(next);
+  assert.equal((await native(next)).bookingId,rootResult.bookingId);
+  assert.deepEqual(await notices(rootResult.bookingId),[]);
+  assert.equal((await one(`select count(*)::int n from ${s}.bookings where member_id=$1`,[memberId])).n,2);
+  assert.equal((await one(`select count(*)::int n from ${elsewhere.runtime_schema}.bookings`)).n,0);
+  // Only this technician's own assignments can enter the existing date
+  // projection. No access to a general member's pending request.
+  const dayOf=async (id=technicianId,start=null)=>(await one(
+    'select platform_private.technician_booking_day($1,$2,$3,$4) result',[s,id,start,day])).result.bookings;
+  const monthOf=async id=>(await one(
+    "select platform_private.technician_booking_month($1,$2,null,date_trunc('month',$3::date)::date) result",[s,id,day])).result.dates;
+  const shown=await dayOf();
+  assert.equal(shown.length,2);
+  assert.deepEqual(shown.map(row=>row.status),['pending','pending']);
+  assert.deepEqual(shown[0].assignments[0].items,['服務 1']);
+  assert.equal(shown[0].assignments[0].technicianName,'10');
+  for(const privateValue of ['+886',user,memberId,booking,create.adminNote])assert.equal(JSON.stringify(shown).includes(privateValue),false);
+  assert.deepEqual(await dayOf(otherTech),[]);
+  assert.deepEqual(await dayOf(technicianId,'2099-01-01T00:00:00Z'),[]);
+  assert.deepEqual(await monthOf(technicianId),[day]);
+  assert.deepEqual(await monthOf(otherTech),[]);
+  // AC429-02. The two shared routes store an opaque routing marker, not a
+  // copy of the local notice. Exercise the real trigger, lease and renderer.
+  const {sharedFrontdeskOperationsNotice}=await import('../../../supabase/functions/booking-line-notifications/shared-frontdesk-notice.mjs');
+  const sharedStaff='U'+'7'.repeat(32),portal='2010123456',provider='2010999999';
+  for(const [tenant,login] of [[shop,'2010666666'],[elsewhere,provider]]){
+    await db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
+      module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',jsonb_build_object(
+        'enabled',true,'loginChannelId',$2::text,'liffId',$2::text||'-desk','oaId','@local','revision',1))) where id=$1`,[tenant.id,login]);
+    await db.query(`insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at)
+      values($1,'booking','frontdesk','custom',$2,$3,now())`,[tenant.id,login,{version:1,iv:'a'.repeat(16),data:'b'.repeat(48)}]);
+  }
+  await db.query("update platform_private.shared_frontdesk_portal set enabled=true,login_channel_id=$1,liff_id=$1||'-shared' where singleton",[portal]);
+  const staff=await one(`insert into platform_private.shared_frontdesk_staff(login_channel_id,identity_generation,line_user_id,display_name,status)
+    select $1,identity_generation,$2,'Shared staff','approved' from platform_private.shared_frontdesk_portal where singleton returning id`,[portal,sharedStaff]);
+  await db.query('insert into platform_private.shared_frontdesk_stores(tenant_id,enabled,allow_notify) values($1,true,true)',[shop.id]);
+  await db.query('insert into platform_private.shared_frontdesk_merchant_consents(tenant_id,enabled) values($1,true)',[shop.id]);
+  await db.query('insert into platform_private.shared_frontdesk_grants(tenant_id,staff_id,can_notify) values($1,$2,true)',[shop.id,staff.id]);
+  await db.query(`insert into platform_private.shared_frontdesk_notice_proofs(tenant_id,staff_id,source_key)
+    select id,$2,platform_private.shared_frontdesk_notice_source(t)->>'proofKey' from platform_private.tenants t where id=$1`,[shop.id,staff.id]);
+  const claim=(job,tenant=shop,attempt=1)=>call('select public.platform_shared_frontdesk_notice_delivery($1,$2,$3) result',[tenant.id,job.id,attempt]);
+  const deliver=async (id,marker,proxy)=>{
+    const jobs=(await db.query(`update ${s}.notice_outbox set status='sending',attempt_count=1
+      where booking_id=$1 and channel='shared_frontdesk' and status='pending' returning *`,[id])).rows;
+    assert.equal(jobs.length,1);
+    const [job]=jobs;
+    assert.equal(job.message_text,marker);
+    assert.equal(job.recipient,sharedStaff);
+    assert.equal(await claim(job,elsewhere),null);
+    assert.equal(await claim(job,shop,2),null);
+    const route=await claim(job);
+    assert.equal(route?.recipientId,sharedStaff);
+    assert.equal(route.proxyBookingCreated,proxy?true:undefined);
+    assert.equal(route.reviewMessage,null);
+    const notice=sharedFrontdeskOperationsNotice(job,route);
+    assert.equal(notice.message_text.startsWith('【登記預約申請】'),proxy,notice.message_text);
+    for(const value of [user,memberId,id,create.adminNote,'陳會員','服務 1'])assert.equal(JSON.stringify(notice).includes(value),false);
+    return job;
+  };
+  const ordinary=await one(`select r.id from ${s}.create_group_booking_with_benefits_reminder_v2(
+    $1,$2,$3,time '18:00',$4,'','member',null,null,null,'[]',false,time '09:00') r`,
+    ['BOOK-'+randomUUID(),memberId,day,participants]);
+  assert.ok(ordinary.id);
+  assert.deepEqual(await dayOf(),shown);
+  await deliver(ordinary.id,'櫃檯預約通知',false);
+  const pair=await Promise.all(['12:00','13:30'].map(startTime=>admin({...create,requestId:'PROXY-'+randomUUID(),startTime})));
+  assert.equal(new Set(pair.map(r=>r.bookingId)).size,2);
+  assert.equal(pair.every(r=>r.replayed===false&&r.status==='pending'),true);
+  const shared=await deliver(pair[0].bookingId,'櫃檯預約通知',true);
+  await db.query('update platform_private.shared_frontdesk_grants set can_notify=false where staff_id=$1',[staff.id]);
+  assert.equal(await claim(shared),null);
+  const other=await one(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
+    values($1,$2,$3,'Source desk',clock_timestamp(),'approved') returning id`,[elsewhere.id,provider,sharedStaff]);
+  await db.query(`insert into platform_private.frontdesk_notification_proofs(staff_id,source_key)
+    select $2,platform_private.frontdesk_effective_notification(t)->>'key' from platform_private.tenants t where id=$1`,[elsewhere.id,other.id]);
+  await db.query('update platform_private.merchant_frontdesk_shared_source set tenant_id=$1,version=2 where singleton',[elsewhere.id]);
+  await db.query('insert into platform_private.merchant_frontdesk_shared_choices(tenant_id,source_version) values($1,2)',[shop.id]);
+  const adopted={...create,requestId:'PROXY-'+randomUUID(),startTime:'16:30'};
+  const {bookingId:adoptedId}=await admin(adopted);
+  assert.equal((await admin(adopted)).replayed,true);
+  const adoptedJob=await deliver(adoptedId,'merchant-source:2',true);
+  await db.query('update platform_private.merchant_frontdesk_shared_source set version=3 where singleton');
+  assert.equal(await claim(adoptedJob),null);
+  for(const role of ['anon','authenticated','service_role']){
+    assert.equal((await one("select has_function_privilege($1,'platform_private.shared_frontdesk_proxy_notice(text,uuid,text)','execute') ok",[role])).ok,false);
+  }
+  for(const fn of ['public.platform_admin_member_booking(uuid,text,timestamptz,integer,jsonb)','public.platform_root_native_member_booking(text,text,jsonb)']){
+    for(const role of ['anon','authenticated','service_role'])assert.equal((await one('select has_function_privilege($1,$2,$3) ok',[role,fn,'execute'])).ok,role==='service_role');
+  }
+});

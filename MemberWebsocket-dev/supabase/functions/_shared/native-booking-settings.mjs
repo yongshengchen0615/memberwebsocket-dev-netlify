@@ -112,6 +112,8 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
       body.snapshotLocationRequired&&body.snapshotLocations.length===0)
     throw invalid('請確認快照定位與地點資料。');
   if(body.ticketBookingRequired!==undefined&&typeof body.ticketBookingRequired!=='boolean')throw invalid();
+  if(body.allowMemberBookingEdit!==undefined&&typeof body.allowMemberBookingEdit!=='boolean')throw invalid();
+  if(body.bookingReceiptReviewEnabled!==undefined&&typeof body.bookingReceiptReviewEnabled!=='boolean')throw invalid();
   if(body.appendFrontdeskCopyLink!==undefined&&typeof body.appendFrontdeskCopyLink!=='boolean')throw invalid();
   for(const key of ['workStartTime','workEndTime'])if(body[key]!==undefined&&
     (!text(body[key])||!/^([01][0-9]|2[0-3]):[0-5][05]$/.test(body[key])))throw invalid('請確認工作時段。');
@@ -121,6 +123,8 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
     'storeServiceMinutes','workStartTime','workEndTime','snapshotLocationRequired','ticketBookingRequired']),
     ...(storeServiceName===undefined?{}:{storeServiceName}),
     ...(body.maxAdvanceMonths===undefined?{}:{maxAdvanceMonths:body.maxAdvanceMonths}),
+    ...(body.allowMemberBookingEdit===undefined?{}:{allowMemberBookingEdit:body.allowMemberBookingEdit}),
+    ...(body.bookingReceiptReviewEnabled===undefined?{}:{bookingReceiptReviewEnabled:body.bookingReceiptReviewEnabled}),
     ...(body.appendFrontdeskCopyLink===undefined?{}:{appendFrontdeskCopyLink:body.appendFrontdeskCopyLink}),
     phoneBookingNumber:body.phoneBookingNumber.trim(),snapshotLocations:body.snapshotLocations.map(point=>({
       ...fields(point,['latitude','longitude','radiusMeters']),name:point.name.trim(),

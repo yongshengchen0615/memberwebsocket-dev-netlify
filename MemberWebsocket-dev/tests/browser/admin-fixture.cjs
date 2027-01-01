@@ -190,7 +190,15 @@ function transport(s, action, p={}, slug='api',record=true) {
     s.settings={...s.settings,...Object.fromEntries(keys.map(key=>[key,p[key]])),updatedAt:stamp()};
     return {messages:Object.fromEntries(keys.map(key=>[key,s.settings[key]])),updatedAt:s.settings.updatedAt};
   }
-  if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){s.settings={...s.settings,...p,...(Array.isArray(p.primaryTechnicianIds)?{primaryTechnicianId:p.primaryTechnicianIds[0]||'',requirePrimaryTechnician:p.primaryTechnicianIds.length>0}:{}),allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};return {settings:s.settings};}
+  if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){
+    s.settings={...s.settings,...p,...(Array.isArray(p.primaryTechnicianIds)?{primaryTechnicianId:p.primaryTechnicianIds[0]||'',requirePrimaryTechnician:p.primaryTechnicianIds.length>0}:{}),allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};
+    if(action==='admin.booking.settings.save'){
+      // The shared settings API omits fields owned by the separate resource reader.
+      const {maxPartySize,primaryTechnicianIds,primaryTechnicianId,requirePrimaryTechnician,allowMemberOnsiteGeneral,allowMemberOnsiteFemale,...settings}=s.settings;
+      return {settings};
+    }
+    return {settings:s.settings};
+  }
   if(action==='admin.booking.resources.technician.profile.update'||action==='admin.booking.resources.technician.services.update'){
     const profile=action.endsWith('.profile.update');
     if(s.operatorCapabilities?.[profile?'technicianProfile':'technicianServices']!==true)throw new Error('BUSINESS_FORBIDDEN');
@@ -253,7 +261,21 @@ function transport(s, action, p={}, slug='api',record=true) {
   };
   const adminPhoneItemMinutes=people=>Math.max(...people.map(person=>person.requested.reduce(
     (sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0)));
-  if(action==='admin.booking.phone.slots'){
+  if(action==='admin.booking.proxy.members'){
+    return {activeTechnicianIds:s.technicians.map(t=>t.technicianId),
+      members:s.members.filter(m=>m.memberCode.includes(p.query)).map(({memberId,displayName,memberCode})=>({
+        memberId,displayName,memberCode,salutation:'ms',allowedTechnicianIds:['tech-1'],requirePrimaryTechnician:true,
+        earliestBookingDate:today(),latestBookingDate:null,
+      }))};
+  }
+  if(action==='admin.booking.proxy.create'){
+    const old=s.bookings.find(b=>b.requestId===p.requestId);
+    if(old)return {bookingId:old.bookingId,status:old.status,replayed:true};
+    const row={bookingId:'proxy-'+(++s.seq),bookingSource:'member',status:'pending',updatedAt:stamp(),...p};
+    s.bookings.push(row);
+    return {bookingId:row.bookingId,status:row.status,replayed:false};
+  }
+  if(action==='admin.booking.proxy.slots'||action==='admin.booking.phone.slots'){
     const storeServiceMinutes=Number(s.settings.storeServiceMinutes??10);
     const serviceMinutes=adminPhoneItemMinutes(adminPhonePeople());
     const totalDurationMinutes=serviceMinutes+storeServiceMinutes;

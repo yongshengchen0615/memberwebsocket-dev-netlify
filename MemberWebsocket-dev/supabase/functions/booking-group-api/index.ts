@@ -85,6 +85,7 @@ function mapDbError(error: any): ApiError {
     ["POINT_TICKET_INSUFFICIENT_POINTS",409,"POINT_TICKET_INSUFFICIENT_POINTS","集點卡點數不足，請取消部分票券後再預約。"],
     ["BOOKING_CONFLICT",409,"BOOKING_CONFLICT","預約已被更新，請重新整理後再操作。"],
     ["BOOKING_CANCELLATION_PENDING",409,"BOOKING_CANCELLATION_PENDING","這筆預約已有待確認的取消申請，請先完成取消審核後再修改。"],
+    ["MEMBER_BOOKING_EDIT_DISABLED", 409, "MEMBER_BOOKING_EDIT_DISABLED", "商家未開放線上修改預約，請聯絡店家。"],
     ["BOOKING_NOT_EDITABLE",409,"BOOKING_NOT_EDITABLE","這筆預約目前無法修改。"],
     ["INVALID_BOOKING_REMINDER",400,"INVALID_BOOKING_REMINDER","請選擇預約前 1–24 小時提醒。"],
     ["REMINDER_TIME_PASSED",409,"REMINDER_TIME_PASSED","這個提醒時間已過，請調整提醒時間或關閉提醒。"],
@@ -360,6 +361,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
 }
 
 function assertOriginalBookingOnlineEditable(original: any, cfg: any) {
+  if (cfg.allow_member_booking_edit === false) throw new ApiError(409, "MEMBER_BOOKING_EDIT_DISABLED", "商家未開放線上修改預約，請聯絡店家。");
   if (!['pending', 'confirmed'].includes(String(original?.status || ''))
       || (original.cancellation_requested_at && !original.cancellation_reviewed_at)) {
     throw new ApiError(409,"BOOKING_NOT_EDITABLE","此預約目前無法修改。");

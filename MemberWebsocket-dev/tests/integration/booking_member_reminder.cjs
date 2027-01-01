@@ -669,10 +669,10 @@ test('AC-REMINDER-EMPTY: actual member form hides an unavailable reminder choice
   const listen=w.addEventListener.bind(w);
   w.addEventListener=(type,...args)=>{if(type!=='DOMContentLoaded')listen(type,...args);};
   w.eval(fs.readFileSync(path.join(root,'booking/app.js'),'utf8').trimEnd().replace(/\}\)\(\);$/, `
-    window.__reminder={state,els,refreshReminderOptions,restoreReminderPreference,reminderPreference,reminderError,reminderReviewChanged:typeof reminderReviewChanged==='function'?reminderReviewChanged:null,openBenefitStep,confirmBooking};
+    window.__reminder={state,els,refreshReminderOptions,restoreReminderPreference,reminderPreference,reminderError,reminderReviewChanged:typeof reminderReviewChanged==='function'?reminderReviewChanged:null,updateConfirmationAction,confirmBooking};
   })();`));
   try{
-    const {state,els,refreshReminderOptions,restoreReminderPreference,reminderPreference,reminderError,reminderReviewChanged,openBenefitStep,confirmBooking}=w.__reminder;
+    const {state,els,refreshReminderOptions,restoreReminderPreference,reminderPreference,reminderError,reminderReviewChanged,updateConfirmationAction,confirmBooking}=w.__reminder;
     for(const el of w.document.querySelectorAll('[id]'))els[el.id]=el;
     const choose=els.bookingReminderLeadHours, unavailable=els.bookingReminderUnavailable;
     const values=()=>[...choose.options].map(o=>o.value);
@@ -691,17 +691,23 @@ test('AC-REMINDER-EMPTY: actual member form hides an unavailable reminder choice
     clock('2026-12-24T11:00:00+08:00');refreshReminderOptions();
     assert.deepEqual(values(),['none']);assert.deepEqual(prefs(),{reminderEnabled:false});
     assert.equal(reminderReviewChanged(),true,'expired reviewed choice must require explicit review again');
-    // Both stages share the actual write guard. No booking call must be made
-    // when the summary or selected benefits were reviewed with a prior reminder.
+    // Neither an empty nor a selected ticket payload can bypass reminder consent.
     state.selections=[{serviceId:'service'}];els.bookingDate.value='2026-12-24';
     let writes=0;w.BookingSystem={request:async()=>{writes++;throw new Error('unexpected write');}};
     els.bookingConfirmModal.classList.remove('hidden');
-    await openBenefitStep();
-    assert.match(els.bookingConfirmMessage.textContent,/預約內容已變更/);
-    els.bookingConfirmModal.classList.add('hidden');
-    els.bookingBenefitModal.classList.remove('hidden');
-    await confirmBooking(false);
-    assert.match(els.bookingBenefitSubmitMessage.textContent,/提醒時間已更新/);
+    for (const benefits of [[], [{kind:'event',id:'event'}]]) {
+      w.BookingBenefits={selectionPayload:()=>benefits};
+      updateConfirmationAction();
+      await confirmBooking();
+      assert.match(els.bookingConfirmMessage.textContent,/提醒時間已更新/);
+      // A background ticket read must not erase the reason a different safety check stopped the write.
+      for (const ready of [false,true]) {
+        w.BookingBenefits.isBookingDateReady=()=>ready;
+        w.dispatchEvent(new w.Event('booking:benefits-readiness'));
+        assert.equal(els.confirmBookingButton.disabled,Boolean(benefits.length&&!ready));
+        assert.match(els.bookingConfirmMessage.textContent,/提醒時間已更新/);
+      }
+    }
     assert.equal(writes,0);
 
     slot('2026-12-24','14:00');refreshReminderOptions();

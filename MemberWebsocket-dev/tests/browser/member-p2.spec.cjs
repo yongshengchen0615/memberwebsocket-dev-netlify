@@ -39,6 +39,7 @@ async function advancePractice(page,visited=new Set(),limit=110){
  const panel=page.locator('#memberPractice');
  for(let i=0;i<limit&&await panel.isVisible();i++){
   const id=await panel.getAttribute('data-step');visited.add(id);
+  if(id==='booking-time'&&await panel.locator('[data-field="benefit"]').isVisible())visited.add('inline-offers');
   for(const summary of await panel.locator('details:not([open]) > summary').all())await summary.click();
   if(await panel.locator('[data-field="otp"]').count())await panel.getByRole('button',{name:'發送簡訊驗證碼（模擬）'}).click();
   for(const field of await panel.locator('[data-field]').all()){
@@ -418,7 +419,7 @@ for(const width of [320,390,1280])test('R2 booking practice requires selections 
  await page.setViewportSize({width,height:844});await page.goto(base+'/booking/?business=fixture-tour-benefits');await expect(page.locator('#calendarGrid button')).toBeVisible();await page.locator('#memberNote').evaluate(el=>el.value='unsubmitted draft');await page.locator('#openMemberTour').evaluate(b=>b.click());const panel=page.locator('#memberPractice');
  while(await panel.getAttribute('data-step')!=='booking-date'){for(const d of await panel.locator('details:not([open]) > summary').all())await d.click();await panel.locator('.member-practice-actions button').last().click();}
  await panel.locator('.member-practice-actions button').last().click();await expect(panel).toHaveAttribute('data-step','booking-date');await expect(panel.locator('[role=alert]')).toContainText('必要操作');
- await info.attach('required-practice-'+width,{body:await page.screenshot(),contentType:'image/png'});const visited=await advancePractice(page);expect(visited.has('booking-benefits')).toBe(true);expect(visited.has('booking-result')).toBe(true);await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();expect(await page.locator('#memberNote').inputValue()).toBe('unsubmitted draft');expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+ await info.attach('required-practice-'+width,{body:await page.screenshot(),contentType:'image/png'});const visited=await advancePractice(page);expect(visited.has('inline-offers')).toBe(true);expect(visited.has('booking-benefits')).toBe(false);expect(visited.has('booking-review')).toBe(true);expect(visited.has('booking-result')).toBe(true);await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();expect(await page.locator('#memberNote').inputValue()).toBe('unsubmitted draft');expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });
 test('R2 second point card selection changes practice only',async({page})=>{
  await page.goto(base+'/points/');await expect(page.locator('#pointsView')).toBeVisible();await page.locator('#openMemberTour').evaluate(b=>b.click());const panel=page.locator('#memberPractice');while(await panel.getAttribute('data-step')!=='points-tab'){for(const summary of await panel.locator('details:not([open]) > summary').all())await summary.click();await panel.locator('.member-practice-actions button').last().click();}

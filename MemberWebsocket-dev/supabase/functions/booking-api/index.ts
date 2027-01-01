@@ -1,3 +1,5 @@
+import { adminMemberBooking, memberBookingProxyActions } from '../_shared/admin-member-booking.mjs';
+import groupSlotsApi from '../booking-group-slots-api/index.ts';
 import { memberTechnicianIds, memberTechnicianAllowed, memberBookingPrimarySettings } from '../_shared/member-booking-technician-policy.mjs';
 import { latestBookingDate as bookingHorizonEnd } from "../_shared/booking-date-horizon.mjs";
 import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
@@ -48,6 +50,7 @@ const WRITE_ACTIONS = new Set([
   "admin.booking.reject-walkin",
   "admin.booking.reject-vacation",
   "admin.booking.phone.create",
+  "admin.booking.proxy.create",
   "admin.booking.notifications.read",
 ]);
 
@@ -143,6 +146,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_REQUEST_ID",400,"INVALID_REQUEST_ID","操作識別碼不正確，請重新開啟登記預約表單。"],
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],
     ["INVALID_BOOKING_TRANSITION",409,"INVALID_BOOKING_TRANSITION","預約狀態已變更，請重新整理後再操作。"],
+    ["MEMBER_BOOKING_EDIT_DISABLED", 409, "MEMBER_BOOKING_EDIT_DISABLED", "商家未開放線上修改預約，請聯絡店家。"],
     ["BOOKING_NOT_EDITABLE", 409, "BOOKING_NOT_EDITABLE", "這筆預約已開始或狀態已變更，無法修改。"],
     ["BOOKING_CANCELLATION_PENDING", 409, "BOOKING_CANCELLATION_PENDING", "這筆預約已有待確認的取消申請，請先完成取消審核後再變更預約。"],
     ["BOOKING_NOT_CANCELLABLE", 409, "BOOKING_NOT_CANCELLABLE", "這筆預約目前無法申請取消。"],
@@ -356,6 +360,8 @@ function settingsClient(row: any): Json {
     latestBookingDate: row ? bookingHorizonEnd(memberBookingToday(row), Number(row.max_advance_days || 0), row.max_advance_months) || null : null,
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     bookingNotice: String(row?.booking_notice ?? ""),
+    allowMemberBookingEdit: row?.allow_member_booking_edit !== false,
+    bookingReceiptReviewEnabled: row?.booking_receipt_review_enabled !== false,
     onsiteEditMessage: String(row?.onsite_edit_message || "此預約已超過線上可修改時間，請至現場洽詢修改預約。"),
     updatedAt: row?.updated_at || null,
   };
@@ -585,6 +591,7 @@ function assertBookingDateWindow(date: string, settings: any): void {
 }
 
 function assertOriginalBookingOnlineEditable(original: any, settings: any): void {
+  if (settings.allow_member_booking_edit === false) throw new ApiError(409, "MEMBER_BOOKING_EDIT_DISABLED", "商家未開放線上修改預約，請聯絡店家。");
   if (!['pending', 'confirmed'].includes(String(original?.status || ''))
       || (original.cancellation_requested_at && !original.cancellation_reviewed_at)) {
     throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約目前無法修改。");
@@ -1748,6 +1755,10 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
     };
     return data;
   }
+  if (memberBookingProxyActions.has(action)) {
+    if (!businessContext()?.verifiedAdmin) throw new ApiError(403,"BUSINESS_FORBIDDEN","請先選擇已授權商家。");
+    return await memberProxy(supabase,body,{p_actor:identity.lineUserId});
+  }
   if (action === "admin.booking.phone.slots") return await adminPhoneSlots(supabase, body);
   if (action === "admin.booking.phone.create") return await adminCreatePhoneBooking(supabase, identity, body);
   if (action === "admin.booking.settings.save") return await adminSettingsSave(supabase, identity, body);
@@ -1815,6 +1826,52 @@ async function handleRequest(request: Request) {
   }
 }
 
+async function memberProxy(supabase: SupabaseClient, body: Json,
+  authority: {p_actor:string} | {p_slug:string,p_session_hash:string}, tenant?: {tenantId:string,features:Record<string,boolean>}) {
+  const native = "p_session_hash" in authority;
+  try {
+    return await adminMemberBooking({
+      body, native, ErrorType:ApiError,
+      rpc:async (input: Json) => {
+        const name = native ? "platform_root_native_member_booking" : "platform_admin_member_booking";
+        const result = await supabase.rpc(name,{...authority,p_input:input});
+        if (result.error) {
+          const reason = String(result.error.message || "");
+          if (reason === "WORKBENCH_SESSION_INVALID") throw new ApiError(401,reason,"工作台登入已失效，請重新開啟。");
+          if (["BUSINESS_FORBIDDEN","PLATFORM_ADMIN_REQUIRED","OPERATOR_ACTION_FORBIDDEN"].includes(reason))
+            throw new ApiError(403,reason,"商家或人員權限已更新，請重新登入。");
+          if (reason === "PROXY_MEMBER_UNAVAILABLE") throw new ApiError(409,reason,"請重新搜尋符合預約資格的會員。");
+          if (reason === "MEMBER_TECHNICIAN_RESTRICTED") throw new ApiError(409,reason,"請重新選擇會員可預約的技師。");
+          throw mapDatabaseError(result.error);
+        }
+        return result.data;
+      },
+      readSlots: (member: Json,input: Json) => {
+        if (!tenant) return groupSlotsApi.readAdminMemberSlots(supabase,member,input);
+        const {tenantId,features} = tenant;
+        return scope.run({id:tenantId,features,runtime_schema:"business_"+tenantId.replaceAll("-","").toLowerCase()},
+          () => groupSlotsApi.readAdminMemberSlots(dbClient(body),member,input));
+      }
+    });
+  } catch(error) {
+    if (error instanceof groupSlotsApi.ApiError) throw new ApiError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+async function nativeMemberProxy(tenant:{tenantId:string,features:Record<string,boolean>,business:string},body:Json,digest:string) {
+  try {
+    // The public RPC independently locks and resolves the session. Only the
+    // roster read uses the tenant schema checked by the platform handler.
+    return await memberProxy(dbClient(body),body,{p_slug:tenant.business,p_session_hash:digest},tenant);
+  } catch(error) {
+    if (error instanceof ApiError) throw new PlatformError(error.status,error.code,error.message);
+    if (error instanceof Error && error.message==="INVALID_BOOKING_PRICE_QUOTE")
+      throw new PlatformError(400,error.message,"請重新確認服務價格。");
+    throw error;
+  }
+}
+
 // The platform handler checks the root workbench around this read; the
 // existing booking runtime binds tables and roster RPCs to that same tenant.
 async function readNativePhoneSlots(tenant: {tenantId: string}, body: Json): Promise<Json> {
@@ -1864,4 +1921,4 @@ async function readNativeBookingStatusRecords(
   }
 }
 
-export default { fetch: businessHandler('booking-api', handleRequest), readNativePhoneSlots, registerNativePhoneBooking, readNativeBookingStatusRecords };
+export default { fetch: businessHandler('booking-api', handleRequest), nativeMemberProxy, readNativePhoneSlots, registerNativePhoneBooking, readNativeBookingStatusRecords };

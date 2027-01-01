@@ -10,8 +10,18 @@ test('all member page and registration states have their own complete local prac
 test('booking and modification require date, selections and benefit confirmation; unavailable features omitted',()=>{
  const steps=buildPracticeJourney('booking',k=>k!=='bookingBlocked');
  const date=steps.find(s=>s.id==='booking-date');assert.equal(validatePracticeStep(date,{}),false);assert.equal(validatePracticeStep(date,{date:'tomorrow'}),true);
- assert.ok(steps.findIndex(s=>s.id==='booking-review')<steps.findIndex(s=>s.id==='booking-benefits'));
- const edit=steps.find(s=>s.id==='booking-edit-submit');assert.equal(validatePracticeStep(edit,{}),false);assert.equal(validatePracticeStep(edit,{benefit:'none'}),true);
+ for(const prefix of ['booking','booking-edit']){
+  const index=steps.findIndex(s=>s.id===prefix+'-time');
+  const time=steps[index];
+  assert.equal(validatePracticeStep(time,{}),false);
+  assert.equal(validatePracticeStep(time,{time:'14',reminder:'none',benefit:'none'}),true);
+  assert.equal(validatePracticeStep(time,{time:'14',reminder:'none',benefit:'demo'}),true);
+  assert.equal(validatePracticeStep(time,{time:'14',reminder:'none'}),true);
+  assert.equal(time.fields.some(f=>f.key==='benefit'),true);
+  assert.equal(steps[index+1].id,prefix+'-review');
+  assert.equal(steps[index+2].id,prefix+'-result');
+ }
+ assert.ok(!buildPracticeJourney('booking',()=>false).some(s=>s.fields?.some(f=>f.key==='benefit')));
  assert.ok(!buildPracticeJourney('booking',()=>false).some(s=>s.id.includes('snapshot')));
  assert.ok(!buildPracticeJourney('booking',k=>k==='bookingBlocked').some(s=>s.id==='booking-date'));
 });

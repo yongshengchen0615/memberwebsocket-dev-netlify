@@ -7,7 +7,7 @@
     'admin.booking.type.create', 'admin.booking.type.update', 'admin.booking.type.delete',
     'admin.booking.service.save', 'admin.booking.service.delete', 'admin.booking.services.batch',
     'admin.booking.settings.save', 'admin.booking.messages.save', 'admin.booking.member-technicians.save',
-    'admin.booking.phone.create', 'admin.booking.items.update',
+    'admin.booking.phone.create', 'admin.booking.proxy.create', 'admin.booking.items.update',
     'admin.booking.participants.items.update', 'admin.booking.participants.technicians.update',
     'admin.booking.benefits.update', 'admin.booking.status.update',
     'admin.booking.reject-walkin', 'admin.booking.status.complete',
@@ -137,6 +137,10 @@
 
   function formDescription(form) {
     if (form.classList?.contains('booking-risk-policy-form')) return '';
+    // Member lookup is read-only. Keep confirmation on the subsequent write.
+    if (form.querySelector?.('[data-member-query]')) return '';
+    const proxyMember=form.querySelector?.('[data-proxy-member]');
+    if(proxyMember)return '替 '+String(proxyMember.textContent).trim().slice(0,100)+' 送出登記預約申請';
     if (form.querySelector?.('[data-correction-fields]')) return '';
     if (formLabels[form.id]) return formLabels[form.id];
     if (form.closest?.('#bookingAdminCrudModal')) {

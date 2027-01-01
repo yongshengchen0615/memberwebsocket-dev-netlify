@@ -17,6 +17,11 @@ async function memberGrantFixture(features){
 }
 test('AC-MEMBER-001/002: disabled member features hide complete normal and snapshot UI, including late dialogs',async()=>{
  const h=await memberGrantFixture({booking:true});try{
+  // Emulate the booking form after a slot selection. Authorization must
+  // hide it even when the form itself has requested inline offers.
+  const offers=h.d.getElementById('bookingBenefits');
+  assert.equal(offers.hidden,true);
+  offers.hidden=false;
   for(const id of ['bookingBenefits','membershipProgress','bookingAccessibleTickets','bookingAccessibleTicketsStatus']){
    assert.equal(h.w.getComputedStyle(h.d.getElementById(id)).display,'none',id);
   }

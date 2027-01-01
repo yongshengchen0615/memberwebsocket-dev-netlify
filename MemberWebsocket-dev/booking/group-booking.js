@@ -1271,7 +1271,7 @@
       state.participantOnsite[index]=select.value==='onsite' && canOnsite ? onsiteMode(index) : false;
       state.participantTechnicians[index] = state.participantOnsite[index]?'':String(select.value || '');
       // An edit can restore the old ticket before the target inventory is ready.
-      if (index === 0 && !isDesignatedTechnician(state.participantTechnicians[0])) window.BookingBenefits?.clearSelection?.();
+      if (index === 0 && !isDesignatedTechnician(state.participantTechnicians[0])) window.BookingBenefits?.clearSelection?.(true);
       state.openCardIndex = index;
       renderParticipantCards();
       reloadSlots();
@@ -1833,7 +1833,8 @@
     durationNote.textContent = '（以各預約人最長總時間計）';
     duration.appendChild(durationNote);
     const amount = document.createElement('p');
-    amount.textContent = `總金額：${formatMoney(overallAmount)}`;
+    amount.dataset.bookingTotal = formatMoney(overallAmount);
+    amount.textContent = `總金額：${amount.dataset.bookingTotal}`;
     totals.append(duration, amount);
     if (minimumDate) {
       const earliest = document.createElement('p');
@@ -1846,6 +1847,7 @@
       totals.appendChild(latest);
     }
     root.appendChild(totals);
+    window.BookingBenefits?.renderSummary?.(root);
   }
 
   function participantMetrics(index) {

@@ -506,7 +506,7 @@
   function releaseCalendarFocusIfNeeded(active) {
     if (!active) return;
     if (els.bookingDateList?.contains(active) || els.appointmentPanel?.contains(active)
-        || els.bookingConfirmModal?.contains(active) || document.getElementById('bookingBenefitModal')?.contains(active)) {
+        || els.bookingConfirmModal?.contains(active)) {
       els.bookingPendingLimitTitle?.focus();
     }
   }

@@ -5,7 +5,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('AC-001: booking benefits appear only after the appointment review', () => {
+test('AC-001: booking benefits are selectable before the only appointment review', () => {
   const html = read('booking/index.html');
   const formStart = html.indexOf('id="bookingForm"');
   const formEnd = html.indexOf('</form>', formStart);
@@ -13,38 +13,40 @@ test('AC-001: booking benefits appear only after the appointment review', () => 
   const benefitsModal = html.indexOf('id="bookingBenefitModal"');
   const selector = html.indexOf('id="bookingBenefits"');
   assert.ok(formStart >= 0 && formEnd > formStart);
-  assert.ok(review > formEnd && benefitsModal > review && selector > benefitsModal);
-  assert.ok(!html.slice(formStart, formEnd).includes('id="bookingBenefits"'));
-  assert.match(html, /id="confirmBookingButton"[^>]*>下一步：選擇優惠<\/button>/);
-  assert.match(html, /id="useBookingBenefitsButton"[^>]*>確認使用優惠送出預約<\/button>/);
-  assert.match(html, /id="skipBookingBenefitsButton"[^>]*>不使用優惠送出預約<\/button>/);
+  assert.ok(selector > formStart && selector < formEnd && review > formEnd);
+  assert.equal(benefitsModal, -1);
+  assert.match(html.slice(formStart,formEnd), /id="appointmentPanel"[\s\S]*id="slotGrid"[\s\S]*id="bookingBenefits"[\s\S]*id="submitBookingButton"/);
+  assert.match(html, /id="confirmBookingButton"[^>]*>確認預約送出<\/button>/);
+  assert.match(html, /id="clearBookingBenefitsButton"[^>]*type="button"/);
+  assert.doesNotMatch(html, /下一步：選擇優惠|useBookingBenefitsButton|skipBookingBenefitsButton/);
 });
 
 test('AC-002/003: selected benefits and explicit no-benefit intent use distinct fingerprints and payloads', () => {
   const app = read('booking/app.js');
-  assert.match(app, /confirmBookingButton\.addEventListener\('click', openBenefitStep\)/);
-  assert.match(app, /useBookingBenefitsButton\.addEventListener\('click', \(\) => confirmBooking\(true\)\)/);
-  assert.match(app, /skipBookingBenefitsButton\.addEventListener\('click', \(\) => confirmBooking\(false\)\)/);
-  assert.match(app, /const benefits = useBenefits \? \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\) : \[\];/);
+  assert.match(app, /confirmBookingButton\.addEventListener\('click', confirmBooking\)/);
+  assert.match(app, /clearBookingBenefitsButton\.addEventListener\('click',[\s\S]*?BookingBenefits\?\.clearSelection/);
+  assert.match(app, /state\.confirmationBenefits = JSON\.stringify\(currentBenefits\(\)\)/);
+  assert.match(app, /if \(benefitsReviewChanged\(\)\)[\s\S]*?const benefits = currentBenefits\(\);/);
   assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
   assert.match(app, /requestId,[\s\S]*?benefits,\s*\}\);/);
-  assert.match(app, /if \(state\.submitting \|\| els\.bookingBenefitModal\.classList\.contains\('hidden'\)\) return;/);
+  assert.match(app, /const modal = els\.bookingConfirmModal;[\s\S]*?if \(state\.submitting \|\| modal\.classList\.contains\('hidden'\)\) return;/);
   assert.ok(app.includes('const locked = state.submitting || Boolean(state.nativePractice?.completed || state.nativePractice?.checkingEdit);'));
-  assert.match(app, /const hasSelectedBenefits = selectedCount > 0;[\s\S]*?els\.useBookingBenefitsButton\.disabled = locked \|\| !dayReady \|\| !hasSelectedBenefits;/);
-  assert.ok(app.includes('els.skipBookingBenefitsButton.disabled = locked;'));
+  assert.match(app, /const dayReady = !selectedCount \|\| window\.BookingBenefits\?\.isBookingDateReady[\s\S]*?els\.confirmBookingButton\.disabled = locked \|\| changed \|\| !dayReady;/);
+  assert.ok(app.includes('els.clearBookingBenefitsButton.disabled = locked;'));
 });
 
-test('AC-004: benefit modal is dismissible and keyboard focus remains inside active dialog', () => {
+test('AC-004: final review is dismissible and keyboard focus remains inside the active dialog', () => {
   const html = read('booking/index.html');
   const app = read('booking/app.js');
   const css = read('booking/booking-benefits.css');
-  assert.match(html, /id="bookingBenefitModal"[^>]*role="dialog" aria-modal="true"/);
-  assert.match(app, /function closeBenefitStep\(\)/);
-  assert.match(app, /els\.closeBookingBenefitButton\.addEventListener\('click', closeBenefitStep\)/);
-  assert.match(app, /event\.key === 'Escape' && !els\.bookingBenefitModal\.classList\.contains\('hidden'\)/);
-  assert.match(app, /const modal = \[[^\n]*els\.bookingBenefitModal, els\.bookingConfirmModal/);
-  assert.match(css, /\.booking-benefit-modal-card[\s\S]*?max-height:/);
-  assert.match(css, /\.booking-benefit-modal-actions[\s\S]*?grid-template-columns: 1fr/);
+  assert.match(html, /id="bookingConfirmModal"[^>]*role="dialog" aria-modal="true"/);
+  assert.match(app, /function closeConfirmation\(\)/);
+  assert.match(app, /els\.closeBookingConfirmButton\.addEventListener\('click', closeConfirmation\)/);
+  assert.match(app, /event\.key === 'Escape' && !els\.bookingConfirmModal\.classList\.contains\('hidden'\)/);
+  assert.match(app, /const modal = \[[^\n]*els\.bookingConfirmModal[^\n]*appointmentPanel/);
+  assert.match(app, /els\.bookingBenefits\.inert = true;[\s\S]*els\.bookingBenefits\.inert = false;/);
+  assert.match(css, /#bookingBenefits \.booking-benefit-group-grid[^}]+grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /#bookingBenefits \.booking-benefit-compact \.booking-benefit-select[^}]+min-height: 48px/);
 });
 
 test('member create/update paths persist exact benefit intent', () => {
@@ -52,7 +54,7 @@ test('member create/update paths persist exact benefit intent', () => {
   const bookingApi = read('supabase/functions/booking-api/index.ts');
   const groupApi = read('supabase/functions/booking-group-api/index.ts');
   assert.match(app, /BookingBenefits\?\.selectionPayload/);
-  assert.match(app, /const benefits = useBenefits \? \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\) : \[\];/);
+  assert.match(app, /return skipsBenefitReview\(\) \? \[\] : \(window\.BookingBenefits\?\.selectionPayload\?\.\(\) \|\| \[\]\);/);
   assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
   assert.match(app, /benefits,\s*\}\);/);
   assert.match(app, /setSelection\?\.\(booking\.benefits/);
@@ -157,16 +159,19 @@ test('booking activities are display-only while point and event tickets remain s
 });
 
 
-test('AC-005: both single and group reviews remain independent of the later benefit choice', () => {
+test('AC-005: single and group reviews share the same read-only benefit summary', () => {
   const app = read('booking/app.js');
   const group = read('booking/group-booking.js');
-  const singleReview = app.split('function renderConfirmation(items) {')[1]?.split('function updateBenefitSubmitButtons()')[0];
-  const groupReview = group.split('function renderConfirmation() {')[1]?.split('function confirmationContactSummary()')[0];
+  const singleReview = app.split('function renderConfirmation(items) {')[1]?.split('function closeConfirmation()')[0];
+  const groupReview = group.split('function renderConfirmation() {')[1]?.split('function renderBookingHistoryCard(')[0];
   assert.ok(singleReview && groupReview);
   for (const review of [singleReview, groupReview]) {
     assert.doesNotMatch(review, /booking-confirm-benefits|BookingBenefits\?\.selectionSummary/);
     assert.match(review, /預約/);
   }
+  assert.match(app, /renderConfirmation\(items\);[\s\S]*?updateConfirmationAction\(\);/);
+  assert.match(app, /BookingBenefits\?\.renderSummary\?\.\(els\.bookingConfirmSummary\)/);
+  assert.match(group, /BookingBenefits\?\.renderSummary\?\.\(root\)/);
   assert.match(app, /BookingBenefits\?\.setSelection\?\.\(booking\.benefits \|\| \[\]\)/);
 });
 

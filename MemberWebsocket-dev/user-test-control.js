@@ -2607,21 +2607,14 @@
     }, 7000);
   }
 
-  // Follow the production review -> optional-benefits -> submit flow.
+  // Choose optional tickets inside the draft, then use the ordinary review and submit controls.
   async function finishBookingAfterBenefitReview(selectedBenefit = null) {
-    const next = document.getElementById('confirmBookingButton');
-    if (!next || next.disabled) throw new Error('預約確認 E2E 找不到可用的下一步按鈕。');
-    next.click();
-    const modal = await waitFor(() => {
-      const dialog = document.getElementById('bookingBenefitModal');
-      return dialog && !dialog.classList.contains('hidden') ? dialog : null;
-    }, 2500, 60);
-    if (!modal) throw new Error('預約確認 E2E 沒有進入「本次可使用優惠」視窗。');
-
+    const modal = document.getElementById('bookingConfirmModal');
+    const offers = document.querySelector('#appointmentPanel #bookingBenefits');
     const chosen = { benefitSelected: false, groupedSectionVisible: false };
     if (selectedBenefit) {
       const input = await waitFor(() => {
-        const checkbox = modal.querySelector(selectedBenefit.selector);
+        const checkbox = offers && !offers.hidden && offers.querySelector(selectedBenefit.selector);
         return checkbox && !checkbox.disabled ? checkbox : null;
       }, 6000, 80);
       if (!input) throw new Error('優惠 E2E 找不到可使用的 QA 票券。');
@@ -2633,9 +2626,9 @@
         ), 1800, 60));
       if (!chosen.benefitSelected) throw new Error('優惠 E2E 勾選後未形成送出意圖。');
     }
-    const submitId = selectedBenefit ? 'useBookingBenefitsButton' : 'skipBookingBenefitsButton';
+    if (selectedBenefit) document.getElementById('submitBookingButton')?.click();
     const submit = await waitFor(() => {
-      const button = modal.querySelector('#' + submitId);
+      const button = modal && !modal.classList.contains('hidden') && modal.querySelector('#confirmBookingButton');
       return button && !button.disabled ? button : null;
     }, 2200, 60);
     if (!submit) throw new Error('預約優惠 E2E 的最終送出按鈕不可使用。');
@@ -2694,8 +2687,6 @@
         return button && !button.disabled ? button : null;
       }, 5000);
       if (!submit) throw new Error('預約優惠 E2E 送出按鈕尚未就緒。');
-      submit.click();
-      await waitFor(() => !document.getElementById('bookingConfirmModal')?.classList.contains('hidden'), 1800);
       const createdEventPromise = waitForBookingCreatedEvent(note, 12000);
       const selected = await finishBookingAfterBenefitReview({ selector, kind: 'points', id: fixture.ticketId });
       actual.groupedSectionVisible = selected.groupedSectionVisible;
@@ -3240,7 +3231,7 @@
       points: /^(retryButton|joinMemberButton|logoutButton|pointTransferButton|pointTransferClose|pointTransferCopyOwnCode|pointTransferLookup|pointTransferSubmit|pointTransferChooseFriend|pointTransferUseFriend|pointTransferFriendCancel)$|qr-scan-dialog-close|card-tab|ticket-overview-use|ticket-batch-(cancel|confirm)|ticket-live-location-confirm/, 
       event: /^(retryButton|joinMemberButton|logoutButton|closeTicketModal|ticketModalAction|refreshTicketButton)$|ticket-button|event-history-button|ticketModalLocationButton/,
       calendar: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|todayButton|nextMonthButton|closeCalendarDetailButton)$|calendar-day/,
-      booking: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|nextMonthButton|closeAppointmentButton|cancelEditBookingButton|submitBookingButton|confirmBookingNoticeButton|retryBookingDateListButton|bookingDateListPhone|previousBookingRecordMonth|nextBookingRecordMonth|retryBookingRecordMonth|closeBookingConfirmButton|cancelBookingConfirmButton|confirmBookingButton|closeBookingBenefitButton|backToBookingReviewButton|useBookingBenefitsButton|skipBookingBenefitsButton|closeBookingHolidayButton|bookingBenefitsRetry|bookingReceiptClose|bookingReceiptCapture|bookingReceiptRetake|bookingReceiptDiscard|bookingReceiptCancel|bookingReceiptSubmit|bookingAccessibleToggle|bookingAccessibleUpload|bookingAccessibleRefresh)$|calendar-day|booking-record-date|service-add-button|selected-service-remove|slot-button|text-danger-button|button-light|拍攝收據送出審核|收據上傳未完成/
+      booking: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|nextMonthButton|closeAppointmentButton|cancelEditBookingButton|submitBookingButton|confirmBookingNoticeButton|retryBookingDateListButton|bookingDateListPhone|previousBookingRecordMonth|nextBookingRecordMonth|retryBookingRecordMonth|closeBookingConfirmButton|cancelBookingConfirmButton|confirmBookingButton|clearBookingBenefitsButton|closeBookingHolidayButton|bookingBenefitsRetry|bookingReceiptClose|bookingReceiptCapture|bookingReceiptRetake|bookingReceiptDiscard|bookingReceiptCancel|bookingReceiptSubmit|bookingAccessibleToggle|bookingAccessibleUpload|bookingAccessibleRefresh)$|calendar-day|booking-record-date|service-add-button|selected-service-remove|slot-button|text-danger-button|button-light|拍攝收據送出審核|收據上傳未完成/
     };
     const mapped = [];
     const unmapped = [];

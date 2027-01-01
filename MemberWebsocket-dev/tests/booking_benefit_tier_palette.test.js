@@ -15,7 +15,7 @@ test('AC-001: booking server uses lowest eligible tier style for event tickets a
   assert.match(source, /tierSettings\.data\?\.event_tickets_per_day/);
 });
 
-test('AC-002: booking modal applies the shared membership palette to activities and event tickets', () => {
+test('AC-002: inline booking form applies the shared membership palette to activities and event tickets', () => {
   const ui = read('booking/booking-benefits.js');
   const css = read('booking/booking-benefits.css');
   const eventUI = read('event-ticket-ui.js');
@@ -24,7 +24,7 @@ test('AC-002: booking modal applies the shared membership palette to activities 
   assert.match(eventUI, /tierCardStyles\.has\(styleKey\)/);
   assert.match(css, /\.booking-benefit\.event-ticket\[data-tier-card-style\] \{ background: var\(--ticket-card-background\)/);
   assert.match(css, /\.booking-benefit\[data-benefit-kind="calendar"\]\[data-tier-card-style\]/);
-  assert.match(css, /:not\(\[data-tier-card-style\]\)/);
+  assert.match(css, /\.booking-benefit\.is-selected:not\(\.event-ticket, \[data-tier-card-style\], \[data-card-style\]\)/);
 });
 
 test('AC-003: benefit styling does not change booking selection or redemption eligibility', () => {

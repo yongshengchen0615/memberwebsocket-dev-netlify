@@ -251,3 +251,34 @@ test('my bookings: asynchronously refreshed receipt actions stay above complete 
     assert.equal(doc.querySelectorAll('[data-booking-receipt-control]').length,0,'member change cannot retain a shortcut for the prior identity');
   } finally {f.dom.window.close();}
 });
+
+test('AC429-04: turning off booking receipt review removes only booking actions, including after late metadata',async()=>{
+  let resolve;
+  const rows=[{bookingId:'a',updatedAt:'v1',canSubmitReceipt:true,receipt:{status:'awaiting_review'}}];
+  const f=fixture(()=>new Promise(done=>{resolve=done;}));
+  try {
+    const doc=f.w.document;
+    const card=doc.createElement('article');
+    card.className='booking-item status-confirmed';
+    card.dataset.bookingId='a';
+    doc.getElementById('bookingList').appendChild(card);
+    const toggle=(enabled,edit=true)=>f.emit('booking:settings-updated',{settings:{bookingReceiptReviewEnabled:enabled,allowMemberBookingEdit:edit}});
+    toggle(true,false);
+    const pending=f.w.BookingReceipts.refresh();
+    toggle(false);
+    resolve({bookings:rows});
+    await pending;
+    assert.equal(card.querySelector('button'),null);
+    assert.match(card.textContent,/等待管理端確認/);
+    assert.doesNotMatch(card.textContent,/重新拍攝/);
+    toggle(true,false);
+    const action=card.querySelector('button');
+    assert.match(action.textContent,/重新拍攝/);
+    toggle(false);
+    action.click();
+    assert.equal(card.querySelector('button'),null);
+    assert.equal(doc.querySelector('#bookingReceiptModal:not(.hidden)'),null);
+    f.render(pendingRows);
+    assert.ok(doc.querySelector('[data-receipt-id="receipt-a"]'),'independent snapshot history remains visible');
+  }finally{f.dom.window.close();}
+});

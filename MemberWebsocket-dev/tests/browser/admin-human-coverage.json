@@ -1,4 +1,6 @@
 {
+  "bookingMemberOptions429Review": "2026-12-30 #429 共用設定沿用 BOOKING_SHARED_SETTINGS 管理員旅程，分別關閉改約與收據送審，驗證重讀、未修改欄位、無櫃檯功能仍可重開兩項。總管與商家讀寫、過期版本、跨店及新版建店由資料庫和 Edge 契約測試核對。",
+  "bookingProxy429Review": "#429 管理員與總管沿用登記預約，經同店與會員資格核驗才可代約。AC429-01、03、04 核對儲存共用設定後保留多人預約、會員技師與時段、撤權時清除搜尋結果與已選會員，以及忽略過期搜尋結果。AC429-ROOT 與 AC429-TECH 核對總管原生表單及被指定技師的唯讀日曆，保留一般登記、確認權限與既有通知範圍。",
   "memberCopy514Review": "#514 會員日曆移除重述，保留日期、開放與適用資格、月份導覽和常態票券。calendar-date-offer-groups 核對限制活動與票券仍無操作入口，ui-layout 核對五頁亮暗版。管理端活動設定與權限不變。",
   "monthlyTier446Review": "#446 會員月優惠唯讀顯示各階門檻、本人差額及八項設定範例。calendar/index.html 更新月優惠及會員讀取版本。跨月與授權變化由元件依綁定範圍共用讀取。原 63 項功能和 236 個案例不變，另由 monthly_tier_threshold_446、member-monthly-thresholds-446 與 member-p2 核對五入口、撤權、長名稱、未設定專屬技師及好友雙向回饋。",
   "bookingLookupTone456Review": "2027-01-01 #456 一般及受託商家保留 #513、#519 查詢、唯讀判定和確認範圍。AC456-LOOKUP 核對各筆既有狀態配色、長字、窄版按鈕、主題對比、手動離開焦點，以及唯讀混合時只確認符合條件的預約。",
@@ -247,9 +249,9 @@
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2a8ef462fce72f6204ce22bec1c723eeb5832218be3468a29c8474971f3fd23d",
-    "admin/booking-admin-ux.js": "cd518fe1bdce0c149745d34f505a9c89800b08a3151ff47006e5518d219a8fdc",
+    "admin/booking-admin-ux.js": "3434be38ecd79108b1af9d1d1cf7c64d7eec0018a0f11725f00ff005857a86a9",
     "dialog-accessibility.js": "3b91a0a06c1d8015dc18c0b1dd18005db53ab38a66f15b0d7809e0e380b88048",
-    "admin/index.html": "2c7f586526f07eebe5960a745b8bd7b85817be09a93726c88fbe7eb1664cb264",
+    "admin/index.html": "6dbb2dd061ff797af8e6a80a217068f3cf4732e055bc944a2e2653619bffcc0d",
     "admin/app.js": "33c23537e1e87ab246ae411f07119f2c3f20c403091bdcb4eb520e3fec5c54cd",
     "admin/member-workspace-tabs.js": "ca700f51e8c718fc3546b4f3a418060fc8fa0963d20eb4c11b6182eaba1b84ae",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -260,22 +262,22 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "e4cb0918d1f65e17e890390f2760ee201d3fe2945deb9fa992d8bf8fa5291f97",
     "admin/event-ticket-redemption-limit.js": "1eae4410e66d3493010eb1fdfdbac0f07c360e382bc903534b093d2bc396f757",
-    "admin/booking-panel.js": "096e12dd32288f7c81b56593ece2977791ba306df678bb98e77785483a23ffc3",
-    "admin/booking-panel-core.js": "f6897b8a3a18ad90849a857abacbda03eb1d2dcf15f77f70aeba0357c328042a",
+    "admin/booking-panel.js": "a98cf40f724e6a6f016a44a730838ee34a374d7f6fea35e259798cd61d0690f6",
+    "admin/booking-panel-core.js": "6ffce1fd737aa2dcbc3b0ab7d90c5e46c784d5363bf515b8aee312d19bc40f01",
     "admin/booking-resources.js": "5ea86365f39bb05abe122d18e86aae4c707b1fcdd8c9deb7b2de0951da777226",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "20907c2b0581ca3e3300224f28063d48cff98ab1e8cc75e5607a3d613212b2e0",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
     "admin/booking-accessible-admin.js": "83fe5555fdb845edd06c93fea94e96bb85970f7ae802983515c2e77d6c5dfe47",
     "admin/ticket-visibility.js": "c564c87732a890d1ef3f3921995246ce652dd7e49e5e7ffdd850f45808f7432b",
-    "admin/workspace.html": "ab1262c18edd8de1dae89ae73bc4e321127ba8ab1986d6010ad466bfca063c7c",
-    "platform/app.js": "84fdf57397b87e7913bc788c0d8e255d904ce544a9d124d2f495415137c3c2f8",
+    "admin/workspace.html": "f1d08d430c3eac28f8863c84f949b807392beb004c5be7e2dab8522ef82a943d",
+    "platform/app.js": "817625a5adabe1ac5f7781f737f00b05873a549b312a8fb4848eba052a43067f",
     "admin/business-workspace.js": "6fd135fe73ef765b0eae9f8dfff7dc7ce050bb7857cefe2a38377c4710aee3d7",
     "business-context.js": "0cbdd3170ffad82586aab04cba5f152145228a15a39466f03aeb51806bf91ba5",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
-    "platform/index.html": "cec92319056e338ce7025557dc854f4fb4c348c8f2e16793a499c34263f9e3f3",
-    "admin/productized-workspace.js": "ecb3c62e9b40e0bcaec13e71f4a4cf27eb58173a7a3dd8ce3835789d19d5c750",
+    "platform/index.html": "6ac84829643bca37ab628b55e89bff81090221b24dc0ed5f48c03c6fa7235921",
+    "admin/productized-workspace.js": "90140118b960533d81a6362074b2898527364b4f6a15f729f31e5bf56870a6f8",
     "platform/mobilerun-settings.js": "86002d1a0d1f5d5052aede2772c152691675ca6d05a6bda2715fa6345b3d4e57",
     "platform/platform.css": "1f149de2518c4545050f85f0bed7f3d1f9b15023213c2c0e62b8f2602901e22b",
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
@@ -971,7 +973,10 @@
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION",
-        "AC505-072"
+        "AC505-072",
+        "AC429-01",
+        "AC429-03",
+        "AC429-04"
       ]
     },
     {
@@ -1059,15 +1064,29 @@
     "scope": "2026-10-22 #64: new UI-only quick links reuse existing authorized legacy tabs and only show after adminView; productized merchant workspace keeps current permission-gated form/LINE navigation; CSS improves responsive focus states. No new backend mutation or additional feature grant. See admin-quick-actions.spec.cjs. Existing human inventory cases unchanged. Regression: remove text match collision with legacy 「狀態」 role locator; new browser assertion ensures scoped shortcuts don't match it."
   },
   "merchantApplicationJourney": {
-    "entry": "admin/workspace.html",
+    "entry": "admin/index.html、admin/workspace.html、platform/index.html",
+    "removalReview": "2026-12-30 #473 申請人與總管理員各自確認移除未通過的申請，保留拒絕紀錄、資格及已開通商家。移除或重新申請成功後，舊清單不會覆蓋結果。遇到衝突會等前一次讀取結束再同步，並核對撤權和重連狀態。",
     "scope": "合格管理員經 LINE 登入後，新增商家申請僅能由按鈕開啟 modal；pending 商家進入審核中商家區塊，不與其他狀態重複，也不得顯示管理入口；被拒申請可在相同 modal 修正送審並沿用原 ID/版本；撤權會清空草稿並關閉視窗。",
     "cases": [
       "AC-MERCHANT-UI-001",
       "AC-MERCHANT-UI-002",
-      "AC-MERCHANT-UI-003"
+      "AC-MERCHANT-UI-003",
+      "AC473-001",
+      "AC473-002",
+      "AC473-003",
+      "AC473-004",
+      "AC473-005",
+      "AC473-006",
+      "AC473-007",
+      "AC473-008",
+      "AC473-009",
+      "AC473-010",
+      "AC473-011"
     ],
     "tests": [
       "tests/integration/merchant_workspace_ui.cjs",
+      "tests/integration/merchant_application_api.cjs",
+      "tests/integration/postgres/merchant-applications.cjs",
       "tests/browser/merchant-workspace-v2.spec.cjs"
     ],
     "security": "管理入口依 ready 伺服器狀態控制，商家申請 API 的身分和資料歸屬仍在後端檢查；pending 無管理連結。"

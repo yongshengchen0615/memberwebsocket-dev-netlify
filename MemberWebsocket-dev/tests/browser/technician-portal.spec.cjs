@@ -1060,3 +1060,29 @@ test('AC-456-DESK technician no-show option does not recolor a confirmed booking
  await expect(agenda.locator('[data-booking-tone]')).toHaveCount(0);
  expect(fixture.requests.some(x=>x.action==='technician.booking.no_show')).toBe(false);
 });
+
+test('AC429-TECH — paired technician sees the pending application in the read-only day calendar',async({page})=>{
+  const fixture=await mockPortal(page,{width:320});
+  fixture.application={status:'approved',linked:true,displayName:'技師10'};
+  await page.addInitScript(()=>{
+    window.written=[];
+    Object.defineProperty(navigator,'clipboard',{value:{async writeText(value){window.written.push(value);}}});
+  });
+  await page.goto(origin+'/technician/?business=shop-a');
+  const first=page.locator('#bookingCalendarDates button').first();
+  await expect(first).toBeVisible();
+  const date=await first.getAttribute('data-booking-date');
+  fixture.bookingDays={[date]:{date,complete:true,bookings:[{status:'pending',bookingName:'會員代約',partySize:1,
+    assignments:[{startAt:date+'T10:00:00',endAt:date+'T10:30:00',items:['服務 1'],position:1,gender:'female',technicianName:'10'}]}]}};
+  await first.click();
+  const card=page.locator('#bookingDayList li');
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('【待確認】會員代約');
+  await expect(card).toContainText('服務 1');
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText('請再按一次複製');
+  await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.written[0])).toContain('【登記預約申請・待確認】');
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(1);
+});

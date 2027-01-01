@@ -66,9 +66,21 @@
     }));
   }
 
-  function emitSelectionChange(readinessOnly = false) {
+  function renderSummary(root) {
+    if (!root) return;
+    root.querySelector('.booking-selected-offers')?.remove();
+    const tickets = selectionSummary();
+    if (!tickets.length) return;
+    const line = document.createElement('p');
+    line.className = 'booking-selected-offers';
+    // These are reservations for later verification, never client-side discounts.
+    line.textContent = '本次使用：' + tickets.map(item => item.title).join('、') + '（核銷時確認，未折抵預約金額）';
+    root.appendChild(line);
+  }
+
+  function emitSelectionChange(readinessOnly = false, removed = false) {
     window.dispatchEvent(new CustomEvent('booking:benefits-changed', {
-      detail: { benefits: selectionPayload(), summary: selectionSummary(), readinessOnly },
+      detail: { benefits: selectionPayload(), summary: selectionSummary(), readinessOnly, removed },
     }));
   }
 
@@ -404,7 +416,7 @@
     if (refreshStatus === 'loading') return state('loading', '正在確認你的可用權益…');
     if (refreshStatus === 'error') {
       return state('error', inventoryReady && renderedItems.length
-        ? '優惠同步失敗，無法確認可用張數。請重新載入，或不使用優惠送出預約。'
+        ? '優惠同步失敗，無法確認可用張數。請重新載入，或取消勾選後再預約。'
         : '優惠暫時無法載入，仍可正常預約。');
     }
     if (!cardCount) {
@@ -424,8 +436,8 @@
       const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && item.selectionId);
       const guideText = el('bookingTicketGuideText');
       if (guideText) guideText.textContent = owned
-        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「選擇優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。服務完成時，系統會再次確認優惠是否符合使用條件。'
-        : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
+        ? '請切換至一般預約模式，選擇日期、服務與時段，在同頁「可用優惠」勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。服務完成時，系統會再次確認優惠是否符合使用條件。'
+        : '請切換至一般預約模式，選擇日期、服務與時段，在同頁「可用優惠」勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
     }
     window.dispatchEvent(new CustomEvent('booking:benefits-loaded', { detail: { items: renderedItems } }));
     updateCategoryLimitHint();
@@ -484,7 +496,6 @@
         const key = keyFor(item.kind, selectionId);
         const isSelected = Boolean(selectionId && selected.has(key));
 
-        // Preview has a post-review modal, member-tier quotas and party-size rules.
         // Keep eligibility checks above; render only the title and public description.
         const card = document.createElement('article');
         card.className = 'booking-benefit booking-benefit-compact';
@@ -569,7 +580,7 @@
     const changed = inventoryReady && reconcileSelectedItems(renderedItems);
     render(renderedItems);
     if (changed) {
-      emitSelectionChange();
+      emitSelectionChange(false, true);
       if (!refreshStatus) state('ready', '目前預約項目、金額或預約人數不符合部分票券條件，已自動取消那些票券。');
     }
   }
@@ -591,14 +602,14 @@
     emitSelectionChange();
   }
 
-  function clearSelection() {
+  function clearSelection(removed = false) {
     if (!selected.size) return;
     selected.clear();
     if (el('bookingBenefitsList')) render(renderedItems);
-    emitSelectionChange();
+    emitSelectionChange(false, removed);
   }
 
-  function clearInventory() {
+  function clearInventory(removed = false) {
     inventoryReady = false;
     refreshStatus = '';
     categoryLimitsReady = false;
@@ -607,7 +618,7 @@
     const hadSelection = selected.size > 0;
     selected.clear();
     render([]);
-    if (hadSelection) emitSelectionChange();
+    if (hadSelection) emitSelectionChange(false, removed);
   }
 
   function setBookingContext(bookingId = '') {
@@ -683,14 +694,14 @@
         state('ready', '部分已選票券不符合目前日期的可用張數或使用條件，已取消勾選。');
       else if (selectedEventCount() < previousEventCount)
         state('ready', '部分已選活動票卷不符合目前日期的可用張數或使用條件，已取消勾選。');
-      if (selectionChanged || becameReady) emitSelectionChange(!selectionChanged);
+      if (selectionChanged || becameReady) emitSelectionChange(!selectionChanged, selectionChanged);
     } catch (error) {
       if (current !== sequence || disposed) return;
       // A failed request may have started before the member or merchant changed.
       let transient = !(error?.status >= 400 && error.status < 500) &&
         ['NETWORK_ERROR', 'API_TIMEOUT', 'DATABASE_ERROR'].includes(error?.code);
       try { checkScope?.(); } catch { transient = false; }
-      if (!transient) clearInventory();
+      if (!transient) clearInventory(true);
       refreshStatus = 'error';
       refreshNeedsRender = true;
       if (inventoryReady && renderedItems.length) {
@@ -779,7 +790,7 @@
     const before = selected.size;
     for(const [key,item]of selected)if(!allowed(item))selected.delete(key);
     render(renderedItems.filter(allowed));
-    emitSelectionChange(before === selected.size);
+    emitSelectionChange(before === selected.size, before !== selected.size);
     syncNow(true);
   });
   function scheduleMidnight() {
@@ -803,6 +814,7 @@
     syncNow,
     selectionPayload,
     selectionSummary,
+    renderSummary,
     setBookingContext,
     setBookingDate,
     setServiceContext,

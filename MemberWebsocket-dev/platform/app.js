@@ -2329,7 +2329,7 @@
     // global or a DOM while gateway/auth failure tests execute in isolation.
     const foregroundWrites = new Set([
       'platform.qualification.review','platform.qualification.remove','platform.qualification.submit',
-      'platform.merchant.review','platform.merchant.submit',
+      'platform.merchant.review','platform.merchant.submit','platform.merchant-application.remove','platform.root.merchant-application.remove',
       'platform.root.merchant.remove','platform.root.merchant-operator.purge','platform.root.merchant-settings.save',
       'platform.root.merchant-name.save','platform.merchant-name.save',
       'platform.tenant.resume','platform.tenant.suspend',
@@ -2384,7 +2384,8 @@
         // committed the mutation. Keep the same requestId for an explicit retry;
         // never silently issue a second review with a new requestId.
         if (response.status>=500 && (
-          ['platform.qualification.review','platform.qualification.remove','platform.merchant.review'].includes(action)
+          ['platform.qualification.review','platform.qualification.remove','platform.merchant.review',
+            'platform.merchant-application.remove','platform.root.merchant-application.remove'].includes(action)
           || ['PLATFORM_DATABASE_UNAVAILABLE','PLATFORM_UNAVAILABLE'].includes(body.error?.code)
         )) throw uncertainError();
         if(response.status===403 && body.error?.code==='PLATFORM_ADMIN_REQUIRED'&&!merchantEntry)showAuthorizationDenied();
@@ -2393,7 +2394,9 @@
           rootRevision++;
           syncSharedFrontdeskCapability(false);
         }
-        if(isV2()&&merchantEntry&&[403,404].includes(response.status)&&body.error?.code!=='MERCHANT_SETTING_FORBIDDEN'){
+        const missingApplication=response.status===404&&body.error?.code==='PLATFORM_APPLICATION_NOT_FOUND'
+          &&['platform.merchant.submit','platform.merchant-application.remove'].includes(action);
+        if(isV2()&&merchantEntry&&[403,404].includes(response.status)&&!missingApplication&&body.error?.code!=='MERCHANT_SETTING_FORBIDDEN'){
           adminIdleScope?.invalidate();adminIdleScope=null;clearPrivateMerchant();clearAccount();
           if(isAccount()){el('qualificationWorkspace').hidden=false;el('qualificationStatus').textContent=body.error?.message||'目前無法確認管理員資格，請重新檢查。';}
         }
@@ -3897,6 +3900,8 @@
   // The version flag coordinates presentation only. Every request is authorized by the server.
   let qualificationPending=null,qualificationBusy=false,merchantApplicationPending=null,merchantApplicationTarget=null,merchantApplicationBusy=false;
   let reviewPending=null,reviewSelection=null,reviewBusy=false;
+  let applicationRemovalBusy=false,ownerApplicationRevision=0,ownerAccountRead=null;
+  const uncertainRemovals=new Map();
   function clearPrivateMerchant(){
     window.MerchantNameEditor?.unmount(el('merchantNameWorkspaceButton'));
     const simple=el('merchantSimpleLine');
@@ -4062,6 +4067,7 @@
   }
   el('merchantSharedBusinessSelect')?.addEventListener('change',event=>void selectCentralMerchant(event.target.value));
   function clearAccount(){
+    ownerApplicationRevision++;uncertainRemovals.clear();
     resetCentralMerchant();
     state.ownerApplications=[];merchantApplicationPending=null;merchantApplicationTarget=null;qualificationPending=null;
     if(el('myMerchantsWorkspace'))el('myMerchantsWorkspace').hidden=true;
@@ -4080,17 +4086,31 @@
     button.disabled=qualificationBusy;button.textContent=qualificationPending?'重試相同資格申請':qualification?.status==='rejected'?'重新申請管理員資格':'申請管理員資格';
     if(qualification?.status!=='approved'){
       adminIdleScope?.invalidate();adminIdleScope=null;
-      state.ownerApplications=[];merchantApplicationPending=null;merchantApplicationTarget=null;
+      state.ownerApplications=[];merchantApplicationPending=null;merchantApplicationTarget=null;uncertainRemovals.clear();
       resetCentralMerchant();el('myMerchantsWorkspace').hidden=true;el('myMerchantList').replaceChildren();el('pendingMerchantList').replaceChildren();
       el('merchantApplicationForm').reset();if(el('merchantApplicationDialog').open)el('merchantApplicationDialog').close();
       if(qualification?.status==='pending')qualificationPending=null;
     }
   }
-  async function refreshAccount(){
-    if(refreshBusy||qualificationBusy||merchantApplicationBusy)return;
-    refreshBusy=true;
-    const readGeneration=platformReentryGeneration,credential=state.idToken;
-    const current=()=>workspaceAlive()&&readGeneration===platformReentryGeneration&&credential===state.idToken;
+  async function refreshAccount({afterConflict=false}={}){
+    if(afterConflict){
+      // A read started before a conflicting write cannot resolve its outcome.
+      // Invalidate it, then share a single fresh read with any reconnect.
+      const credential=state.idToken,revision=++ownerApplicationRevision;
+      if(ownerAccountRead)await ownerAccountRead;
+      if(!workspaceAlive()||!credential||credential!==state.idToken||revision!==ownerApplicationRevision
+        ||document.hidden||navigator.onLine===false)return false;
+    }
+    if(ownerAccountRead)return ownerAccountRead;
+    // A definitive conflict clears the pending write but keeps the form
+    // locked until reconciliation. Reentry can still refresh during that wait.
+    if(refreshBusy||qualificationBusy||(merchantApplicationBusy&&merchantApplicationPending))return;
+    ownerAccountRead=readOwnerAccount();
+    return ownerAccountRead;
+  }
+  async function readOwnerAccount(){
+    const readGeneration=platformReentryGeneration,credential=state.idToken,revision=ownerApplicationRevision;
+    const current=()=>workspaceAlive()&&readGeneration===platformReentryGeneration&&credential===state.idToken&&revision===ownerApplicationRevision;
     try{
       const {qualification}=await request('platform.qualification.bootstrap');
       if(!current())return false;
@@ -4098,12 +4118,20 @@
       if(qualification?.status==='approved'){
         const data=await request('platform.merchant.list');
         if(!current())return false;
-        state.ownerApplications=data.applications||[];renderMyMerchants();
+        state.ownerApplications=data.applications||[];
+        // Another reviewer may have removed the rejection while the owner
+        // was editing a correction in a backgrounded mobile window.
+        if(merchantApplicationTarget&&!merchantApplicationPending&&!state.ownerApplications.some(item=>
+          item.id===merchantApplicationTarget.id&&item.status==='rejected'&&item.version===merchantApplicationTarget.version)){
+          closeMerchantApplication();
+          el('merchantApplicationStatus').textContent='這筆申請已更新，請查看最新清單。';
+        }
+        renderMyMerchants();
       }
       return true;
     }catch(error){if(current())el('platformStatus').textContent=error.message;return false;}
     finally{
-      refreshBusy=false;
+      ownerAccountRead=null;
       if(readGeneration!==platformReentryGeneration&&credential===state.idToken&&!document.hidden&&navigator.onLine!==false)void refreshMine();
     }
   }
@@ -4154,6 +4182,7 @@
       if(application.status==='rejected'){
         const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.dataset.resubmitMerchant='true';retry.textContent='修正並重新申請';retry.disabled=Boolean(merchantApplicationPending)||merchantApplicationBusy;
         retry.addEventListener('click',()=>openMerchantApplication(application));actions.append(retry);
+        if(!tenant)actions.append(applicationRemovalButton(application,false));
       }
       card.append(actions);(application.status==='pending'?pendingList:list).append(card);
     }
@@ -4180,7 +4209,7 @@
   }
   const merchantApplicationDialog=el('merchantApplicationDialog');
   function openMerchantApplication(application=null){
-    if(!isAccount()||state.qualification?.status!=='approved'||merchantApplicationBusy||merchantApplicationPending)return;
+    if(!isAccount()||state.qualification?.status!=='approved'||merchantApplicationBusy||merchantApplicationPending||applicationRemovalBusy)return;
     resetMerchantApplication(application);
     merchantApplicationDialog.showModal();
     el('merchantApplicationForm').elements.namedItem('businessName').focus();
@@ -4217,25 +4246,81 @@
         ...(merchantApplicationTarget?{applicationId:merchantApplicationTarget.id,expectedVersion:merchantApplicationTarget.version}:{})};
     }
     merchantApplicationBusy=true;lockMerchantApplication(true);el('merchantApplicationMessage').textContent='正在提交商家申請…';
+    const credential=state.idToken;
+    const current=()=>workspaceAlive()&&credential===state.idToken&&el('myMerchantsWorkspace')?.hidden===false;
     try{
-      const data=await request('platform.merchant.submit',merchantApplicationPending);
+      const data=await request('platform.merchant.submit',merchantApplicationPending,current);
+      if(!current())return;
+      ownerApplicationRevision++;
       state.ownerApplications=[...state.ownerApplications.filter(item=>item.id!==data.application.id),data.application];
       merchantApplicationPending=null;merchantApplicationTarget=null;merchantApplicationBusy=false;
       merchantApplicationDialog.close();resetMerchantApplication();renderMyMerchants();
       el('merchantApplicationStatus').textContent='商家申請已送出，既有商家維持原狀。';
     }catch(error){
+      if(!current())return;
       if(!error.uncertain)merchantApplicationPending=null;
-      if(error.status===409){
-        merchantApplicationTarget=null;merchantApplicationBusy=false;await refreshAccount();
+      if(error.status===409||error.code==='PLATFORM_APPLICATION_NOT_FOUND'){
+        merchantApplicationTarget=null;await refreshAccount({afterConflict:true});
+        if(!current())return;
         merchantApplicationDialog.close();
         el('merchantApplicationStatus').textContent='商家資料已更新，請重新開啟申請視窗確認。'+error.message;
       }else el('merchantApplicationMessage').textContent=error.message;
     }finally{
-      merchantApplicationBusy=false;lockMerchantApplication(Boolean(merchantApplicationPending));
-      el('submitMerchantApplication').disabled=false;
-      el('submitMerchantApplication').textContent=merchantApplicationPending?'重試相同商家申請':merchantApplicationTarget?'重新提交此商家':'提交商家申請';
+      merchantApplicationBusy=false;
+      if(current()){
+        lockMerchantApplication(Boolean(merchantApplicationPending));
+        el('submitMerchantApplication').disabled=false;
+        el('submitMerchantApplication').textContent=merchantApplicationPending?'重試相同商家申請':merchantApplicationTarget?'重新提交此商家':'提交商家申請';
+      }
     }
   });
+  function applicationRemovalButton(application,asReviewer){
+    const button=document.createElement('button');
+    button.type='button';button.className='secondary';button.textContent='移除申請';
+    button.addEventListener('click',async()=>{
+      const list=asReviewer?state.applications:state.ownerApplications;
+      if(applicationRemovalBusy||reviewBusy||reviewPending||merchantApplicationBusy||merchantApplicationPending
+        ||!list.includes(application)||application.status!=='rejected'||!state.idToken)return;
+      if(!window.confirm('確定移除「'+application.businessName+'」（'+application.slug+'）的未通過申請嗎？\n只會從申請清單移除這一筆，保留審核紀錄。申請人可再提出新申請，其他商家及管理員資格不受影響。'))return;
+      const credential=state.idToken;
+      const current=()=>workspaceAlive()&&credential===state.idToken&&!el(asReviewer?'platformWorkspace':'myMerchantsWorkspace')?.hidden;
+      const status=el(asReviewer?'platformStatus':'merchantApplicationStatus');
+      const prior=uncertainRemovals.get(application.id);
+      const payload=prior&&prior.expectedVersion===application.version?prior:{
+        applicationId:application.id,slug:application.slug,expectedVersion:application.version,requestId:crypto.randomUUID()
+      };
+      applicationRemovalBusy=true;button.disabled=true;status.textContent='正在移除申請…';
+      try{
+        const data=await request(asReviewer?'platform.root.merchant-application.remove':'platform.merchant-application.remove',payload,current);
+        if(!current())return;
+        if(data?.removed!==true||data.id!==application.id)throw Object.assign(Error('無法確認移除結果。'),{uncertain:true});
+        uncertainRemovals.delete(application.id);
+        if(asReviewer){
+          state.applications=state.applications.filter(item=>item.id!==application.id);
+          renderMerchantReviews();
+        }else{
+          ownerApplicationRevision++;
+          state.ownerApplications=state.ownerApplications.filter(item=>item.id!==application.id);
+          renderMyMerchants();
+        }
+        status.textContent='已移除「'+application.businessName+'」的申請。'+(asReviewer?'申請人可重新申請。':'可選擇「新增商家申請」重新提出申請。');
+        (asReviewer?el('rootSyncNow'):el('newMerchantApplication'))?.focus({preventScroll:true});
+      }catch(error){
+        if(!current())return;
+        if(error.uncertain)uncertainRemovals.set(application.id,payload);
+        else uncertainRemovals.delete(application.id);
+        if(error.uncertain||error.status===404||error.status===409){
+          if(asReviewer)await refreshRoot({manual:true});
+          else await refreshAccount({afterConflict:true});
+          if(!current())return;
+          const present=(asReviewer?state.applications:state.ownerApplications).some(row=>row.id===application.id);
+          if(!present)uncertainRemovals.delete(application.id);
+          status.textContent=present?error.message:'申請清單已更新，這筆申請已不在清單中。';
+        }else status.textContent=error.message;
+      }finally{applicationRemovalBusy=false;button.disabled=false;}
+    });
+    return button;
+  }
   function reviewButton(kind,item,decision,label){
     const button=document.createElement('button');button.type='button';button.className=decision==='approved'?'':'secondary';button.dataset.reviewDecision=decision;button.textContent=label;
     button.addEventListener('click',()=>openV2Review(kind,item,decision));return button;
@@ -4268,6 +4353,7 @@
       const reason=document.createElement('p');reason.textContent=application.reviewReason?'審核理由：'+application.reviewReason:'';
       const actions=document.createElement('footer');
       if(application.status==='pending')actions.append(reviewButton('merchant',application,'approved','核准商家與功能'),reviewButton('merchant',application,'rejected','拒絕商家申請'));
+      if(application.status==='rejected'&&!application.tenant&&!application.tenantId)actions.append(applicationRemovalButton(application,true));
       card.append(title,info,reason,actions);list.append(card);
     }
   }

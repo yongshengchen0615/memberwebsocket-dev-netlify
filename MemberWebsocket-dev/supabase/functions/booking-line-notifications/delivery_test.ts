@@ -1364,6 +1364,44 @@ Deno.test('copy URL in notification follows the same current merchant projection
  business='shop-a';fail=true;assert(await frontdeskRouteForStore(db,'shop-a')==='','unavailable projection preserves the notice without a link');
 });
 
+Deno.test('AC429-02 proxy booking title, review link and shared notification-only privacy', () => {
+  const id='22222222-2222-4222-8222-222222222222';
+  const job={id:'11111111-1111-4111-8111-111111111111',booking_id:id,event_key:id+':created',channel:'frontdesk',
+    attempt_count:1,recipient:'U'+'a'.repeat(32),message_text:'【登記預約申請】\n預約人：陳會員\n服務：合成服務'};
+  const entry={business:'tenant-a',liffId:'2010999999-desk',recipientId:job.recipient,permissionMode:'notify'};
+  const base='https://liff.line.me/'+entry.liffId+'?business='+entry.business;
+  const card=buildBookingFlexMessage({...job,frontdeskCanReview:true,frontdeskUri:base+'&bookingId='+id});
+  assert(card.altText.startsWith('登記預約申請')&&JSON.stringify(card.contents.header).includes('登記預約申請'),'header and push title');
+  assert(JSON.stringify(card.contents.footer).includes(base+'"'),'review opens same merchant queue');
+  for(const signal of [sharedFrontdeskDeliveryJob(job,entry),sharedFrontdeskOperationsNotice(job,entry)]){
+    assert(signal?.message_text.startsWith('【登記預約申請】'),'preserve title on shared route');
+    assert(!JSON.stringify(signal).includes('陳會員')&&!JSON.stringify(signal).includes('合成服務'),'redact unapproved details');
+  }
+});
+
+Deno.test('AC429-02 shared proxy title uses the verified route, preserving source proof and review privacy',()=>{
+  const id='22222222-2222-4222-8222-222222222222';
+  const entry={business:'tenant-a',liffId:'2010999999-desk',recipientId:'U'+'a'.repeat(32),
+    bookingBusinessName:'甲店',proxyBookingCreated:true};
+  for(const message_text of ['櫃檯預約通知','merchant-source:2']){
+    const job={id:'11111111-1111-4111-8111-111111111111',booking_id:id,event_key:id+':created',
+      channel:'shared_frontdesk',attempt_count:1,message_text};
+    const generic=sharedFrontdeskOperationsNotice(job,entry);
+    assert(generic?.message_text.startsWith('【登記預約申請】\n商家：甲店\n'),'verified shared title');
+    assert(!JSON.stringify(generic).includes(id)&&!JSON.stringify(generic).includes('merchant-source:'),'signal only');
+    const card=buildBookingFlexMessage(generic!);
+    assert(card.altText.startsWith('登記預約申請')&&JSON.stringify(card.contents.header).includes('登記預約申請'),'shared push title');
+    const details='\n預約人：陳會員\n服務：合成服務';
+    for(const title of ['【預約】','【預約申請】','【登記預約申請】']){
+      const reviewed=sharedFrontdeskOperationsNotice(job,{...entry,reviewMessage:title+details});
+      assert(reviewed?.message_text==='【登記預約申請】\n商家：甲店'+details,'review title with authorized details');
+    }
+    assert(!sharedFrontdeskOperationsNotice(job,{...entry,proxyBookingCreated:false})?.message_text.includes('登記預約申請'),'ordinary booking');
+    assert(!sharedFrontdeskOperationsNotice({...job,event_key:id+':modified:1'},entry)?.message_text.includes('登記預約申請'),'other event');
+    assert(job.message_text===message_text,'unchanged source marker');
+  }
+});
+
 Deno.test('admin 429 honors a longer Retry-After, without applying it to a different channel',async()=>{
  const send=(async()=>new Response(null,{status:429,headers:{'Retry-After':'900'}})) as typeof fetch;
  const admin=await deliver({...sampleJob,channel:'admin'},'fixture',send);

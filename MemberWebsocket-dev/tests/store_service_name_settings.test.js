@@ -63,3 +63,61 @@ test('AC505-R01: root resource writes retain explicit ordered choices, distingui
   await assert.rejects(save({primaryTechnicianIds}),error=>error?.code==='PLATFORM_INVALID_INPUT');
  }
 });
+
+test('AC429: root native settings preserve explicit false and omit unmodified controls', async () => {
+ for (const key of ['allowMemberBookingEdit','bookingReceiptReviewEnabled']) {
+  assert.equal(Object.hasOwn(await read({}),key),false);
+  for (const value of [true,false]) assert.equal((await read({[key]:value}))[key],value);
+  for (const value of [null,'false',0,{}]) await assert.rejects(read({[key]:value}));
+ }
+});
+
+test('AC429: merchant admin only updates supplied switches and keeps the frontdesk gate independent',async()=>{
+ const vm=require('node:vm');
+ const {stripTypeScriptTypes}=require('node:module');
+ const api=require('./helpers/edge-test-fs.cjs').readFileSync(require('node:path').join(__dirname,'../supabase/functions/booking-admin-api/index.ts'),'utf8');
+ const rpc=[];
+ let frontdesk=false;
+ const current={technician_hours_enabled:true,work_start_time:'09:00:00',work_end_time:'18:00:00'};
+ const db={
+  from:()=>({select:()=>({eq:()=>({single:async()=>({data:current})})})}),
+  rpc:async(name,params)=>{
+   rpc.push({name,params});
+   return {data:{store_service_name:'店內服務',settings:{...current,updated_at:'v2',
+    allow_member_booking_edit:params.p_allow_member_booking_edit??true,
+    booking_receipt_review_enabled:params.p_booking_receipt_review_enabled??true}}};
+  }
+ };
+ const context=vm.createContext({
+  ApiError:class extends Error{constructor(status,code){super(code);this.status=status;this.code=code;}},
+  normalizeStoreServiceName:()=>undefined,displayStoreServiceName:String,asText:String,
+  businessContext:()=>({features:{frontdesk}}),manageRosterHours:async()=>({})
+ });
+ vm.runInContext(stripTypeScriptTypes(
+  api.slice(api.indexOf('function settingsClient('),api.indexOf('function serviceClient('))+
+  api.slice(api.indexOf('async function settingsSave('),api.indexOf('function normalizeRewardRule('))
+ ),context);
+ const save=extra=>context.settingsSave(db,{lineUserId:'admin'},{...settings,...extra});
+ for(const field of ['allowMemberBookingEdit','bookingReceiptReviewEnabled']){
+  for(const value of [null,'false',0,[]]) await assert.rejects(save({[field]:value}),{code:'PLATFORM_INVALID_INPUT'});
+ }
+ await assert.rejects(save({allowMemberBookingEdit:false,appendFrontdeskCopyLink:false}),{code:'FRONTDESK_UNAVAILABLE'});
+ assert.equal(rpc.length,0);
+ const first=await save({allowMemberBookingEdit:false});
+ assert.equal(first.settings.allowMemberBookingEdit,false);
+ assert.equal(first.settings.bookingReceiptReviewEnabled,true);
+ assert.equal(rpc[0].name,'save_booking_shared_settings_v16');
+ assert.equal(rpc[0].params.p_booking_receipt_review_enabled,null);
+ assert.equal(rpc[0].params.p_append_frontdesk_copy_link,null);
+ frontdesk=true;
+ const second=await save({bookingReceiptReviewEnabled:false,appendFrontdeskCopyLink:false,maxAdvanceMonths:2});
+ assert.equal(second.settings.bookingReceiptReviewEnabled,false);
+ assert.equal(rpc[1].params.p_allow_member_booking_edit,null);
+ assert.equal(rpc[1].params.p_append_frontdesk_copy_link,false);
+ assert.equal(rpc[1].params.p_change_max_advance_months,true);
+ assert.equal(rpc[1].params.p_max_advance_months,2);
+ await save({});
+ await save({maxAdvanceMonths:1});
+ await save({appendFrontdeskCopyLink:true});
+ assert.deepEqual(rpc.slice(2).map(x=>x.name),[13,14,15].map(n=>'save_booking_shared_settings_v'+n));
+});

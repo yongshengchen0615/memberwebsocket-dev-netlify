@@ -5,7 +5,7 @@ import { buildTechnicianAvailability } from '../_shared/technician-availability.
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
-import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessContext, businessEnv, businessHandler } from '../_shared/business-runtime.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract } from "../_shared/auth-contract.ts";
@@ -246,7 +246,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes, staffParticipants, activeTechnicians:permitted };
 }
 
-async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null, useMemberRoster = false) {
+async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null, useMemberRoster = false, adminQuote = false) {
   if (String(body.serviceRecipientMemberCode ?? "").trim()) {
     throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
   }
@@ -268,6 +268,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   if (bookingDate < earliestDate || (latestDate && bookingDate > latestDate)) {
     return {
       settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays },
+      ...(adminQuote?{storeServiceMinutes:group.storeServiceMinutes}:{}),
       totalDurationMinutes: group.totalDurationMinutes,
       totalAmount: group.totalAmount,
       ...dateWindow,
@@ -277,6 +278,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   if (await isActiveBookingHoliday(supabase, bookingDate)) {
     return {
       settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays },
+      ...(adminQuote?{storeServiceMinutes:group.storeServiceMinutes}:{}),
       totalDurationMinutes: group.totalDurationMinutes,
       totalAmount: group.totalAmount,
       ...dateWindow,
@@ -294,9 +296,10 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     if (!bookingResult.data || !["pending", "confirmed"].includes(bookingResult.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }
 
-  const ownerRewardPreview=readOwnerRewardPreview(supabase,member,group,bookingDate,excludedBookingId,useMemberRoster);
+  const ownerRewardPreview=adminQuote?Promise.resolve(undefined):readOwnerRewardPreview(supabase,member,group,bookingDate,excludedBookingId,useMemberRoster);
   const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
   const summary = {
+    ...(adminQuote?{storeServiceMinutes:group.storeServiceMinutes}:{}),
     settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },
     totalDurationMinutes: group.totalDurationMinutes,
     totalAmount: group.totalAmount,
@@ -500,7 +503,9 @@ function slotResponse(body:Json,origin:string|null|undefined,summary:Json,iterat
   return { ...summary, slots: Array.from({[Symbol.iterator]:()=>iterator}) };
 }
 
-serveBusiness('booking-group-slots-api',async (request: Request) => {
+// Like booking-api this entry is also imported by the root workbench.
+// Importing it must not start a second listener.
+async function handleRequest(request: Request) {
   const origin = request.headers.get("Origin");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
   if (request.method !== "POST") return reply(origin, { ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "只支援 POST。" } }, 405);
@@ -526,4 +531,12 @@ serveBusiness('booking-group-slots-api',async (request: Request) => {
   } catch (error) {
     return fail(origin, error);
   }
-});
+}
+
+async function readAdminMemberSlots(supabase: ReturnType<typeof db>, member: Json, input: Json): Promise<Json> {
+  const result = await slots(supabase, member, input, undefined, true, true);
+  if (result instanceof Response) throw new ApiError(500,"INVALID_SLOT_RESPONSE","無法取得預約時段。");
+  return result;
+}
+
+export default { fetch: businessHandler('booking-group-slots-api', handleRequest), readAdminMemberSlots, ApiError };

@@ -14,6 +14,7 @@
   }
 
   function canModifyOnline(booking, settings, businessToday, nowMs) {
+    if (settings?.allowMemberBookingEdit === false) return false;
     if (!booking || !['pending', 'confirmed'].includes(booking.status)) return false;
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) return false;
     const day = String(booking.bookingDate || '');

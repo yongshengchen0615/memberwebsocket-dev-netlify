@@ -73,13 +73,13 @@ for(const width of [320,390,768,844,1280])for(const theme of ['light','dark'])te
    await expect(page.locator('#memberReferralShare')).toHaveCount(0);await expect(page.locator('#scanMemberReferralQr')).toHaveCount(0);await expect(page.locator('#memberReferralInviteCode')).toBeVisible();await capture(page.locator('#memberReferralModal .member-referral-dialog'),info,`referral-${width}-${theme}`);await page.keyboard.press('Escape');expect(await page.locator('.app-shell').evaluate(e=>e.inert)).toBe(false);
   }
   if(surface==='booking'){
-   // The booking flow is self-service only; its benefits dialog still opens and fits.
-   await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+   // The booking flow is self-service only; its inline benefits still fit.
+   await expect(page.locator('#bookingBenefits')).toBeHidden();
    await expect(page.locator('#friendBookingRecipient, #bookingRecipientActions, #refreshFriends, #openBookingFriends, #bookingRecipientHelp')).toHaveCount(0);
-   await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.remove('hidden'));
-   await expect(page.locator('#bookingBenefitModal')).toBeVisible();
-   const introContrast=await page.locator('#bookingBenefitIntro').evaluate(el=>{
-    const fg=getComputedStyle(el).color,bg=getComputedStyle(el.closest('.booking-benefit-modal-card')).backgroundColor;
+   await page.locator('#appointmentPanel #bookingBenefits').evaluate(el=>{el.hidden=false;});
+   await expect(page.locator('#bookingBenefits')).toBeVisible();
+   const introContrast=await page.locator('.booking-benefits-title').evaluate(el=>{
+    const fg=getComputedStyle(el).color,bg=getComputedStyle(el.closest('#bookingBenefits')).backgroundColor;
     const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
     const a=lum(fg),b=lum(bg);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
    });
@@ -90,7 +90,7 @@ for(const width of [320,390,768,844,1280])for(const theme of ['light','dark'])te
    if(surface==='booking'){
     await expect(card.locator('.booking-benefit-name')).toHaveText(item.title);
     await expect(card.locator('input[type="checkbox"]')).toHaveCount(1);
-    await expect(card.locator('.is-source, .is-cost')).toHaveCount(0,'compact booking popup must not show full ticket details');
+    await expect(card.locator('.is-source, .is-cost')).toHaveCount(0,'inline booking offers must not show full ticket details');
     const hitArea=await card.locator('label').evaluate(el=>el.getBoundingClientRect().height);
     expect(hitArea).toBeGreaterThanOrEqual(48);
    }else{
@@ -99,10 +99,11 @@ for(const width of [320,390,768,844,1280])for(const theme of ['light','dark'])te
    const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style.background).toBeTruthy();
    if(surface==='booking'){
     await page.locator('input[data-booking-benefit-id="PT-1"]').check();
+    expect(await card.evaluate(el=>getComputedStyle(el).backgroundImage)).toContain('linear-gradient');
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'points',id:'PT-1'}]);
     expect(await page.evaluate(()=>layoutCalls.some(c=>/create|redeem|bind/.test(c.action)))).toBe(false);
-    await capture(page.locator('#bookingBenefitModal .booking-modal-card'),info,`booking-offers-${width}-${theme}`);
-    await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.add('hidden'));
+    await capture(page.locator('#bookingBenefits'),info,`booking-offers-${width}-${theme}`);
+    await page.locator('#bookingBenefits').evaluate(el=>{el.hidden=true;});
     await capture(page.locator('.booking-selection-modal-card'),info,`booking-selection-${width}-${theme}`);
     await page.locator('#appointmentPanel').evaluate(e=>e.classList.add('hidden'));await page.locator('#bookingAccessibleToggle').click();await expect(page.locator('#bookingAccessiblePanel .ui-ticket')).toBeVisible();await fits(page.locator('#bookingAccessiblePanel'));await expect(page.locator('#bookingAccessiblePanel .is-cost')).toContainText('5 點');
    }
@@ -330,7 +331,8 @@ test('AC-BOOK-PALETTE: compact modal rows match all ten source palettes in light
         eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1
       });
       window.BookingBenefits.syncNow();
-      document.getElementById('bookingBenefitModal').classList.remove('hidden');
+      document.getElementById('appointmentPanel').classList.remove('hidden');
+      document.getElementById('bookingBenefits').hidden=false;
     });
     const activity=page.locator('#bookingBenefitsList .booking-benefit[data-benefit-kind="calendar"]');
     const ticket=page.locator('#bookingBenefitsList .booking-benefit[data-benefit-kind="event"]');
