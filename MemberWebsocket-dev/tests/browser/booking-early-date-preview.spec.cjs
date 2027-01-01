@@ -581,6 +581,52 @@ test('the third-party Storage SDK cannot delay booking dates and is only request
 });
 
 
+test('AC456-SNAPSHOT-REOPEN: a late snapshot list and location policy cannot replace the new view', async ({page})=>{
+  const h=await fixture(page,{snapshotGrant:true});
+  const releaseOld=gate();
+  const toggle=page.locator('#bookingAccessibleToggle');
+  let snapshotReads=0;
+  try {
+    h.hold.release();
+    await expect(page.locator('#bookingView')).toBeVisible();
+    await expect.poll(()=>h.requests.filter(r=>r.receiptScope==='bookings').length).toBe(1);
+    await page.evaluate(()=>{
+      window.snapshotStatuses=[];
+      window.addEventListener('booking:snapshot-location-state',event=>window.snapshotStatuses.push(event.detail.status));
+    });
+    await page.route('**/functions/v1/booking-receipt-api',async route=>{
+      const req=route.request();
+      if(req.method()==='POST' && req.postDataJSON().receiptScope==='snapshots' && ++snapshotReads===1){
+        await releaseOld.wait;
+        return route.fulfill({json:{ok:true,data:{submissions:[],snapshotLocationRequired:true}}});
+      }
+      return route.fallback();
+    });
+    await toggle.click();
+    await expect.poll(()=>snapshotReads).toBe(1);
+    // A refresh within the same view must join its pending read.
+    await page.evaluate(()=>{window.oldSnapshotRead=window.BookingReceipts.refresh();});
+    await toggle.click();
+    await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
+    expect(snapshotReads).toBe(1);
+    await toggle.click();
+    await expect.poll(()=>snapshotReads).toBe(2);
+    const rows=page.locator('#bookingAccessiblePanel #bookingSnapshotHistory [data-receipt-id]');
+    await expect(rows).toHaveCount(2);
+    await expect(page.locator('#bookingAccessibleUpload')).toBeEnabled();
+    await expect.poll(()=>page.evaluate(()=>window.snapshotStatuses.at(-1))).toBe('optional');
+    releaseOld.release();
+    expect(await page.evaluate(()=>window.oldSnapshotRead)).toBeNull();
+    await expect(rows).toHaveCount(2);
+    await expect(page.locator('#bookingAccessibleUpload')).toBeEnabled();
+    expect(await page.evaluate(()=>window.snapshotStatuses.at(-1))).toBe('optional');
+    expect(snapshotReads).toBe(2);
+  } finally {
+    releaseOld.release();
+    h.hold.release();
+  }
+});
+
 test('AC-SNAPSHOT-DEFER: normal booking does not request standalone receipts and snapshot mode reads once on demand',async({page})=>{
   const h=await fixture(page,{holdSnapshotHistory:true,snapshotGrant:true});
   const reads=()=>h.requests.filter(x=>x.action==='user.booking.receipt.list');

@@ -510,6 +510,9 @@
     // Credential checks must observe the current session or LINE access token,
     // even if a previous check with the same ID token is still pending.
     if (action.endsWith('.session.status') || action === 'user.member.oa.check') return sendRequest(config, clientType, idToken, action, payload);
+    // Like the booking client, let the widget share monthly reads within one
+    // binding only. The wire payload has no month or feature-grant revision.
+    if (action === 'user.member.monthly-tier-benefits') return sendRequest(config, clientType, idToken, action, payload);
     const endpoint = requestEndpoint(config, clientType, action);
     const business = window.BusinessContext?.slug || config.business || '';
     const key = JSON.stringify([endpoint, config.supabasePublishableKey, business, window.BusinessContext?.generation || 0, clientType, idToken, action, payload]);

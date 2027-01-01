@@ -560,7 +560,12 @@
       return sendJson(endpoint, config, body, serviceLabel, options).finally(() => pendingReads.clear());
     }
     // Progressive slot requests own their callback and cannot share a buffered promise.
-    if (options.onSlotBatch || !SHARED_READ_ACTIONS.has(body.action)) return sendJson(endpoint, config, body, serviceLabel, options);
+    // BookingReceipts already shares a snapshot list within the active view.
+    // Reopening must fetch current history and location policy even if an earlier read is pending.
+    const snapshotHistory = body.action === 'user.booking.receipt.list' && body.receiptScope === 'snapshots';
+    if (options.onSlotBatch || snapshotHistory || !SHARED_READ_ACTIONS.has(body.action)) {
+      return sendJson(endpoint, config, body, serviceLabel, options);
+    }
     // The serialized body includes the exact LINE/test identity and parameters.
     const key = JSON.stringify([endpoint, requestScope(config), body]);
     const existing = pendingReads.get(key);
