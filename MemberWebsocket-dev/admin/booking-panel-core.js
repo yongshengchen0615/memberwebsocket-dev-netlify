@@ -2971,7 +2971,7 @@
     }
 
     const toggle=form.querySelector('[data-member-toggle]');
-    const panel=form.querySelector('#bookingMemberChoices');
+    const panel=document.getElementById(toggle.getAttribute('aria-controls'));
     const list=form.querySelector('[data-member-results]');
     const hint=form.querySelector('[role=status]');
     const more=form.querySelector('[data-load-more]');
