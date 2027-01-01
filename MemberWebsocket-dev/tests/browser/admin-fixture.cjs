@@ -262,8 +262,17 @@ function transport(s, action, p={}, slug='api',record=true) {
   const adminPhoneItemMinutes=people=>Math.max(...people.map(person=>person.requested.reduce(
     (sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0)));
   if(action==='admin.booking.proxy.members'){
+    const members=s.proxyMembers??s.members;
+    if(p.page===true){
+      const start=p.after===undefined?0:members.findIndex(m=>m.memberId===p.after)+1;
+      if(p.after!==undefined&&!start)throw new Error('Unexpected member cursor');
+      const rows=members.slice(start,start+20).map(({memberId,displayName,memberCode})=>({memberId,displayName,memberCode}));
+      return {members:rows,nextCursor:start+rows.length<members.length?rows.at(-1).memberId:null};
+    }
+    if(p.memberId&&!members.some(m=>m.memberId===p.memberId))
+      throw Object.assign(new Error('會員已不符合資格'),{code:'PROXY_MEMBER_UNAVAILABLE',status:409});
     return {activeTechnicianIds:s.technicians.map(t=>t.technicianId),
-      members:s.members.filter(m=>m.memberCode.includes(p.query)).map(({memberId,displayName,memberCode})=>({
+      members:members.filter(m=>p.memberId?m.memberId===p.memberId:m.memberCode.includes(p.query)).map(({memberId,displayName,memberCode})=>({
         memberId,displayName,memberCode,salutation:'ms',allowedTechnicianIds:['tech-1'],requirePrimaryTechnician:true,
         earliestBookingDate:today(),latestBookingDate:null,
       }))};

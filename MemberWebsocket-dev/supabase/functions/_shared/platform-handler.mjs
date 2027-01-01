@@ -841,7 +841,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return json({ok:true,data});
           }
           if(readPhoneSlots||writePhoneRegistration){
-            const fields=new Set(['action','business','surface','workbenchSession','bookingDate','expectedPrices',
+            const fields=new Set(['action','business','surface','workbenchSession','bookingDate','expectedPrices','pricePublishing',
               'items','participants','contactSalutation',
               ...(writePhoneRegistration?['requestId','startTime','contactSurname','contactPhone','adminNote']:[])]);
             const plain=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
@@ -851,7 +851,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               items.every(item=>plain(item,itemFields)&&typeof item.serviceId==='string'&&uuid.test(item.serviceId)&&
                 item.serviceId.toLowerCase()!=='00000000-0000-4000-8000-000000000010'&&item.quantity===1)&&
               new Set(items.map(item=>item.serviceId.toLowerCase())).size===items.length;
-            if(!validBookingCopyDate(body.bookingDate)||Object.keys(body).some(key=>!fields.has(key)))
+            if(!validBookingCopyDate(body.bookingDate)||Object.keys(body).some(key=>!fields.has(key))||
+              (body.pricePublishing!==undefined&&body.pricePublishing!==true))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認登記預約的日期及項目。');
             if(tenant.features?.booking!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
@@ -869,8 +870,20 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 throw new PlatformError(400,'INVALID_BOOKING_ITEMS','請確認服務項目與數量。');
               Object.assign(input,{items:body.items});
             }
-            if(body.expectedPrices!==undefined){
-              try{bookingPriceOptions({expectedPrices:body.expectedPrices});}
+            if(body.pricePublishing===true||body.expectedPrices!==undefined){
+              // The browser marker carries no authority. Require one quote per
+              // selected service, even when it appears in several participants.
+              try{
+                bookingPriceOptions({expectedPrices:body.expectedPrices});
+                if(body.pricePublishing===true){
+                  const selected=input.items??input.participants.flatMap(person=>person.items);
+                  const ids=new Set(selected.map(item=>item.serviceId.toLowerCase()));
+                  if(!Array.isArray(body.expectedPrices)||body.expectedPrices.length!==ids.size||
+                    !body.expectedPrices.every(row=>plain(row,['serviceId','priceVersion','priceAmount'])&&
+                      typeof row.priceVersion==='string'&&typeof row.serviceId==='string'&&ids.delete(row.serviceId.toLowerCase())))
+                    throw new Error('INVALID_BOOKING_PRICE_QUOTE');
+                }
+              }
               catch{throw new PlatformError(400,'INVALID_BOOKING_PRICE_QUOTE','服務價格資料不正確，請重新整理。');}
               Object.assign(input,{expectedPrices:body.expectedPrices});
             }
