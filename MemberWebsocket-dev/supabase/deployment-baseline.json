@@ -430,8 +430,9 @@
     "20261231034000_line513_relay_only.sql",
     "20261231053844_line513_forwarding_only.sql",
     "20270101012500_mobilerun_same_room_continuation.sql",
-    "20270101021000_mobilerun_defer_unposted.sql"],
-  "testingOnlyFunctions": ["mobilerun-booking-relay"],
+    "20270101021000_mobilerun_defer_unposted.sql",
+    "20270101171500_test_scheduled_line_booking.sql"],
+  "testingOnlyFunctions": ["mobilerun-booking-relay", "scheduled-line-booking"],
   "functions": [
     "api",
     "birthday-benefits",

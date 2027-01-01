@@ -1,0 +1,77 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const load = () => import('../supabase/functions/scheduled-line-booking/review.mjs');
+const chat='test room', code='0123456789', deviceId=crypto.randomUUID(),ownerId='test-owner';
+const now=Date.parse('2027-01-01T10:20:00Z');
+const order={chat,code,start:'2099-01-01T09:30',reader:crypto.randomUUID(),source:crypto.randomUUID(),
+  job:crypto.randomUUID(),sentAfter:'2027-01-01T08:10:10Z'};
+const observation={code,start:order.start,originalAt:'2027-01-01T16:10',replyAt:'2027-01-01T16:10',
+  originalIndex:1,replyIndex:3,kind:'batch',target:'',positive:true,excluded:false,incoming:true,phrase:'已登記'};
+function reader(changes={}){
+  return {ownerId,deviceId,id:order.reader,terminal:true,succeeded:true,status:'completed',
+    createdAt:'2027-01-01T10:01:01Z',finishedAt:'2027-01-01T10:19:30Z',
+    output:{chat,unique:true,complete:true,items:[{...observation,...changes}]}};
+}
+test('AC-001 exactly one affirmative observation, with actual order and quote binding',async()=>{
+  const {readEvidence}=await load();
+  const check=(changes)=>readEvidence(reader(changes),order,ownerId,deviceId,now);
+  assert.equal(check({}).kind,'batch');
+  assert.equal(check({kind:'quote',target:code}).kind,'quote');
+  assert.equal(check({kind:'specified',target:code}).kind,'specified');
+  for(const change of [{positive:false},{excluded:true},{incoming:false},{replyIndex:1},{replyIndex:0},
+    {originalAt:'2026-12-31T16:10'},{replyAt:'2027-01-01T18:21'},{kind:'quote'},{kind:'specified',target:'abcdef0123'},
+    {kind:'batch',target:code},{phrase:'未登記'},{code:'abc'},{start:'2099-01-01T09:31'}]){
+    assert.throws(()=>check(change));
+  }
+  for(const change of [{id:order.source},{ownerId:'other'},{deviceId:'other'},{terminal:false},{succeeded:false},
+    {createdAt:'2027-01-01T07:00:00Z'},{finishedAt:null},{finishedAt:'2027-01-01T10:21:00Z'}]){
+    assert.throws(()=>readEvidence({...reader(),...change},order,ownerId,deviceId,now));
+  }
+  for(const change of [{chat:'another'},{unique:false},{complete:false},{items:[observation,observation]}]){
+    const r=reader();Object.assign(r.output,change);
+    assert.throws(()=>readEvidence(r,order,ownerId,deviceId,now));
+  }
+});
+test('AC-002 a callback is authenticated for one ticket only, before any database or provider access', async()=>{
+  const {verifyTicket}=await load();
+  const id=crypto.randomUUID(), key='synthetic';
+  const sign=(v)=>require('node:crypto').createHmac('sha256',key).update('scheduled-line-booking:v1:'+v).digest('hex');
+  assert.equal(await verifyTicket(id,sign(id),key),true);
+  assert.equal(await verifyTicket(crypto.randomUUID(),sign(id),key),false);
+  assert.equal(await verifyTicket(id,'',''),false);
+  assert.equal(await verifyTicket(id,sign(id),'other'),false);
+});
+
+test('AC-003 two verified provider reads, reject a mismatched receipt, never retry on commit timeout',async()=>{
+  const {review}=await load();
+  const {relayTaskPrompt}=await import('../supabase/functions/mobilerun-booking-relay/relay-device.mjs');
+  const reference='TEST-'+order.job.replaceAll('-','').slice(0,16).toUpperCase();
+  const body='預約識別碼：'+code+'\n\n預約日期：2099-01-01\n預約時間：09:30\nsynthetic';
+  for(const mode of ['sent','warm','wrong','timeout']){
+    const source={...reader(),id:order.source,source:'api',task:relayTaskPrompt(chat,reference,body,false,mode==='warm'),
+      output:{outcome:'sent_observed',chat,reference:mode==='wrong'?'other':reference}};
+    const calls=[],reads=[];
+    const work=review({ticket:'ticket',owner:ownerId,device:deviceId,now:()=>now,
+      rpc:async(name,args)=>{
+        assert.equal(name,'test_line_booking_review');calls.push(args.p_evidence);
+        if(!args.p_evidence)return order;
+        if(mode==='timeout')throw Error('timeout');
+        return {confirmed:!args.p_evidence.rejected};
+      },
+      readTask:async id=>{reads.push(id);return id===order.reader?reader():source;}});
+    if(mode==='timeout')await assert.rejects(work,/timeout/);
+    else assert.equal((await work).confirmed,mode!=='wrong');
+    assert.deepEqual(reads,[order.reader,order.source]);assert.equal(calls.length,2);
+    assert.equal(JSON.stringify(calls).includes(code),false);
+  }
+});
+
+test('AC-004 TEST-only migration and worker are excluded from the production release plan',async()=>{
+  const {loadReleasePlan}=await import('../../scripts/supabase-release.mjs');
+  const {resolve}=require('node:path');
+  for(const stage of ['testing','production']){
+    const plan=loadReleasePlan(resolve(__dirname,'../..'),stage);
+    assert.equal(plan.functions.includes('scheduled-line-booking'),stage==='testing');
+    assert.equal(plan.migrations.some(m=>m.filename.endsWith('_test_scheduled_line_booking.sql')),stage==='testing');
+  }
+});
