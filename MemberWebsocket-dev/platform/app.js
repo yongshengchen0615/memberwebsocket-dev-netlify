@@ -4525,12 +4525,13 @@
     el('reviewReason').value='';
     el('v2ReviewDialog').close();
   }
-  async function refreshV2Review(selection,conflict){
+  async function refreshV2Review(selection,conflict,subsequentChange=false){
     // A failed list refresh must never turn a committed removal into a second write.
     const updated=await refresh().catch(()=>null);
     if(reviewSelection!==selection||!el('v2ReviewDialog')?.open)return;
     closeV2Review();
-    const outcome=!conflict?'已移除管理員資格。':conflict.code==='PLATFORM_TAKEOVER_QUALIFICATION_REQUIRED'
+    const outcome=subsequentChange?'原移除操作已完成，資格已有後續異動，請查看最新狀態。':
+      !conflict?'已移除管理員資格。':conflict.code==='PLATFORM_TAKEOVER_QUALIFICATION_REQUIRED'
       ?conflict.message:'資料已變更，請重新確認最新資料後再次審核。';
     el('platformStatus').textContent=outcome+(updated?'':'清單未能更新，請重新同步。');
     if(selection.decision==='removed')el('qualificationReviewsTitle').focus();
@@ -4610,12 +4611,18 @@
     try{
       const data=await request(removing?'platform.qualification.remove':'platform.'+kind+'.review',reviewPending);
       if(reviewSelection!==selection)return;
-      if(removing&&(data?.qualification?.id!==item.id||!data.qualification.removedAt))throw uncertainError();
+      // A replay returns the current row. An intervening reapplication increments
+      // the version again and clears removedAt, without undoing the first write.
+      const receipt=data?.qualification;
+      const subsequentChange=removing && receipt?.id===item.id && Number.isSafeInteger(receipt.version)
+        && receipt.version>item.version+1 && ['pending','approved','suspended','rejected'].includes(receipt.status)
+        && Boolean(receipt.accessRevokedBefore);
+      if(removing && !subsequentChange && (receipt?.id!==item.id || !receipt.removedAt))throw uncertainError();
       if(kind==='qualification'){state.qualifications=state.qualifications.map(item=>item.id===data.qualification.id?{...item,...data.qualification}:item);renderQualifications();}
       else{state.applications=state.applications.map(item=>item.id===data.application.id?data.application:item);await refresh();}
       if(removing){
         try{qualificationChannel?.postMessage('qualification-removed');}catch{/* Polling remains available. */}
-        await refreshV2Review(selection);return;
+        await refreshV2Review(selection,null,subsequentChange);return;
       }
       closeV2Review();el('platformStatus').textContent='審核結果已更新。';
     }catch(error){

@@ -200,6 +200,10 @@ begin
     values($1,$2,''admin'',''active'',$3) on conflict(line_user_id) do update
     set role=''admin'',status=''active'',display_name=excluded.display_name,updated_at=excluded.updated_at',t.runtime_schema)
     using p_actor,left(btrim(impact->>'ownerName'),100),changed_at;
+   -- A remaining operator can have the same feature flags but a different
+   -- set of actions. Advance only this shop's authenticated admin revision.
+   execute format('insert into %I.realtime_events(scope,event_type)
+    values (''admin'',''merchant.owner.changed'')',t.runtime_schema);
   end if;
   insert into platform_private.audit_events(actor,tenant_id,action,detail)
   values(p_actor,t.id,'MERCHANT_OWNERSHIP_TRANSFERRED',jsonb_build_object('requestId',p_request_id,

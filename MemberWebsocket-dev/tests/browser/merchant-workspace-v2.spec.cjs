@@ -1930,3 +1930,30 @@ test('AC473-005 mobile owner and platform reviewer confirm only a rejected appli
   expect(account.errors).toEqual([]);expect(reviewer.errors).toEqual([]);
  }finally{await reviewPage.close();await page.close();await h.db.close();}
 });
+
+test('AC417-R3 a lost removal receipt followed by reapplication releases the dialog without removing the new request',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await installQualificationTakeover(h);
+  const q=await h.qualify();
+  const observed=await wire(page,h,'root',{loseAction:'platform.qualification.remove'});
+  await page.goto(base+'/platform/');
+  const row=page.locator(`[data-qualification-id="${q.id}"]`);
+  await row.getByRole('button',{name:'移除管理員資格'}).click();
+  await page.locator('#reviewReason').fill('合成資料移除');
+  await page.getByRole('button',{name:'確認移除'}).click();
+  const confirm=page.locator('#confirmV2Review');
+  await expect(confirm).toHaveText('重試相同審核操作');
+  const newer=await h.call('platform_submit_admin_qualification',[h.owner,'重新申請',crypto.randomUUID()]);
+  expect(newer.status).toBe('pending');
+  await confirm.click();
+  await expect(page.locator('#v2ReviewDialog')).toBeHidden();
+  await expect(row.getByRole('button',{name:'核准資格'})).toBeVisible();
+  await expect(page.locator('#platformStatus')).toContainText('資格已有後續異動');
+  const writes=observed.calls.filter(c=>c.action==='platform.qualification.remove');
+  expect(writes).toHaveLength(2);expect(writes[1]).toEqual(writes[0]);
+  expect(await h.call('platform_my_admin_qualification',[h.owner])).toEqual(newer);
+  expect(observed.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});

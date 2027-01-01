@@ -1706,8 +1706,8 @@ test('PG17 AC417: confirmed qualification removal transfers only owned merchants
     .map(name=>s+'.'+name).concat('platform_private.merchant_admin_grants',d.runtime_schema+'.admins'));
   const state=()=>snapshot(['admin_qualifications','applications','tenants','merchant_owner_permissions','merchant_setting_grants',
     'audit_events','requests'].map(name=>'platform_private.'+name).concat(s+'.booking_service_price_publications',
-    s+'.admins',b.runtime_schema+'.admins'));
-  const operating=()=>db.query(`select id,name,slug,status,runtime_schema,features,expires_at,line_config,module_line,
+    s+'.admins',b.runtime_schema+'.admins',s+'.realtime_events',b.runtime_schema+'.realtime_events'));
+  const operating=()=>db.query(`select id,name,slug,status,runtime_schema,features,starts_at,expires_at,line_config,module_line,
     credentials_configured,entitlements from platform_private.tenants order by id`).then(result=>result.rows);
   const operations=await operating(),data=await unchanged(),before=await state();
   const scope=await preview(q);
@@ -1758,6 +1758,11 @@ test('PG17 AC417: confirmed qualification removal transfers only owned merchants
     and action='MERCHANT_OWNERSHIP_TRANSFERRED' and detail->>'requestId'=$2
     and detail->>'fromQualificationId'=$3 and detail->>'toQualificationId'=$4`,[reviewer,request,q.id,successor.id]);
   assert.deepEqual(transfers.rows.map(row=>row.tenant_id).sort(),[a.id,b.id].sort());
+  for(const shop of [a,b,d]){
+    const changes=await one(`select count(*)::int n from ${shop.runtime_schema}.realtime_events
+      where scope='admin' and event_type='merchant.owner.changed'`);
+    assert.equal(changes.n,shop===d?0:1,'only moved shops refresh administrative privileges once');
+  }
   await assert.rejects(preview(successor),/PLATFORM_QUALIFICATION_PROTECTED/);
   await assert.rejects(remove(successor,scope),/PLATFORM_QUALIFICATION_PROTECTED/);
   for(const shop of [a,b]){
