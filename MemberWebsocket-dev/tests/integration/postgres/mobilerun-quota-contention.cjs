@@ -297,6 +297,7 @@ async function installForwarding(db){
  await disabled();
  await db.exec(migrate('20261226203500_mobilerun_ordered_forwarding.sql'));
  await db.exec(migrate('20270101012500_mobilerun_same_room_continuation.sql'));
+ await db.exec(migrate('20270101021000_mobilerun_defer_unposted.sql'));
  await disabled();
 }
 
@@ -2107,4 +2108,84 @@ test('PostgreSQL 17 AC-895-R5-12: a transferred lane can continue only after its
  assert.equal(three.continueCurrentRoom,true);
  await finish(other,next,three);
  assert.equal(await q(b,'select count(*)::int v from net.calls'),0);
+});
+
+test('PostgreSQL 17 AC-895-R5-DEFER proven pre-POST cutoff preserves quota, only once under original lease',async t=>{
+ const room='合成逾時群';
+ const {a,b,q,worker,book,quota,balance,jobs}=await roomPairFixture(t,[room]);
+ const finite=await quota(a,'unlimited-off',0);
+ await quota(a,'increase',1,finite.revision);
+ const id=await book();
+ await balance(1,1);
+ const lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ const j=await worker(a,'claim',lease);
+ const defer=(key=lease,destination=room)=>worker(b,'defer_unposted',key,j.id,destination);
+ for(const role of ['anon','authenticated','service_role']){
+  assert.equal(await q(a,"select has_function_privilege($1,'public.mobilerun_relay_worker(uuid,text,uuid,uuid,text)','execute') v",[role]),role==='service_role');
+ }
+ assert.equal(await defer(crypto.randomUUID()),null);
+ assert.equal(await defer(lease,'其他聊天室'),false);
+ await b.query('begin');
+ try{
+   assert.equal(await worker(b,'release',lease),true);
+   const replacement=await worker(b,'acquire');
+   assert.ok(replacement);
+   // A replacement lease plus a newly touched timestamp is still a different claimant.
+   await b.query('update platform_private.mobilerun_booking_relay_jobs set updated_at=clock_timestamp() where id=$1',[j.id]);
+   assert.equal(await defer(replacement),false,'new lease cannot attest an older claim');
+ }finally{await b.query('rollback');}
+ await b.query('begin');
+ try{
+   assert.equal(await worker(b,'record_task',lease,j.id,'bound-task'),true);
+   assert.equal(await defer(),false,'already bound before any deferral');
+ }finally{await b.query('rollback');}
+ // Exercise a real stall after authorization and row locking. Wait for
+ // the test lane's exact deadline inside the trigger, not a client timer.
+ await b.query('begin');
+ try{
+  await b.query(`create function pg_temp.delay_defer() returns trigger language plpgsql as $$
+   begin
+    perform pg_catalog.pg_sleep_until((select lease_until from platform_private.mobilerun_booking_relay_lanes
+      where tenant_id=new.tenant_id)+interval '10 milliseconds');
+    return new;
+   end $$;
+   create trigger test_delay_defer before update of status on platform_private.mobilerun_booking_relay_jobs
+    for each row when (old.status='submitting' and new.status='queued') execute function pg_temp.delay_defer();`);
+  await b.query("update platform_private.mobilerun_booking_relay_lanes set lease_until=clock_timestamp()+interval '1 second' where tenant_id=$1",[tenant]);
+  await assert.rejects(defer(),/RELAY_PREFLIGHT_LEASE_EXPIRED/);
+ }finally{await b.query('rollback');}
+ assert.equal((await jobs())[0].status,'submitting');
+ const startedAt=await q(a,'select created_at v from platform_private.mobilerun_booking_relay_jobs where id=$1',[j.id]);
+ for(const mutation of ['hook','revoke','locked']){
+  await a.query('begin');
+  try{
+   if(mutation==='hook')await a.query('update platform_private.mobilerun_booking_relay_jobs set webhook_seen=true where id=$1',[j.id]);
+   if(mutation==='revoke')await a.query('delete from platform_private.mobilerun_contact_grants where tenant_id=$1',[tenant]);
+   if(mutation==='locked'){
+    await a.query('select id from platform_private.mobilerun_booking_relay_jobs where id=$1 for update',[j.id]);
+    assert.equal(await defer(),false,'a locked row cannot be deferred beyond expiry');
+   }else assert.equal(await worker(a,'defer_unposted',lease,j.id,room),false,mutation);
+  }finally{await a.query('rollback');}
+ }
+ const accepted=await Promise.all([worker(a,'defer_unposted',lease,j.id,room),defer()]);
+ assert.deepEqual(accepted.sort(),[false,true]);
+ assert.equal(await defer(),false);
+ assert.equal(await q(a,'select created_at v from platform_private.mobilerun_booking_relay_jobs where id=$1',[j.id]),startedAt);
+
+ assert.equal((await jobs())[0].status,'queued');
+ await balance(1,1);
+ assert.equal(await worker(a,'reserve_stop',lease),false);
+ assert.equal(await worker(a,'release',lease),true);
+ const next=await worker(b,'acquire');
+ const retried=await worker(a,'claim',next);
+ assert.deepEqual([retried.id,retried.bookingId],[j.id,id]);
+ assert.equal(await defer(next),false);
+ assert.equal(await worker(a,'record_task',next,j.id,'synthetic-post'),true);
+ assert.equal(await defer(next),false);
+ assert.equal(await q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,next,j.id]),true);
+ assert.equal(await defer(next),false);
+ await balance(0,0);
+ assert.equal(await q(b,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,next,j.id]),true);
 });

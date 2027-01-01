@@ -72,6 +72,12 @@ async function fixture(routes=[room]){
    elapsed+=fault.authDelay??0;
    assert.deepEqual([args.p_chat,args.p_job,args.p_has_contact],[job.destination,job.id,true]);return {data:true};
   }
+  if(key==='defer_unposted'){
+   assert.equal(job.id,args.p_job);assert.equal(job.destination,args.p_value);
+   assert.ok(!posts.some(p=>p.job===job.id),'a POST may not be retried');
+   if(job.deferred||job.state!=='submitting'||job.taskId)return {data:false};
+   job.deferred=true;job.state='queued';return {data:true};
+  }
   if(key==='record_task'){
    assert.equal(args.p_job,job.id);assert.equal(job.state,'submitting');
    assert.equal(args.p_value,posts.at(-1).id);
@@ -85,8 +91,10 @@ async function fixture(routes=[room]){
   }
   if(key==='mobilerun_relay_stop_after_receipt'){
    assert.equal(ledger.some(j=>['running','submitting','queued'].includes(j.state)),false);
+   if(ledger.some(j=>j.state==='review'&&!j.taskId))return {data:false};
    state.phase='stopping';return {data:true};
   }
+  if(key==='mark_idle')return {data:true};
   if(key==='release'){lease=undefined;return {data:true};}
   assert.fail('unexpected SQL action '+key);
  }};
@@ -100,7 +108,7 @@ async function fixture(routes=[room]){
    assert.equal(body.deviceId,deviceId);
    const id=crypto.randomUUID();
    posts.push({id,body,job:job.id,signal:options.signal});
-   if(fault.post)throw Error('ambiguous provider response');
+   if(fault.post)throw Error(typeof fault.post==='string'?fault.post:'ambiguous provider response');
    return Response.json({id:fault.invalidId??id});
   }
   assert.ok(url.endsWith('/tasks/'+job.taskId));assert.equal(options.method,'GET');
@@ -186,6 +194,7 @@ test('AC-895-R5-04 same-room hints never cross a room, failed receipt, reconnect
   assert.equal(p.body.executionTimeout,115);assert.equal(p.body.maxSteps,18);
  }
  assert.equal(f.calls.filter(k=>k==='mobilerun_relay_authorize_dispatch').length,7);
+ assert.ok(!f.calls.includes('defer_unposted'));
  assert.equal(f.logs.filter(x=>x.includes('"verifyCurrentRoom":true')).length,5);
  assert.doesNotMatch(f.logs.join('\n'),/TEST-|合成|0000000000/);
  for(const reason of ['changed','denied','reconnect','legacy','delayed','uncertain','contradiction','revoked']){
@@ -222,7 +231,7 @@ test('AC-895-R5-07 restart rechecks readiness, stale claims expire to review and
  f.ledger[2].bookingId=f.ledger[1].bookingId;
  f.ledger[2].replyReference=f.ledger[1].replyReference;
  for(let i=0;i<3;i++)assert.equal(await f.tick(),204);
- assert.equal(f.state.phase,'stopping');
+ assert.equal(f.state.phase,'owned','unbound POST still prevents this cycle from stopping');
  assert.deepEqual(f.ledger.map(j=>j.state),['review','sent','sent']);
  assert.equal(f.posts.length,3);
  assert.match(f.posts[2].body.task,/without searching again/);
@@ -253,12 +262,20 @@ test('AC-895-R5-09 dynamic POST deadline leaves a binding margin after delayed a
   f.fault.authDelay=delay;
   if(warm)f.fault.mobilerun_relay_authorize_dispatch=['throw'];
   const allowed=budget>0;
-  assert.equal(await f.tick(),allowed?204:503);
+  assert.equal(await f.tick(),delay<45000?204:503);
   assert.equal(f.calls.filter(k=>k==='mobilerun_relay_authorize_dispatch').length,warm?3:1);
   assert.equal(f.posts.length,Number(warm)+Number(allowed));
   if(allowed)assert.equal(deadlines.get(f.posts.at(-1).signal),budget);
-  assert.equal(f.ledger[Number(warm)].state,allowed?'running':'submitting');
+  const canDefer=!allowed&&delay<45000;
+  assert.equal(f.ledger[Number(warm)].state,allowed?'running':canDefer?'queued':'submitting');
+  assert.equal(f.calls.filter(k=>k==='defer_unposted').length,Number(canDefer));
   assert.equal(f.calls.filter(k=>k==='mobilerun_relay_record_outcome').length,Number(warm));
+  if(canDefer){
+   f.fault.authDelay=0;
+   for(let i=0;i<(warm?2:3);i++)assert.equal(await f.tick(),204);
+   assert.equal(f.state.phase,'stopping');
+   assert.deepEqual(f.posts.map(p=>p.job),f.ledger.map(j=>j.id));
+  }
  }
 });
 test('AC-895-R5-10 only network failures can retry a read, never denials or application errors',async()=>{
@@ -288,4 +305,21 @@ test('AC-895-R5-11 structured success with a conflicting owner or source and bar
   assert.equal(f.ledger[0].state,'review');
   assert.equal(f.posts.length,1);
  }
+});
+
+test('AC-895-R5-13 deferral requires the internal pre-POST cutoff and a live first claim',async()=>{
+ const f=await fixture();
+ f.fault.authDelay=36000;
+ assert.equal(await f.tick(),204);
+ assert.equal(f.ledger[0].state,'queued');assert.equal(f.posts.length,0);
+ assert.equal(await f.tick(),503);
+ assert.equal(f.ledger[0].state,'submitting');assert.equal(f.posts.length,0);
+ f.fault.expired=true;await f.tick();
+ assert.equal(f.ledger[0].state,'review');assert.equal(f.posts.length,0);
+ const u=await fixture();
+ u.fault.post='RELAY_DISPATCH_WINDOW_CLOSED';
+ await u.tick();
+ assert.equal(u.ledger[0].state,'review');
+ assert.equal(u.posts.length,1);
+ assert.ok(!u.calls.includes('defer_unposted'));
 });

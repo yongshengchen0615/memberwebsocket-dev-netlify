@@ -236,7 +236,7 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
     },
     resume:()=>observe('resume_api',()=>call(route+'/resume','POST')),
     stop:()=>observe('stop_api',()=>call(route+'/stop','POST')),
-    async submit(entry,message,prepared=false,{continueCurrentRoom=false,leaseRemainingMs=null}={}){
+    async submit(entry,message,prepared=false,{continueCurrentRoom=false,leaseRemainingMs=null,onCutoff=null}={}){
       const ordinary=entry?.ordinaryFormat===true;
       const destination=entry?.destination;
       const frontdesk=entry?.frontdeskFormat===true;
@@ -274,8 +274,11 @@ export function relayTransport({key,deviceId,fetchImpl=fetch,authorizeDestinatio
         const timeoutMs=leaseRemainingMs
           ? Math.min(providerPostTimeoutMs,Math.floor(leaseRemainingMs()-bindReceiptMarginMs))
           : providerPostTimeoutMs;
-        if(!(timeoutMs>=minProviderPostMs))
-          throw Error('RELAY_DISPATCH_WINDOW_CLOSED');
+        if(!(timeoutMs>=minProviderPostMs)){
+          const closed=Error('RELAY_DISPATCH_WINDOW_CLOSED');
+          onCutoff?.(closed);
+          throw closed;
+        }
         const r=await call('/tasks','POST',{deviceId,task,maxSteps:18,executionTimeout:115,recordingEnabled:false,
           outputSchema:{type:'object',properties:{outcome:{enum:['sent_observed','login_required','chat_not_found','chat_ambiguous','uncertain']},reference:{type:'string'},chat:{type:'string'}},required:['outcome','reference','chat']}},timeoutMs);
         if(typeof r?.id!=='string'||!TASK_ID.test(r.id))throw Error('RELAY_TASK_ID_UNKNOWN');
