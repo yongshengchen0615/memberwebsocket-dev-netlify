@@ -35,7 +35,7 @@ Deno.serve(async request => {
     return data;
   };
   async function run(deviceHint=false,readyHint=false) {
-    const started=Date.now();
+    const started=globalThis.performance?.now();
     const ordinaryWork = deviceHint?await rpc('mobilerun_relay_ready_hint_work',{p_ready:readyHint}):await rpc('mobilerun_relay_next_work');
     const id = ordinaryWork?.tenantId;
     if(!id)return;
@@ -49,7 +49,8 @@ Deno.serve(async request => {
     const readBeforeSubmit = async (name:'mobilerun_relay_claimed_payload'|'mobilerun_relay_authorize_dispatch',args:Record<string,unknown>) => {
       try{return await rpc(name,args);}
       catch(error){
-        if(retried||Date.now()-started>12000)throw error;
+        const elapsed=globalThis.performance?.now()-started;
+        if(retried||!(elapsed>=0&&elapsed<=12000))throw error;
         retried=true;
         return await rpc(name,args);
       }

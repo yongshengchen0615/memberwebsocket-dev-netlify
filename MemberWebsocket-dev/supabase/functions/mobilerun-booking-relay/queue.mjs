@@ -101,6 +101,12 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
   };
   const lease=await queue.acquire();
   if(!lease)return 'lease_busy';
+  // Measure from before acquisition. A true grant can arrive after the
+  // original 45-second SQL lease has elapsed, including during warm claims.
+  const leaseRemainingMs=()=>{
+    const elapsed=now()-started;
+    return elapsed>=0?45000-elapsed:0;
+  };
   // Both normal and warm claims go through the exact same payload validation,
   // destination authorization and ambiguous-submit handling. Never replay.
   async function dispatchClaimed(entry,continueCurrentRoom=false) {
@@ -133,9 +139,11 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
         try{prepared=await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body))===true;}
         catch{/* not eligible for automated confirmation */}
       }
-      taskId=await phone.submit(entry,body,prepared,continueCurrentRoom);
+      taskId=await phone.submit(entry,body,prepared,{continueCurrentRoom,leaseRemainingMs});
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
     }catch(error){
+      // Let the next lease reconcile expiry. A late grant is not revocation.
+      if(error?.message==='RELAY_DISPATCH_WINDOW_CLOSED')throw error;
       if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
         await queue.finish(lease,entry.id,'cancelled','route_revoked');
         return 'cancelled';

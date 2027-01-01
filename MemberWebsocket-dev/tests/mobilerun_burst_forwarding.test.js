@@ -23,6 +23,8 @@ async function fixture(routes=[room]){
  const env={SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock',
   MOBILERUN_RELAY_ENABLED:'true',MOBILERUN_RELAY_WORKER_SECRET:'synthetic',MOBILERUN_API_KEY:'mock'};
  const fault={},state={phase:'owned',enabled:true,externalReadyOwner:false};
+ let elapsed=0;
+ const now=()=>elapsed;
  let lease,handler;
  const add=(destination,eventKind='created')=>ledger.push({id:crypto.randomUUID(),bookingId:crypto.randomUUID(),
   destination,eventKind,state:'queued',replyReference:crypto.randomUUID()});
@@ -64,6 +66,7 @@ async function fixture(routes=[room]){
    return {data:{...payload,replyReference:job.replyReference}};
   }
   if(key==='mobilerun_relay_authorize_dispatch'){
+   elapsed+=fault.authDelay??0;
    assert.deepEqual([args.p_chat,args.p_job,args.p_has_contact],[job.destination,job.id,true]);return {data:true};
   }
   if(key==='record_task'){
@@ -102,10 +105,10 @@ async function fixture(routes=[room]){
   return Response.json({task:{id:job.taskId,deviceId,terminal:true,status:'completed',
     output:{outcome:'sent_observed',chat:job.destination,reference:ref(job.id)},...fault.task}});
  }
- vm.runInNewContext(script,{MOBILERUN_TEST_DEVICE_ID:deviceId,Response,crypto,TextEncoder,performance,
+ vm.runInNewContext(script,{MOBILERUN_TEST_DEVICE_ID:deviceId,Response,crypto,TextEncoder,performance:{now},
   console:{info:x=>logs.push(x),warn:(...x)=>logs.push(x.join(' '))},
   Deno:{env:{get:key=>env[key]},serve:f=>handler=f},createClient:()=>db,
-  mobilerunPhone:opts=>mobilerunPhone({...opts,fetchImpl:provider}),relayTick});
+  mobilerunPhone:opts=>mobilerunPhone({...opts,fetchImpl:provider}),relayTick:opts=>relayTick({...opts,now})});
  const tick=async()=>{
   const response=await handler(new Request('https://fixture.invalid',{method:'POST',headers:{'x-relay-worker':'synthetic'}}));
   assert.equal(lease,undefined,'each tick releases its lease');
@@ -232,5 +235,19 @@ test('AC-895-R5-08 malformed provider IDs are unknown, not bindings',async()=>{
   assert.equal(await f.tick(),204);
   assert.equal(f.ledger[0].state,'review');assert.equal(f.posts.length,1);
   assert.ok(!f.calls.includes('record_task'));
+ }
+});
+test('AC-895-R5-09 late successful authorization cannot start a POST or report revocation',async()=>{
+ for(const warm of [false,true])for(const delay of [24999,25000,45237]){
+  const f=await fixture([room,room]);
+  if(warm)assert.equal(await f.tick(),204);
+  f.fault.authDelay=delay;
+  if(warm)f.fault.mobilerun_relay_authorize_dispatch=['throw'];
+  const allowed=delay<25000;
+  assert.equal(await f.tick(),allowed?204:503);
+  assert.equal(f.calls.filter(k=>k==='mobilerun_relay_authorize_dispatch').length,warm?3:1);
+  assert.equal(f.posts.length,Number(warm)+Number(allowed));
+  assert.equal(f.ledger[Number(warm)].state,allowed?'running':'submitting');
+  assert.equal(f.calls.filter(k=>k==='mobilerun_relay_record_outcome').length,Number(warm));
  }
 });
