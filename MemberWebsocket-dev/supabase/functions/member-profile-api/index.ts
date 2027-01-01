@@ -845,6 +845,16 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (member.status !== "active" || member.is_test_account === true) {
         throw new ApiError(403, "PHONE_VERIFY_NOT_ALLOWED", "此會員目前無法修改電話。");
       }
+      // A stale draft must not consume a code just to fail a known roster
+      // check. The locked profile transaction still rechecks after verification.
+      if (preferences !== undefined) {
+        const choices = await preferenceChoices(supabase, member, "profile-edit");
+        if (!choices) throw new ApiError(503, "TECHNICIAN_CHOICES_UNAVAILABLE", "暫時無法確認常預約技師，請稍後再試。");
+        const permitted = new Set(choices.map((row: Json) => row?.technicianId).filter(Boolean));
+        if (!permitted.size || preferences.some(id => !permitted.has(id))) {
+          throw new ApiError(400, "INVALID_PROFILE_FIELDS", "可選技師已變更，請重新開啟會員資料並選擇。");
+        }
+      }
       await verifyPhoneOtp(phone, asText(body.otpCode, 20));
     }
     const updated = await supabase.rpc("member_save_confirmed_profile", {

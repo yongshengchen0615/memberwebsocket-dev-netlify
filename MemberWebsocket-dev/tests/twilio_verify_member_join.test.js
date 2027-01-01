@@ -57,6 +57,7 @@ function harness(options = {}) {
         return Promise.resolve({ data: { ...member }, error: null });
       }
       if (name === 'member_save_confirmed_profile') {
+        if (options.staleSelection) return Promise.resolve({data:null,error:{message:'INVALID_PROFILE_FIELDS'}});
         const fields = args.p_fields || {};
         if (args.p_expected_updated_at !== member.updated_at) return Promise.resolve({ data: null, error: { message: 'PROFILE_CONFLICT' } });
         const changes = Object.entries(fields).filter(([field, value]) => String(member[field] || '') !== String(value || ''));
@@ -785,4 +786,46 @@ test('AC518: consent, OTP and existing profile edit use the verified actor and s
   const legacy=await missing.call('user.member.bootstrap',{view:'first-screen'});
   assert.equal(legacy.status,200);
   assert.equal(legacy.body.data.technicianChoices,undefined);
+});
+
+test('AC518: a changed phone checks current preferences before OTP and SQL still decides the final write',async()=>{
+  const id='10000000-0000-4000-8000-000000000010',other='10000000-0000-4000-8000-000000000037';
+  const selection={phone:'+886912345677',otpCode:'123456',reason:'更新電話與技師偏好'};
+  const make=(choices,staleSelection=false)=>{
+    const calls=[];
+    const h=harness({choices,staleSelection,onRpc:(name,args)=>calls.push({name,args})});
+    Object.assign(h.member,{...join,membership_status:'active',joined_at:'2020-01-01T00:00:00Z',preferred_technician_ids:[other]});
+    return {...h,calls};
+  };
+  for(const [choices,ids,status] of [
+    [{data:[]},[id],400],
+    [{data:[{technicianId:other}]},[other,id],400],
+    [{data:[]},[],400],
+    [{error:{code:'PGRST202'}},[id],503],
+  ]){
+    const h=make(choices,true);
+    const response=await h.call('user.member.profile.save',{...selection,preferredTechnicianIds:ids});
+    assert.equal(response.status,status);
+    assert.equal(h.requests.length,0,'the SMS verification code must remain unused');
+    assert.equal(h.member.phone,join.phone);
+    assert.equal(h.calls.find(c=>c.name==='member_technician_choices').args.p_actor,h.member.line_user_id);
+    assert.equal(h.calls.some(c=>c.name==='member_save_confirmed_profile'),false);
+  }
+  for(const ids of [undefined,[],[id]]){
+    const h=make({data:[{technicianId:id}]});
+    const response=await h.call('user.member.profile.save',{...selection,...(ids?{preferredTechnicianIds:ids}:{})});
+    assert.equal(response.status,200);
+    assert.equal(h.requests.filter(x=>x.address.endsWith('/VerificationCheck')).length,1);
+    assert.equal(h.calls.filter(c=>c.name==='member_technician_choices').length,ids?1:0);
+    assert.equal(h.calls.filter(c=>c.name==='member_save_confirmed_profile').length,1);
+  }
+  const raced=make({data:[{technicianId:id}]},true);
+  const response=await raced.call('user.member.profile.save',{...selection,preferredTechnicianIds:[id]});
+  assert.equal(response.body.error.code,'INVALID_PROFILE_FIELDS');
+  assert.equal(raced.requests.length,1,'a change after OTP must still be rejected in SQL');
+  assert.equal(raced.member.phone,join.phone);
+  const joinCalls=[];
+  const joining=harness({choices:{data:[]},onRpc:name=>joinCalls.push(name)});
+  assert.equal((await joining.call('user.member.profile.save',{...join,otpCode:'123456',preferredTechnicianIds:[id]})).status,200);
+  assert.equal(joinCalls.includes('member_technician_choices'),false);
 });
