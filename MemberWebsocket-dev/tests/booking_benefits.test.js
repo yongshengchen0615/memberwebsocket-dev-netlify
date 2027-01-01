@@ -108,8 +108,8 @@ test('partial booking service selection keeps the concrete item label', async ()
       required_service_ids: ['service-body-60'],
     }],
     booking_services: [
-      { id: 'service-body-60', title: '身體60', service_type: '身體' },
-      { id: 'service-body-120', title: '身體120', service_type: '身體' },
+      { id: 'service-body-60', title: '身體60', is_active:true, service_type: '身體' },
+      { id: 'service-body-120', title: '身體120', is_active:true, service_type: '身體' },
     ],
   }), member, 'silver', today);
   const point = result.items.find(item => item.kind === 'points');
@@ -117,7 +117,7 @@ test('partial booking service selection keeps the concrete item label', async ()
   assert.deepEqual(point.requiredServiceIds, ['service-body-60']);
   assert.deepEqual(point.requiredServiceTitles, ['身體60']);
   assert.equal(point.requiredServiceRequirementLabel, '需預約「身體60」項目');
-  assert.match(point.conditionLabel, /預約項目限制：需預約「身體60」項目/);
+  assert.match(point.conditionLabel, /^預約：身體60 · 本卡可用/);
 });
 
 test('selecting every item in a service type displays the service type label', async () => {
@@ -131,10 +131,10 @@ test('selecting every item in a service type displays the service type label', a
       required_service_ids: ['service-body-60', 'service-body-120'],
     }],
     booking_services: [
-      { id: 'service-body-60', title: '身體60', service_type: '身體' },
-      { id: 'service-body-120', title: '身體120', service_type: '身體' },
-      { id: 'service-foot-60', title: '腳底60', service_type: '腳底' },
-      { id: 'service-foot-120', title: '腳底120', service_type: '腳底' },
+      { id: 'service-body-60', title: '身體60', is_active:true, service_type: '身體' },
+      { id: 'service-body-120', title: '身體120', is_active:true, service_type: '身體' },
+      { id: 'service-foot-60', title: '腳底60', is_active:true, service_type: '腳底' },
+      { id: 'service-foot-120', title: '腳底120', is_active:true, service_type: '腳底' },
     ],
   }), member, 'silver', today);
   const point = result.items.find(item => item.kind === 'points');
@@ -142,7 +142,7 @@ test('selecting every item in a service type displays the service type label', a
   assert.deepEqual(point.requiredServiceIds, ['service-body-60', 'service-body-120']);
   assert.deepEqual(point.requiredServiceTitles, ['身體60', '身體120']);
   assert.equal(point.requiredServiceRequirementLabel, '需預約「身體」項目類型');
-  assert.match(point.conditionLabel, /預約項目限制：需預約「身體」項目類型/);
+  assert.match(point.conditionLabel, /^預約：身體 · 本卡可用/);
   assert.doesNotMatch(point.conditionLabel, /身體60、身體120/);
 });
 
@@ -158,8 +158,8 @@ test('all-mode requires every selected service and labels a full service type ac
       required_service_match_mode: 'all',
     }],
     booking_services: [
-      { id: 'service-body-60', title: '身體60', service_type: '身體' },
-      { id: 'service-body-120', title: '身體120', service_type: '身體' },
+      { id: 'service-body-60', title: '身體60', is_active:true, service_type: '身體' },
+      { id: 'service-body-120', title: '身體120', is_active:true, service_type: '身體' },
     ],
   }), member, 'silver', today);
   const point = result.items.find(item => item.kind === 'points');
@@ -331,9 +331,9 @@ test('AC-SERVICE-GROUP-UI-001: both point and event offers query the actual book
   const groups = [['service-a', 'service-b'], ['service-a', 'service-c']];
   const source = database({
     booking_services: [
-      { id: 'service-a', title: 'A 項目', service_type: '組合' },
-      { id: 'service-b', title: 'B 項目', service_type: '組合' },
-      { id: 'service-c', title: 'C 項目', service_type: '組合' },
+      { id: 'service-a', title: 'A 項目', is_active:true, service_type: '組合' },
+      { id: 'service-b', title: 'B 項目', is_active:true, service_type: '組合' },
+      { id: 'service-c', title: 'C 項目', is_active:true, service_type: '組合' },
     ],
     point_card_rewards: [{ id: 'reward', point_card_id: 'card', ticket_template_id: 'template', threshold_stamps: 5,
       required_service_ids: [], required_service_match_mode: 'any', required_service_groups: groups }],
@@ -485,11 +485,11 @@ test('AC448-CATALOG-01: alternatives compact only complete categories within eac
   const rule = {required_service_groups:groups,required_service_match_mode:'groups'};
   const db = database({
     booking_services: [
-      {id:'press60',title:'指壓 60 分',service_type:'指壓'},
-      {id:'press90',title:'指壓 90 分',service_type:'指壓'},
+      {id:'press60',title:'指壓 60 分',is_active:true, service_type:'指壓'},
+      {id:'press90',title:'指壓 90 分',is_active:true, service_type:'指壓'},
       {id:'retired',title:'指壓 120 分',service_type:'指壓',deleted_at:today},
-      {id:'foot40',title:'腳底 40 分',service_type:'腳底'},
-      {id:'foot60',title:'腳底 60 分',service_type:'腳底'},
+      {id:'foot40',title:'腳底 40 分',is_active:true, service_type:'腳底'},
+      {id:'foot60',title:'腳底 60 分',is_active:true, service_type:'腳底'},
     ],
     point_card_rewards: [{id:'reward',point_card_id:'card',ticket_template_id:'template',threshold_stamps:5,...rule}],
     event_tickets: [{id:'event',event_ticket_id:'EVENT',title:'組合活動券',status:'active',allowed_tier_keys:['silver'],...rule}],
@@ -509,9 +509,9 @@ test('AC448-CATALOG-01: alternatives compact only complete categories within eac
 test('AC448-CATALOG-02: a truncated catalogue is not a whole type and orphaned IDs never become labels', async () => {
   const {loadBookingBenefits} = await modulePromise;
   const services = [
-    {id:'private-A',title:'腳底 40 分',service_type:'腳底'},
-    {id:'private-B',title:'腳底 60 分',service_type:'腳底'},
-    {id:'private-C',title:'腳底 90 分',service_type:'腳底'},
+    {id:'private-A',title:'腳底 40 分',is_active:true, service_type:'腳底'},
+    {id:'private-B',title:'腳底 60 分',is_active:true, service_type:'腳底'},
+    {id:'private-C',title:'腳底 90 分',is_active:true, service_type:'腳底'},
   ];
   const db = database({
     booking_services:services, servicePageSize:2,
@@ -529,7 +529,7 @@ test('AC448-CATALOG-03: blank titles, inactive siblings and higher-tier previews
   const {loadBookingBenefits} = await modulePromise;
   const db = database({
     booking_services:[
-      {id:'private-A',title:'腳底 40 分',service_type:'腳底'},
+      {id:'private-A',title:'腳底 40 分',is_active:true, service_type:'腳底'},
       {id:'private-B',title:'  ',service_type:'腳底',is_active:false},
     ],
     point_card_rewards:[{id:'reward',point_card_id:'card',ticket_template_id:'template',threshold_stamps:5,required_service_ids:['private-A']}],
@@ -548,7 +548,7 @@ test('AC448-CALENDAR-01: a higher-tier title preview omits service, amount and p
   const { loadBookingBenefits } = await modulePromise;
   const db = database({
     point_tickets:[], event_tickets:[],
-    booking_services:[{id:'private-service',title:'足部 60 分',service_type:'足部'}],
+    booking_services:[{id:'private-service',title:'足部 60 分',is_active:true, service_type:'足部'}],
     calendar_items:[{
       calendar_item_id:'CAL', title:'金級活動', description:'合格會員說明',
       status:'active', item_type:'event', starts_on:today, ends_on:today,

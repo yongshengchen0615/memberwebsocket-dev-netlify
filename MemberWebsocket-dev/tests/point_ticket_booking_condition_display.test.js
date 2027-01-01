@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {compactBookingConditionNames}=require('../supabase/functions/_shared/booking-condition-category-labels.mjs');
+const {compactBookingConditionNames, completePointServiceTypes}=require('../supabase/functions/_shared/booking-condition-category-labels.mjs');
 const { stripTypeScriptTypes } = require('node:module');
 
 const root = path.resolve(__dirname, '..');
@@ -28,6 +28,11 @@ test('AC-001: point-card bootstrap resolves reward-specific service restrictions
   const label = fromSource(api, 'function ticketRequiredServiceLabel(', '\nfunction ticketBookingAmountLabel(', { Map, Set, compactBookingConditionNames });
   const names = new Map([['massage', '身體按摩 60 分鐘'], ['foot', '足部保養 30 分鐘']]);
   assert.equal(label({required_service_ids: []}, names), '');
+  const full = new Map([['調理',['massage','foot']]]);
+  assert.equal(label({required_service_ids:['massage','foot']},names,full,true),'調理');
+  assert.equal(label({required_service_ids:['massage']},names,full,true),'身體按摩 60 分鐘');
+  assert.equal(label({required_service_ids:['massage','foot'],required_service_match_mode:'all'},names,full,true),'需預約「調理」類型的所有項目');
+  assert.equal(label({required_service_groups:[['massage'],['foot']]},names,full,true),'需預約「身體按摩 60 分鐘」或「足部保養 30 分鐘」其中一組的所有項目');
   assert.equal(label({required_service_ids: ['massage']}, names), '需預約「身體按摩 60 分鐘」項目');
   assert.equal(label({required_service_ids: ['massage', 'foot'],required_service_match_mode:'all'}, names),
     '需預約所有指定項目：「身體按摩 60 分鐘、足部保養 30 分鐘」');
@@ -66,11 +71,11 @@ test('AC-003: only restricted ticket cards render accessible plain-text booking 
   const element = createElement({requiredServiceRequirementLabel:' 需預約「身體按摩 60 分鐘」項目 '});
   assert.equal(element.tag, 'p');
   assert.equal(element.className, 'member-ticket-booking-requirement');
-  assert.equal(element.textContent, '預約使用條件：需預約「身體按摩 60 分鐘」項目');
+  assert.equal(element.textContent, '預約：需預約「身體按摩 60 分鐘」項目');
   assert.equal(createElement({requiredServiceRequirementLabel:''}), null);
   assert.equal(createElement({}), null);
   const injection = createElement({requiredServiceRequirementLabel:'<script>alert(1)</script>'});
-  assert.equal(injection.textContent, '預約使用條件：<script>alert(1)</script>');
+  assert.equal(injection.textContent, '預約：<script>alert(1)</script>');
   assert.match(overview, /if \(bookingRequirement\) item\.append\(bookingRequirement\)/);
 });
 
@@ -81,4 +86,27 @@ test('AC-004: scoped styling and versioned assets preserve member page display o
   assert.match(css, /overflow-wrap:anywhere/);
   assert.match(html, /pointcard-ticket-overview\.js\?v=[^"]*booking-conditions-20261126-1/);
   assert.match(html, /pointcard-ticket-overview\.css\?v=[^"]*booking-conditions-20261126-1/);
+});
+
+test('AC514: point rewards abbreviate only complete, unambiguous tenant types by ID', () => {
+  const rows = [
+    {id:'f4',title:'腳底 40 分',service_type:'腳底',is_active:true},
+    {id:'f6',title:'腳底 60 分',service_type:'腳底',is_active:true},
+    {id:'f8',title:'特別療程',service_type:'腳底',is_active:true},
+    {id:'n',title:'腳底保養',service_type:'修腳',is_active:true},
+  ];
+  const names = new Map(rows.map(r => [r.id,r.title]));
+  const describe = (ids, data=rows, count=data.length) => compactBookingConditionNames(
+    ids,names,completePointServiceTypes(data,count),'summary').labels;
+  assert.deepEqual(describe(['f4','f6','f8','f4']),['腳底']);
+  assert.deepEqual(describe(['f4','f6','n']),['腳底 40 分','腳底 60 分','修腳']);
+  assert.deepEqual(describe(['n','f6','f8','f4']),['修腳','腳底']);
+  assert.deepEqual(describe(['f4','f6'],rows.slice(0,2),3),['腳底 40 分','腳底 60 分']);
+  assert.deepEqual(describe(['f4','f6','f8'],[...rows,{...rows[2],id:'new'}]),['腳底 40 分','腳底 60 分','特別療程']);
+  for(const patch of [{is_active:false},{service_type:''},{title:''},{id:'f4'}]) {
+    const data=rows.map((r,i)=>i===2?{...r,...patch}:r);
+    assert.deepEqual(describe(['f4','f6','f8'],data),['腳底 40 分','腳底 60 分','特別療程']);
+  }
+  assert.deepEqual(describe(['unknown']),['已停用項目']);
+  assert.deepEqual(describe([]),[]);
 });

@@ -29,12 +29,12 @@
   <script src="../booking/contact-phone.js?v=tw-phone-display-20261210-1" defer></script>
   <script src="./profile-extension.js?v=member-phone-otp-change-20261104-1&loading=20261123-1&otp-cooldown=20261130-1&amp;tw-phone-display=20261210-1&amp;sms-regions=20261225-1&amp;birthday=20261229-1&amp;member-regions=20261230-2" defer></script>
   <script src="./profile-birthday-edit.js?v=async-architecture-20260921-1&amp;birthday=20261229-1" defer></script>
-  <script src="./profile-unified-edit.js?v=member-profile-14day-native-tour-20261226&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;member-regions=20261230-4" defer></script>
-  <script src="./membership-progress.js?v=member-tier-style-20260908" defer></script>
+  <script src="./profile-unified-edit.js?v=member-profile-14day-native-tour-20261226&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;member-regions=20261230-4&amp;copy514=20261230-1" defer></script>
+  <script src="./membership-progress.js?v=member-tier-style-20260908&amp;copy514=20261230-1" defer></script>
   <script src="./monthly-tier-benefits.js?v=20261129-current-tier-heading-1&tier-ticket-categories=20261210-1&friend-booking-bonus=20261210-1&amp;tier-bonus-explanation=20261213-1&amp;companion-booking=20261224-1&amp;exclusive-labels=20261226-1&amp;daily-ticket-cap=20261226-1&amp;friend-both=20261228-1&amp;tier-exit-refresh=20261227-2&amp;member-perks-title=20261230-1&amp;tier-examples=20270101-2" defer></script>
   <script src="./app.js?v=twilio-join-20261104-integrated-1-qr-only-20261117-1&brand=20261122-1&loading=20261123-1&otp-cooldown=20261130-1&first-render=20261203-1&member-startup=20261203-1&join-return=20261215-1&amp;tw-phone-display=20261210-1&amp;tour-entry=20261224-1&amp;tour-realtime=20261224-2&amp;join-validation=20261225-1&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;join-error-cleanup=20261229-1&amp;member-regions=20261230-2&amp;member-identity=20261230-1&amp;membership-restore=20261230-1&amp;terms-regions=20261230-1&amp;practice-spotlight=20261230-1" defer></script>
-  <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1&amp;friend-auto-reward=20261210-1&amp;friend-center-ux=20261211-1&amp;tour-review=20261227-1&amp;booking-tone=20261227-1&amp;booking-status=20261230-1" defer></script>
-  <script src="./member-friends.js?v=member-friends-native-tour-20261226&amp;native-entry=20261226-2&amp;friend451=20261229-1" defer></script>
+  <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1&amp;friend-auto-reward=20261210-1&amp;friend-center-ux=20261211-1&amp;tour-review=20261227-1&amp;booking-tone=20261227-1&amp;booking-status=20261230-1&amp;copy514=20261230-1" defer></script>
+  <script src="./member-friends.js?v=member-friends-native-tour-20261226&amp;native-entry=20261226-2&amp;friend451=20261229-1&amp;copy514=20261230-1" defer></script>
   <link rel="stylesheet" href="../responsive.css?v=20260914-line-form-1">
   <script src="../dialog-accessibility.js?v=20261228-1" defer></script>
   <link rel="stylesheet" href="../theme.css?v=m3-ui-20261001-booking-topbar-parity-3-ui-20261007-1&amp;theme-contrast=20261225-1&amp;profile-field-outline=20261225-1&amp;booking-tone=20261228-1&amp;booking-status=20261230-1">
@@ -59,7 +59,6 @@
 
     <section id="errorView" class="state-view hidden" role="alert">
       <div class="error-mark" aria-hidden="true">!</div>
-      <p class="kicker">Unable to continue</p>
       <h1 id="errorTitle">會員卡暫時無法載入</h1>
       <p id="errorMessage"></p>
       <button id="retryButton" class="button button-dark" type="button">重新整理</button>
@@ -67,9 +66,7 @@
 
     <section id="profileSetupView" class="state-view hidden" aria-labelledby="profileSetupTitle">
       <div class="loader-mark" aria-hidden="true">1</div>
-      <p class="kicker">Join membership</p>
       <h1 id="profileSetupTitle">加入會員</h1>
-      <p>請填寫姓氏、稱謂與電話完成加入會員，之後即可使用會員卡、集點卡、票卷與日曆。</p>
       <button type="button" data-user-tour-open class="text-button" aria-haspopup="dialog" aria-controls="memberTourDialog">使用教學</button>
       <form id="profileForm" class="profile-form" novalidate>
         <div class="profile-field">
@@ -119,7 +116,7 @@
             <label for="profilePhoneCode">簡訊驗證碼
               <input id="profilePhoneCode" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="請輸入 6 位數驗證碼">
             </label>
-            <small id="profilePhoneVerificationMessage" class="profile-field-help" role="status" aria-live="polite">輸入手機後點選「發送簡訊驗證碼」，收到後輸入驗證碼，入會時會完成認證。</small>
+            <small id="profilePhoneVerificationMessage" class="profile-field-help" role="status" aria-live="polite">入會時會以簡訊驗證手機號碼。</small>
           </div>
         </div>
         <section class="terms-box" aria-labelledby="joinTermsHeading">
@@ -135,7 +132,6 @@
         <div class="profile-date-modal-card">
           <div class="date-picker-heading">
             <div>
-              <p class="kicker">Birthday</p>
               <h2 id="profileBirthdayPickerTitle">選擇生日</h2>
             </div>
             <button id="closeProfileBirthdayPicker" class="date-picker-close" type="button" aria-label="關閉生日選擇視窗">×</button>
@@ -155,7 +151,6 @@
     </section>
 
     <section id="termsRenewView" class="state-view hidden" aria-labelledby="termsRenewHeading">
-      <p class="kicker">Membership terms</p>
       <h1 id="termsRenewHeading">請確認新版會員條款</h1>
       <p>管理員已更新條款。請閱讀目前版本並同意後繼續使用會員服務。</p>
       <button type="button" data-user-tour-open class="text-button" aria-haspopup="dialog" aria-controls="memberTourDialog">使用教學</button>
@@ -201,7 +196,7 @@
       </section>
 
       <section id="membershipProgress" class="membership-progress" aria-labelledby="membershipProgressTitle" aria-live="polite">
-        <div><p class="membership-progress-kicker">Membership progress</p><h2 id="membershipProgressTitle">會員階級</h2><p data-membership-current-tier class="membership-progress-current">目前會員階級：載入中</p></div>
+        <div><h2 id="membershipProgressTitle">會員階級</h2><p data-membership-current-tier class="membership-progress-current">目前會員階級：載入中</p></div>
         <p data-membership-summary class="membership-progress-summary">累積 0 分鐘・下一階段資料載入中</p>
         <p data-membership-remaining class="membership-progress-remaining">正在計算升等進度</p>
         <div data-membership-progress-track class="membership-progress-track" role="progressbar" aria-label="會員階級進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span data-membership-progress-bar></span></div>
@@ -231,9 +226,8 @@
 
       <section class="profile-details" aria-labelledby="profileDetailsTitle">
         <div>
-          <p class="kicker">Personal profile</p>
           <h2 id="profileDetailsTitle">個人資料</h2>
-          <p>姓氏、性別、生日、電話可一次修改。每次確認後須間隔 14 天，再次修改需填寫原因。</p>
+          <p>每次修改須間隔 14 天，再次修改需填寫原因。</p>
           <div class="profile-confirmation-actions">
             <button id="editAllProfileButton" class="button button-dark" type="button" aria-haspopup="dialog" aria-controls="allProfileEditModal" disabled>一次修改會員資料</button>
             <small id="profileEditLockStatus" class="profile-confirmation-status" role="status" aria-live="polite">正在確認可修改時間…</small>
@@ -270,7 +264,6 @@
         <section class="profile-edit-modal-card" tabindex="-1">
           <div class="profile-edit-modal-heading">
             <div>
-              <p class="kicker">Booking name</p>
               <h2 id="honorificEditTitle">修改稱呼</h2>
               <p>姓氏與稱謂會一起用於預約，例如「陳先生」。</p>
             </div>
@@ -300,7 +293,6 @@
         <section class="profile-edit-modal-card" tabindex="-1">
           <div class="profile-edit-modal-heading">
             <div>
-              <p class="kicker">Birthday</p>
               <h2 id="birthdayEditTitle">修改生日</h2>
               <p>生日選填。填寫月、日後，才可參加壽星活動或享生日優惠。</p>
             </div>
@@ -323,7 +315,6 @@
         <section class="profile-edit-modal-card" tabindex="-1">
           <div class="profile-edit-modal-heading">
             <div>
-              <p class="kicker">Contact phone</p>
               <h2 id="phoneEditTitle">修改電話</h2>
               <p>此電話會作為會員聯絡與預約資料。</p>
             </div>
@@ -366,9 +357,8 @@
         <section class="profile-edit-modal-card profile-unified-card" tabindex="-1">
           <div class="profile-edit-modal-heading">
             <div>
-              <p class="kicker">Member profile</p>
               <h2 id="allProfileEditTitle">確認修改會員資料</h2>
-              <p id="allProfileEditHelp">四項資料可一次修改；確認儲存後 14 天內都不能再次修改。</p>
+              <p id="allProfileEditHelp">儲存後 14 天內無法再次修改。</p>
             </div>
             <button id="closeAllProfileEditButton" class="profile-edit-modal-close" type="button" aria-label="關閉會員資料修改">×</button>
           </div>

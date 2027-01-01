@@ -26,7 +26,7 @@
       card.className = 'member-activity-card';
       card.append(el('h3',item.title),el('p',[...periods].join('、')));
       if (item.locked || item.tierEligible === false) {
-        card.append(el('strong',item.lockReason || '尚未符合會員階級'));
+        card.append(el('strong',item.lockReason || '目前尚未開放使用'));
       } else {
         if (item.description) card.append(el('p',item.description));
         for (const label of item.usageConditionLabels || []) card.append(el('p',label));

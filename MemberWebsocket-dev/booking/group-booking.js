@@ -1290,9 +1290,6 @@
     picker.className = 'service-picker-fieldset';
     const pickerLegend = document.createElement('legend');
     pickerLegend.textContent = '可選預約項目';
-    const pickerHint = document.createElement('p');
-    pickerHint.className = 'slot-hint';
-    pickerHint.textContent = '依項目類型瀏覽，找到服務後按「增加」；手機可先點選類型展開。';
     const choices = document.createElement('div');
     choices.className = 'service-picker';
 
@@ -1321,15 +1318,12 @@
     pickerEmptyText.textContent = technician && state.services.length
       ? '此技師目前沒有可預約的項目' : '目前沒有開放的預約項目';
     pickerEmpty.appendChild(pickerEmptyText);
-    picker.append(pickerLegend, pickerHint, choices, pickerEmpty);
+    picker.append(pickerLegend, choices, pickerEmpty);
 
     const selectedFieldset = document.createElement('fieldset');
     selectedFieldset.className = 'selected-service-fieldset';
     const selectedLegend = document.createElement('legend');
     selectedLegend.textContent = '目前選擇';
-    const selectedHint = document.createElement('p');
-    selectedHint.className = 'slot-hint';
-    selectedHint.textContent = '相同類型會集中顯示；每一筆選擇都可單獨移除。';
     const selectedList = document.createElement('div');
     selectedList.className = 'selected-service-list';
 
@@ -1356,7 +1350,7 @@
     const selectedEmptyHint = document.createElement('span');
     selectedEmptyHint.textContent = '請從上方可選項目加入。';
     selectedEmpty.append(selectedEmptyTitle, selectedEmptyHint);
-    selectedFieldset.append(selectedLegend, selectedHint, selectedList, selectedEmpty);
+    selectedFieldset.append(selectedLegend, selectedList, selectedEmpty);
 
     fragment.append(picker, selectedFieldset);
     return fragment;
@@ -1625,7 +1619,7 @@
     }
     const missingGender = missingGenderEligibilityHint();
     if (missingGender) return missingGender;
-    if (incompatibleFixedPrimaryItem(state.primaryItems)) return '本人有不符合活動專屬技師資格的服務，請重新選擇。';
+    if (incompatibleFixedPrimaryItem(state.primaryItems)) return '這項服務與目前選擇的活動專屬技師不適用，請改選其他服務項目。';
     if (state.requirePrimaryTechnician && multiplePrimary()) {
       if (!hasSelectableTechnician(0) && !hasChosenPrimary()) return '目前沒有符合本次條件的活動專屬技師。';
       if (!hasChosenPrimary()) return '請先選擇活動專屬技師，再查看可預約時間。';
@@ -1661,7 +1655,7 @@
     ensureParticipantCount(false);
     syncSelfParticipantGender();
     if (incompatibleFixedPrimaryItem(state.primaryItems)) {
-      if (strict) throw clientError('BOOKING_TECHNICIAN_UNAVAILABLE','本人有不符合活動專屬技師資格的服務，請重新選擇。');
+      if (strict) throw clientError('BOOKING_TECHNICIAN_UNAVAILABLE','這項服務與目前選擇的活動專屬技師不適用，請改選其他服務項目。');
       return null;
     }
     if (state.requirePrimaryTechnician && (multiplePrimary()? !hasChosenPrimary() : (!state.primaryTechnicianId || state.participantTechnicians[0] !== state.primaryTechnicianId))) {
@@ -1906,7 +1900,8 @@
     box.appendChild(heading);
 
     const bookingDate = String(document.getElementById('bookingDate')?.value || '');
-    const selectedSlot = String(document.querySelector('#slotGrid .slot-button.selected')?.textContent || '').trim();
+    const selectedButton = document.querySelector('#slotGrid .slot-button.selected');
+    const selectedSlot = selectedButton?.dataset.confirmTime || selectedButton?.textContent?.trim() || '';
     if (bookingDate || selectedSlot) {
       const time = document.createElement('p');
       time.className = 'booking-confirm-time';

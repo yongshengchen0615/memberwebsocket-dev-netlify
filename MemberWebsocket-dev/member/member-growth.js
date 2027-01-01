@@ -170,13 +170,10 @@
     const heading = document.createElement('div');
     heading.className = 'member-referral-heading';
     const headingCopy = document.createElement('div');
-    const kicker = document.createElement('p');
-    kicker.className = 'kicker';
-    kicker.textContent = 'Referral rewards';
     const title = document.createElement('h2');
     title.id = 'memberReferralTitle';
     title.textContent = '邀請優惠';
-    headingCopy.append(kicker, title);
+    headingCopy.append(title);
     const close = document.createElement('button');
     close.id = 'closeMemberReferral';
     close.type = 'button';
@@ -188,7 +185,7 @@
     const description = document.createElement('p');
     description.id = 'memberReferralDescription';
     description.className = 'member-referral-description';
-    description.textContent = '輸入被邀請者的會員編號，確認後領取優惠票券。';
+    description.textContent = '確認被邀請者的會員編號，符合條件即可領取優惠。';
 
     const bind = document.createElement('form');
     bind.id = 'memberReferralForm';
@@ -331,7 +328,10 @@
         if (current !== state.generation) return;
         submit.disabled = false;
         submit.textContent = '確認邀請並領取票券';
-        showReferralStatus(error?.code === 'REFERRAL_REWARD_UNAVAILABLE' ? '管理員尚未設定好友邀請票券。' : (error?.message || '邀請優惠暫時無法完成，請稍後再試。'), true);
+        const hint = error?.code === 'REFERRAL_REWARD_UNAVAILABLE' ? '好友邀請票券目前尚未開放。'
+          : error?.code === 'REFERRAL_REWARD_NOT_ELIGIBLE' ? '這項好友邀請優惠目前未開放給邀請人的會員等級。'
+          : error?.message || '暫時無法確認邀請結果，請先重新整理查看領取紀錄。';
+        showReferralStatus(hint, true);
       } finally {
         finishFeedback?.();
         if (current === state.generation) {

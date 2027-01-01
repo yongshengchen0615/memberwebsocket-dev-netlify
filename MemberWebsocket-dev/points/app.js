@@ -227,7 +227,7 @@
       showError(error);
       return;
     }
-    setInlineStatus('更新失敗，畫面保留上次資料。請按「更新」重試；票券狀態以使用時驗證為準。', true);
+    setInlineStatus('暫時無法更新，畫面保留上次資料。請稍後再試，票券狀態以使用時驗證為準。', true);
   }
 
   function renderCards() {

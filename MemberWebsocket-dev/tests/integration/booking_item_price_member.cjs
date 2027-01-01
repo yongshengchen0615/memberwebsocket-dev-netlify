@@ -24,10 +24,12 @@ test('AC-006: a price changed after confirmation was opened preserves the draft 
   for(let i=0;i<30&&!w.document.getElementById('bookingList')?.textContent.includes('修改預約');i++)await pause();
   click('修改預約');for(let i=0;i<20&&!w.document.querySelector('#slotGrid .slot-button');i++)await pause();
   const reminder=w.document.getElementById('bookingReminderLeadHours');
-  click('10:00–11:10');
+  assert.equal(w.document.querySelector('#slotGrid .slot-button').dataset.confirmTime,'10:00–11:10');
+  click('10:00');
   assert.equal(reminder.options.length,25);
   reminder.value='2';reminder.dispatchEvent(new w.Event('change',{bubbles:true}));
   w.document.getElementById('bookingForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  assert.match(w.document.querySelector('#bookingConfirmSummary .booking-confirm-time').textContent,/10:00–2099-01-01 11:10/);
   assert.match(w.document.getElementById('bookingConfirmSummary').textContent,/500/);
   data.services[0].priceAmount=800;data.services[0].priceVersion=v2;
   click('下一步：選擇優惠');assert.equal(w.document.getElementById('bookingBenefitModal').classList.contains('hidden'),false);click('不使用優惠送出預約');for(let i=0;i<30&&!w.document.getElementById('bookingConfirmMessage').textContent.includes('價格已更新');i++)await pause();
@@ -36,11 +38,13 @@ test('AC-006: a price changed after confirmation was opened preserves the draft 
   assert.equal(w.document.getElementById('bookingConfirmModal').classList.contains('hidden'),true,'refresh preserves the existing requirement to reselect a fresh available slot');
   assert.equal(reminder.closest('.booking-reminder-clock').hidden,true,'a stale slot must not leave a one-choice reminder menu');
   assert.match(w.document.getElementById('bookingReminderUnavailable').textContent,/選擇預約時段/);
-  click('10:00–11:10');
+  assert.equal(w.document.querySelector('#slotGrid .slot-button').dataset.confirmTime,'10:00–11:10');
+  click('10:00');
   assert.equal(reminder.closest('.booking-reminder-clock').hidden,false);
   assert.equal(reminder.options.length,25);
   assert.equal(reminder.value,'2','restore an explicitly selected, still valid reminder');
   w.document.getElementById('bookingForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  assert.match(w.document.querySelector('#bookingConfirmSummary .booking-confirm-time').textContent,/10:00–2099-01-01 11:10/);
   assert.match(w.document.getElementById('bookingConfirmSummary').textContent,/800/);
   click('下一步：選擇優惠');assert.equal(w.document.getElementById('bookingBenefitModal').classList.contains('hidden'),false);click('不使用優惠送出預約');for(let i=0;i<30&&writes.length<2;i++)await pause();
   assert.equal(writes[1].reminderLeadHours,2);

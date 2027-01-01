@@ -55,7 +55,8 @@ for(const width of [320,390,768,844,1280])for(const theme of ['light','dark'])te
   await expect(page.locator('[data-member-monthly-tier-widget]')).toBeVisible();
   await expect(page.locator('[data-member-monthly-tier-widget] summary')).toContainText('本月階級優惠');
   if(surface==='member'){
-   const tierContrast=await page.locator('#membershipProgress .membership-progress-kicker').evaluate(el=>{
+   await expect(page.locator('#membershipProgress .membership-progress-kicker')).toHaveCount(0);
+   const tierContrast=await page.locator('#membershipProgressTitle').evaluate(el=>{
     const card=el.closest('.membership-progress');
     const lum=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
     const fg=lum(getComputedStyle(el).color),bg=lum(getComputedStyle(card).backgroundColor);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);

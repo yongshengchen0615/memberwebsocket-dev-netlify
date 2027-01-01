@@ -56,6 +56,7 @@ for(const width of [320,390])test('friend center opens without raising the mobil
  if(process.env.FRIEND_UI_CAPTURE==='1')await page.screenshot({path:info.outputPath('friend-center-'+width+'-large.png')});
  await expect(dialog.getByRole('heading',{name:'好友中心',exact:true})).toBeFocused();
  await expect(dialog.getByRole('listitem').first()).toContainText('收到好友邀請');
+ await expect(dialog.getByRole('listitem').first().getByRole('button',{name:'暫不接受',exact:true})).toHaveAttribute('data-operation','remove');
  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  await page.keyboard.press('Escape');
  await expect(dialog).toBeHidden();

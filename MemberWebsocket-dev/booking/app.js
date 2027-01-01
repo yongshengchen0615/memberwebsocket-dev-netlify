@@ -397,7 +397,7 @@
     pending: '等待管理端確認',
     confirmed: '已確認',
     completed: '服務已完成',
-    rejected: '未通過',
+    rejected: '未能安排',
     cancelled: '已取消',
     no_show: '爽約',
   };
@@ -858,8 +858,8 @@
       return;
     }
     const notice=document.createElement('section');notice.id='bookingRestrictionNotice';notice.className='booking-restriction-notice';notice.setAttribute('role','status');
-    const title=document.createElement('h3');title.textContent='因爽約次數已達限制，暫時無法線上預約';title.tabIndex=-1;
-    const text=document.createElement('p');text.textContent='到期時間：'+new Date(r.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'。既有預約與會員權益仍可查詢。';notice.append(title,text);
+    const title=document.createElement('h3');title.textContent='目前暫停線上預約';title.tabIndex=-1;
+    const text=document.createElement('p');text.textContent='爽約次數已達限制。到期時間：'+new Date(r.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'，屆時將恢復線上預約。既有預約與會員權益仍可查詢。';notice.append(title,text);
     const anchor=document.getElementById('bookingNotice');
     if(anchor)anchor.before(notice);else els.bookingForm.before(notice);
     if(!wasRestricted)window.dispatchEvent(new CustomEvent('booking:restriction-changed',{detail:{restricted:true,editing:Boolean(state.editing)}}));
@@ -1414,7 +1414,8 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'slot-button';
-        button.textContent = `${slot.startAt?.slice(0, 10) !== bookingDate ? '隔日 ' : ''}${slot.startTime}–${slot.endTime}${slot.endAt?.slice(0, 10) !== bookingDate ? '（隔日結束）' : ''}`;
+        button.textContent = `${slot.startAt && slot.startAt.slice(0, 10) > bookingDate ? '隔日 ' : ''}${slot.startTime}`;
+        button.setAttribute('data-confirm-time', `${button.textContent}–${slot.endTime}${slot.endAt && slot.endAt.slice(0, 10) > bookingDate ? '（隔日結束）' : ''}`);
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => {
           if (!current()) return;
@@ -2037,7 +2038,7 @@
         showConfirmMessage('價格已更新，請返回確認最新項目與總價後再送出。', 'error');
         return;
       }
-      showConfirmMessage(error?.message || '預約送出失敗，請返回重新選擇時間。', 'error');
+      showConfirmMessage(error?.message || '暫時無法確認預約結果。請先重新整理查看預約，避免重複送出。', 'error');
       if (error?.code === 'BOOKING_SLOT_TAKEN') {
         await loadSlots();
         showConfirmMessage(modifying ? '服務總時長會影響後面預約，請修改為不會影響後面預約的時間。' : '這段時間剛被其他會員預約，請返回選擇其他時間。', 'error');
@@ -2256,7 +2257,7 @@
         if (description) {
           const disclosure = document.createElement('p');
           disclosure.className = 'booking-note booking-rejection-description';
-          disclosure.textContent = '拒絕原因說明：' + description;
+          disclosure.textContent = '未能安排的原因：' + description;
           item.appendChild(disclosure);
         }
       }

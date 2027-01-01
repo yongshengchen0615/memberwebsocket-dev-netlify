@@ -304,7 +304,7 @@
     } catch (e) {
       if (!ownsEditor(owner)) return;
       if (e?.code === 'PHONE_VERIFY_COOLDOWN') window.MemberPhone?.rememberSmsCooldown?.(e?.details?.retryAfterSeconds);
-      if (attempt === phoneVersion) message(e?.message || '驗證碼發送失敗。');
+      if (attempt === phoneVersion) message(e?.message || '暫時無法確認驗證碼是否送出，請稍後再試。');
     } finally {
       finish?.();
       if (ownsEditor(owner)) { sending = false; refreshPhone(); }

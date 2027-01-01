@@ -1,4 +1,4 @@
-import { completeBookingServiceTypes, compactBookingConditionNames } from './booking-condition-category-labels.mjs';
+import { completeBookingServiceTypes, completePointServiceTypes, compactBookingConditionNames } from './booking-condition-category-labels.mjs';
 import { usableDatesEnabled } from './offer-usable-dates.mjs';
 import { tierVisibility, loadVisibilityPolicy } from "./tier-visibility.ts";
 import type { SupabaseClient } from './business-runtime.ts';
@@ -187,11 +187,12 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
 
   // A capped PostgREST page is not evidence that every service in a type was selected.
   const catalogue = requiredServiceIds.length
-    ? await db.from('booking_services').select('id,title,service_type', {count:'exact'}).is('deleted_at', null)
+    ? await db.from('booking_services').select('id,title,service_type,is_active', {count:'exact'}).is('deleted_at', null)
     : { data: [], count: 0, error: null };
   if (catalogue.error) throw catalogue.error;
   const rows = catalogue.data || [];
   const completeTypes = completeBookingServiceTypes(rows, catalogue.count);
+  const pointTypes = points.length ? completePointServiceTypes(rows, catalogue.count) : new Map();
   const requiredServiceTitleById = new Map<string,string>();
   const rememberTitles = (services: any[]) => {
     for (const service of services) {
@@ -216,13 +217,13 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   }
   const requiredServiceTitlesFor = (ids: string[]) =>
     ids.map(id => requiredServiceTitleById.get(String(id)) || '項目名稱待確認');
-  const groupRequirementLabelFor = (groups: string[][]) =>
+  const groupRequirementLabelFor = (groups: string[][], types = completeTypes) =>
     groups.map(group => Array.isArray(group) && group.length
-      ? compactBookingConditionNames(group, requiredServiceTitleById, completeTypes, 'all').labels.join('＋')
+      ? compactBookingConditionNames(group, requiredServiceTitleById, types, 'all').labels.join('＋')
       : '組合資料待確認').join(' 或 ') + '，符合其中一組即可';
 
-  const requiredServiceRequirementLabelFor = (ids: string[], matchMode: string) => {
-    const {labels, fullType} = compactBookingConditionNames(ids, requiredServiceTitleById, completeTypes, matchMode);
+  const requiredServiceRequirementLabelFor = (ids: string[], matchMode: string, types = completeTypes) => {
+    const {labels, fullType} = compactBookingConditionNames(ids, requiredServiceTitleById, types, matchMode);
     if (!labels.length) return '';
     if (fullType) return matchMode === 'all'
       ? `需預約「${fullType}」項目類型的所有項目`
@@ -273,7 +274,10 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         const requiredServiceMatchMode = offer.requiredServiceMatchMode === 'all' ? 'all' : 'any';
         const requiredServiceGroups = Array.isArray(offer.requiredServiceGroups) ? offer.requiredServiceGroups : [];
         const requiredServiceTitles = requiredServiceTitlesFor(requiredServiceGroups.length ? [...new Set(requiredServiceGroups.flat())] : requiredServiceIds);
-        const requiredServiceRequirementLabel = requiredServiceGroups.length ? groupRequirementLabelFor(requiredServiceGroups) : requiredServiceRequirementLabelFor(requiredServiceIds, requiredServiceMatchMode);
+        const requiredServiceRequirementLabel = requiredServiceGroups.length ? groupRequirementLabelFor(requiredServiceGroups, pointTypes) : requiredServiceRequirementLabelFor(requiredServiceIds, requiredServiceMatchMode, pointTypes);
+        // Keep detailed all-of / alternative-group rules and validation messages.
+        const pointSummary = !requiredServiceGroups.length && requiredServiceMatchMode === 'any'
+          ? compactBookingConditionNames(requiredServiceIds, requiredServiceTitleById, pointTypes, 'summary').labels.join('、') : '';
         const ticketId = String(offer.ticketId || '');
         const reservationBookingId = ticketId ? String(reservationBookingByTicket.get(ticketId) || '') : '';
         const reservedForOtherBooking = Boolean(reservationBookingId && reservationBookingId !== currentBookingId);
@@ -294,7 +298,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
           requiresLocation: locationRestricted,
           // Booking selection records intent; only direct ticket redemption requires GPS.
           selectable: hasTicket && hasEnoughPoints && !reservedForOtherBooking, selectionId: offer.ticketId,
-          conditionLabel: `${requiredServiceRequirementLabel ? `預約項目限制：${requiredServiceRequirementLabel} · ` : '預約項目限制：不限 · '}本卡可用 ${pointBalance} 點${otherBookingReserved > 0 ? ` · 其他預約已保留 ${otherBookingReserved} 點` : ''} · 此票券需 ${pointCost} 點 · ${pointTicketMaxPerRedemption === 0 ? '每日使用張數不限' : `每日最多使用 ${pointTicketMaxPerRedemption} 張`}${locationRestricted ? ' · 現場單獨使用需 GPS 定位' : ''}`,
+          conditionLabel: `${pointSummary ? `預約：${pointSummary} · ` : requiredServiceRequirementLabel ? `預約項目限制：${requiredServiceRequirementLabel} · ` : '預約項目限制：不限 · '}本卡可用 ${pointBalance} 點${otherBookingReserved > 0 ? ` · 其他預約已保留 ${otherBookingReserved} 點` : ''} · 此票券需 ${pointCost} 點 · ${pointTicketMaxPerRedemption === 0 ? '每日使用張數不限' : `每日最多使用 ${pointTicketMaxPerRedemption} 張`}${locationRestricted ? ' · 現場單獨使用需 GPS 定位' : ''}`,
           disabledReason: !hasTicket
             ? '目前沒有可核銷的票券'
             : !hasEnoughPoints

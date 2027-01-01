@@ -103,7 +103,7 @@
     toolbar = document.createElement('section');
     toolbar.className = 'event-batch-toolbar';
     toolbar.setAttribute('aria-label', '票卷多張使用');
-    toolbar.innerHTML = '<div class="event-batch-copy"><strong data-event-batch-selection>尚未選擇票券</strong><small data-event-batch-hint>勾選票卷；尚未領取的票券，確認勾選即代表領取。</small></div><button class="event-batch-use-button" type="button" disabled>使用已選票券</button><p class="event-batch-message hidden" role="status" aria-live="polite"></p>';
+    toolbar.innerHTML = '<div class="event-batch-copy"><strong data-event-batch-selection>尚未選擇票券</strong><small data-event-batch-hint>尚未領取的票券，確認勾選即代表領取。</small></div><button class="event-batch-use-button" type="button" disabled>使用已選票券</button><p class="event-batch-message hidden" role="status" aria-live="polite"></p>';
     eventToolbar.insertAdjacentElement('afterend', toolbar);
     selectionText = toolbar.querySelector('[data-event-batch-selection]');
     selectionHint = toolbar.querySelector('[data-event-batch-hint]');
@@ -135,7 +135,7 @@
         ? `今日還可使用 ${limit} 張 · 每日上限 ${state.maxTicketsPerDay} 張`
         : `目前可使用 ${selectableCount} 張 · 每日上限不限張數`);
     selectionHint.textContent = selectableCount
-      ? `目前有 ${selectableCount} 張可勾選；尚未領取的票券，勾選確認後會先完成領取。`
+      ? `可選 ${selectableCount} 張，未領取的票券會在確認勾選時領取。`
       : (hasDailyLimit() && limit <= 0 ? '今日票卷使用張數已達上限。' : '目前沒有可勾選的票卷。');
     useButton.disabled = state.busy || selectedCount < 1 || selectedCount > limit;
     useButton.textContent = state.busy ? '核銷中…' : selectedCount > 1 ? `使用已選 ${selectedCount} 張` : '使用已選票券';

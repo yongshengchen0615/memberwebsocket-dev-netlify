@@ -5,6 +5,11 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
+async function expectOneWeekday(button,date){
+ const weekday='日一二三四五六'[new Date(date+'T00:00:00Z').getUTCDay()];
+ const label=await button.getAttribute('aria-label');
+ expect(label?.match(/星期[日一二三四五六]/g)).toEqual(['星期'+weekday]);
+}
 async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,offerDetails=false,pointsPreview=false,activityPreview=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,noDesignation=false,requiredPrimaryDated=false,requiredEmptyWorking=false,requiredEmptyWorkingScoped=false,requiredEmptyWorkingClosed=false,restrictedOnsiteDisabled=false,restrictedFemaleService=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false,dateStaffFilter=false,primaryDateStaffFilter=false,multiPrimaryDateStaff=false,manyDateStaff=false,limitedDateStaff=false,dateHorizon=false,invalidMonthHorizon=false,nativePractice=false,nativeHistory=false,nativeSnapshot=null,nativeTierView=false,practiceTicket=null,companionFriends=[]}={}){
  if(nativePractice)await page.addInitScript(()=>{window.NativeBookingTutorialEnabled=true;});
  if(nativeSnapshot!==null)await page.addInitScript(()=>{window.qaPracticeDeviceCalls={gps:0,camera:0};Object.defineProperty(navigator.geolocation,'getCurrentPosition',{configurable:true,value:()=>{qaPracticeDeviceCalls.gps++;throw Error('教學不應讀取定位');}});if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{qaPracticeDeviceCalls.camera++;throw Error('教學不應開啟相機');}});});
@@ -298,6 +303,8 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(pending).toHaveCount(2);
   await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"][data-booking-record-status="confirmed"] .calendar-booking-times small')).toHaveText('15:00–16:00 確認預約');
   await expect(pending.first()).toBeVisible();
+  await expectOneWeekday(pending.first(),h.pendingDate);
+  await expect(pending.first()).toHaveAccessibleName(/10:00–11:00 待確認預約，查看當日預約$/);
   await expect(pending.first().locator('.calendar-booking-times small')).toHaveText('10:00–11:00 待確認預約');
   await require('./booking-tone.cjs').checkMemberStatus(notice.locator('.calendar-booking-times small[data-booking-time-status]'),16);
   await expect(pending.first()).toContainText('10:00–11:00');
@@ -396,6 +403,8 @@ test('first available batch can be selected before the latter batch and completi
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
   const dateCard=page.locator('#calendarGrid [data-date="'+h.open+'"]');
   await expect(dateCard).toBeVisible();
+  await expectOneWeekday(dateCard,h.open);
+  await expect(dateCard).toHaveAccessibleName(/可開啟預約$/);
   expect(await dateCard.evaluate(el=>el.offsetHeight)).toBeGreaterThanOrEqual(44);
   if(process.env.DOT_VISUAL_OUT) {
    await dateCard.scrollIntoViewIfNeeded();
@@ -410,7 +419,7 @@ test('first available batch can be selected before the latter batch and completi
   expect(await page.evaluate(()=>fixtureSlotStreams[0].input.slotStream)).toBe(1);
   const frame=JSON.stringify({type:'batch',slots:[available('10')]})+'\n';
   await page.evaluate(v=>{fixtureSlotStreams[0].fragment(v.slice(0,18)); fixtureSlotStreams[0].fragment(v.slice(18));},frame);
-  const first=page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'});
+  const first=page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true});
   await expect(first).toBeVisible();
   const geometry=await first.evaluate(el=>({
    width:el.offsetWidth,height:el.offsetHeight,
@@ -426,13 +435,14 @@ test('first available batch can be selected before the latter batch and completi
   await expect(page.locator('#slotGrid')).toHaveAttribute('data-loading','true');
   await expect(page.locator('#submitBookingButton')).toBeEnabled();
   await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('10:00–10:40');
   await page.locator('#confirmBookingButton').click();
   await expect(page.locator('#skipBookingBenefitsButton')).toBeEnabled();
   await expect.poll(()=>h.calls.includes('user.booking.benefits')).toBe(true);
   await page.locator('#backToBookingReviewButton').click();
   await page.locator('#closeBookingConfirmButton').click();
   await page.evaluate(slot=>fixtureSlotStreams[0].push({type:'batch',slots:[slot]}),available('14'));
-  await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'})).toBeVisible();
+  await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00', exact:true})).toBeVisible();
   await expect(first).toHaveAttribute('aria-pressed','true');
   await page.evaluate(()=>fixtureSlotStreams[0].finish({totalDurationMinutes:40}));
   await expect(page.locator('#slotHint')).toContainText('共有 2 個');
@@ -463,8 +473,8 @@ test('changing service while slots stream invalidates old batches and leaves lat
    fixtureSlotStreams[1].push({type:'batch',slots:[rows[1]]});
    fixtureSlotStreams[1].close(); // Truncated after the first valid batch.
   },[available('10'),available('14')]);
-  await expect(page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'})).toHaveCount(0);
-  await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'})).toBeVisible();
+  await expect(page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true})).toHaveCount(0);
+  await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00', exact:true})).toBeVisible();
   await expect(page.locator('#retryBookingSlotsButton')).toBeVisible();
  }finally{h.hold.release();}
 });
@@ -701,13 +711,22 @@ test('AC471-005: member books from the original mobile page by choosing a name d
     await expect.poll(() => page.evaluate(() => fixtureSlotStreams.some(f => f.input.participants.length === 2 && !f.aborted()))).toBe(true);
     const preview = await page.evaluate(date => {
       const stream = fixtureSlotStreams.filter(f => f.input.participants.length === 2 && !f.aborted()).at(-1);
-      stream.push({ type: 'batch', slots: [{ startTime: '10:00', endTime: '10:40', startAt: date + 'T10:00', endAt: date + 'T10:40', available: true }] });
+      const tomorrow = new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+      stream.push({ type: 'batch', slots: [
+        { startTime: '10:00', endTime: '10:40', startAt: date + 'T10:00', endAt: date + 'T10:40', available: true },
+        { startTime: '23:40', endTime: '00:20', startAt: date + 'T23:40', endAt: tomorrow + 'T00:20', available: true },
+      ] });
       stream.finish({ totalDurationMinutes: 40 });
       return stream.input.participants;
     }, h.open);
     expect(preview.every(p => !('friendMemberId' in p))).toBe(true);
-    await page.locator('#slotGrid').getByRole('button', { name: '10:00–10:40' }).click();
+    await page.locator('#slotGrid').getByRole('button', { name: '23:40', exact:true }).click();
     await page.locator('#submitBookingButton').click();
+    await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('23:40–00:20（隔日結束）');
+    await page.locator('#closeBookingConfirmButton').click();
+    await page.locator('#slotGrid').getByRole('button', { name: '10:00', exact:true }).click();
+    await page.locator('#submitBookingButton').click();
+    await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('10:00–10:40');
     await expect(page.locator('#bookingConfirmSummary')).toContainText('第二位預約 · 小美');
     await expect(page.locator('#bookingConfirmSummary')).not.toContainText(friends[1].id);
     await page.locator('#confirmBookingButton').click();
@@ -916,7 +935,7 @@ async function openBenefitReview(page,h,named){
    stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});
    stream.finish({totalDurationMinutes:40});
   },h.open);
-  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true}).click();
   await page.locator('#submitBookingButton').click();
   await expect(page.locator('#confirmBookingButton')).toHaveText(named?'下一步：選擇優惠':'確認預約送出');
   await page.locator('#confirmBookingButton').click();
@@ -1772,7 +1791,7 @@ test('AC448-FRIEND-UI-02 real mobile stream keeps first slots usable, shows grou
   await page.getByRole('button',{name:'增加 腳底服務'}).click();
   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBeGreaterThanOrEqual(1);
   await page.evaluate(date=>fixtureSlotStreams.at(-1).push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]}),h.open);
-  const first=page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'});
+  const first=page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true});
   await expect(first).toBeVisible();
   await expect(page.locator('#bookingRewardSummary')).toBeHidden();
   await first.click();await expect(first).toHaveAttribute('aria-pressed','true');
@@ -1892,7 +1911,7 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
    stream.finish({totalDurationMinutes:40});
   },{date:h.open,group});
   expect(await page.evaluate(()=>JSON.stringify(fixtureSlotStreams.map(f=>f.input)))).not.toContain('只在教學畫面');
-  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true}).click();
   await page.locator('#submitBookingButton').click();
   await expect(page.locator('#bookingConfirmModal')).toBeVisible();
   await expect(page.locator('#bookingConfirmSummary')).toContainText('只在教學畫面顯示的測試備註');
@@ -1923,7 +1942,7 @@ for(const group of [false,true])test('R3 native original booking '+(group?'group
    await page.getByRole('button',{name:'增加 腳底服務'}).click();
    await expect.poll(()=>page.evaluate(before=>fixtureSlotStreams.slice(before).some(f=>!f.aborted()),streamsBefore)).toBe(true);
    await page.evaluate(({date,before})=>{const stream=fixtureSlotStreams.slice(before).filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},{date:h.open,before:streamsBefore});
-   await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+   await page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true}).click();
    expect(await page.evaluate(()=>NativeBookingPractice.start(()=>true))).toBe(false);
    await page.locator('#submitBookingButton').click();
    await page.locator('#confirmBookingButton').click();
@@ -1971,8 +1990,8 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
    await page.locator('[data-participant-note="0"]').fill('只改教學備註');
    await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>!f.aborted()))).toBe(true);
    await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'13:00',endTime:'13:40',startAt:date+'T13:00',endAt:date+'T13:40',available:true},{startTime:'14:00',endTime:'14:40',startAt:date+'T14:00',endAt:date+'T14:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
-   await page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'}).click();
-   await expect(page.locator('#slotGrid .selected')).toHaveText('14:00–14:40');
+   await page.locator('#slotGrid').getByRole('button',{name:'14:00', exact:true}).click();
+   await expect(page.locator('#slotGrid .selected')).toHaveText('14:00');
    await page.locator('#submitBookingButton').click();await page.locator('#confirmBookingButton').click();
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
    const skip=page.locator('#skipBookingBenefitsButton'),use=page.locator('#useBookingBenefitsButton');
@@ -1997,12 +2016,13 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      await expect(page.locator('#slotGrid .selected')).toHaveCount(0);
      if(operation==='edit-slot-restored'){
       await page.evaluate(date=>{const stream=fixtureSlotStreams.at(-1);stream.push({type:'batch',slots:[{startTime:'14:00',endTime:'14:40',startAt:date+'T14:00',endAt:date+'T14:40',available:true}]});stream.finish({totalDurationMinutes:40});return window.qaRefresh;},h.open);
-      await expect(page.locator('#slotGrid .selected')).toHaveText('14:00–14:40');
+      await expect(page.locator('#slotGrid .selected')).toHaveText('14:00');
      }
     }
     if(operation==='edit-slot-changed'){
      await page.locator('#slotGrid .slot-button').first().evaluate(button=>button.click());
-     await expect(page.locator('#slotGrid .selected')).toHaveText('14:00–14:40');
+     await expect(page.locator('#slotGrid .selected')).toHaveText('14:00');
+     await expect(page.locator('#slotGrid .selected')).toHaveAttribute('data-confirm-time','14:00–14:40');
      await page.evaluate(()=>fixtureDeferredSlotChange());
     }
     if(operation==='edit-slot-expired')practiceTicket.serverNow=h.open+'T14:00:00+08:00';
@@ -2036,7 +2056,8 @@ for(const operation of ['cancel','edit','edit-expired','edit-valid','edit-slot-r
      await expect(result).not.toContainText('模擬修改預約完成');
      await expect(note).toHaveValue('只改教學備註');
      if(operation==='edit-slot-changed'){
-      await expect(page.locator('#slotGrid .selected')).toHaveText('13:00–13:40');
+      await expect(page.locator('#slotGrid .selected')).toHaveText('13:00');
+      await expect(page.locator('#slotGrid .selected')).toHaveAttribute('data-confirm-time','13:00–13:40');
       await page.locator('#backToBookingReviewButton').click();await page.locator('#closeBookingConfirmButton').click();
       await page.locator('[data-booking-practice-path="time"]').click();
       await page.locator('#slotGrid .slot-button').first().click();
@@ -2215,7 +2236,7 @@ test('R3 booking genuine 使用教學入口 uses original controls, blocks direc
   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>f.input.participants?.length===1&&!f.aborted()))).toBe(true);
   await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>f.input.participants?.length===1&&!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
   await expect(page.locator('[data-booking-practice-step]')).toContainText('選擇時段');
-  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true}).click();
   await expect(page.locator('[data-booking-practice-step]')).toContainText('提醒');
   await page.locator('#submitBookingButton').click();await expect(page.locator('[data-booking-practice-step]')).toContainText('核對');
   await page.locator('#confirmBookingButton').click();
@@ -2276,9 +2297,12 @@ test('R3 narrow booking tutorial highlights the current real controls and keeps 
   await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.some(f=>f.input.participants?.length===1&&!f.aborted()))).toBe(true);
   await page.evaluate(date=>{const stream=fixtureSlotStreams.filter(f=>f.input.participants?.length===1&&!f.aborted()).at(-1);stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});stream.finish({totalDurationMinutes:40});},h.open);
   await step('#slotGrid','選擇時段');
-  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  const slot = page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true});
+  await expect(slot).toHaveAttribute('data-confirm-time','10:00–10:40');
+  await slot.click();
   await step('#submitBookingButton','提醒');
   await page.locator('#submitBookingButton').click();
+  await expect(page.locator('#bookingConfirmSummary .booking-confirm-time')).toContainText('10:00–10:40');
   await step('#confirmBookingButton','核對');
   await page.locator('#confirmBookingButton').click();
   await expect(guide).toContainText('教學完成');
@@ -2450,7 +2474,7 @@ for(const mode of ['single','multiple','optional'])test('AC961-505: original boo
    stream.push({type:'batch',slots:[{startTime:'10:00',endTime:'10:40',startAt:date+'T10:00',endAt:date+'T10:40',available:true}]});
    stream.finish({totalDurationMinutes:40});
   },{date,count:expected.length});
-  await page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'}).click();
+  await page.locator('#slotGrid').getByRole('button',{name:'10:00', exact:true}).click();
   await page.locator('#submitBookingButton').click();
   await page.locator('#confirmBookingButton').click();
   await expect(page.locator('#bookingConfirmMessage')).toContainText('模擬預約送出完成');
