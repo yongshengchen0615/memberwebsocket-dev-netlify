@@ -161,3 +161,25 @@ test('AC-FD-VIEW-GRANTS-API: explicit off survives normalization without changin
   error=>error?.status===400);
  assert.equal(calls.length,2);
 });
+
+test('AC-434-001: edit is an independent, typed capability in batch and single staff writes',async()=>{
+ const {frontdeskAdmin}=await import('../supabase/functions/_shared/frontdesk-admin.mjs');
+ const calls=[];
+ const ctx={db:{rpc:async(_name,args)=>{calls.push(args.p_body);return {data:{},error:null};}},
+  actor:'U'+'2'.repeat(32),issuedAt:new Date().toISOString(),
+  tenant:{id:crypto.randomUUID(),features:{booking:true,frontdesk:true}}};
+ const row={staffId:crypto.randomUUID(),expectedVersion:3,status:'approved',permissionMode:'review',
+   allowNotificationToggle:false,allowConfirmedBookings:true,allowModificationReview:true};
+ for(const single of [false,true]){
+  const save=update=>frontdeskAdmin({...ctx,body:single?
+   {action:'platform.frontdesk.staff.save',requestId:crypto.randomUUID(),...row,...update}:
+   {action:'platform.frontdesk.staff.batch',requestId:crypto.randomUUID(),expectedVersion:2,updates:[{...row,...update}]}});
+  const latest=()=>single?calls.at(-1):calls.at(-1).updates[0];
+  await save({});assert.ok(!Object.hasOwn(latest(),'allowBookingEdit'));
+  await save({allowBookingEdit:false});assert.equal(latest().allowBookingEdit,false);
+  assert.equal(latest().allowConfirmedBookings,true);assert.equal(latest().allowModificationReview,true);
+  await save({allowBookingEdit:true});assert.equal(latest().allowBookingEdit,true);
+  for(const bad of [0,'false',{},null])await assert.rejects(save({allowBookingEdit:bad}),err=>err.status===400);
+ }
+ assert.equal(calls.length,6);
+});

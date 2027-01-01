@@ -114,6 +114,18 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   assert.equal(overflowModifications.complete,false);
   assert.equal(overflowModifications.hasPendingConfirmation,false);
   assert.deepEqual(overflowModifications.rows,[]);
+  // AC-434-006: only merchant desks use the merchant's staff grant.
+  const editGrant=fs.readFileSync(path.join(migrations,'20270101153400_frontdesk_booking_edit_grant.sql'),'utf8');
+  await db.exec(editGrant.split('do $staff_edit$')[0]);
+  await db.exec(editGrant.split('end $staff_edit$;')[1].split('create or replace function platform_private.frontdesk_booking_edit_for_reviewer')[0]);
+  const platformDesk=await call('shared',null,'shop-b','shared-reviewer');
+  await db.exec("update platform_private.frontdesk_staff set allow_booking_edit=false where line_user_id='source-reviewer'");
+  assert.equal((await call('local',a,null,'local-reviewer')).bookingViews.allowBookingEdit,true);
+  const adopted=await call('source',a,'shop-b','source-reviewer');
+  assert.equal(adopted.bookingViews.allowBookingEdit,false);
+  assert.deepEqual(adopted.rows,platformDesk.rows);
+  assert.deepEqual(await call('shared',null,'shop-b','shared-reviewer'),platformDesk);
+  assert.equal(Object.hasOwn(platformDesk.bookingViews,'allowBookingEdit'),false);
   const accessDDL=fs.readFileSync(path.join(migrations,'20261215104500_frontdesk_access_invalidation.sql'),'utf8');
   await db.exec(accessDDL.slice(accessDDL.indexOf('create function public.platform_frontdesk_access_snapshot')));
   const access=async(surface,source,slug,actor)=>(await db.query(

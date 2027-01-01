@@ -13,7 +13,7 @@
   'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
  const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
  let pageCursors=[null],nextCursor=null,bookingView='pending';
- let bookingViews={confirmed:true,modification:true},scopeRefresh=null;
+ let bookingViews={confirmed:true,modification:true,edit:true},scopeRefresh=null;
  const viewPicker=document.getElementById('frontdeskBookingView'),editor=document.getElementById('frontdeskEditBooking');
  let editAttempt=null,editEpoch=0;
  const status=document.getElementById('status'),account=document.getElementById('account'),list=document.getElementById('bookings'),refresh=document.getElementById('refresh');
@@ -431,9 +431,14 @@
  function setBookingViews(authority,store){
   const next={
    confirmed:authority?.allowConfirmedBookings!==false&&store?.allowConfirmedBookings!==false,
-   modification:authority?.allowModificationReview!==false&&store?.allowModificationReview!==false
+   modification:authority?.allowModificationReview!==false&&store?.allowModificationReview!==false,
+   edit:authority?.allowBookingEdit!==false&&store?.allowBookingEdit!==false
   };
   const narrowed=(bookingViews.confirmed&&!next.confirmed)||(bookingViews.modification&&!next.modification);
+  if(!narrowed&&!next.edit&&bookingViews.edit){
+   closeBookingEditor(true);
+   for(const control of list.querySelectorAll('[data-booking-edit]'))control.remove();
+  }
   bookingViews=next;
   if(narrowed){
    closeBookingEditor(true);closeRejectionDialog?.(true,false);clearPrivateHistory();
@@ -448,7 +453,8 @@
  }
  function acceptBookingViewFlags(flags){
   if(typeof flags?.allowConfirmedBookings!=='boolean'||typeof flags?.allowModificationReview!=='boolean')return false;
-  if(bookingViews.confirmed===flags.allowConfirmedBookings&&bookingViews.modification===flags.allowModificationReview)return false;
+  if(bookingViews.confirmed===flags.allowConfirmedBookings&&bookingViews.modification===flags.allowModificationReview&&
+     (typeof flags.allowBookingEdit!=='boolean'||bookingViews.edit===flags.allowBookingEdit))return false;
   void reconcileBookingViews(flags);
   return true;
  }
@@ -459,7 +465,7 @@
   // Keep the verified account; this signal changes views, not approval.
   suspendSync();
   pendingReads.clear();
-  setBookingViews(flags);
+  setBookingViews({...flags,allowBookingEdit:flags.allowBookingEdit??bookingViews.edit});
   const reloading=load();
   const generation=epoch;
   try{await reloading;}
@@ -501,7 +507,7 @@
  }
  editor?.addEventListener('cancel',event=>{event.preventDefault();closeBookingEditor();});
  async function openBookingEditor(booking,opener){
-  if(!editor||busy||pending.size||editAttempt||!idToken)return;
+  if(!bookingViews.edit||!editor||busy||pending.size||editAttempt||!idToken)return;
   editor.replaceChildren();editor.opener=opener;
   const title=node('h2','修改預約');title.id='frontdeskEditBookingTitle';title.tabIndex=-1;
   const heading=node('header');heading.className='frontdesk-edit-heading';heading.append(title);
@@ -516,6 +522,15 @@
   const close=node('button','關閉');close.type='button';close.onclick=()=>closeBookingEditor();
   editor.append(heading,feedback,close);editor.showModal();
   const token=idToken, editVersion=++editEpoch;
+  // A permission may have changed before the private stream catches up.
+  function lostEditAccess(error){
+   if(error.code!=='FRONTDESK_EDIT_FORBIDDEN')return false;
+   if(editEpoch===editVersion&&idToken===token){
+    setBookingViews({allowConfirmedBookings:bookingViews.confirmed,allowModificationReview:bookingViews.modification,allowBookingEdit:false});
+    status.textContent=error.message;
+   }
+   return true;
+  }
   try{
    const options=await request('frontdesk.booking.edit.options',{bookingId:booking.id});
    if(!editor.open||token!==idToken||editVersion!==editEpoch)return;
@@ -524,12 +539,12 @@
    close.remove();feedback.textContent='儲存後會通知相關人員。';
    const hint=node('p','可調整人數、技師、服務及同日時間，原日期及預約狀態不變。');heading.append(hint);
    const {form,readSelection,cancel,save,dispose}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeBookingEditor,
-    onSlotError:error=>{if(error.denied){failure(error);return true;}return false;},
+    onSlotError:error=>{if(lostEditAccess(error))return true;if(error.denied){failure(error);return true;}return false;},
     loadSlots:participants=>request('frontdesk.booking.edit.slots',{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,participants})});
    editor.disposeRequiredGuidance=dispose;
    form.onsubmit=async event=>{
     event.preventDefault();
-    if(busy||token!==idToken||editVersion!==editEpoch)return;
+    if(!bookingViews.edit||busy||token!==idToken||editVersion!==editEpoch)return;
     const selection=readSelection();
     if(!editAttempt&&!selection){feedback.textContent='請選擇一個可預約時段。';return;}
     if(!editAttempt&&!window.confirm('確定儲存這筆預約的修改，並通知相關人員？'))return;
@@ -552,7 +567,7 @@
       }
      }else throw Object.assign(Error('無法確認結果，請重試相同操作。'),{uncertain:true});
     }catch(error){
-     if(token!==idToken||editVersion!==editEpoch)return;
+     if(token!==idToken||editVersion!==editEpoch||lostEditAccess(error))return;
      if(error.denied){failure(error);return;}
      if(!error.uncertain){
       editAttempt=null;
@@ -571,7 +586,7 @@
    };
    editor.append(form);title.focus({preventScroll:true});
   }catch(error){
-   if(!editor.open||editVersion!==editEpoch)return;
+   if(!editor.open||editVersion!==editEpoch||lostEditAccess(error))return;
    if(error.denied){failure(error);return;}
    feedback.textContent=error.message;if(!close.isConnected)editor.append(close);close.focus();
   }
@@ -691,12 +706,13 @@
    }else if(booking.cancellationPending){
     const hint=node('p','取消申請待審核，請交由商家管理員處理。');hint.className='frontdesk-cancellation';card.append(hint);
    }
-   if(editor&&['pending','confirmed'].includes(booking.status)&&!booking.cancellationPending){
+   if(bookingViews.edit&&editor&&['pending','confirmed'].includes(booking.status)&&!booking.cancellationPending){
     if(booking.editUnavailableReason){
      const hint=node('p',window.FrontdeskBookingEditForm.unavailableMessage(booking.editUnavailableReason));
-     hint.className='frontdesk-note';card.append(hint);
+     hint.className='frontdesk-note';hint.dataset.bookingEdit='';card.append(hint);
     }else if((booking.participants||[]).length){
      const edit=node('button','修改預約');edit.type='button';edit.className='frontdesk-refresh';
+     edit.dataset.bookingEdit='';
      edit.addEventListener('click',()=>void openBookingEditor(booking,edit));card.append(edit);
     }
    }

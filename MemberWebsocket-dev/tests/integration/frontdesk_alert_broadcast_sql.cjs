@@ -160,6 +160,15 @@ test('AC-FD-BROADCAST-SQL-002: committed access withdrawal invalidates only affe
   await events([1,2]);
   await db.exec('update platform_private.frontdesk_staff set allow_modification_review=false');
   await events([]);
+  const editGrant=fs.readFileSync(path.join(migrations,'20270101153400_frontdesk_booking_edit_grant.sql'),'utf8');
+  await db.exec(editGrant.split('do $staff_edit$')[0]);
+  await db.exec('do $edit_hint$'+editGrant.split('do $edit_hint$')[1].split("notify pgrst")[0]);
+  await db.exec('update platform_private.frontdesk_staff set allow_booking_edit=false');
+  await events([1,2]);
+  await db.exec('update platform_private.frontdesk_staff set allow_booking_edit=false');
+  await events([]);
+  await db.exec('update platform_private.frontdesk_staff set allow_booking_edit=true');
+  await events([1,2]);
   await db.exec('update platform_private.frontdesk_staff set allow_confirmed_bookings=false,allow_modification_review=true');
   await events([1,2]);
   await db.exec("update platform_private.frontdesk_staff set permission_mode='notify_only'");
