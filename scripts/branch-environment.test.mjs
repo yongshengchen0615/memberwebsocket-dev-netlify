@@ -129,7 +129,9 @@ test('AC-001/002: complete bundles contain only their branch project including r
    assert.equal(config.__environmentNotes,undefined,'authoring notes must not leak to Netlify');
    const bookingHtml=readFileSync(path.join(output,'booking/index.html'),'utf8');
    assert.equal(bookingHtml.includes('data-hide-member-edit="true"'),branch==='master','hide member edit only on production');
-   assert.equal(bookingHtml.includes('可用的修改、取消'),branch!=='master','keep the action hint consistent');
+   assert.doesNotMatch(bookingHtml,/只顯示當天待審核、已確認及爽約的預約|可用的修改、取消/,branch+' must omit both retired booking hints');
+   assert.match(bookingHtml,/<h2 id="myBookingsTitle">我的預約<\/h2>/,branch+' keeps the booking heading');
+   assert.match(bookingHtml,/id="bookingList"/,branch+' keeps the booking controls container');
    for(const entry of ['admin/index.html','booking/admin/index.html','frontdesk/index.html']){
      assert.equal(readFileSync(path.join(output,entry),'utf8').includes('data-hide-member-edit'),false,entry);
    }
