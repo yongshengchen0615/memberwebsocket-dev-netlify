@@ -209,6 +209,7 @@ test('AC-TECH-CAL: technician calendar displays all leave names read-only, with 
     expect(data.endDate).toBe('2027-02-06');
     if(reads.length===2)return route.fulfill({status:503,json:{ok:false,error:{message:'暫時無法載入'}}});
     if(reads.length===4)await closed;
+    if(reads.length===8)return route.fulfill({status:403,json:{ok:false,error:{code:'TENANT_NOT_STARTED',message:'尚未開放'}}});
     if(reads.length===6)return route.fulfill({status:403,json:{ok:false,error:{code:'BUSINESS_FORBIDDEN',message:'無法確認授權'}}});
     return route.fulfill({json:{ok:true,data:{technicianLeaves:[
       {technicianId:'t-1',displayName:'小林',startDate:'2027-01-02',endDate:'2027-01-03',reason:'不得顯示的休假原因'},
@@ -252,6 +253,12 @@ test('AC-TECH-CAL: technician calendar displays all leave names read-only, with 
     await expect(page.locator('#technicianLeaveCalendarStatus')).toContainText('技師休假無法載入');
     await expect(names).toHaveCount(0);
     expect(reads).toEqual(['2026-11-29','2026-12-27','2026-12-27','2026-12-27','2026-12-27','2026-12-27']);
+    await page.locator('#technicianLeaveCalendarRefresh').click();
+    await expect(names).toHaveText(['小林','小美','小陳']);
+    await page.locator('#technicianLeaveCalendarRefresh').click();
+    await expect(page.locator('#technicianLeaveCalendarStatus')).toContainText('技師休假無法載入');
+    await expect(names).toHaveCount(0);
+    expect(reads.length).toBe(8);
   } finally { releaseOld(); releaseClosed(); }
 });
 

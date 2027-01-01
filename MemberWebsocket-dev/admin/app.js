@@ -4542,7 +4542,7 @@
     }).catch(error => {
       if (!current()) { discardObsolete(); return; }
       stateRequest.status = 'error';
-      const denied = ['ADMIN_REQUIRED', 'BUSINESS_FORBIDDEN', 'FEATURE_DISABLED', 'TENANT_EXPIRED', 'TENANT_SUSPENDED', 'TENANT_REAUTH_REQUIRED', 'AUTH_REQUIRED', 'AUTH_INVALID'];
+      const denied = ['ADMIN_REQUIRED', 'BUSINESS_FORBIDDEN', 'FEATURE_DISABLED', 'TENANT_NOT_STARTED','TENANT_EXPIRED', 'TENANT_SUSPENDED', 'TENANT_REAUTH_REQUIRED', 'AUTH_REQUIRED', 'AUTH_INVALID'];
       if (denied.includes(error?.code)) {
         stateRequest.rows = [];
         renderTechnicianLeaveCalendar();

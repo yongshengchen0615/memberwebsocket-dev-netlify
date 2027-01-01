@@ -3438,15 +3438,18 @@
     const started=document.createElement('span');
     started.textContent='開通日期：'+window.PlatformExpiryTerm.taipeiDateTime(tenant.createdAt);
     const duration=document.createElement('span');
-    const days=window.PlatformExpiryTerm.termDays(tenant.createdAt,tenant.expiresAt);
+    const start=tenant.startsAt||tenant.createdAt;
+    const effective=document.createElement('span');
+    effective.textContent='開始時間：'+window.PlatformExpiryTerm.taipeiDateTime(start)+(tenant.notStarted?'（尚未開放）':'');
+    const days=tenant.expiryMode==='exact'?null:window.PlatformExpiryTerm.termDays(start,tenant.expiresAt);
     duration.textContent='使用期限：'+(days!==null?days+' 天':tenant.expiresAt?'指定到期時間':'無期限');
     const expires=document.createElement('span');
     expires.textContent='到期時間：'+(tenant.expiresAt?window.PlatformExpiryTerm.taipeiDateTime(tenant.expiresAt):'無到期日');
-    const daysLeft=window.PlatformExpiryTerm.remainingDays(tenant.expiresAt);
+    const daysLeft=window.PlatformExpiryTerm.remainingDays(tenant.expiresAt,Math.max(Date.now(),Date.parse(start)||0));
     const remaining=document.createElement('strong');
     remaining.textContent=daysLeft===null?'剩餘天數：無期限':daysLeft===0?'剩餘天數：已到期':'剩餘天數：'+daysLeft+' 天';
     if(daysLeft===0)remaining.className='expired';
-    container.append(started,duration,expires,remaining);
+    container.append(started,effective,duration,expires,remaining);
   }
   // Names are sourced from the root-authorized qualification list. The LINE
   // user ID remains the immutable account identity, never the display name.
@@ -3509,7 +3512,7 @@
     if (!state.tenants.length) {const p=document.createElement('p');p.className='empty';p.textContent='尚無已審核的一般管理員。請從申請清單勾選功能並審核。';list.append(p);return;}
     for (const tenant of state.tenants) {
       const card=document.createElement('article');card.className='tenant-card';
-      const badge=document.createElement('span');badge.className='badge';badge.textContent=tenant.status==='suspended'?'已停用':tenant.expired?'使用期限已到':tenant.onboarding?.adminReady?'已核准・可立即使用'
+      const badge=document.createElement('span');badge.className='badge';badge.textContent=tenant.status==='suspended'?'已停用':tenant.notStarted?'尚未到使用開始時間':tenant.expired?'使用期限已到':tenant.onboarding?.adminReady?'已核准・可立即使用'
         :tenant.onboarding?.configurationComplete?'設定齊全・待平台開通':'已核准・待 LINE 設定';
       const title=document.createElement('h3');title.textContent=tenant.name;
       const info=document.createElement('p');info.textContent=`${tenant.slug} · 管理員：${adminDisplayName(tenant.ownerLineUserId)} · LINE User ID：${tenant.ownerLineUserId}`;
@@ -3523,7 +3526,7 @@
         group.setAttribute('role','group');group.setAttribute('aria-label',label);
         footer.append(group);return group;
       };
-      if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.expired){
+      if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.notStarted&&!tenant.expired){
         const entryGroup=actionGroup('總管理員設定','tenant-settings-actions');
         const surfaces=[['admin','管理商家'],['frontdesk','櫃檯設定']];
         if(tenant.features.booking===true&&tenant.features.technician===false)
@@ -3612,7 +3615,7 @@
       renderExpirySummary(expiryInfo,tenant);
       const setup=document.createElement('p');
       const onboarding=tenant.onboarding;
-      setup.textContent=tenant.status==='suspended'?'已停用；管理員與用戶均不可使用。':tenant.expired?'使用期限已到；請由總管理員調整期限，延長後須重新登入。':onboarding?.adminReady?'已核准功能已開通，管理員可設定業務內容並分享專屬用戶連結。'
+      setup.textContent=tenant.status==='suspended'?'已停用；管理員與用戶均不可使用。':tenant.notStarted?'尚未到使用開始時間':tenant.expired?'使用期限已到；請由總管理員調整期限，延長後須重新登入。':onboarding?.adminReady?'已核准功能已開通，管理員可設定業務內容並分享專屬用戶連結。'
         :onboarding?.configurationComplete?'LINE 設定已完整保存；下一步由平台完成商家專屬服務與 LINE 實測。目前管理業務與用戶端尚未開放。'
         :'審核已通過；管理端登入與通知由總管理員設定，一般管理員可完成各項已核准的會員功能設定。';
       card.append(badge,title,info,featureList,expiryInfo,setup,footer);list.append(card);
@@ -3948,54 +3951,76 @@
   const expiryTerm=window.PlatformExpiryTerm;
   let expiryTenant=null,expiryPending=null,expiryBusy=false;
   function expiryMode(){return expiryForm.querySelector('input[name="expiryMode"]:checked')?.value||'unlimited';}
+  let exactReference=null;
+  function selectedStart(){
+    return expiryTerm.fromTaipeiInput(el('expiryStartedAt').value,expiryTenant.startsAt||expiryTenant.createdAt);
+  }
   function selectedExpiry(){
+    const start=selectedStart();
     if(expiryMode()==='unlimited')return null;
-    if(expiryMode()==='term')return expiryTerm.termExpiry(expiryTenant?.createdAt,Number(el('expiryDays').value));
-    const value=el('expiryAt').value;
-    if(!value)throw new RangeError('INVALID_EXPIRY');
-    const end=new Date(value+':00+08:00');
-    if(!Number.isFinite(end.getTime()))throw new RangeError('INVALID_EXPIRY');
-    return end.toISOString();
+    if(expiryMode()==='exact'&&el('expiryAt').value<=el('expiryStartedAt').value)throw new RangeError('INVALID_EXPIRY');
+    const end=expiryMode()==='term'?expiryTerm.termExpiry(start,el('expiryDays').valueAsNumber)
+      :expiryTerm.fromTaipeiInput(el('expiryAt').value,exactReference);
+    if(Date.parse(end)<=Date.parse(start))throw new RangeError('INVALID_EXPIRY');
+    expiryTerm.toTaipeiInput(end);
+    return end;
   }
   function updateExpiryPreview(){
     const mode=expiryMode();
-    el('expiryTermFields').hidden=mode!=='term';
-    el('expiryStartHint').hidden=mode!=='term';el('expiryDaysHint').hidden=mode!=='term';
-    el('expiryExactFields').hidden=mode!=='exact';
+    el('expiryTermFields').hidden=el('expiryDaysHint').hidden=mode!=='term';
+    el('expiryExactFields').hidden=el('expiryAdjust').hidden=mode!=='exact';
     el('expiryDays').disabled=mode!=='term';el('expiryDays').required=mode==='term';
-    el('expiryAt').disabled=mode!=='exact';el('expiryAt').required=mode==='exact';
+    el('expiryAt').disabled=el('expiryDelta').disabled=mode!=='exact';el('expiryAt').required=mode==='exact';
     let value;
     try{value=selectedExpiry();}
     catch{el('expiryComputedAt').textContent='請填寫有效期限';el('expiryRemainingDays').textContent='—';return;}
-    const remaining=expiryTerm.remainingDays(value);
+    const remaining=expiryTerm.remainingDays(value,Math.max(Date.now(),Date.parse(selectedStart())));
     el('expiryComputedAt').textContent=value?expiryTerm.taipeiDateTime(value)+'（台灣時間）':'無到期日';
     el('expiryRemainingDays').textContent=remaining===null?'無期限':remaining===0?'已到期':'剩餘 '+remaining+' 天';
   }
+  for(const [id,direction] of [['expiryAdd',1],['expirySubtract',-1]])el(id)?.addEventListener('click',()=>{
+    if(expiryBusy||expiryPending||expiryMode()!=='exact')return;
+    try{
+      const adjusted=expiryTerm.adjustEnd(selectedStart(),expiryTerm.fromTaipeiInput(el('expiryAt').value,exactReference),el('expiryDelta').valueAsNumber,direction);
+      if(expiryTerm.toTaipeiInput(adjusted)<=el('expiryStartedAt').value)throw new RangeError('INVALID_EXPIRY');
+      exactReference=adjusted;
+      el('expiryAt').value=expiryTerm.toTaipeiInput(exactReference);
+      el('expiryDelta').value='';el('expiryMessage').textContent='已更新預覽，請儲存以套用。';
+      updateExpiryPreview();
+    }catch{el('expiryMessage').textContent='請填妥時間與 1 至 36500 的整數天數，調整後到期時間須晚於開始時間。';}
+  });
   function openExpiryDialog(tenant){
     expiryTenant=tenant;expiryPending=null;expiryBusy=false;
     for(const input of expiryForm.querySelectorAll('input'))input.disabled=false;
     for(const button of expiryForm.querySelectorAll('button'))button.disabled=false;
     el('saveExpiry').textContent='儲存使用期限';
     el('expiryDescription').textContent=tenant.name+' · '+tenant.slug;
-    el('expiryStartedAt').value=expiryTerm.taipeiDateTime(tenant.createdAt)+'（台灣時間）';
-    const days=expiryTerm.termDays(tenant.createdAt,tenant.expiresAt);
+    const start=tenant.startsAt||tenant.createdAt;
+    el('expiryStartHint').textContent='開通日期：'+expiryTerm.taipeiDateTime(tenant.createdAt)+'（保留原紀錄）。以下均為台灣時間 UTC+8。';
+    el('expiryStartedAt').value=expiryTerm.toTaipeiInput(start);
+    const days=expiryTerm.termDays(start,tenant.expiresAt);
     el('expiryDays').value=days||30;
-    el('expiryAt').value=tenant.expiresAt?new Date(Date.parse(tenant.expiresAt)+8*3600000).toISOString().slice(0,16):'';
-    const mode=!tenant.expiresAt?'unlimited':days?'term':'exact';
+    exactReference=tenant.expiresAt;
+    el('expiryAt').value=exactReference?expiryTerm.toTaipeiInput(exactReference):'';
+    el('expiryDelta').value='';
+    const mode=!tenant.expiresAt?'unlimited':days&&tenant.expiryMode!=='exact'?'term':'exact';
     expiryForm.querySelector('input[name="expiryMode"][value="'+mode+'"]').checked=true;
     el('expiryMessage').textContent='';updateExpiryPreview();expiryDialog.showModal();
   }
-  expiryForm.querySelectorAll('input[name="expiryMode"]').forEach(input=>input.addEventListener('change',()=>{if(!expiryBusy&&!expiryPending)updateExpiryPreview();}));
-  for(const id of ['expiryDays','expiryAt'])el(id)?.addEventListener('input',()=>{if(!expiryBusy&&!expiryPending)updateExpiryPreview();});
+  expiryForm.querySelectorAll('input[name="expiryMode"]').forEach(input=>input.addEventListener('change',()=>{if(!expiryBusy&&!expiryPending){el('expiryMessage').textContent='';updateExpiryPreview();}}));
+  for(const id of ['expiryStartedAt','expiryDays','expiryAt','expiryDelta'])el(id)?.addEventListener('input',()=>{if(!expiryBusy&&!expiryPending){el('expiryMessage').textContent='';updateExpiryPreview();}});
   expiryForm.addEventListener('submit',async event=>{
     event.preventDefault();if(expiryBusy||!expiryTenant)return;
     if(!expiryPending){
       if(!expiryForm.reportValidity())return;
       let expiresAt;
+      if(expiryMode()==='exact'&&el('expiryDelta').value){el('expiryMessage').textContent='請先按增加或扣除，或清空調整天數。';return;}
       try{expiresAt=selectedExpiry();}
-      catch{el('expiryMessage').textContent='請輸入有效的期限天數或到期時間。';return;}
-      if(!window.confirm('更新「'+expiryTenant.name+'」的使用期限？'+(expiresAt?' 到期即停止管理員與用戶存取。':' 將設定為無到期日。')))return;
+      catch{el('expiryMessage').textContent='請填寫開始時間、正整數天數或晚於開始的到期時間。';return;}
+      if(!window.confirm('更新「'+expiryTenant.name+'」的使用期限？開始時間為 '+expiryTerm.taipeiDateTime(selectedStart())+'。'+(expiresAt?' 到期即停止管理員與用戶存取。':' 將設定為無到期日。')))return;
       expiryPending={tenantId:expiryTenant.id,expectedVersion:expiryTenant.version,requestId:crypto.randomUUID(),expiresAt};
+      expiryPending.startsAt=selectedStart();
+      expiryPending.expiryMode=expiryMode();
     }
     expiryBusy=true;for(const node of expiryForm.querySelectorAll('input,button'))node.disabled=true;
     el('expiryMessage').textContent='正在更新使用期限…';
@@ -4050,7 +4075,7 @@
     button.dataset.adminNotificationTestSend='true';button.textContent='傳送測試給我';
     section.append(heading,intro,status,button);root.append(section);
     const route=tenant?.moduleLine?.booking?.notifications?.admin;
-    const ready=tenant?.status==='active'&&!tenant.expired&&tenant?.features?.booking===true
+    const ready=tenant?.status==='active'&&!tenant.notStarted&&!tenant.expired&&tenant?.features?.booking===true
       &&route?.mode==='custom'&&/^\d{5,30}$/.test(route.channelId||'');
     button.disabled=!ready;
     status.textContent=tenant?.features?.booking!==true?'尚未開放預約通知，請由總管理員授權。'
@@ -4093,7 +4118,7 @@
   // Merchant configuration precedes operational readiness. The backend still
   // authorizes each selected business and rejects suspended/expired tenants.
   const configurableMerchant = application=>application?.status==='approved'
-    && application.tenant?.status==='active' && !application.tenant.expired;
+    && application.tenant?.status==='active' && !application.tenant.notStarted&&!application.tenant.expired;
   function renderCentralMerchantOptions(){
     const select=el('merchantSharedBusinessSelect');
     if(!select || !isAccount())return;
@@ -4150,7 +4175,7 @@
       const result=await scopedRequest('platform.application.bootstrap',{business:slug});
       if(!workspaceAlive()||epoch!==centralMerchantEpoch || centralMerchantSlug!==slug)return;
       const tenant=result.tenant;
-      if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.expired)
+      if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.notStarted||tenant.expired)
         throw Object.assign(Error('無法驗證此商家的設定權限。'),{code:'BUSINESS_FORBIDDEN'});
       centralMerchantTenant=tenant;
       const lineRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
@@ -4262,8 +4287,8 @@
       const info=document.createElement('p');info.textContent=application.slug;
       const badge=document.createElement('span');badge.className='badge';
       const tenant=application.tenant;
-      const ready=application.status==='approved'&&tenant?.status==='active'&&!tenant.expired&&tenant.onboarding?.adminReady===true;
-      badge.textContent=application.status==='pending'?'等待商家審核':application.status==='rejected'?'商家申請未通過':tenant?.status==='suspended'?'商家已停用':tenant?.expired?'商家使用期限已到':ready?'已核准・可管理':'已核准・等待開通';
+      const ready=application.status==='approved'&&tenant?.status==='active'&&!tenant.notStarted&&!tenant.expired&&tenant.onboarding?.adminReady===true;
+      badge.textContent=application.status==='pending'?'等待商家審核':application.status==='rejected'?'商家申請未通過':tenant?.status==='suspended'?'商家已停用':tenant?.notStarted?'尚未到使用開始時間':tenant?.expired?'商家使用期限已到':ready?'已核准・可管理':'已核准・等待開通';
       card.append(badge,title,info);
       if(application.status==='approved'&&tenant){
         const expiryInfo=document.createElement('div');expiryInfo.className='tenant-expiry-summary';
@@ -4983,7 +5008,7 @@
       const requested=new URLSearchParams(location.search).get('feature');simple.dataset.mounted='true';
       window.BusinessLineSettings.mount({root:simple,centralizedSharedSettings:true,data:{tenant},
         request:(action,payload)=>request(action,{...payload,business:selectedBusiness||tenant.slug}),
-        onUpdate:updated=>{state.merchant=updated;state.mineSignature=JSON.stringify(['approved',updated.version,updated.status,updated.expired,updated.settingsPermissions]);renderChecklist(updated);},
+        onUpdate:updated=>{state.merchant=updated;state.mineSignature=JSON.stringify(['approved',updated.version,updated.status,updated.expired,updated.notStarted,updated.settingsPermissions]);renderChecklist(updated);},
         onSelect:feature=>{try{const url=new URL(location.href);if(feature)url.searchParams.set('feature',feature);else url.searchParams.delete('feature');history.replaceState(history.state,'',url.href);}catch{}}
       });
       if(requested)window.BusinessLineSettings.select(requested);
@@ -5003,7 +5028,7 @@
     selectMerchantPanel(requested||merchantPanel, false);
   }
   function renderMine(data){
-    state.mineSignature=JSON.stringify([data.application?.status,data.tenant?.version,data.tenant?.status,data.tenant?.expired,data.tenant?.settingsPermissions]);
+    state.mineSignature=JSON.stringify([data.application?.status,data.tenant?.version,data.tenant?.status,data.tenant?.expired,data.tenant?.notStarted,data.tenant?.settingsPermissions]);
     state.merchant=data.tenant||null;state.features=data.features||state.features;
     state.merchantPending=null;merchantDirty=false;latestMine=null;lockMerchant(false);
     titleDirty=false;titlePending=null;
@@ -5018,7 +5043,7 @@
       el('merchantAdminNoticeTest')?.replaceChildren();
       window.MerchantNotificationRecipients?.clear?.();
     }
-    if(!data.tenant||(data.tenant.status==='suspended'||data.tenant.expired))for(const key of ['channelAccessToken','channelSecret'])merchantForm.elements.namedItem(key).value='';
+    if(!data.tenant||(data.tenant.status==='suspended'||data.tenant.notStarted||data.tenant.expired))for(const key of ['channelAccessToken','channelSecret'])merchantForm.elements.namedItem(key).value='';
     if(isV2()&&selectedBusiness){el('onboardingJourney').hidden=true;}else renderJourney(application,data.tenant);
     el('applicationWorkspace').hidden=isV2()&&Boolean(selectedBusiness);
     el('applicationForm').hidden=Boolean(application&&application.status!=='rejected');
@@ -5026,13 +5051,13 @@
     progress.hidden=!application;
     progress.textContent=application?('申請商家：'+application.businessName+' · '+
       ({pending:'等待總管理員審核',approved:'審核通過',rejected:'申請未通過，可重新提交'}[application.status]||'狀態待確認')):'';
-    el('merchantWorkspace').hidden=application?.status!=='approved'||!data.tenant||(data.tenant.status==='suspended'||data.tenant.expired);
-    if((data.tenant?.status==='suspended'||data.tenant?.expired))progress.textContent=data.tenant?.expired?'使用期限已到，請聯絡總管理員。':'此管理員已停用，請聯絡總管理員。';
-    if(el('applicationNextStep'))el('applicationNextStep').textContent=(data.tenant?.status==='suspended'||data.tenant?.expired)?'請聯絡總管理員確認停用原因。'
+    el('merchantWorkspace').hidden=application?.status!=='approved'||!data.tenant||(data.tenant.status==='suspended'||data.tenant.notStarted||data.tenant.expired);
+    if((data.tenant?.status==='suspended'||data.tenant?.notStarted||data.tenant?.expired))progress.textContent=data.tenant?.notStarted?'尚未到使用開始時間。':data.tenant?.expired?'使用期限已到，請聯絡總管理員。':'此管理員已停用，請聯絡總管理員。';
+    if(el('applicationNextStep'))el('applicationNextStep').textContent=data.tenant?.notStarted?'開始後依原權限自動開放。':(data.tenant?.status==='suspended'||data.tenant?.notStarted||data.tenant?.expired)?'請聯絡總管理員確認停用原因。'
       :application?.status==='pending'?'下一步由總管理員審核並勾選開放功能。你現在不必填 LINE 資料；請保留此入口，審核結果會在本頁更新。申請時間：'+new Date(application.requestedAt).toLocaleString('zh-TW')
       :application?.status==='approved'?(data.tenant?.onboarding?.adminReady?'審核已通過，管理功能與專屬用戶端已開放。請進入管理功能儲存業務設定，並分享下方用戶連結。':'審核已通過。正在確認業務空間，請重新檢查進度。')
       :application?.status==='rejected'?'請確認商家資料後重新提交；如需了解原因，請聯絡總管理員。':'填寫商家資料並提交，由總管理員審核。';
-    if(isV2()&&(!data.tenant||data.application?.status!=='approved'||data.tenant.status==='suspended'||data.tenant.expired)){clearPrivateMerchant();return;}
+    if(isV2()&&(!data.tenant||data.application?.status!=='approved'||data.tenant.status==='suspended'||data.tenant.notStarted||data.tenant.expired)){clearPrivateMerchant();return;}
     if(!data.tenant)return;
     const tenant=data.tenant;
     if(isV2()&&selectedBusiness&&selectedBusiness===tenant.slug&&state.idToken){
@@ -5103,7 +5128,7 @@
     // already gone. Require the *current* document to still own this panel.
     const isCurrent=()=>panel.ownerDocument?.defaultView?.document===panel.ownerDocument
       &&state.merchant===tenant&&state.idToken===verifiedToken
-      &&tenant.status==='active'&&!tenant.expired;
+      &&tenant.status==='active'&&!tenant.notStarted&&!tenant.expired;
     try{
       const result=await request('platform.assigned-liff.get',{business:selectedBusiness||tenant.slug});
       // An in-flight read may finish after logout, revocation, a new tenant
@@ -5209,7 +5234,7 @@
       const result=await request('platform.title.save',titlePending);
       const tenant=result.tenant;
       state.merchant={...state.merchant,...tenant};
-      state.mineSignature=JSON.stringify(['approved',tenant.version,tenant.status,tenant.expired,state.merchant.settingsPermissions]);
+      state.mineSignature=JSON.stringify(['approved',tenant.version,tenant.status,tenant.expired,tenant.notStarted,state.merchant.settingsPermissions]);
       input.value=tenant.siteTitle||'';
       if(el('merchantTitlePreview'))el('merchantTitlePreview').textContent=(tenant.siteTitle||tenant.name)+'｜預約';
       if(el('merchantInfo'))el('merchantInfo').textContent=tenant.name+' · '+tenant.slug+' · '+(tenant.credentialsConfigured?'LINE 憑證已保存':'尚未設定 LINE 憑證');
@@ -5243,8 +5268,8 @@
     try {
       const data=await request('platform.application.bootstrap');
       if(!current())return;
-      const signature=JSON.stringify([data.application?.status,data.tenant?.version,data.tenant?.status,data.tenant?.expired,data.tenant?.settingsPermissions]);
-      const accessChanged=data.application?.status!=='approved'||(data.tenant?.status==='suspended'||data.tenant?.expired)
+      const signature=JSON.stringify([data.application?.status,data.tenant?.version,data.tenant?.status,data.tenant?.expired,data.tenant?.notStarted,data.tenant?.settingsPermissions]);
+      const accessChanged=data.application?.status!=='approved'||(data.tenant?.status==='suspended'||data.tenant?.notStarted||data.tenant?.expired)
         ||JSON.stringify(data.tenant?.features)!==JSON.stringify(state.merchant?.features)
         ||JSON.stringify(data.tenant?.settingsPermissions)!==JSON.stringify(state.merchant?.settingsPermissions);
       if(signature!==state.mineSignature){

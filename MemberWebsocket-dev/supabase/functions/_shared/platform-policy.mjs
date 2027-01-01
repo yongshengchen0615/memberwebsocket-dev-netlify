@@ -1,6 +1,6 @@
 // Shared, server-side product control contract. No credentials belong in responses.
 import { merchantOnboarding, featureLineReady } from './merchant-onboarding.mjs';
-import { tenantExpired } from './tenant-access.mjs';
+import { tenantExpired, tenantNotStarted } from './tenant-access.mjs';
 import { tenantEntitlements } from './platform-entitlements.mjs';
 export const FEATURES = Object.freeze({
   membership: '會員卡', points: '集點卡', events: '活動票券', calendar: '活動日曆',
@@ -55,7 +55,7 @@ export function validateTenant(input, creating = true, { allowIncompleteFeatureL
   return { name, slug, ownerLineUserId, features: Object.fromEntries(Object.keys(FEATURES).filter(k => (k !== 'frontdesk' || features.frontdesk === true) && (k !== 'technician' || Object.hasOwn(features,k))).map(k => [k, features[k]])), line: normalized, credentials: { channelAccessToken, channelSecret } };
 }
 export function requireFeature(tenant, feature) {
-  if (!tenant || tenant.status !== 'active' || tenantExpired(tenant) || !tenant.isolation_verified_at || !/^business_[a-f0-9]{32}$/.test(tenant.runtime_schema||'')) {
+  if (!tenant || tenant.status !== 'active' || tenantNotStarted(tenant) || tenantExpired(tenant) || !tenant.isolation_verified_at || !/^business_[a-f0-9]{32}$/.test(tenant.runtime_schema||'')) {
     throw new PlatformError(409, 'TENANT_NOT_READY', '商家尚未完成獨立資料環境驗證，暫時無法使用。');
   }
   if (!Object.hasOwn(FEATURES, feature) || tenant.features?.[feature] !== true) {
@@ -70,21 +70,22 @@ export function clientVersionVisibility(value) {
 export function publicTenant(row) {
   // Explicit projection; no token, ciphertext or privileged actor fields.
   // Provisioning and approval commit together. Do not infer access from LINE.
-  const expired = tenantExpired(row);
-  const dataPlaneVerified = row.status === 'active' && !expired
+  const expired = tenantExpired(row),notStarted=tenantNotStarted(row);
+  const dataPlaneVerified = row.status === 'active' && !notStarted && !expired
     && Boolean(row.isolation_verified_at) && row.isolation_version==='business-v1-20261019'
     && /^business_[a-f0-9]{32}$/.test(row.runtime_schema||'');
   return { id: row.id, name: row.name, siteTitle: row.site_title ?? null, slug: row.slug, ownerLineUserId: row.owner_line_user_id,
     ...(row.client_version_visibility!==undefined?{clientVersionVisibility:clientVersionVisibility(row.client_version_visibility)}:{}),
     features: row.features, entitlements:tenantEntitlements(row), line: row.line_config, status: row.status, version: row.version,
+    ...(row.starts_at!=null?{startsAt:row.starts_at,expiryMode:row.expiry_mode,notStarted}:{}),
     expiresAt:row.expires_at || null, expired, accessRevokedBefore:row.access_revoked_before || null,
     credentialsConfigured: row.credentials_configured === true,
     ...(row.module_line!==undefined?{moduleLine:Object.fromEntries(Object.entries(row.module_line).filter(([key])=>row.features?.[key]===true).map(([key,value])=>[key,{line:value.line||{},credentialsConfigured:value.credentialsConfigured===true,liffReady:featureLineReady(key,{...row.line_config,...value.line}),
       notifications:Object.fromEntries(Object.entries(value.notifications||{}).filter(([purpose])=>['admin','member'].includes(purpose)).map(([purpose,route])=>[purpose,{mode:route.mode,channelId:route.channelId||null,verifiedAt:route.verifiedAt||null}]))}]))}:{}),
     onboarding: merchantOnboarding({status:row.status,features:row.features,line:row.line_config,
-      credentialsConfigured:row.credentials_configured === true,runtimeReady:dataPlaneVerified,expires_at:row.expires_at}),
+      credentialsConfigured:row.credentials_configured === true,runtimeReady:dataPlaneVerified,starts_at:row.starts_at,expires_at:row.expires_at}),
     capabilities: {
-      lineSettingsEnabled: row.status !== 'suspended' && !expired,
+      lineSettingsEnabled: row.status !== 'suspended' && !notStarted && !expired,
       dataPlaneVerified,
       grantedFeatures: Object.fromEntries(Object.keys(FEATURES).map(key =>
         [key, key==='technician' ? row.features?.booking===true && row.features?.technician!==false : row.features?.[key] === true])),
