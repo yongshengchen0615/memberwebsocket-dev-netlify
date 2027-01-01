@@ -1339,3 +1339,21 @@ test('AC513-SPLIT: no implicit recognition on a later idle lease, stale callback
   assert.deepEqual(calls,['reserve','stop','release']);
  }
 });
+
+test('AC-895-R5-BIND lost acknowledgement of a durable task never downgrades it or resubmits',async()=>{
+ const {relayTick}=await load();
+ for(const lost of ['response','before_commit','other_task']){
+  let active=null,posts=0,writes=0;
+  const queue={acquire:async()=>'lease',release:async()=>{},snapshot:async()=>({active,phase:'owned',enabled:true,queued:active?0:1}),
+   claim:async()=>{active={id:'job',state:'submitting'};return {id:'job',booking:seed};},
+   recordTask:async(l,id,taskId)=>{
+     writes++;
+     if(lost!=='before_commit'||writes>1)active={id,state:'running',taskId:lost==='other_task'?'external':taskId};
+     if(writes===1)throw Error('lost response');return true;
+   },finish:async()=>assert.fail('must not overwrite a submission with a lost response')};
+  const result=await relayTick({queue,phone:{status:async()=>({state:'ready',busy:false}),submit:async()=>{posts++;return 'accepted';}}});
+  assert.equal(result,lost==='other_task'?'changed':'claim');
+  assert.equal(posts,1);assert.equal(writes,lost==='before_commit'?2:1);
+  assert.equal(active.state,'running');
+ }
+});

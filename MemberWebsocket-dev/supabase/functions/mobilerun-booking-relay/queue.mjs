@@ -120,10 +120,11 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
     let body;
     try{body=formatRelayBooking(entry.booking,{allowContact:entry.allowContact===true,allowNotes:entry.allowNotes===true,ordinaryFormat:entry.ordinaryFormat===true,frontdeskFormat:entry.frontdeskFormat===true});}
     catch{await queue.finish(lease,entry.id,'review');return 'review';}
+    let taskId,submission;
     try{
       // Missing optional evidence must not break ordinary forwarding. Never
       // retry the task write or attach a digest after an uncertain outcome.
-      const submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
+      submission=await submissionFingerprint(entry,body,queue,lease).catch(()=>null);
       // Future-only source capture is separate from delivery. Record the
       // exact outgoing digest before submit; a missing approved identity or
       // evidence storage failure cannot replay or block ordinary forwarding.
@@ -134,12 +135,26 @@ export async function relayTick({queue,phone,scanRunner=/** @type {{managedOnly?
         try{prepared=await queue.prepareSource(lease,entry.id,entry.booking.replyReference,await relayTextSha256(body))===true;}
         catch{/* not eligible for automated confirmation */}
       }
-      const taskId=await phone.submit(entry,body,prepared);
+      taskId=await phone.submit(entry,body,prepared);
       if(!taskId)throw Error('RELAY_UNKNOWN_SUBMISSION');
       const recorded=submission?await queue.recordTask(lease,entry.id,taskId,submission)
         :await queue.recordTask(lease,entry.id,taskId);
       if(!recorded)throw Error('RELAY_TASK_NOT_RECORDED');
     }catch(error){
+      // The provider accepted this exact task. A lost DB acknowledgement
+      // must not demote a running job to review. Only retry the binding of
+      // the same id on a still-unbound lease, never the provider POST.
+      if(taskId&&!submission){
+        const {active}=await queue.snapshot(lease);
+        if(active){
+          if(active.id!==entry.id)return 'changed';
+          if(active.state==='running')return active.taskId===taskId?'claim':'changed';
+          if(active.state!=='submitting'||active.taskId||active.expired||error?.message==='RELAY_TASK_NOT_RECORDED')return 'changed';
+          return await queue.recordTask(lease,entry.id,taskId)?'claim':'changed';
+        }
+        // Without a binding keep the original guarded review path. A
+        // terminal job cannot transition back to review in record_outcome.
+      }
       if(error?.message==='RELAY_DESTINATION_UNAUTHORIZED'){
         await queue.finish(lease,entry.id,'cancelled','route_revoked');
         return 'cancelled';

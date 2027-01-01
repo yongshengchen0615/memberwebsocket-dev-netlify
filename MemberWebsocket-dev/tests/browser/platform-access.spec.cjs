@@ -2582,10 +2582,10 @@ test('AC-RELAY-ROOT-ROOMS-003: root compact records retain successful history af
  const {queueTab,calls}=await openRootPending(page,{rejectTest:true,syncRevision:()=> 'native-1',relayRevision:()=>marker,
   onRelayRooms:({ok,body})=>ok({revision:marker,rooms:body.bookingIds.includes(createdId)?{
    [createdId]:{created:['收件 A','超長聊天室名稱'.repeat(10)],cancelled:['不應顯示的取消']},
-  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A']}},
+  }:{[cancelledId]:{created:['不應顯示的新預約'],cancelled:['已取消 A','已取消 B']}},
   receipts:body.bookingIds.includes(createdId)?{
     [createdId]:{created:[{name:'收件 A',sentAt:'2026-12-23T01:02:15Z'},{name:'超長聊天室名稱'.repeat(10),sentAt:null}],cancelled:[{name:'不應顯示的取消',sentAt:'2026-12-23T02:04:10Z'}]},
-  }:{[cancelledId]:{created:[{name:'不應顯示的新預約',sentAt:'2026-12-23T01:02:15Z'}],cancelled:[{name:'已取消 A',sentAt:'2026-12-23T01:03:10Z'}]}}}),
+  }:{[cancelledId]:{created:[{name:'不應顯示的新預約',sentAt:'2026-12-23T01:02:15Z'}],cancelled:[{name:'已取消 A',sentAt:'2026-12-23T01:03:10Z'},{name:'已取消 B',sentAt:'2026-12-23T16:04:11Z'}]}}}),
   onCancellation:({ok})=>ok({cancellationMode:'direct',records:[{bookingId:cancelledId,updatedAt:'2099-01-08T02:00:00Z',status:'cancelled',memberDisplayName:'合成取消人'}]}),
  });
  const relayCalls=()=>calls.filter(c=>c.action==='admin.booking.relay.sent-rooms');
@@ -2613,6 +2613,11 @@ test('AC-RELAY-ROOT-ROOMS-003: root compact records retain successful history af
  const cancellation=page.locator('#bookingCancellationReviewList [data-booking-id="'+cancelledId+'"]');
  await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('已轉傳：已取消 A');
  await expect(cancellation.locator('summary .booking-relay-sent-rooms')).toContainText('2026-12-23 09:03:10');
+ const receipts=cancellation.locator('summary .booking-relay-sent-rooms');
+ await expect(receipts).toContainText('已取消 B');
+ await expect(receipts).toContainText('2026-12-24 00:04:11');
+ await expect(receipts.locator('time')).toHaveCount(2);
+ await expect(receipts.locator('time').nth(1)).toHaveAttribute('datetime','2026-12-23T16:04:11.000Z');
  await expect(cancellation.locator('summary .booking-relay-sent-rooms')).not.toContainText('09:02:15');
  await expect(cancellation).not.toContainText('不應顯示的新預約');
  expect(relayCalls()).toHaveLength(2);

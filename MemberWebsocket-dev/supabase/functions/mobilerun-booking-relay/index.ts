@@ -30,9 +30,16 @@ Deno.serve(async request => {
   if (workerHeader !== null && !await equal(Deno.env.get('MOBILERUN_RELAY_WORKER_SECRET')??'',workerHeader)) return respond(401);
   const db = createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
   const rpc = async (name: string,args: Record<string,unknown> = {}) => {
-    const {data,error} = await db.rpc(name,args);
-    if (error) throw Error('RELAY_DB_CALL_FAILED');
-    return data;
+    // Only these reads precede dispatch and revalidate the same live lease.
+    // Do not retry mutations, permission refusals or ambiguous device actions.
+    const read = name==='mobilerun_relay_claimed_payload'||name==='mobilerun_relay_authorize_dispatch';
+    const started = Date.now();
+    let result = await db.rpc(name,args);
+    if (read && result.error && [0,502,503,504].includes(result.status) && Date.now()-started<5000) {
+      result = await db.rpc(name,args);
+    }
+    if (result.error) throw Error('RELAY_DB_CALL_FAILED');
+    return result.data;
   };
   async function run(deviceHint=false,readyHint=false) {
     const ordinaryWork = deviceHint?await rpc('mobilerun_relay_ready_hint_work',{p_ready:readyHint}):await rpc('mobilerun_relay_next_work');

@@ -296,6 +296,7 @@ async function installForwarding(db){
  const disabled=async()=>assert.equal((await db.query('select platform_private.mobilerun_reply_verified() enabled')).rows[0].enabled,false);
  await disabled();
  await db.exec(migrate('20261226203500_mobilerun_ordered_forwarding.sql'));
+ await db.exec(migrate('20270101013500_line895_relay_room_continuity.sql'));
  await disabled();
 }
 
@@ -1967,4 +1968,98 @@ test('PostgreSQL 17 AC-513-SUPERVISED exact operator grant, scoped sent source, 
  assert.equal(await q(a,'select count(*)::int v from public.synthetic_llm_wakes where tenant_id=$1',[tenant]),3);
  assert.equal(await q(a,"select has_function_privilege('anon','public.platform_mobilerun_llm_supervised_confirm(uuid,text)','execute') v"),false);
  assert.equal(await q(a,"select has_function_privilege('authenticated','public.platform_mobilerun_llm_supervised_authorize(text,text,uuid,text,text[])','execute') v"),false);
+});
+
+// One worker lease can span the immediate handoff, not the whole backlog.
+// Each synthetic task gets its own id and callback, including the interrupted one.
+for(const [size,extra,interrupted] of [[10,0,false],[30,0,false],[10,5,false],[5,0,true]])
+test('PostgreSQL 17 AC-895-R5-BURST two rooms '+size+' + '+extra+(interrupted?' interrupted':''),async t=>{
+ const rooms=['甲測試群','乙測試群'];
+ const {db,a,b,q,worker,book,cancel,jobs}=await roomPairFixture(t,rooms);
+ const ids=[];
+ const add=async count=>{for(let i=0;i<count;i++)ids.push(await book());};
+ await add(size);
+ assert.equal((await jobs()).length,2*size);
+ let lease=await worker(a,'acquire'),previous=null,lastRoom=null,uncertain=null,cancelled=null;
+ const stop=id=>q(a,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,lease,id]);
+ const complete=id=>q(b,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,id]);
+ const restart=async()=>{
+  assert.equal(await worker(a,'resume',lease),true);
+  assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+  previous=lastRoom=null;
+ };
+ await restart();
+ const observed=new Set(),lookups=[];
+ const total=2*(size+extra)+(extra?2:0);
+ for(let i=0;i<total;i++){
+   if(i>0&&i%7===0){
+    assert.equal(await worker(a,'release',lease),true);
+    lease=await worker(b,'acquire');assert.ok(lease);
+    previous=null;
+   }
+   const j=previous?await q(b,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[tenant,lease,previous]):await worker(a,'claim',lease);
+   assert.ok(j,'claim '+i);
+   assert.equal(j.sameRoom,j.destination===lastRoom,'room continuity at '+i);
+   if(!j.sameRoom)lookups.push(j.destination);
+   assert.ok(ids.includes(j.bookingId)&&rooms.includes(j.destination));
+   const key=[j.bookingId,j.destination,j.eventKind].join(':');
+   assert.equal(observed.has(key),false);observed.add(key);
+   assert.equal(await worker(b,'claim',lease),null);
+   assert.equal(await worker(b,'reserve_stop',lease),false);
+   assert.equal(await q(a,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[tenant,lease,j.id,j.destination]),true);
+   const task='synthetic-'+j.id;
+   assert.equal(await worker(a,'record_task',lease,j.id,task),true);
+   if(extra&&i===4)await add(extra);
+   if(extra&&i===2*(size+extra)-1){
+     cancelled=j.bookingId;
+     assert.equal(await cancel(b,cancelled),1);
+   }
+   if(interrupted&&i===2){
+     uncertain=j.id;
+     assert.equal(await q(a,"select public.mobilerun_relay_quarantine_terminal($1,$2,$3,$4,'failed') v",[tenant,lease,j.id,task]),true);
+     const partial=await jobs();
+     assert.equal(partial.filter(r=>r.status==='sent').length,2);
+     assert.equal(partial.filter(r=>r.status==='queued').length,7);
+     assert.equal(await worker(a,'reconcile',lease,null,'stopped'),true);
+     await restart();continue;
+   }
+   assert.equal(await complete(j.id),true);
+   assert.equal(await complete(j.id),false);
+   previous=j.id;lastRoom=j.destination;
+   if(i<total-1)assert.equal(await stop(j.id),false);
+ }
+ const rows=await jobs();
+ assert.equal(rows.length,total);
+ assert.equal(rows.filter(r=>r.status==='sent').length,total-Number(interrupted));
+ assert.deepEqual(rows.filter(r=>r.status==='review').map(r=>r.id),uncertain?[uncertain]:[]);
+ for(const id of ids)for(const room of rooms)assert.ok(observed.has([id,room,'created'].join(':')));
+ if(extra)for(const room of rooms)assert.ok(observed.has([cancelled,room,'cancelled'].join(':')));
+ if(!extra&&!interrupted)assert.equal(lookups.length,2);
+ assert.equal(await worker(a,'claim',lease),null);
+ assert.equal(await stop(previous),true);
+ assert.equal(await worker(a,'reconcile',lease,null,'stopped'),true);
+ assert.equal((await worker(b,'snapshot',lease)).phase,'off');
+});
+
+test('PostgreSQL 17 AC-895-R5-CYCLE a cold start or later uncertainty invalidates even an identical room',async t=>{
+ const room='合成同一房';
+ const fixture=await roomPairFixture(t,[room]);
+ const {db,a,b,q,worker,book}=fixture;
+ const continuity=migrate('20270101013500_line895_relay_room_continuity.sql');
+ await assert.rejects(db.exec(continuity),/LINE895_CLAIM_CONTRACT_CHANGED/);
+ for(const role of ['anon','authenticated','service_role']){
+   assert.equal(await q(a,"select has_function_privilege($1,'public.mobilerun_relay_worker(uuid,text,uuid,uuid,text)','execute') v",[role]),role==='service_role');
+ }
+ const id=await book(),second=await book(),third=await book();
+ const {lease,send,start}=await orderedWorker(fixture,id);
+ await send(room,'created');
+ assert.equal(await worker(a,'reconcile',lease,null,'stopped'),true);
+ await start();
+ const j=await worker(a,'claim',lease);
+ assert.deepEqual([j.bookingId,j.sameRoom],[second,false]);
+ const task='synthetic-'+j.id;
+ assert.equal(await worker(a,'record_task',lease,j.id,task),true);
+ assert.equal(await q(b,"select public.mobilerun_relay_quarantine_terminal($1,$2,$3,$4,'completed') v",[tenant,lease,j.id,task]),true);
+ const next=await worker(a,'claim',lease);
+ assert.deepEqual([next.bookingId,next.sameRoom],[third,false]);
 });
