@@ -181,8 +181,9 @@ const SQL_ERRORS = {
   TENANT_REAUTH_REQUIRED:[401,'使用資格曾被停用，請重新使用 LINE 登入。'],
   PLATFORM_QUALIFICATION_NOT_FOUND:[404,'找不到管理員資格申請。'],
   PLATFORM_QUALIFICATION_TRANSITION:[409,'目前資格狀態不允許此操作，請重新載入。'],
+  PLATFORM_TAKEOVER_QUALIFICATION_REQUIRED:[409,'接管帳號的商家管理員資格未核准或已停權，請先確認資格狀態。'],
   PLATFORM_QUALIFICATION_PROTECTED:[403,'不能移除自己的資格或最高管理員資格。'],
-  PLATFORM_QUALIFICATION_MERCHANT_LINKED:[409,'此管理員仍有名下商家或待審商家申請。請先處理商家管理權或申請，再移除資格。'],
+  PLATFORM_QUALIFICATION_MERCHANT_LINKED:[409,'商家或待審申請已變更，請重新確認移除範圍。'],
   POINT_CARD_NOT_AVAILABLE:[409,'這張集點卡目前無法使用。'],
   PLATFORM_CALENDAR_GRANT_REQUIRED:[403,'這次發放包含活動加碼，此商家尚未開通會員活動。'],
   PLATFORM_MEMBER_GRANT_INACTIVE:[409,'這位會員目前已停用，無法發放。'],
@@ -1961,7 +1962,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // tenant lookup, provider request, or notification claim.
       if(body.action==='platform.notifications.test' && body.purpose==='member')
         throw new PlatformError(410,'MEMBER_NOTIFICATION_TEST_RETIRED','會員通知不再提供試發，請以會員身分使用實際功能驗證通知。');
-      const qualificationAction = ['platform.qualification.bootstrap','platform.qualification.submit','platform.qualification.list','platform.qualification.review','platform.qualification.remove'].includes(body.action);
+      const qualificationAction = ['platform.qualification.bootstrap','platform.qualification.submit','platform.qualification.list','platform.qualification.removalPreview','platform.qualification.review','platform.qualification.remove'].includes(body.action);
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review',
         'platform.merchant-application.remove','platform.root.merchant-application.remove'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
@@ -2020,7 +2021,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       };
 
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.portal-idle.get','platform.mobilerun.reply.read','platform.root.mobilerun.reply.read','platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.admin.idle','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.portal-idle.get','platform.mobilerun.reply.read','platform.root.mobilerun.reply.read','platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.admin.idle','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.qualification.removalPreview','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -3851,14 +3852,25 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{qualifications:result.data || []}});
       }
+      if (body.action === 'platform.qualification.removalPreview') {
+        if (!validId(body.qualificationId) || !validVersion(body.expectedVersion))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員資格與資料版本。');
+        const result = await db.rpc('platform_admin_qualification_removal_preview',{
+          p_actor:actor,p_qualification_id:body.qualificationId,p_expected_version:body.expectedVersion,
+        });
+        if (result.error) throw databaseError(result.error);
+        return json({ok:true,data:{impact:result.data}});
+      }
       if (body.action === 'platform.qualification.remove') {
         const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
         if (!validId(body.requestId) || !validId(body.qualificationId) || !validVersion(body.expectedVersion)
+          || (body.scopeHash!==undefined && (typeof body.scopeHash!=='string' || !/^[a-f0-9]{64}$/.test(body.scopeHash)))
           || !reason || Array.from(reason).length>500)
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員資格、資料版本與移除理由。');
         const result = await db.rpc('platform_remove_admin_qualification',{
           p_actor:actor,p_qualification_id:body.qualificationId,p_expected_version:body.expectedVersion,
           p_reason:reason,p_request_id:body.requestId,
+          ...(body.scopeHash===undefined ? {} : {p_scope_hash:body.scopeHash}),
         });
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{qualification:result.data}});

@@ -81,3 +81,22 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),
  }catch(error){await h.db.close();throw error;}
 }
 module.exports={setup,root,owner,other,features};
+
+// Real authority triggers and removal RPCs on the smaller browser/API history.
+// The PostgreSQL lane also replays the complete release plan.
+module.exports.installQualificationTakeover=async h=>{
+ const dir=path.resolve(__dirname,'../../../supabase/migrations');
+ const read=file=>fs.readFileSync(path.join(dir,file),'utf8');
+ for(const name of ['20261205162700_merchant_operator_action_grants.sql',
+  '20261211092000_merchant_owner_operation_grants.sql','20261212104700_admin_qualification_remove.sql'])
+  await h.db.exec(read(name));
+ await require('./merchant-applications.cjs').installApplicationRemoval(h);
+ const pricing=read('20261105044538_booking_item_price_publishing.sql');
+ const begin=pricing.indexOf('create or replace function platform_private.cancel_future_booking_prices()');
+ const end=pricing.indexOf('-- PostgREST authorization',begin);
+ if(begin<0||end<=begin)throw Error('BOOKING_AUTHORITY_TRIGGER_MISSING');
+ await h.db.exec(pricing.slice(begin,end));
+ const takeover=fs.readdirSync(dir).filter(name=>name.endsWith('_admin_qualification_takeover.sql'));
+ if(takeover.length!==1)throw Error('ONE_QUALIFICATION_TAKEOVER_REQUIRED');
+ await h.db.exec(read(takeover[0]));
+};

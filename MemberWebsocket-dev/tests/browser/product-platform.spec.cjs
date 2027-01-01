@@ -853,7 +853,7 @@ test('AC-637-001..008: merchant card opens isolated compact manager modal on des
   await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('待審核 1 · 已核准 1');
   await expect(page.locator('[data-merchant-operator-tenant]')).toHaveCount(1);
   const groupA=page.locator('[data-merchant-operator-tenant="'+shopA+'"]');
-  await expect(groupA.locator('[data-merchant-owner-line-user-id="'+owner+'"]')).toContainText('原申請商家管理員');
+  await expect(groupA.locator('[data-merchant-owner-line-user-id="'+owner+'"]')).toContainText('現任商家管理員');
   await expect(groupA.locator('[data-operator-line-user-id="'+owner+'"]')).toHaveCount(0);
   const a=groupA.locator('[data-operator-line-user-id="'+managerA+'"]');
   const b=groupA.locator('[data-operator-line-user-id="'+managerB+'"]');

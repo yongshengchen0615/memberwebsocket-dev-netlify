@@ -1,5 +1,5 @@
 const {test,expect}=require('playwright/test'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
-const {setup}=require('../integration/fixtures/merchant-http.cjs');
+const {setup,installQualificationTakeover}=require('../integration/fixtures/merchant-http.cjs');
 const root=path.resolve(__dirname,'../..');let server,base;
 test.beforeAll(async()=>{
  server=http.createServer((req,res)=>{
@@ -1588,11 +1588,214 @@ test('AC-MERCHANT-NAME-005 — normal admin page renames independently from the 
  }finally{await page.close();await h.db.close();}
 });
 
+test('AC417-R3 owner change clears only the previous owner controls and preserves independent drafts',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await installQualificationTakeover(h);
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261221231000_root_merchant_operator_live_snapshot.sql'),'utf8'));
+  const q=await h.qualify();
+  const {tenant}=await h.review(await h.submit(h.owner,'takeover-editor','接管測試商家'));
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員','operator_admin','active',3,'{"points":true}')`,[tenant.id,h.other]);
+  const observed=await wire(page,h,'root');
+  await page.goto(base+'/platform/');
+  const opener=page.locator(`[data-merchant-operator-open="${tenant.id}"]`);
+  await opener.click();
+  const modal=page.locator('#merchantOperatorReview');
+  const old=modal.locator(`[data-merchant-owner-line-user-id="${h.owner}"]`);
+  const next=modal.locator(`[data-merchant-owner-line-user-id="${h.root}"]`);
+  const other=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
+  await other.locator('summary').click();
+  const draft=other.getByLabel('網頁抬頭',{exact:true});
+  await draft.check();
+  await old.locator('summary').click();
+  await old.getByLabel('網頁抬頭',{exact:true}).uncheck();
+  await old.getByRole('button',{name:/^會員與集點/}).click();
+  await old.locator('input[value="points.grant"]').check();
+  const scope={qualificationId:q.id,expectedVersion:q.version};
+  const preview=await h.platformCall({action:'platform.qualification.removalPreview',...scope},'root');
+  expect(preview.status).toBe(200);
+  const transferred=await h.platformCall({action:'platform.qualification.remove',...scope,
+   scopeHash:preview.body.data.impact.scopeHash,reason:'商家交接',requestId:crypto.randomUUID()},'root');
+  expect(transferred.status).toBe(200);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(old).toHaveCount(0);
+  await expect(next.locator('summary')).toBeFocused();
+  await expect(draft).toBeChecked();
+  await next.locator('summary').press('Enter');
+  await expect(next.getByLabel('網頁抬頭',{exact:true})).toBeChecked();
+  await expect(next.locator('input[value="points.grant"]')).not.toBeChecked();
+  await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
+  await opener.click();
+  await expect(next).toBeVisible();
+  await expect(old).toHaveCount(0);
+  expect(observed.calls.filter(c=>c.action.endsWith('.save'))).toEqual([]);
+  expect(observed.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
+});
+
+test('AC417-R3 preview is on demand, blocks malformed or late data and requires a new review on conflict',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ let release;
+ const delayed=new Promise(resolve=>{release=resolve;});
+ try{
+  await installQualificationTakeover(h);
+  const first=await h.qualify(),second=await h.qualify(h.other);
+  const action='platform.qualification.removalPreview',original=h.handler;
+  let previews=0;
+  h.handler=async request=>{
+   const input=request.method==='POST'&&await request.clone().json();
+   if(input.action!==action)return original(request);
+   const headers={'Access-Control-Allow-Origin':base};
+   if(++previews===1){
+    await delayed;
+    return Response.json({ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED'}},{status:403,headers});
+   }
+   if(previews===4)return Response.json({ok:false,error:{code:'PLATFORM_CONFLICT'}},{status:409,headers});
+   const impact={ownerName:'接管總管理員',merchants:[{name:'<i>商家</i>',slug:'takeover-name'}],
+    pendingCount:2,createsOwnerQualification:false,scopeHash:previews===2?'invalid':'a'.repeat(64)};
+   return Response.json({ok:true,data:{impact}},{headers});
+  };
+  const observed=await wire(page,h,'root',{environment:'testing'});
+  await page.goto(base+'/platform/');
+  const remove=q=>page.locator(`[data-qualification-id="${q.id}"] [data-review-decision="removed"]`);
+  const dialog=page.locator('#v2ReviewDialog'),submit=page.locator('#confirmV2Review');
+  await expect(remove(first)).toBeVisible();
+  expect(previews).toBe(0);
+  await remove(first).press('Enter');
+  await expect.poll(()=>previews).toBe(1);
+  await expect(submit).toBeDisabled();
+  await page.locator('#reviewReason').fill('過期草稿');
+  await page.locator('#v2ReviewForm').evaluate(form=>form.requestSubmit());
+  await page.keyboard.press('Escape');
+  await expect(remove(first)).toBeFocused();
+  await remove(second).click();
+  await expect(submit).toBeDisabled();
+  const retry=dialog.getByRole('button',{name:'重新載入移除範圍'});
+  await expect(retry).toBeVisible();
+  await expect(page.locator('#reviewReason')).toHaveValue('');
+  await page.locator('#reviewReason').fill('保留本次理由');
+  await retry.press('Enter');
+  await expect(submit).toBeEnabled();
+  await expect(page.locator('#reviewReason')).toHaveValue('保留本次理由');
+  await expect(dialog).toContainText('<i>商家</i>');
+  await expect(dialog.locator('i')).toHaveCount(0);
+  const late=page.waitForResponse(response=>response.status()===403&&response.request().postDataJSON().action===action);
+  release();
+  await (await late).finished();
+  await expect(dialog).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await page.locator('#closeV2Review').click();
+  await expect(dialog).not.toContainText('takeover-name');
+  await remove(first).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('#platformStatus')).toContainText('重新');
+  expect(observed.calls.filter(c=>c.action===action).map(c=>c.qualificationId)).toEqual([first.id,second.id,second.id,first.id]);
+  expect(observed.calls.filter(c=>c.action==='platform.qualification.remove')).toEqual([]);
+  expect(observed.errors).toEqual([]);
+ }finally{release();await page.close();await h.db.close();}
+});
+
+test('AC417-R3 root checks a real transfer, reconfirms changed scope and refreshes open account and review pages',async({page,context},info)=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]}),account=await context.newPage(),reviewer=await context.newPage();
+ try{
+  await installQualificationTakeover(h);
+  const q=await h.qualify();
+  const {tenant:a}=await h.review(await h.submit(h.owner,'owned-shop-a','甲現有商家'));
+  const {tenant:b}=await h.review(await h.submit(h.owner,'owned-shop-b','乙現有商家'));
+  const c=await h.submit(h.owner,'pending-shop-c','丙待審商家');
+  const observed=await wire(page,h,'root',{environment:'testing'});
+  const owner=await wire(account,h,'manager',{environment:'testing'});
+  const observer=await wire(reviewer,h,'root',{environment:'testing'});
+  await page.goto(base+'/platform/');
+  const row=page.locator(`[data-qualification-id="${q.id}"]`);
+  const remove=row.getByRole('button',{name:'移除管理員資格'});
+  const dialog=page.locator('#v2ReviewDialog'),summary=page.locator('#v2RemovalSummary');
+  const submit=page.locator('#confirmV2Review'),reason=page.locator('#reviewReason');
+  const previews=()=>observed.calls.filter(c=>c.action==='platform.qualification.removalPreview');
+  const writes=()=>observed.calls.filter(c=>c.action==='platform.qualification.remove');
+  await expect(remove).toBeVisible();
+  expect(previews()).toHaveLength(0);
+  const ownerName=(await h.db.query('select display_name from platform_private.super_admins where line_user_id=$1',[h.root])).rows[0].display_name;
+  await remove.press('Enter');
+  await expect(page.locator('#v2ReviewTitle')).toBeFocused();
+  await expect(summary).toContainText('「'+ownerName+'」');
+  await expect(summary).toContainText('接管以下 2 間商家');
+  await expect(summary).toContainText('移除 1 件待審商家申請');
+  await expect(summary).toContainText('建立你的商家管理員資格');
+  await expect(dialog).toContainText(q.displayName);
+  await expect(dialog.locator('li')).toHaveText([a.name+a.slug,b.name+b.slug]);
+  await expect(dialog).not.toContainText(c.slug);
+  for(const width of [320,1280])for(const theme of ['light','dark']){
+   await page.setViewportSize({width,height:width===320?740:900});
+   await page.evaluate(value=>window.LumenTheme.set(value),theme);
+   await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+   expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+   await expect(submit).toBeInViewport({ratio:0.9});
+   const name='takeover-'+theme+'-'+width;
+   const screenshot=info.outputPath(name+'.png');
+   await page.screenshot({path:screenshot});
+   await info.attach(name,{path:screenshot,contentType:'image/png'});
+  }
+  expect(previews()).toEqual([{action:'platform.qualification.removalPreview',idToken:'root',qualificationId:q.id,expectedVersion:q.version}]);
+  await page.keyboard.press('Escape');
+  await expect(remove).toBeFocused();
+  expect(writes()).toHaveLength(0);
+  await remove.click();
+  await expect(submit).toBeEnabled();
+  await reason.fill('   ');await submit.click();
+  await expect(reason).toBeFocused();
+  await reason.fill('字'.repeat(501));await submit.click();
+  await expect(page.locator('#v2ReviewMessage')).toContainText('500');
+  expect(writes()).toHaveLength(0);
+  const d=await h.submit(h.owner,'pending-shop-d','丁待審商家');
+  await reason.fill('範圍已變更');await submit.click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('#platformStatus')).toContainText('重新確認');
+  await expect(page.locator(`[data-application-id="${d.id}"]`)).toBeVisible();
+  expect(writes()).toHaveLength(1);
+  await account.goto(base+'/admin/');
+  await expect(account.locator('#myMerchantList')).toContainText(a.name);
+  await reviewer.goto(base+'/platform/');
+  await expect(reviewer.locator(`[data-qualification-id="${q.id}"]`)).toBeVisible();
+  await account.evaluate(()=>{
+   window.hints=[];
+   const channel=new BroadcastChannel('platform-admin-access-v1');
+   channel.onmessage=event=>window.hints.push(event.data);
+   window.addEventListener('pagehide',()=>channel.close(),{once:true});
+  });
+  await remove.press('Enter');
+  await expect(summary).toContainText('移除 2 件待審商家申請');
+  await expect(reason).toHaveValue('');
+  await reason.fill('  隔離移交  ');
+  await submit.press('Enter');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('#qualificationReviewsTitle')).toBeFocused();
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('#applicationList')).not.toContainText(c.slug);
+  await expect(page.locator('#applicationList')).not.toContainText(d.slug);
+  for(const tenant of [a,b])await expect(page.locator('#tenantList article').filter({hasText:tenant.slug})).toContainText(h.root);
+  expect(previews()).toHaveLength(3);
+  expect(writes()).toHaveLength(2);
+  expect(writes()[1]).toMatchObject({decision:'removed',reason:'隔離移交',qualificationId:q.id,expectedVersion:q.version,scopeHash:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  expect(writes()[1].scopeHash).not.toEqual(writes()[0].scopeHash);
+  expect(writes()[1].requestId).not.toEqual(writes()[0].requestId);
+  await expect.poll(()=>account.evaluate(()=>window.hints)).toEqual(['qualification-removed']);
+  await expect(account.locator('#qualificationStatus')).toContainText('資格已移除');
+  await expect(account.locator('#myMerchantList')).toBeEmpty();
+  await expect(reviewer.locator(`[data-qualification-id="${q.id}"]`)).toHaveCount(0);
+  expect([...observed.errors,...observer.errors,...owner.errors]).toEqual([]);
+ }finally{await account.close();await reviewer.close();await page.close();await h.db.close();}
+});
+
 test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost response, and requires reapplication',async({page,context})=>{
  test.setTimeout(45000);
  const h=await setup({origins:[base]}),applicant=await context.newPage();
  try{
-  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261212104700_admin_qualification_remove.sql'),'utf8'));
+  await installQualificationTakeover(h);
   const submitted=await h.platformCall({action:'platform.qualification.submit',requestId:crypto.randomUUID()},'manager');
   expect(submitted.status).toBe(200);
   const q=submitted.body.data.qualification;
@@ -1609,6 +1812,9 @@ test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost respo
   await remove.click();
   const dialog=page.locator('#v2ReviewDialog');
   await expect(dialog).toContainText('須重新申請及審核');
+  await expect(dialog).toContainText('無需接管商家');
+  await expect(dialog).toContainText('待審商家申請共 0 件');
+  await expect(dialog).not.toContainText('建立你的商家管理員資格');
   await page.locator('#closeV2Review').click();
   await expect(dialog).not.toBeVisible();
   expect(one.calls.filter(c=>c.action==='platform.qualification.remove')).toHaveLength(0);
@@ -1623,6 +1829,8 @@ test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost respo
   await expect(page.locator('#qualificationList')).toHaveText('目前沒有管理員資格申請。');
   const writes=one.calls.filter(c=>c.action==='platform.qualification.remove');
   expect(writes).toHaveLength(2);expect(writes[0].requestId).toBe(writes[1].requestId);
+  expect(writes[0].scopeHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(writes[0]).toEqual(writes[1]);
   await page.reload();
   await expect(page.locator('#qualificationList')).toHaveText('目前沒有管理員資格申請。');
   await expect(row).toHaveCount(0);

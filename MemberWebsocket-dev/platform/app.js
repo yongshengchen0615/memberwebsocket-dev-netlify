@@ -108,6 +108,7 @@
   }
   function showLoginGate(message=merchantEntry?'請重新使用 LINE 確認管理員身分。':'每次進入總管理員控制台，請重新使用 LINE 確認身分。') {
     window.MerchantNameEditor?.close();
+    stopQualificationSync();
     state.idToken='';
     rootBrowseReady=false;clearRootMerchantEntry();
     window.RootSharedFrontdeskSettings?.clear();
@@ -123,6 +124,7 @@
     state.pending=null;
     state.approval=null;
     state.merchantPending=null;
+    if(reviewSelection)closeV2Review();
     if(isV2()){clearAccount();clearPrivateMerchant();state.qualification=null;state.qualifications=[];state.tenants=[];state.applications=[];el('tenantList')?.replaceChildren();el('applicationList')?.replaceChildren();el('qualificationList')?.replaceChildren();}
     for(const key of ['channelAccessToken','channelSecret']) {
       const field=el('merchantLineForm')?.elements.namedItem(key);if(field)field.value='';
@@ -2517,7 +2519,7 @@
         throw Object.assign(new Error(body.error?.message || '操作未完成。'),{code:body.error?.code,status:response.status});
       }
       // A completed root write makes any older in-flight background snapshot obsolete.
-      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports'].includes(action))rootRevision++;
+      if(!merchantEntry&&!['platform.bootstrap','platform.qualification.list','platform.qualification.removalPreview','platform.root.mobilerun.settings.read','platform.root.mobilerun.reports'].includes(action))rootRevision++;
       return body.data;
     } finally { clearTimeout(timer); finishFeedback?.(); }
   }
@@ -2739,16 +2741,31 @@
         if(settingsRead!==read||!current()||(reconcile&&(busy||document.hidden)))return;
         if(!Array.isArray(result?.administrators)||(fullSnapshot&&(result.tenantId!==tenantId||
           !Array.isArray(result.operators)||result.operators.some(row=>row?.tenantId!==tenantId))))throw uncertainError();
+        // A takeover can replace the owner without changing any operator rows.
+        // Discard forms tied to the two roles that changed, never another person's draft.
+        const ownerId=result.administrators.find(item=>item.owner===true&&item.accessVersion===0)?.lineUserId;
+        const ownerChanged=Boolean(ownerId&&ownerId!==selectedOwnerId);
+        const focusOwner=ownerChanged&&ownerCard?.card.contains(document.activeElement);
+        if(ownerChanged){
+          for(const id of [selectedOwnerId,ownerId]){settingsMounts.delete(id);settingsForms.delete(id);}
+          ownerCard?.card.remove();selectedOwnerId=ownerId;ownerCard=null;
+          const tenant=state.tenants.find(entry=>entry.id===tenantId);
+          if(tenant)tenant.ownerLineUserId=ownerId;
+          feedback.textContent='商家管理員已變更，請核對新管理員的權限。';
+        }
+        let renderChanges=ownerChanged;
         if(fullSnapshot){
           unavailableTenants.delete(tenantId);
           const previous=operators.filter(row=>row.tenantId===tenantId);
           if(restored||JSON.stringify(previous)!==JSON.stringify(result.operators)){
             operators=operators.filter(row=>row.tenantId!==tenantId).concat(result.operators);
             updateTenantButtons();
-            render({reconcile:true});
+            renderChanges=true;
           }
-          if(wantOwner)ownerCard?.control.applySnapshot(result.ownerPermissions);
         }
+        if(renderChanges)render({reconcile:true});
+        if(focusOwner)ownerCard?.card.querySelector('summary').focus();
+        if(wantOwner&&!ownerChanged)ownerCard?.control.applySnapshot(result.ownerPermissions);
         const available=new Set();
         let hasDraft=false;
         for(const item of result.administrators){
@@ -3010,7 +3027,7 @@
           if(saveScope&&!useMerchantDefaults&&!Object.keys(selected).length){
             status.textContent='請勾選至少一項此商家已開通的功能。';return;
           }
-          if(useMerchantDefaults&&!window.confirm('確定讓這位原申請管理員沿用此商家整店開通的功能權限？'))return;
+          if(useMerchantDefaults&&!window.confirm('確定讓現任商家管理員沿用此商家整店開通的功能權限？'))return;
           const trigger=useMerchantDefaults?restore:save;
           const focused=document.activeElement===trigger;
           busy=true;fields.disabled=true;retry.hidden=true;
@@ -3159,7 +3176,7 @@
         card.dataset.merchantOwnerLineUserId=selectedOwnerId;
         const summary=document.createElement('summary');
         const identity=document.createElement('span');identity.className='merchant-operator-identity';
-        const person=document.createElement('strong');person.textContent='原申請商家管理員';
+        const person=document.createElement('strong');person.textContent='現任商家管理員';
         const id=document.createElement('small');id.textContent='識別末四碼 '+selectedOwnerId.slice(-4);
         identity.append(person,id);summary.append(identity);
         const content=document.createElement('div');content.className='merchant-operator-person-body';
@@ -4473,45 +4490,120 @@
   function lockV2Review(locked){
     for(const node of el('v2ReviewForm').querySelectorAll('input,textarea,button'))node.disabled=locked;
   }
+  function closeV2Review(){
+    if(reviewSelection?.decision==='removed'){
+      el('v2RemovalImpact').hidden=true;
+      el('v2RemovalSummary').textContent='';
+      el('v2RemovalMerchants').replaceChildren();
+    }
+    reviewSelection=null;reviewPending=null;
+    el('reviewReason').value='';
+    el('v2ReviewDialog').close();
+  }
+  async function refreshV2Review(selection,conflict){
+    // A failed list refresh must never turn a committed removal into a second write.
+    const updated=await refresh().catch(()=>null);
+    if(reviewSelection!==selection||!el('v2ReviewDialog')?.open)return;
+    closeV2Review();
+    const outcome=!conflict?'已移除管理員資格。':conflict.code==='PLATFORM_TAKEOVER_QUALIFICATION_REQUIRED'
+      ?conflict.message:'資料已變更，請重新確認最新資料後再次審核。';
+    el('platformStatus').textContent=outcome+(updated?'':'清單未能更新，請重新同步。');
+    if(selection.decision==='removed')el('qualificationReviewsTitle').focus();
+  }
+  async function loadRemovalImpact(){
+    const selection=reviewSelection,credential=state.idToken;
+    if(selection?.decision!=='removed'||selection.loading||selection.scopeHash||reviewBusy)return;
+    const current=()=>reviewSelection===selection&&credential===state.idToken&&el('v2ReviewDialog')?.open;
+    const summary=el('v2RemovalSummary'),merchants=el('v2RemovalMerchants'),retry=el('retryV2Removal');
+    selection.loading=true;
+    if(document.activeElement===retry)el('v2ReviewTitle').focus();
+    retry.hidden=true;merchants.hidden=true;
+    summary.textContent='正在確認接管商家與待審申請…';
+    try{
+      const {item}=selection;
+      const data=await request('platform.qualification.removalPreview',{qualificationId:item.id,expectedVersion:item.version},current);
+      if(!current())return;
+      const impact=data?.impact;
+      const validText=value=>typeof value==='string'&&value.trim();
+      if(!validText(impact?.ownerName)||typeof impact.createsOwnerQualification!=='boolean'
+        ||!Number.isSafeInteger(impact.pendingCount)||impact.pendingCount<0
+        ||typeof impact.scopeHash!=='string'||!/^[a-f0-9]{64}$/.test(impact.scopeHash)
+        ||!Array.isArray(impact.merchants)||impact.merchants.some(m=>!validText(m?.name)||!validText(m.slug)))
+        throw Error('無法確認移除範圍，請重新載入。');
+      const count=impact.merchants.length;
+      summary.textContent='總管理員「'+impact.ownerName+'」'+(count?'將接管以下 '+count+' 間商家。':'無需接管商家。')
+        +(impact.pendingCount?'將一併移除 '+impact.pendingCount+' 件待審商家申請。':'待審商家申請共 0 件。')
+        +(impact.createsOwnerQualification===true?'接管時將一併建立你的商家管理員資格。':'');
+      for(const merchant of impact.merchants){
+        const row=document.createElement('li'),slug=document.createElement('small');
+        slug.textContent=merchant.slug;row.append(merchant.name,slug);merchants.append(row);
+      }
+      merchants.hidden=!count;
+      selection.scopeHash=impact.scopeHash;
+      el('confirmV2Review').disabled=false;
+    }catch(error){
+      if(!current())return;
+      if(error.status===409){await refreshV2Review(selection,error);return;}
+      summary.textContent=error.uncertain?'無法確認移除範圍，請重新載入。':error.message;
+      retry.hidden=false;
+    }finally{selection.loading=false;}
+  }
+  el('retryV2Removal')?.addEventListener('click',loadRemovalImpact);
   function openV2Review(kind,item,decision){
     if(reviewBusy||reviewPending)return;
     reviewSelection={kind,item,decision};const approvesMerchant=kind==='merchant'&&decision==='approved';
-    el('v2ReviewTitle').textContent=(kind==='qualification'?'管理員資格':'商家申請')+'審核';
     const removing=kind==='qualification'&&decision==='removed';
-    el('v2ReviewDescription').textContent=(item.businessName||item.displayName||item.applicantLineUserId||'LINE 管理員')+' · '+({approved:'核准',rejected:'拒絕',suspended:'停用',removed:'移除'}[decision])
-      +(removing?'。移除後須重新申請及審核；不刪除商家資料，也不改其他商家的獨立管理員授權。':'');
+    el('v2ReviewTitle').textContent=removing?'移除管理員資格':(kind==='qualification'?'管理員資格':'商家申請')+'審核';
+    const target=item.businessName||item.displayName||item.applicantLineUserId||'LINE 管理員';
+    el('v2ReviewDescription').textContent=removing
+      ?'「'+target+'」的資格移除後須重新申請及審核。商家資料與其他商家的獨立管理員授權都會保留。'
+      :target+' · '+({approved:'核准',rejected:'拒絕',suspended:'停用'}[decision]);
     el('v2ReviewGrants').hidden=!approvesMerchant;const list=el('v2ReviewFeatures');list.replaceChildren();
     if(approvesMerchant)for(const key of visibleFeatureKeys){const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.dataset.v2Feature=key;label.append(input,document.createTextNode(permissionLabel(key,state.features[key])));list.append(label);}
-    el('reviewReason').value='';el('reviewReason').required=decision!=='approved';el('v2ReviewMessage').textContent='';el('confirmV2Review').textContent=removing?'確認移除':'確認審核';lockV2Review(false);el('v2ReviewDialog').showModal();
-    (decision==='approved'?el('confirmV2Review'):el('reviewReason')).focus();
+    el('reviewReason').value='';el('reviewReason').required=decision!=='approved';el('v2ReviewMessage').textContent='';
+    lockV2Review(false);el('confirmV2Review').textContent=removing?'確認移除':'確認審核';
+    if(removing){el('v2RemovalImpact').hidden=false;el('confirmV2Review').disabled=true;}
+    el('v2ReviewDialog').showModal();
+    if(removing){el('v2ReviewTitle').focus();void loadRemovalImpact();}
+    else (decision==='approved'?el('confirmV2Review'):el('reviewReason')).focus();
   }
   el('v2ReviewForm')?.addEventListener('submit',async event=>{
-    event.preventDefault();if(!isV2()||!reviewSelection||reviewBusy)return;
+    event.preventDefault();if(!isV2()||!reviewSelection||reviewBusy||!el('v2ReviewDialog').open)return;
+    const selection=reviewSelection,{kind,item,decision}=selection;
+    const removing=kind==='qualification'&&decision==='removed';
+    if(removing&&!selection.scopeHash)return;
     if(!reviewPending){
       if(!el('v2ReviewForm').reportValidity())return;
-      const {kind,item,decision}=reviewSelection;const reason=el('reviewReason').value.trim();
+      const reason=el('reviewReason').value.trim();
+      if(removing&&!reason){el('v2ReviewMessage').textContent='請填寫移除理由。';el('reviewReason').focus();return;}
       if(Array.from(reason).length>500){el('v2ReviewMessage').textContent='審核理由最多 500 個字。';return;}
       reviewPending={...(kind==='qualification'?{qualificationId:item.id}:{applicationId:item.id}),expectedVersion:item.version,decision,reason,requestId:crypto.randomUUID(),
+        ...(removing?{scopeHash:selection.scopeHash}:{}),
         ...(kind==='merchant'&&decision==='approved'?{features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && el('v2ReviewFeatures').querySelector('[data-v2-feature="'+key+'"]').checked]))}:{})};
     }
     reviewBusy=true;lockV2Review(true);el('v2ReviewMessage').textContent='正在儲存審核結果…';
     try{
-      const kind=reviewSelection.kind;
-      const removing=kind==='qualification'&&reviewPending.decision==='removed';
       const data=await request(removing?'platform.qualification.remove':'platform.'+kind+'.review',reviewPending);
+      if(reviewSelection!==selection)return;
+      if(removing&&(data?.qualification?.id!==item.id||!data.qualification.removedAt))throw uncertainError();
       if(kind==='qualification'){state.qualifications=state.qualifications.map(item=>item.id===data.qualification.id?{...item,...data.qualification}:item);renderQualifications();}
       else{state.applications=state.applications.map(item=>item.id===data.application.id?data.application:item);await refresh();}
-      reviewPending=null;reviewSelection=null;el('v2ReviewDialog').close();el('platformStatus').textContent=removing?'已移除管理員資格。':'審核結果已更新。';
+      if(removing){
+        try{qualificationChannel?.postMessage('qualification-removed');}catch{/* Polling remains available. */}
+        await refreshV2Review(selection);return;
+      }
+      closeV2Review();el('platformStatus').textContent='審核結果已更新。';
     }catch(error){
+      if(reviewSelection!==selection)return;
       if(!error.uncertain)reviewPending=null;
-      if(error.status===409&&error.code!=='PLATFORM_QUALIFICATION_MERCHANT_LINKED'){reviewSelection=null;el('v2ReviewDialog').close();await refresh();el('platformStatus').textContent='資料版本已更新，已重新載入。請確認最新資料後再次審核。';}
+      if(error.status===409)await refreshV2Review(selection,error);
       else el('v2ReviewMessage').textContent=error.message;
     }finally{
       reviewBusy=false;lockV2Review(Boolean(reviewPending));el('confirmV2Review').disabled=false;el('confirmV2Review').textContent=reviewPending?'重試相同審核操作':reviewSelection?.decision==='removed'?'確認移除':'確認審核';
     }
   });
-  el('closeV2Review')?.addEventListener('click',()=>{if(!reviewBusy&&!reviewPending){reviewSelection=null;el('v2ReviewDialog').close();}});
-  el('v2ReviewDialog')?.addEventListener('cancel',event=>{if(reviewBusy||reviewPending)event.preventDefault();else reviewSelection=null;});
+  el('closeV2Review')?.addEventListener('click',()=>{if(!reviewBusy&&!reviewPending)closeV2Review();});
+  el('v2ReviewDialog')?.addEventListener('cancel',event=>{event.preventDefault();if(!reviewBusy&&!reviewPending)closeV2Review();});
 
   function rootDialogOpen(){
     return ['v2ReviewDialog','approvalDialog','tenantDialog','grantDialog','expiryDialog','rootLineDialog','merchantOperatorReview','merchantRemovalDialog','portalIdleDialog'].some(id=>el(id)?.open);
@@ -5265,6 +5357,25 @@
   el('reloadMerchantSettings')?.addEventListener('click',()=>{
     if(latestMine&&window.confirm('捨棄尚未儲存的設定，載入最新版本？')){renderMine(latestMine);void syncAssignedAdminLine();}
   });
+  // Other tabs receive no identity or permissions. Reuse the authenticated
+  // foreground read and its draft guards, with polling as a fallback.
+  let qualificationChannel=null;
+  function stopQualificationSync(){
+    qualificationChannel?.close();qualificationChannel=null;
+  }
+  function startQualificationSync(){
+    if(!isV2()||qualificationChannel||!window.BroadcastChannel)return;
+    try{
+      const channel=new BroadcastChannel('platform-admin-access-v1');
+      qualificationChannel=channel;
+      channel.onmessage=event=>{
+        if(channel!==qualificationChannel||event.data!=='qualification-removed'||!workspaceAlive()
+          ||!state.idToken||document.hidden||navigator.onLine===false)return;
+        platformReentryGeneration++;
+        if(merchantEntry)void refreshMine();else void refreshRoot();
+      };
+    }catch{stopQualificationSync();}
+  }
   let restorePaused=false;
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){platformReentryGeneration++;return;}
@@ -5285,6 +5396,7 @@
     if(!merchantEntry&&!document.hidden)void refreshRoot();
   });
   window.addEventListener('pagehide',event=>{
+    stopQualificationSync();
     cachedReturn=false;restorePaused=false;
     if(refreshTimer)clearInterval(refreshTimer);
     if(event.persisted){
@@ -5393,6 +5505,7 @@
         // Clear only after LINE and server verification have both succeeded.
         try { window.sessionStorage.removeItem(AUTO_LOGIN_ATTEMPT_KEY); } catch {}
         if(data.accountLoaded!==false)el('platformStatus').textContent=data.profile?.displayName?'管理員 '+data.profile.displayName+'，已登入。':'已確認 LINE 身分。';
+        startQualificationSync();
         if(refreshTimer)clearInterval(refreshTimer);
         refreshTimer=setInterval(()=>{if(!document.hidden)void refreshMine();},15000);
         return;
@@ -5415,6 +5528,7 @@
       clearLoginGate();
       for(const [key,label] of visibleFeatureEntries(data.features)) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
       el('platformWorkspace').hidden=false;
+      startQualificationSync();
       void loadRootDesk();
       void loadGlobalLogin().catch(error=>{
         el('globalAdminLoginSave').disabled=true;

@@ -623,7 +623,15 @@
           const error = clientError(data && data.error && data.error.code || 'API_ERROR', data && data.error && data.error.message || '資料服務拒絕此請求。');
           error.status = Number(data && data.status || fetched.response.status || 0);
           error.details = data && data.error && data.error.details || null;
-          if (['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(error.code)) {
+          // These checks require shop access, independent of any individual action grant.
+          // Leave first-login identity recovery and the native workbench to their own handlers.
+          const dashboard = clientType === 'admin' && !window.NativeAdminWorkbench && window.MemberAdminSession?.get?.();
+          const adminAccessEnded = dashboard && dashboard.idToken === idToken && config.business &&
+            dashboard.config.business === config.business && startingSession?.config.business === config.business &&
+            window.BusinessContext?.slug === config.business &&
+            ['admin.sync.status', 'admin.bootstrap', 'admin.session.status'].includes(action) &&
+            error.status === 403 && ['BUSINESS_ADMIN_REQUIRED', 'PLATFORM_QUALIFICATION_REQUIRED', 'PLATFORM_QUALIFICATION_SUSPENDED'].includes(error.code);
+          if (adminAccessEnded || ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE','PORTAL_IDLE_REQUIRED','PORTAL_IDLE_EXPIRED','PORTAL_IDLE_REVOKED'].includes(error.code)) {
             const current = sessions.get(clientType);
             const currentScope = current && JSON.stringify([current.config.supabaseUrl, current.config.supabaseFunctionUrl,
               current.config.supabasePublishableKey, window.BusinessContext?.slug || current.config.business || '', window.BusinessContext?.generation || 0]);
@@ -631,7 +639,8 @@
             // not a newly signed-in identity or a different merchant.
             if (!current ||
               (current === startingSession && current.idToken === idToken && currentScope === scopeAtStart)) {
-              if(error.code.startsWith('PORTAL_IDLE_')){
+              if (adminAccessEnded) terminateAccessSession('ADMIN_ACCESS_REVOKED');
+              else if(error.code.startsWith('PORTAL_IDLE_')){
                 if(!idlePage&&clientType==='admin'&&config.business)idlePage=window.MemberSurfaceIdle?.createPage({...config,portalIdleRole:'admin',portalIdlePolicyVersion:2},()=>{});
                 idlePage?.invalidate();terminateAccessSession(clientType==='admin'?'ADMIN_IDLE_EXPIRED':'MEMBER_IDLE_EXPIRED');idlePage?.lock();
               }
@@ -890,6 +899,19 @@
       const visibility = () => { if (paused()) suspend(); else resume(); };
       const pageHide = () => { pageHidden = true; suspend(); };
       const pageShow = () => { pageHidden = false; resume(); };
+      let accessChannel;
+      if (clientType === 'admin' && typeof window.BroadcastChannel === 'function') {
+        try {
+          accessChannel = new window.BroadcastChannel('platform-admin-access-v1');
+          accessChannel.onmessage = ({data}) => {
+            if (disposed || data !== 'qualification-removed') return;
+            // A pre-removal probe cannot confirm current access. Queue one fresh
+            // authenticated read, even if an earlier one is still in flight.
+            generation++;
+            resume();
+          };
+        } catch { /* The normal authenticated probes still run in restricted webviews. */ }
+      }
       document.addEventListener('visibilitychange', visibility);
       window.addEventListener('pagehide', pageHide);
       window.addEventListener('pageshow', pageShow);
@@ -897,6 +919,7 @@
       window.addEventListener('offline', suspend);
       const unsubscribe = () => {
         if (disposed) return; disposed = true;
+        accessChannel?.close();
         if (timer !== undefined) window.clearTimeout(timer);
         document.removeEventListener('visibilitychange', visibility);
         window.removeEventListener('pagehide', pageHide);
@@ -1213,7 +1236,8 @@
     clearPresenceHeartbeat();
     if (presenceContext) presenceContext.closed = true;
 
-    if (idleLocked) return;
+    // Losing one shop does not end the LINE login or another independent role.
+    if (idleLocked || code === 'ADMIN_ACCESS_REVOKED') return;
 
     const isRevoked = ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED'].includes(code);
     const notice = isRevoked

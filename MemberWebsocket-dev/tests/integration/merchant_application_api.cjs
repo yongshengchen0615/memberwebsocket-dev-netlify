@@ -291,3 +291,58 @@ test('AC473-002: reviewer and owner scopes are separate, status/version/slug/ext
   assert.deepEqual(await h.get(approved.id),approved);assert.deepEqual(await h.get(pending.id),pending);
  }finally{await h.db.close();}
 });
+
+test('AC417-R3: root previews current ownership, confirms one immutable scope and removes only its pending rows',async t=>{
+ const {setup,installQualificationTakeover}=require('./fixtures/merchant-http.cjs');
+ const rates=[];
+ const h=await setup({rate:p=>{rates.push(p.p_is_write);return{data:true,error:null};}});
+ t.after(()=>h.db.close());
+ await installQualificationTakeover(h);
+ const q=await h.qualify(), scope={qualificationId:q.id,expectedVersion:q.version};
+ const preview=(extra={},token='root')=>h.platformCall({action:'platform.qualification.removalPreview',...scope,...extra},token);
+ const request={...scope,reason:'  合成資料移交  ',requestId:crypto.randomUUID()};
+ const remove=(extra={},token='root')=>h.platformCall({action:'platform.qualification.remove',...request,...extra},token);
+ const {tenant}=await h.review(await h.submit(h.owner,'first-shop','第一家'));
+ const pending=await h.submit(h.owner,'second-shop','第二家');
+ const count=()=>h.count('audit_events');
+ const before=await count();
+ assert.equal((await preview({business:tenant.slug})).status,400);
+ assert.equal((await preview({expectedVersion:'1'})).status,400);
+ assert.equal((await preview({actor:h.root},'other')).status,403);
+ assert.equal((await preview({expectedVersion:q.version+1})).status,409);
+ const first=await preview({actor:h.other});
+ assert.equal(first.status,200,JSON.stringify(first.body));
+ const {scopeHash,...summary}=first.body.data.impact;
+ assert.match(scopeHash,/^[a-f0-9]{64}$/);
+ assert.deepEqual(summary,{ownerName:(await h.db.query('select display_name from platform_private.super_admins where line_user_id=$1',[h.root])).rows[0].display_name,
+  merchants:[{name:'第一家',slug:'first-shop'}],pendingCount:1,createsOwnerQualification:true});
+ assert.equal(rates.at(-1),false);
+ assert.equal(await count(),before);
+ assert.equal((await remove()).status,409,'old client cannot silently approve a takeover');
+ for(const invalid of [null,false,{},[scopeHash],'a'.repeat(63),'Z'.repeat(64)])
+  assert.equal((await remove({scopeHash:invalid})).status,400);
+ assert.equal((await remove({scopeHash},'other')).status,403);
+ assert.equal(await count(),before);
+ const next=await h.submit(h.owner,'third-shop','第三家');
+ const conflict=await remove({scopeHash});
+ assert.equal(conflict.status,409);
+ assert.equal(conflict.body.error.code,'PLATFORM_CONFLICT');
+ assert.deepEqual((await h.list()).map(a=>a.status),['approved','pending','pending']);
+ const confirmed=(await preview()).body.data.impact;
+ assert.notEqual(confirmed.scopeHash,scopeHash);
+ assert.equal(confirmed.pendingCount,2);
+ const body={scopeHash:confirmed.scopeHash,actor:h.other,ownerLineUserId:h.other,merchantIds:[]};
+ const result=await remove(body);
+ assert.equal(result.status,200,JSON.stringify(result.body));
+ assert.equal(rates.at(-1),true);
+ assert.ok(result.body.data.qualification.removedAt);
+ assert.equal(result.body.data.qualification.reviewReason,request.reason.trim());
+ assert.deepEqual(await remove(body),result);
+ assert.equal((await remove({...body,reason:'不同操作'})).status,409);
+ assert.deepEqual((await h.list(h.root)).map(a=>a.tenant.id),[tenant.id]);
+ await assert.rejects(h.list(),/PLATFORM_QUALIFICATION_REQUIRED/);
+ for(const application of [pending,next])await assert.rejects(h.review(application),/PLATFORM_QUALIFICATION_REQUIRED|PLATFORM_APPLICATION_NOT_FOUND/);
+ const bootstrap=await h.platformCall({action:'platform.bootstrap'},'root');
+ assert.equal(bootstrap.status,200);
+ assert.deepEqual(bootstrap.body.data.applications.map(a=>a.slug),['first-shop']);
+});

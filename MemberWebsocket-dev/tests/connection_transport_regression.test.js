@@ -287,6 +287,72 @@ test('CRUD AC-002 a replacement session with the same ID token starts a fresh sh
   assert.equal(h.timers.size, 0);
 });
 
+test('AC417-05 admin: hints during a pending probe share one new verification and release the listener on exit', async () => {
+  const h = harness('member');
+  const shop = { ...config, business: 'shop-a' };
+  let channel, closed = 0, updates = 0;
+  h.window.BroadcastChannel = class {
+    constructor(name) { assert.equal(name, 'platform-admin-access-v1'); channel = this; }
+    close() { closed++; }
+  };
+  h.window.liff = { init: async () => {}, isInClient: () => true, isLoggedIn: () => true, getIDToken: () => 'identity-A' };
+  await h.system.signIn(shop, 'admin');
+  const stop = h.system.subscribeRealtime(shop, 'admin', () => updates++);
+  await flush();
+  assert.equal(h.calls.length, 1);
+  const hint = () => channel.onmessage({ data: 'qualification-removed' });
+  for (let i = 0; i < 10; i++) hint();
+  h.calls[0].resolve({ ok: true, data: { revision: 'old' } });
+  await flush();
+  assert.deepEqual(h.calls.map(c => c.body.action), ['admin.sync.status', 'admin.sync.status']);
+  assert.equal(updates, 0);
+  h.calls[1].resolve({ ok: true, data: { revision: 'current' } });
+  await flush();
+  assert.equal(updates, 1);
+  stop(); stop(); hint();
+  await flush();
+  assert.equal(closed, 1);
+  assert.equal(h.calls.length, 2);
+});
+
+test('AC417-05 admin: stale and first-login denials never revoke a different shop or a replacement login', async () => {
+  const h = businessTransportHarness();
+  const shop = { ...config, business: 'shop-a' };
+  let dashboard;
+  h.window.MemberAdminSession = { get: () => dashboard };
+  h.window.liff = { init: async () => {}, isInClient: () => true, isLoggedIn: () => true, getIDToken: () => 'identity-A' };
+  const signIn = () => h.system.signIn(shop, 'admin');
+  const read = () => h.system.request(shop, 'admin', 'identity-A', 'admin.bootstrap');
+  const deny = () => h.calls.at(-1).resolve({ ok: false, error: { code: 'BUSINESS_ADMIN_REQUIRED' } }, 403);
+  await signIn();
+  const initial = read();
+  deny();
+  await assert.rejects(initial, { code: 'BUSINESS_ADMIN_REQUIRED' });
+  assert.ok(h.system.getSession('admin'));
+
+  dashboard = { config: shop, idToken: 'identity-A' };
+  for (const replace of [async () => { h.window.BusinessContext.set('shop-b'); h.window.BusinessContext.set('shop-a'); }, signIn]) {
+    const previous = read();
+    await replace();
+    deny();
+    await assert.rejects(previous, { code: 'REQUEST_SCOPE_CHANGED' });
+    assert.ok(h.system.getSession('admin'));
+  }
+  h.window.BusinessContext.set('shop-b');
+  const otherShop = read();
+  deny();
+  await assert.rejects(otherShop, { code: 'BUSINESS_ADMIN_REQUIRED' });
+  assert.ok(h.system.getSession('admin'));
+  h.window.BusinessContext.set('shop-a');
+  const current = read();
+  deny();
+  await assert.rejects(current, { code: 'BUSINESS_ADMIN_REQUIRED' });
+  assert.equal(h.system.getSession('admin'), null);
+  await assert.rejects(read(), { code: 'SESSION_REVOKED' });
+  assert.equal(h.calls.length, 5);
+  assert.equal(h.timers.size, 0);
+});
+
 for (const code of ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'SYSTEM_MAINTENANCE']) {
   test(`CRUD AC-002 current-session ${code} still terminates access and blocks late results`, async () => {
     const h = harness('member');

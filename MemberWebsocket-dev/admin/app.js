@@ -205,13 +205,20 @@
     });
     window.addEventListener('member:access-ended',event=>{
       resetMemberUsage();
-      if(event.detail?.code!=='ADMIN_IDLE_EXPIRED'||window.NativeAdminWorkbench)return;
+      const revoked = event.detail?.code === 'ADMIN_ACCESS_REVOKED';
+      if(window.NativeAdminWorkbench || (!revoked && event.detail?.code !== 'ADMIN_IDLE_EXPIRED'))return;
       for (const key of state.dateEditors.keys()) disposeOfferDates(key);
       state.idToken='';window.MemberAdminSession?.clear();stopAdminRealtime?.();stopAdminRealtime=null;stopMemberPresencePolling();stopLoginProgress();
       state.memberRequestVersion++;state.memberRecords.requestVersion++;state.memberUsage.requestVersion++;
       for(const key of ['members','tierSettings','cards','tickets','bookingServices','eventTickets','calendarItems','activityDrafts','messagePresets','operationalBookings'])state[key]=[];
       state.memberRecords.data=null;state.memberRecords.member=null;state.memberUsage.members=[];state.stats={};
-      delete document.documentElement.dataset.memberAdminReady;setView('idle');
+      delete document.documentElement.dataset.memberAdminReady;
+      if (revoked) {
+        window.clearTimeout(state.grantSuccessTimer);
+        els.grantSuccessNotice.replaceChildren();
+        els.grantSuccessNotice.classList.add('hidden');
+        showError('此商家的管理權限已變更', '你已無法使用這個管理頁面。如需協助，請聯絡總管理員。');
+      } else setView('idle');
       els.adminView.replaceChildren();for(const node of document.querySelectorAll('.modal,[role="dialog"]'))node.replaceChildren();
     });
     window.addEventListener('native-admin:access-ended', (event) => {
