@@ -98,10 +98,13 @@ begin
   where (n.nspname in ('public','platform_private') or exists (
     select 1 from platform_private.tenants t where t.runtime_schema=n.nspname
       and n.nspname ~ '^business_[a-f0-9]{32}$'))
-  and p.prokind='f' and p.prosrc ilike '%platform_private.tenants%'
+  -- Some business functions receive the locked tenant as their first
+  -- argument. That type is in the signature, not the function body.
+  and p.prokind='f' and (p.prosrc ilike '%platform_private.tenants%' or
+    (n.nspname='platform_private' and p.proargtypes[0]='platform_private.tenants'::regtype))
   and p.prosrc ilike '%expires_at%'
   and p.proname in (
-    'admin_scope_member_event_award', 'admin_technician_cancel_projection',
+    'admin_member_booking', 'admin_scope_member_event_award', 'admin_technician_cancel_projection',
     'admin_technician_edit_cards', 'admin_technician_edit_snapshot',
     'apply_membership_reward_first_event', 'booking_price_require_admin',
     'booking_roster_admin_replan', 'booking_roster_candidate_plan',
@@ -115,7 +118,7 @@ begin
     'install_booking_owner_companion_reward_preview', 'install_booking_owner_friend_reward_preview',
     'install_member_friend_accept_rewards', 'install_member_invitations',
     'line_webhook_material', 'member_exclusive_plan_scope',
-    'member_optional_calendar_scope', 'merchant_frontdesk_shared_route',
+    'member_optional_calendar_scope', 'merchant_frontdesk_shared_active', 'merchant_frontdesk_shared_route',
     'mobilerun_activate_shop_impl', 'mobilerun_desk_signal_live',
     'mobilerun_desk_timer_live', 'mobilerun_force_room_view',
     'mobilerun_llm_vision_source', 'mobilerun_oa_prepare_capture',
@@ -148,7 +151,7 @@ begin
     'platform_save_notification_route', 'platform_save_notification_route_for_merchant',
     'platform_save_shared_login_for_merchant', 'platform_shared_frontdesk_review_entry',
     'platform_shared_frontdesk_stores', 'platform_tick_booking_reminders',
-    'platform_tick_businesses', 'platinum_store',
+    'platform_tick_businesses', 'platinum_store', 'shared_frontdesk_notice_recipients',
     'post_companion_booking_credit', 'post_friend_booking_time_credit',
     'prove_membership_reward_transition', 'require_companion_credit_membership',
     'require_merchant_access', 'require_runtime_admin_request',
