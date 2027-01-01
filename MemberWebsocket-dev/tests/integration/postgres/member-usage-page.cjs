@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs');
 const fixture=require('../fixtures/booking-event-setup.cjs');
-const migration='20270101060000_member_usage_page.sql';
+const migration='20270101160001_member_usage_page.sql';
 const features={membership:true,points:true,events:true,calendar:true,booking:true};
 const insertPresence=`insert into S.audit_logs(audit_id,actor_line_user_id,actor_role,action,target_type,target_id,result,detail,created_at)
  select 'AUD-'||i,case when i<=8 then $1 else $2 end,'member',

@@ -682,7 +682,7 @@ test('root settings title writes are explicit, versioned, audited and cannot inh
 
 // These root-only fixtures omit operator RPCs. PG17 also checks the complete installation.
 async function installRootRosterAppend(db,read,through='END $draft_append$;'){
- const sql=read('20270101061000_technician_display_order.sql'),end=sql.indexOf(through);
+ const sql=read('20270101160002_technician_display_order.sql'),end=sql.indexOf(through);
  expect(end).toBeGreaterThan(0);
  await db.exec(sql.slice(0,end+through.length));
 }

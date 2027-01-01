@@ -1268,7 +1268,7 @@ test('PG17 AC452: calendar, shift limits, one edit and independently granted boo
 
 test('PG17 AC499-01/05: append, reorder, conflict, retry and live authority on the complete merchant roster',async t=>{
   const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
-  const migrations=loadReleasePlan(root,'testing').migrations.filter(m=>m.version<='20270101061000');
+  const migrations=loadReleasePlan(root,'testing').migrations.filter(m=>m.version<='20270101160002');
   const h=await fixture({...await database(),beforeVisibility:true});
   const {db}=h;
   t.after(()=>db.close());
