@@ -1,6 +1,6 @@
 import { memberSystemFooter } from "./business-scope.ts";
 import { buildLineFlexNotice, type LineFlexMessage } from "./line-flex.ts";
-import { tenantExpired } from "./tenant-access.mjs";
+import { tenantExpired, tenantNotStarted } from "./tenant-access.mjs";
 
 type NoticeInput = {
   tenant: {
@@ -54,7 +54,7 @@ export function membershipRewardFlexForDelivery(input: NoticeInput): LineFlexMes
   const { tenant, member, job, grant } = input;
   if (
     typeof tenant?.id !== "string" || !tenant.id.trim() || tenant.status !== "active" ||
-    tenant.features?.membership !== true || grant?.tenant_id !== tenant.id
+    tenantNotStarted(tenant) || tenant.features?.membership !== true || grant?.tenant_id !== tenant.id
   ) return null;
   if (
     tenant.expires_at != null &&

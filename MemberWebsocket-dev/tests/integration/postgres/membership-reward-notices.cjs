@@ -53,6 +53,7 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
   const old=await legacy();
   assert.equal(old[0].length,2);
   await db.exec(sql(target));
+  await db.exec(sql('20270101161000_tenant_access_window'));
   assert.deepEqual(await take(),[]);
   await issue(a,2);
   await publish(a);
@@ -395,6 +396,9 @@ test('AC449 PG17 private notice isolation, dispatch epochs, immutable retry keys
     await t.test('shortened tenant expiry',()=>race(a,33,
      ()=>db.query("update platform_private.tenants set expires_at=clock_timestamp()+interval '5 seconds' where id=$1",[a.id]),
      ()=>db.query('update platform_private.tenants set expires_at=$2 where id=$1',[a.id,expires_at])));
+    await t.test('AC-493 moving the start into the future stops a blocked sender',()=>race(a,44,
+     ()=>db.query("update platform_private.tenants set starts_at=clock_timestamp()+interval '1 hour', expiry_mode='unlimited',expires_at=null where id=$1",[a.id]),
+     ()=>db.query('update platform_private.tenants set starts_at=null,expiry_mode=null,expires_at=$2 where id=$1',[a.id,expires_at])));
     await t.test('completed attempt',()=>race(a,34,async j=>assert.equal(await complete(j,'cancelled'),'cancelled')));
     await t.test('disabled recipient',()=>race(a,35,j=>db.query(`update ${a.s}.members set status='disabled' where id=$1`,[j.memberId])));
     await t.test('changed official channel',()=>race(a,36,()=>channel('2345678901'),()=>channel('1234567890')));
