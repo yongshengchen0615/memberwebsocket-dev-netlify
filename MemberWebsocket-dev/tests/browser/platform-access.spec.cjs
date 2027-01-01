@@ -4785,6 +4785,68 @@ test('native roster refreshes visible real-member presence independently',async(
  expect(calls.filter(a=>a==='admin.members.presence.list')).toHaveLength(checked);
 });
 
+test('AC489-ROOT native merchant timeline pages by 20, resets selection and discards the previous shop',async({page})=>{
+ const shop='usage-shop',actor='U'+'9'.repeat(32),calls=[];
+ const member={lineUserId:actor,displayName:'王小姐',memberCode:'M-WANG',status:'active',tier:'銅級會員'};
+ const features={membership:true};
+ let release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ await page.setViewportSize({width:390,height:860});
+ await page.addInitScript(business=>sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+   business,surface:'admin',session:'d'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+ })),shop);
+ await page.route('https://**',r=>r.abort());
+ await page.route('**/config/config.json',r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+ }}));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();
+  const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'A 店',features});
+  if(b.action==='admin.sync.status')return ok({revision:'stable'});
+  if(b.action==='admin.bootstrap')return ok({syncRevision:'stable',authorization:'platform-root',business:{slug:shop,name:'A 店'},profile:{displayName:'A 店'},
+    role:'總管理員',features,stats:{},memberPage:{page:1,pageSize:100,total:1,totalPages:1},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.members.list')return ok({members:[member],memberPage:{page:1,pageSize:100,total:1,totalPages:1}});
+  if(b.action==='admin.members.presence.list')return ok({members:[]});
+  if(b.action!=='admin.member-records.list')return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
+  expect(r.request().url()).toMatch(/\/platform-api$/);
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64),usagePage:{filter:'all',subfilter:'all'}});
+  expect(b).not.toHaveProperty('idToken');
+  calls.push(b);
+  const offset=Number(b.usagePage.cursor||0),size=b.lineUserId===actor?8:55;
+  if(calls.length===6)await gate;
+  const presence=Array.from({length:Math.min(20,size-offset)},(_,i)=>({
+   recordId:'presence:'+(offset+i),event:'online',occurredAt:'2027-01-01T00:00:00Z',pageOrder:i,
+   displayName:b.lineUserId?'王小姐':'A 店會員 '+(offset+i),
+  }));
+  return ok({records:{presence},nextCursor:size>offset+20?String(offset+20):null});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await expect(page.locator('#roleLabel')).toHaveText('總管理員');
+ await page.locator('#memberUsageTab').click();
+ const rows=page.locator('#memberRecordsList article'),select=page.locator('#memberUsageSelect'),more=page.locator('#memberUsageLoadMore');
+ await expect(rows).toHaveCount(20);
+ await more.scrollIntoViewIfNeeded();
+ await expect(rows).toHaveCount(40);
+ await more.scrollIntoViewIfNeeded();
+ await expect(rows).toHaveCount(55);
+ await select.selectOption(actor);
+ await expect(rows).toHaveCount(8);
+ await expect(rows.first()).toContainText('王小姐');
+ await select.selectOption('');
+ await expect(rows).toHaveCount(20);
+ expect(calls.map(c=>c.lineUserId)).toEqual([undefined,undefined,undefined,actor,undefined]);
+ await more.evaluate(b=>b.click());
+ await expect.poll(()=>calls.length).toBe(6);
+ await page.evaluate(()=>window.BusinessContext.set('another-shop'));
+ release();
+ await expect(rows).toHaveCount(0);
+ await expect(select.locator('option')).toHaveCount(1);
+ await expect(page.locator('#memberUsagePanel')).not.toContainText('A 店會員');
+});
+
 test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{
  test.setTimeout(45000);
  await page.route('https://cdn.jsdelivr.net/**',route=>route.abort());
@@ -4841,6 +4903,10 @@ test('native admin mounts the original workbench and saves terms with no merchan
      lastSeenAt:'2026-12-01T12:00:00Z',onlineSurfaces:presenceOnline?['member']:[]}]});
   }
   if(b.action==='admin.member-records.list'){
+   if(b.lineUserId===undefined){
+    expect(b.usagePage).toEqual({filter:'all',subfilter:'all'});
+    return ok({records:{},nextCursor:null});
+   }
    expect(b.lineUserId).toBe(nativeMember.lineUserId);
    return ok({member:nativeMember,records:{pointCards:[{recordId:'point-fixture',recordType:'point_entry',title:'既有集點紀錄',occurredAt:'2026-12-01T00:00:00Z'}]},counts:{pointCards:1}});
   }

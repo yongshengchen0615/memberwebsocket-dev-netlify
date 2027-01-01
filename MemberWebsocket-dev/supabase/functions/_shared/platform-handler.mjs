@@ -1108,7 +1108,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法確認會員工作台資料。');
             const directory=body.action==='admin.members.list';
             const presence=body.action==='admin.members.presence.list';
-            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:presence?['lineUserIds']:['lineUserId'];
+            const page=!directory&&!presence&&body.usagePage!==undefined;
+            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:presence?['lineUserIds']:
+              page?['lineUserId','usagePage']:['lineUserId'];
             const allowed=new Set(['action','business','surface','workbenchSession',...fields]);
             if(Object.keys(body).some(key=>!allowed.has(key)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員查詢條件不正確。');
@@ -1123,7 +1125,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               if(!Array.isArray(input.lineUserIds)||input.lineUserIds.length>100||
                 input.lineUserIds.some(id=>typeof id!=='string'||!/^U[0-9a-f]{32}$/.test(id)))
                 throw new PlatformError(400,'PLATFORM_INVALID_INPUT','一次最多查詢 100 位會員上線狀態。');
-            }else if(typeof input.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(input.lineUserId)){
+            }else if((!page||input.lineUserId!==undefined)&&(typeof input.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(input.lineUserId))){
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員識別不正確。');
             }
             const data=await readNativeMemberWorkspace(tenant,body.action,input);
@@ -1138,6 +1140,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
             if(live.features?.membership!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            if(page&&['points','events','booking','calendar'].some(k=>live.features[k]!==tenant.features[k]))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','商家功能已調整，請重新載入使用紀錄。');
             return json({ok:true,data:businessResponse(data,live,body.action)});
           }
           const verifyMemberGrantNotice=async(required)=>{
