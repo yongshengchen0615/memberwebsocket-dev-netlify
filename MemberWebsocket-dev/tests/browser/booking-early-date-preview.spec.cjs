@@ -2540,6 +2540,11 @@ for (const [edit,receipt] of [[true,false],[false,true],[false,false]]) {
    await expect(row.getByRole('button',{name:'取消預約',exact:true})).toBeVisible();
    await page.evaluate(()=>window.BookingReceipts.refresh());
    await expect(row.getByRole('button',{name:'修改預約',exact:true})).toHaveCount(edit?1:0);
+   // Neither disabled action may be advertised by the history heading.
+   const heading=page.locator('[aria-labelledby="myBookingsTitle"] .section-heading');
+   await expect(heading).toHaveCount(1);
+   expect(await heading.evaluate(el=>[...el.querySelectorAll('[hidden]')].reduce((s,n)=>s.replace(n.textContent,''),el.textContent)))
+     .not.toMatch(/可用的修改、取消或收據操作/);
    await expect(row.getByRole('button',{name:'現場修改',exact:true})).toHaveCount(0);
    const action=row.getByRole('button',{name:'拍攝收據送出審核',exact:true});
    await expect(action).toHaveCount(receipt?1:0);

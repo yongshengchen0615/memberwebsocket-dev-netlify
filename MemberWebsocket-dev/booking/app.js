@@ -328,7 +328,10 @@
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.data.today)renderNoShowHistory();});
     window.addEventListener('member:access-ended',clearNoShowHistory);
     window.addEventListener('booking:startup-failed',clearNoShowHistory);
-    window.addEventListener('booking:settings-updated', stopDisabledEdit);
+    window.addEventListener('booking:settings-updated', event => {
+      updateBookingActionsHint(event.detail?.settings);
+      stopDisabledEdit();
+    });
     els.retryBookingHistoryButton?.addEventListener('click', loadDayHistory);
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
@@ -2020,7 +2023,14 @@
     return section;
   }
 
+  function updateBookingActionsHint(settings = state.data.settings) {
+    const hint = document.getElementById('bookingActionsHint');
+    if (hint) hint.hidden = state.hideMemberEdit || !settings ||
+      settings.allowMemberBookingEdit === false || settings.bookingReceiptReviewEnabled === false;
+  }
+
   function renderBookings({ recordsOnly = false } = {}) {
+    updateBookingActionsHint();
     const ordinaryBookings = (state.startupHistory?.bookings || state.data.bookings) || [];
     const allBookings=state.historyOnlyNoShow?state.historyNoShowBookings:ordinaryBookings;
     const awaitingHistory = state.historyOpen && (
