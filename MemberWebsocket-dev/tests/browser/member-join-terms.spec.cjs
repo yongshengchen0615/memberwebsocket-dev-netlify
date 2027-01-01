@@ -347,3 +347,77 @@ for(const scenario of [{width:320,height:720,theme:'light'},{width:390,height:84
   await expect(page.locator('#profileBirthdayPickerButton')).toHaveAttribute('aria-describedby',/profileBirthdayHint.*profileInlineValidation/);
  });
 }
+
+for (const [width,theme] of [[320,'dark'],[320,'light'],[1280,'dark'],[1280,'light']]) {
+ test('AC518: optional multi-select preserves consent and editable preferences at '+width+' '+theme,async({page})=>{
+   const choices=[
+     {technicianId:'10000000-0000-4000-8000-000000000010',name:'10 號',exclusive:true},
+     {technicianId:'10000000-0000-4000-8000-000000000037',name:'37 號',exclusive:false}
+   ];
+   let profile={...incomplete,lineUserId:'U-qa-518'};
+   const writes=[];
+   await page.exposeFunction('qaProfile',(action,payload)=>{
+     if(action==='user.member.profile.save'){
+       writes.push(payload);
+       profile={...profile,surname:payload.surname,salutation:payload.salutation,phone:payload.phone,
+          membershipRequired:false,profileComplete:true,joinedAt:'2025-01-01T00:00:00Z',memberCode:'QA-518'};
+       for(const choice of choices)choice.preferred=payload.preferredTechnicianIds.includes(choice.technicianId);
+     }
+     return {profile,terms,consentRequired:false,technicianChoices:payload.view?choices:undefined};
+   });
+   await page.setViewportSize({width,height:720});
+   await page.goto(base+'/member-join');
+   await page.evaluate(mode=>document.documentElement.dataset.theme=mode,theme);
+   const selection=page.locator('#joinPreferredTechnicians');
+   await expect(selection).toBeVisible();
+   await expect(selection.locator('label').first()).toContainText('會員專屬技師');
+   await expect(selection.locator('label').last()).not.toContainText('會員專屬技師');
+   expect(await selection.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+   await selection.getByLabel(/10 號/).check();
+   await selection.getByLabel(/37 號/).check();
+   await fillRequiredJoinFields(page);
+   await page.locator('#saveProfileButton').click();
+   await expect(page.locator('#memberView')).toBeVisible();
+   expect(writes[0]).toMatchObject({accepted:true,termsVersion:'7',preferredTechnicianIds:choices.map(t=>t.technicianId)});
+   await page.locator('#editAllProfileButton').click();
+   const edit=page.locator('#editPreferredTechnicians');
+   await expect(edit.locator('input:checked')).toHaveCount(2);
+   await edit.getByLabel(/10 號/).uncheck();
+   await edit.getByLabel(/37 號/).uncheck();
+   await page.locator('#allProfileReason').fill('調整常預約技師');
+   await page.locator('#saveAllProfileEditButton').click();
+   await expect(page.locator('#allProfileEditModal')).toBeHidden();
+   expect(writes).toHaveLength(2);
+   expect(writes[1].preferredTechnicianIds).toEqual([]);
+ });
+}
+
+for (const revoked of [false,true]) {
+ test('AC518: join without choices after '+(revoked?'revocation':'skipping an optional list'),async({page})=>{
+   const choice={technicianId:'10000000-0000-4000-8000-000000000010',name:'10 號',exclusive:false};
+   const writes=[];
+   await page.exposeFunction('qaProfile',(action,payload)=>{
+     const profile={...incomplete,lineUserId:'U-qa-518'};
+     if(action==='user.member.profile.save'){
+       writes.push(payload);
+       Object.assign(profile,{surname:payload.surname,salutation:payload.salutation,phone:payload.phone,
+         membershipRequired:false,profileComplete:true,joinedAt:'2025-01-01T00:00:00Z',memberCode:'QA-518'});
+     }
+     return {profile,terms,consentRequired:false,technicianChoices:[choice]};
+   });
+   await page.goto(base+'/member-join');
+   const choices=page.locator('#joinPreferredTechnicians');
+   await expect(choices).toBeVisible();
+   if(revoked){
+     await choices.getByLabel('10 號').check();
+     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features:{booking:false}}})));
+     await expect(choices).toBeHidden();
+     await expect(choices.locator('input')).toHaveCount(0);
+   }
+   await fillRequiredJoinFields(page);
+   await page.locator('#saveProfileButton').click();
+   await expect(page.locator('#memberView')).toBeVisible();
+   expect(writes).toHaveLength(1);
+   expect(writes[0]).not.toHaveProperty('preferredTechnicianIds');
+ });
+}

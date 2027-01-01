@@ -10,7 +10,7 @@
   <title>會員系統｜會員卡</title>
   <link rel="preconnect" href="https://static.line-scdn.net" crossorigin>
   <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
- <link rel="stylesheet" href="./styles.css?v=member-code-copy-20261007-1&amp;join-validation=20261225-1&amp;birthday=20261229-1">
+ <link rel="stylesheet" href="./styles.css?v=member-code-copy-20261007-1&amp;preferred=20270101-1&amp;join-validation=20261225-1&amp;birthday=20261229-1">
   <link rel="stylesheet" href="./terms.css?v=membership-terms-20260928-1">
   <link rel="stylesheet" href="./profile-extension.css?v=member-profile-14day-20261201">
   <link rel="stylesheet" href="./membership-progress.css?v=member-tier-style-20260908">
@@ -29,10 +29,10 @@
   <script src="../booking/contact-phone.js?v=tw-phone-display-20261210-1" defer></script>
   <script src="./profile-extension.js?v=member-phone-otp-change-20261104-1&loading=20261123-1&otp-cooldown=20261130-1&amp;tw-phone-display=20261210-1&amp;sms-regions=20261225-1&amp;birthday=20261229-1&amp;member-regions=20261230-2" defer></script>
   <script src="./profile-birthday-edit.js?v=async-architecture-20260921-1&amp;birthday=20261229-1" defer></script>
-  <script src="./profile-unified-edit.js?v=member-profile-14day-native-tour-20261226&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;member-regions=20261230-4&amp;copy514=20261230-1" defer></script>
+  <script src="./profile-unified-edit.js?v=member-profile-14day-native-tour-20261226&amp;preferred=20270101-1&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;member-regions=20261230-4&amp;copy514=20261230-1" defer></script>
   <script src="./membership-progress.js?v=member-tier-style-20260908&amp;copy514=20261230-1" defer></script>
   <script src="./monthly-tier-benefits.js?v=20261129-current-tier-heading-1&tier-ticket-categories=20261210-1&friend-booking-bonus=20261210-1&amp;tier-bonus-explanation=20261213-1&amp;companion-booking=20261224-1&amp;exclusive-labels=20261226-1&amp;daily-ticket-cap=20261226-1&amp;friend-both=20261228-1&amp;tier-exit-refresh=20261227-2&amp;member-perks-title=20261230-1&amp;tier-examples=20270101-2" defer></script>
-  <script src="./app.js?v=twilio-join-20261104-integrated-1-qr-only-20261117-1&brand=20261122-1&loading=20261123-1&otp-cooldown=20261130-1&first-render=20261203-1&member-startup=20261203-1&join-return=20261215-1&amp;tw-phone-display=20261210-1&amp;tour-entry=20261224-1&amp;tour-realtime=20261224-2&amp;join-validation=20261225-1&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;join-error-cleanup=20261229-1&amp;member-regions=20261230-2&amp;member-identity=20261230-1&amp;membership-restore=20261230-1&amp;terms-regions=20261230-1&amp;practice-spotlight=20261230-1" defer></script>
+  <script src="./app.js?v=twilio-join-20261104-integrated-1-qr-only-20261117-1&amp;preferred=20270101-1&brand=20261122-1&loading=20261123-1&otp-cooldown=20261130-1&first-render=20261203-1&member-startup=20261203-1&join-return=20261215-1&amp;tw-phone-display=20261210-1&amp;tour-entry=20261224-1&amp;tour-realtime=20261224-2&amp;join-validation=20261225-1&amp;sms-regions=20261225-1&amp;tour-regions=20261226-2&amp;native-entry=20261226-1&amp;birthday=20261229-1&amp;native-steps=20261229-1&amp;join-error-cleanup=20261229-1&amp;member-regions=20261230-2&amp;member-identity=20261230-1&amp;membership-restore=20261230-1&amp;terms-regions=20261230-1&amp;practice-spotlight=20261230-1" defer></script>
   <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1&amp;friend-auto-reward=20261210-1&amp;friend-center-ux=20261211-1&amp;tour-review=20261227-1&amp;booking-tone=20261227-1&amp;booking-status=20261230-1&amp;copy514=20261230-1" defer></script>
   <script src="./member-friends.js?v=member-friends-native-tour-20261226&amp;native-entry=20261226-2&amp;friend451=20261229-1&amp;copy514=20261230-1" defer></script>
   <link rel="stylesheet" href="../responsive.css?v=20260914-line-form-1">
@@ -119,6 +119,11 @@
             <small id="profilePhoneVerificationMessage" class="profile-field-help" role="status" aria-live="polite">入會時會以簡訊驗證手機號碼。</small>
           </div>
         </div>
+        <fieldset id="joinPreferredTechnicians" class="preferred-technicians" hidden>
+          <legend>常預約技師（選填）</legend>
+          <small class="profile-field-help">可複選。預約時會優先顯示符合條件的技師，也可改選其他人。</small>
+          <div class="preferred-technician-list"></div>
+        </fieldset>
         <section class="terms-box" aria-labelledby="joinTermsHeading">
           <h2 id="joinTermsHeading">使用同意與免責聲明</h2>
           <p id="joinTermsSummary">正在讀取管理員發佈的條款…</p>
@@ -393,6 +398,11 @@
                 </label>
               </div>
             </div>
+            <fieldset id="editPreferredTechnicians" class="preferred-technicians" hidden>
+              <legend>常預約技師（選填）</legend>
+              <small class="profile-field-help">可複選。預約時會優先顯示符合條件的技師，也可改選其他人。</small>
+              <div class="preferred-technician-list"></div>
+            </fieldset>
             <div id="allProfileVerification" class="profile-phone-verification hidden" aria-label="新電話簡訊驗證">
               <p class="profile-field-help">更換電話必須完成新號碼的簡訊認證，其他資料會在同一次確認後更新。</p>
               <button id="allProfileSendCodeButton" class="button button-refresh" type="button">發送新電話驗證碼</button>

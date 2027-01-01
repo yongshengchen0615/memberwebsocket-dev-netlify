@@ -31,6 +31,15 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   }};
  }
  const body=technicianId=>({requirePrimaryTechnician:false,participants:[{technicianId,gender:'male',items:[{serviceId:service,quantity:1}]}]});
+ if(slug==='booking-group-api')test('AC518: preferences are annotations on the permission-filtered roster only',async()=>{
+   const member={id:'member-verified',preferred_technician_ids:[primary,other],booking_allowed_technician_ids:[other,ordinary]};
+   const response=await handlers.memberBootstrap(db(false,primary,true,false,[primary,other]),member,
+     {view:'date-first',preferredTechnicianIds:[ordinary],booking_allowed_technician_ids:null});
+   assert.deepEqual(Array.from(response.technicians,t=>[t.technicianId,t.preferred===true]),[[other,true],[ordinary,false]]);
+   assert.equal(response.settings.memberTechnicianRestricted,true);
+   assert.equal(response.settings.requirePrimaryTechnician,false);
+   assert.equal(response.settings.preferredTechnicianIds,undefined,'no stale or unauthorized preference id dump');
+ });
  if(slug==='booking-group-api')test('AC505-060 actual member create and update submit verified ownership and selected B, ignoring forged identity',async()=>{
   const member={id:'member-verified',booking_allowed_technician_ids:[other,ordinary],booking_require_primary_technician:true};
   const identity={lineUserId:'U-verified'},client=db(true,primary,true,false,[primary,other]);

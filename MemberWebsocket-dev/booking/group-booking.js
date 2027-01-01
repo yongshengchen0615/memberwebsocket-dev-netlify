@@ -1244,12 +1244,29 @@
     const selectedElsewhere = otherAssignments(index);
     const eligible = state.technicians.filter((technician) => technicianEligibleForParticipant(index, technician));
     if (index === 0) renderPrimaryRule(eligible, selectedElsewhere);
+    // Only promote available choices for the member, after the normal
+    // date/assignment, primary, gender and service checks. Never auto-assign.
+    const favorites = new Set(index === 0 && !locked && !state.editingBookingId && currentDatedRoster()?.ids
+      ? eligible.filter(t => t.preferred === true && !selectedElsewhere.has(t.technicianId))
+      : []);
+    let preferredGroup, otherGroup;
+    if (favorites.size) {
+      preferredGroup = document.createElement('optgroup');
+      preferredGroup.label = '常預約技師';
+      select.append(preferredGroup);
+      if (favorites.size < eligible.length) {
+        otherGroup = document.createElement('optgroup');
+        otherGroup.label = '其他技師';
+        select.append(otherGroup);
+      }
+    }
     eligible.forEach((technician) => {
       const option = document.createElement('option');
       option.value = technician.technicianId;
       option.textContent = namedTechnicianLabel(technician);
       option.disabled = selectedElsewhere.has(technician.technicianId) || (index > 0 && requiresPrimaryForSelf() && !multiplePrimary() && technician.technicianId === state.primaryTechnicianId);
-      select.appendChild(option);
+      const target = favorites.has(technician) ? preferredGroup : otherGroup || select;
+      target.appendChild(option);
     });
     select.value = state.participantTechnicians[index] ||
       (hasOnsitePolicy() && state.participantOnsite[index] && canOnsite ? 'onsite' : '');

@@ -174,6 +174,7 @@
         return;
       }
       if (!state.profile.profileComplete || state.profile.membershipRequired) {
+        window.MemberTechnicianPreferences?.render('joinPreferredTechnicians', result.technicianChoices, state.profile);
         await completeLoginProgress('會員資料已準備完成');
         showStartupView('profileSetup');
         announceTourReady(state.profile);
@@ -226,7 +227,9 @@
       if (signupScopeExpired) return;
       const current = grant;
       if (!current.allowed || (current.pending && !canRestore())) throw Error('會員功能尚未開放。');
-      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap');
+      const setupNeeded = current.pending || !els.memberView.classList.contains('hidden');
+      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap',
+        setupNeeded && !state.profile?.profileComplete ? { view: 'first-screen' } : {});
       if (current !== grant || signupScopeExpired) return;
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
       if (current.pending && (!canRestore() || profile?.status !== 'active' ||
@@ -252,6 +255,7 @@
       }
       if (!profile.profileComplete || profile.membershipRequired) {
         if (current.pending || !els.memberView.classList.contains('hidden')) {
+          window.MemberTechnicianPreferences?.render('joinPreferredTechnicians', latest.technicianChoices, profile);
           setView('profileSetup');
           announceTourReady(profile);
         }
@@ -769,7 +773,9 @@
       }
       // The terms preflight can also change the SMS requirements for this number.
       if (signupScopeExpired || !validJoinVerification(phone)) return;
-      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
+      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true,
+        ...window.MemberTechnicianPreferences?.changes('joinPreferredTechnicians', state.profile),
+        ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
       if (await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);

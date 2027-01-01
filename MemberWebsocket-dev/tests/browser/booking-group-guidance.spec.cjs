@@ -978,17 +978,17 @@ test('required primary leaves applicable onsite choices for other guests and exp
  expect(invalid).toEqual({code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED',calls:0});
 });
 
-test('dated member technician roster hides those on leave and replaces a stale choice with the same name',async({page})=>{
+for (const preferred of [false,true]) test((preferred?'AC518: promote only the available preference – ':'')+'dated member technician roster hides those on leave and replaces a stale choice with the same name',async({page})=>{
  await page.setContent('<main id="appointmentPanel"><div class="booking-selection-modal-body"><fieldset class="service-picker-fieldset"><div id="servicePicker"></div></fieldset><fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset><div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="2099-03-01"></div></main>');
- await page.evaluate(()=>{
+ await page.evaluate(preferred=>{
   window.BookingServiceTypeColor={slot:()=>0};
   window.BookingSystem={showNotice:()=>{},request:async(_c,_r,_t,action)=>action==='user.booking.group.bootstrap'?{
    settings:{maxPartySize:2,requirePrimaryTechnician:false,primaryTechnicianId:'primary'},
    technicians:[{technicianId:'primary',name:'主要',gender:'male',isActive:true},
     {technicianId:'manual-off',name:'同名技師',gender:'male',isActive:true},
-    {technicianId:'manual-on',name:'同名技師',gender:'male',isActive:true}],bookingGroups:{}
+    {technicianId:'manual-on',name:'同名技師',gender:'male',isActive:true,...(preferred?{preferred:true}:{})}],bookingGroups:{}
   }:{settings:{},services:[],bookings:[]}};
- });
+ },preferred);
  await page.addScriptTag({content:read('booking/group-booking.js')});
  await page.evaluate(async()=>{
   document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
@@ -1003,6 +1003,13 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await expect(picker.locator('option[value="primary"]')).toHaveCount(1);
  await expect(picker.locator('option[value="manual-on"]')).toHaveCount(1);
  await expect(picker.locator('option[value="manual-off"]')).toHaveCount(0);
+ if(preferred){
+  await expect(picker.locator('optgroup[label="常預約技師"] option')).toHaveCount(1);
+  await expect(picker.locator('optgroup[label="常預約技師"] option')).toHaveAttribute('value','manual-on');
+  await expect(picker).toHaveValue('');
+  await picker.selectOption('primary');
+  await expect(picker).toHaveValue('primary');
+ }
  const reloads=await page.evaluate(()=>{
   let count=0;
   document.getElementById('bookingDate').addEventListener('change',()=>{count++;});
@@ -1019,6 +1026,7 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await expect(picker).toHaveValue('');
  await expect(picker.locator('option[value="manual-on"]')).toHaveCount(0);
  await expect(picker.locator('option[value="manual-off"]')).toHaveCount(1);
+ await expect(picker.locator('optgroup')).toHaveCount(0);
 });
 
 for (const [grouped,missing,jumpToGuest] of [

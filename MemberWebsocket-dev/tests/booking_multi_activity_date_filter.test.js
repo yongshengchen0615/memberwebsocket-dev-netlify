@@ -347,3 +347,31 @@ test('AC505-042: ending access clears explicitly selected multi-activity and gue
   assert.deepEqual(h.allowed(0),[]);
   assert.deepEqual(h.allowed(1),[]);
 });
+
+test('AC518: date badges show only preferred available IDs by default, explicit filters and fallback retain control',()=>{
+ const h=harness();
+ const rows=h.technicians.map(t=>({...t,preferred:['a','b'].includes(t.technicianId)}));
+ h.update({primaryTechnicianIds:[],requirePrimaryTechnician:false},rows);
+ h.api.renderDateFilter();
+ assert.deepEqual(Array.from(h.api.selectedFilterIds()),[]);
+ const start=source.indexOf('  function updateTechnicianBadges(');
+ const end=source.indexOf('  function renderTechnicianLeaveStatus()',start);
+ const update=vm.runInNewContext(source.slice(start,end)+'\nupdateTechnicianBadges',{
+   state:h.state,reservationRestricted:()=>false,dateFilterWorkingIdMap:()=>h.state.workingTechnicianIdsByDate,
+   namedFilterIds:h.api.namedFilterIds,isRosterOnlyDate:()=>false,document:{createElement:()=>({setAttribute(){}})}
+ });
+ const badge=n=>{
+   let shown;
+   const button={dataset:{date:h.day(n)},querySelector(){return null;},appendChild(el){shown=el;},setAttribute(){}};
+   update(button);
+   return shown?.textContent;
+ };
+ h.state.workingTechniciansByDate=new Map(Object.entries(h.state.workingTechnicianIdsByDate).map(([date,ids])=>[date,ids.map(id=>rows.find(t=>t.technicianId===id).name)]));
+ h.state.selectableTechniciansByDate={...h.state.workingTechnicianIdsByDate,[h.day(4)]:['a','c']};
+ assert.equal(badge(1),'常約 10號');
+ assert.equal(badge(2),'常約 37號');
+ assert.equal(badge(4),'常約 10號','working but unavailable 37 is not promoted');
+ assert.equal(badge(5),'50號');
+ h.state.dateFilterSelected.add('c');
+ assert.equal(badge(1),'50號');
+});

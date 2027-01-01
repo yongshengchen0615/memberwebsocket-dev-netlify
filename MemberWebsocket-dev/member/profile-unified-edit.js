@@ -1,3 +1,68 @@
+// One optional control shared by enrollment and the existing profile editor.
+// Do not persist drafts outside this page or use labels as technician IDs.
+(() => {
+  'use strict';
+  const fields = ['joinPreferredTechnicians', 'editPreferredTechnicians'];
+  const owners = new WeakMap();
+  const scope = profile => JSON.stringify([
+    profile?.lineUserId, window.BusinessContext?.slug, window.BusinessContext?.generation,
+  ]);
+  const available = () => window.BusinessContext?.allows?.('booking') !== false &&
+    window.BusinessContext?.allows?.('membership') !== false;
+
+  function render(id, choices, profile) {
+    const field = document.getElementById(id);
+    if (!field) return;
+    const list = field.querySelector('.preferred-technician-list');
+    field.hidden = true;
+    list.replaceChildren();
+    owners.delete(field);
+    if (!profile?.lineUserId || !Array.isArray(choices) || !available()) return;
+    const seen = new Set();
+    for (const choice of choices) {
+      if (typeof choice?.technicianId !== 'string' || !choice.technicianId || seen.has(choice.technicianId) ||
+          typeof choice.name !== 'string' || !choice.name.trim()) continue;
+      seen.add(choice.technicianId);
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = choice.technicianId;
+      input.defaultChecked = choice.preferred === true;
+      const name = document.createElement('span');
+      name.textContent = choice.name;
+      if (choice.exclusive === true) {
+        const badge = document.createElement('small');
+        badge.textContent = '會員專屬技師';
+        name.append(' ', badge);
+      }
+      label.append(input, name);
+      list.append(label);
+    }
+    if (list.childElementCount) {
+      owners.set(field, scope(profile));
+      field.hidden = false;
+    }
+  }
+
+  function changes(id, profile) {
+    const field = document.getElementById(id);
+    if (!field || field.hidden || owners.get(field) !== scope(profile) || !available()) return {};
+    const inputs = [...field.querySelectorAll('input')];
+    // Omission preserves the original settings for cached clients, incomplete
+    // reads and unrelated profile edits. An explicit [] clears a real selection.
+    if (!inputs.some(input => input.checked !== input.defaultChecked)) return {};
+    return { preferredTechnicianIds: inputs.filter(input => input.checked).map(input => input.value) };
+  }
+
+  const clear = () => fields.forEach(id => render(id));
+  window.addEventListener('member:access-ended', clear);
+  window.addEventListener('business:features-changed', event => {
+    const features = event.detail?.features;
+    if (features?.booking === false || features?.membership === false) clear();
+  });
+  window.MemberTechnicianPreferences = Object.freeze({ render, changes });
+})();
+
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -90,7 +155,7 @@
     button.disabled = !profile?.profileComplete || locked(profile) || saving || uncertain;
     hint.textContent = !profile?.profileComplete ? '請先完成會員申請。'
       : locked(profile) ? '確認後 14 天不可修改，最早可於 ' + dateLabel(editAt(profile)) + ' 再次修改。'
-      : '可一次修改四項資料；確認後將共同鎖定 14 天。';
+      : '可一次修改會員資料，確認後 14 天內無法再次修改。';
   }
   function message(text) {
     const el = $('allProfileEditMessage');
@@ -198,7 +263,8 @@
     $('allProfileChangePhone').textContent = keep ? '更換電話' : '保留原電話';
     $('allProfileChangePhone').setAttribute('aria-expanded', String(!keep));
   }
-  function fill(p) {
+  function fill(p, choices) {
+    window.MemberTechnicianPreferences.render('editPreferredTechnicians', choices, p);
     $('allProfileSurname').value = String(p.surname || '');
     $('allProfileSalutation').value = String(p.salutation || '');
     birthdayPicker.set(p.birthday);
@@ -237,6 +303,7 @@
     if (!ownsEditor(owner)) return;
     if (saving || uncertain || locked(profile)) return;
     if(invalidPractice()) return;
+    window.MemberTechnicianPreferences.render('editPreferredTechnicians');
     opener = event.currentTarget;
     $('allProfileEditModal').classList.remove('hidden');
     document.body.classList.add('profile-modal-open');
@@ -246,14 +313,14 @@
     busy(true);
     message('正在確認最新會員資料…');
     try {
-      const data = await request('user.member.bootstrap');
+      const data = await request('user.member.bootstrap', { view: 'profile-edit' });
       if (!ownsEditor(owner) || $('allProfileEditModal').classList.contains('hidden')) return;
       if (scopeKey(data.profile) !== profileScope) return discardEditor();
       profile = data.profile;
       status();
       if (!profile?.profileComplete) return message('請先完成會員申請。');
       if (locked(profile)) return message('資料已鎖定至 ' + dateLabel(editAt(profile)) + '。');
-      fill(profile);
+      fill(profile, data.technicianChoices);
       profileLoaded = true;
       message('');
     } catch (e) { if (ownsEditor(owner)) message(e?.message || '無法讀取會員資料。'); }
@@ -325,9 +392,10 @@
       return message(birthdayError);
     }
     if (!phone) return message('電話格式錯誤。');
+    const preferences = window.MemberTechnicianPreferences.changes('editPreferredTechnicians', profile);
     const phoneChanged = phone !== normalize(working.phone);
     if (surname === String(working.surname || '').trim() && salutation === String(working.salutation || '')
-      && birthday === window.MemberBirthday.normalize(working.birthday) && !phoneChanged) return message('資料沒有變更，不必重新確認。');
+      && birthday === window.MemberBirthday.normalize(working.birthday) && !phoneChanged && !preferences.preferredTechnicianIds) return message('資料沒有變更，不必重新確認。');
     if (reason.length < 5 || reason.length > 500) return message('請填寫 5～500 字的再次修改原因。');
     const otpCode = val('allProfileOtpCode');
     const needsCode = phoneChanged && profile.phoneVerificationRequired === true;
@@ -344,7 +412,7 @@
     message(''); busy(true);
     const finish = window.AsyncActionFeedback?.begin?.('正在確認會員資料修改…');
     try {
-      const result = await request('user.member.profile.save', { surname, salutation, birthday, phone, reason,
+      const result = await request('user.member.profile.save', { surname, salutation, birthday, phone, reason, ...preferences,
         ...(phoneChanged && profile.phoneVerificationRequired === true ? { otpCode } : {}) });
       if (!ownsEditor(owner)) return;
       if (scopeKey(result.profile) !== profileScope) return discardEditor();

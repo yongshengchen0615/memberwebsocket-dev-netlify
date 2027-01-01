@@ -34,6 +34,9 @@ function harness(options = {}) {
   const requestedNumbers = new Set();
   const db = {
     rpc(name, args) {
+      options.onRpc?.(name,args);
+      if (name === 'member_technician_choices') return Promise.resolve(options.choices);
+
       if (name === 'member_commit_verified_phone') {
         if (conflictOnCommit) return Promise.resolve({ data: null, error: { code: '23505', message: 'members_verified_phone_unique' } });
         if (args.p_join_payload) {
@@ -166,7 +169,7 @@ function harness(options = {}) {
       },
     },
     createClient: () => db,
-    businessContext: () => null,
+    businessContext: () => options.tenant || null,
     memberOaGuidance: () => ({ required: false, configured: false, friend: false }),
     InvitationError: class extends Error {},
     readJsonObject: (request) => request.json(),
@@ -745,4 +748,41 @@ test('AC898-010: only TEST reports effective regional switches at startup and on
     await h.call('user.member.bootstrap');
     assert.deepEqual(messages,[]);
   }
+});
+
+test('AC518: consent, OTP and existing profile edit use the verified actor and scoped optional choices', async () => {
+  const id='10000000-0000-4000-8000-000000000010';
+  const choice={technicianId:id,name:'10 號',preferred:false,exclusive:true};
+  for (const required of [true,false]) {
+    const calls=[];
+    const h=harness({required,choices:{data:[choice]},onRpc:(name,args)=>calls.push({name,args})});
+    const intro=await h.call('user.member.bootstrap',{view:'first-screen',lineUserId:'not-owner'});
+    assert.deepEqual(intro.body.data.technicianChoices,[choice]);
+    const roster=calls.find(c=>c.name==='member_technician_choices');
+    assert.equal(roster.args.p_actor,h.member.line_user_id);
+    assert.equal((await h.call('user.member.profile.save',{...join,otpCode:'123456',preferredTechnicianIds:[id,id]})).status,400);
+    assert.equal(h.requests.length,0,'bad preferences must not consume an OTP');
+    assert.equal((await h.call('user.member.profile.save',{...join,otpCode:'123456',preferredTechnicianIds:[id]})).status,200);
+    assert.deepEqual(Array.from(calls.find(c=>c.name==='accept_membership_terms_api').args.p_payload.preferredTechnicianIds),[id]);
+    assert.equal((await h.call('user.member.bootstrap',{view:'first-screen'})).body.data.technicianChoices,undefined);
+    assert.equal(calls.filter(c=>c.name==='member_technician_choices').length,1,'ordinary active card makes no roster read');
+    assert.deepEqual((await h.call('user.member.bootstrap',{view:'profile-edit'})).body.data.technicianChoices,[choice]);
+    h.member.preferred_technician_ids=[id];
+    h.member.joined_at='2020-01-01T00:00:00Z';
+    assert.equal((await h.call('user.member.profile.save',{preferredTechnicianIds:[]})).body.error.code,'PROFILE_REASON_REQUIRED');
+    assert.equal((await h.call('user.member.profile.save',{preferredTechnicianIds:[],reason:'調整常預約技師'})).status,200);
+    const edit=calls.find(c=>c.name==='member_save_confirmed_profile');
+    assert.equal(edit.args.p_actor,h.member.line_user_id);
+    assert.deepEqual(Array.from(edit.args.p_fields.preferredTechnicianIds),[]);
+  }
+  const revoked=harness({tenant:{features:{booking:false,membership:true}},required:false,choices:{data:[choice]}});
+  assert.equal((await revoked.call('user.member.bootstrap',{view:'first-screen'})).body.data.technicianChoices,undefined);
+  assert.equal((await revoked.call('user.member.profile.save',{...join,preferredTechnicianIds:[id]})).status,200);
+  revoked.member.preferred_technician_ids=[id];
+  revoked.member.joined_at='2020-01-01T00:00:00Z';
+  assert.equal((await revoked.call('user.member.profile.save',{preferredTechnicianIds:[],reason:'調整常預約技師'})).status,403);
+  const missing=harness({choices:{error:{code:'PGRST202'}}});
+  const legacy=await missing.call('user.member.bootstrap',{view:'first-screen'});
+  assert.equal(legacy.status,200);
+  assert.equal(legacy.body.data.technicianChoices,undefined);
 });
