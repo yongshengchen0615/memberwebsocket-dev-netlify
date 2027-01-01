@@ -9,6 +9,26 @@ const vm=require('node:vm');
 const {JSDOM,ResourceLoader,VirtualConsole}=require('jsdom');
 const {createRequire}=require('node:module');
 const spec=path.resolve(__dirname,'../browser/admin-human.spec.cjs');
+// Each journey gets a fresh window and its own session. Only the unchanged
+// local JS/CSS bytes can be shared within this test process.
+const staticAssets=new Map();
+class LocalLoader extends ResourceLoader {
+  constructor(origin){super();this.origin=origin;}
+  fetch(url){
+    const {origin,pathname}=new URL(url);
+    if(origin!==this.origin)return null;
+    if(!/\.(js|css)$/.test(pathname)||pathname==='/fixture.js'||pathname.startsWith('/functions/'))
+      return super.fetch(url);
+    const asset=staticAssets.get(url);
+    if(asset){
+      // JSDOM tracks each request separately and aborts pending ones on close.
+      return Object.assign(Promise.resolve(Buffer.from(asset)),{abort(){}});
+    }
+    const request=super.fetch(url);
+    request.then(bytes=>staticAssets.set(url,Buffer.from(bytes)),()=>{});
+    return request;
+  }
+}
 const pause=()=>new Promise(r=>setTimeout(r,20));
 async function eventually(fn,timeout){let error;const start=Date.now();for(let n=0;timeout===undefined?n<150:Date.now()-start<=timeout;n++){try{return await fn();}catch(e){error=e;await pause();}}throw error;}
 function visible(el){
@@ -76,10 +96,9 @@ class Page {
       return await fetch(url,{...init,headers:{...init.headers,Cookie:'qa='+run}});
       }finally{page.pending--;}
     };
-    class LocalLoader extends ResourceLoader {fetch(url){if(!url.startsWith(new URL(page.url).origin))return null;return super.fetch(url);}}
     const html=await (await request(url)).text();const console=new VirtualConsole();
     console.on('jsdomError',e=>{if(!/Not implemented: (navigation|HTMLFormElement.prototype.requestSubmit|HTMLCanvasElement.prototype.getContext|window.alert|window.scrollTo)/.test(e.message))page.listeners.pageerror?.(e);});
-    this.dom=new JSDOM(html,{url,runScripts:'dangerously',resources:new LocalLoader(),pretendToBeVisual:true,virtualConsole:console,beforeParse(w){
+    this.dom=new JSDOM(html,{url,runScripts:'dangerously',resources:new LocalLoader(new URL(url).origin),pretendToBeVisual:true,virtualConsole:console,beforeParse(w){
       w.__observers=[];const Observer=w.MutationObserver;w.MutationObserver=class extends Observer{constructor(callback){super(callback);w.__observers.push(this);}};
       w.fetch=request;w.Request=Request;w.Response=Response;w.AbortController=AbortController;
       w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
