@@ -3568,6 +3568,7 @@ test('AC429-04 — close while verifying B, open A and revoke records or booking
   await updateBookingAccess(p,{bookingCancel:false,memberRecords:true});
   await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   await expect(form).toHaveCount(0);
+  await expect(memberBookingButton(p)).toBeHidden();
   expect(calls(s,'admin.booking.proxy.create')).toHaveLength(0);
   expect(calls(s,'admin.booking.phone.create')).toHaveLength(0);
 });
@@ -3609,6 +3610,7 @@ test('AC429-05 — keyboard retry returns to 360, clears B’s quote and note fo
   await updateBookingAccess(p,{bookingCancel:true,memberRecords:true},'other-merchant');
   await expect(form).toHaveCount(0);
   expect(calls(s,'admin.booking.proxy.create')).toHaveLength(0);
+  expect(calls(s,'admin.booking.phone.create')).toHaveLength(0);
 });
 
 test('AC429-06 — missing eligibility, mismatched member and denied access cannot open either registration form',async({page:p},info)=>{
@@ -3672,4 +3674,31 @@ test('AC429-07 — a late member quote never reaches the independent confirmed g
   expect(writes[0].payload).toMatchObject({contactSurname:'林',contactSalutation:'mr',adminNote:''});
   for(const k of ['memberId','memberCode','lineUserId','benefits'])expect(Object.hasOwn(writes[0].payload,k)).toBe(false);
   expect(s.bookings.find(b=>b.requestId===writes[0].payload.requestId)).toMatchObject({memberId:null,status:'confirmed'});
+});
+
+test('AC429-08 — a delayed member lookup cannot reopen the previous merchant’s profile or form after switching shops',async({page:p},info)=>{
+  const {fixture:s}=info,b=s.members[1],book=memberBookingButton(p);
+  await viewBookingMember(p,b.memberCode);
+  let release,reply;
+  s.hold={action:proxyMemberAction,wait:new Promise(resolve=>{release=resolve;})};
+  try{
+    await book.click();
+    await expect(book).toBeDisabled();
+    await expect.poll(()=>calls(s,proxyMemberAction).length).toBe(1);
+    expect(calls(s,proxyMemberAction)[0].payload.memberId).toBe(b.memberId);
+    // Only the merchant changes. The operator retains both permissions.
+    await updateBookingAccess(p,{bookingCancel:true,memberRecords:true},'other-merchant');
+    reply=p.waitForResponse?.(r=>r.url().endsWith('/functions/v1/booking-api') &&
+      r.request().postDataJSON()?.action===proxyMemberAction);
+  }finally{release();}
+  // Drain the held response in both Chromium and the DOM integration runner.
+  if(reply)await (await reply).finished();
+  else await expect.poll(()=>p.pending).toBe(0);
+  await expect(memberBookingForm(p)).toHaveCount(0);
+  await expect(p.locator('#memberRecordsModal')).toBeHidden();
+  await expect(p.locator('#memberRecordsIdentity')).toHaveText('');
+  await expect(book).toHaveCount(0);
+  expect(await p.evaluate(()=>window.MemberAdminProxyBooking.pending())).toBe(false);
+  expect(calls(s,'admin.booking.proxy.create')).toHaveLength(0);
+  expect(calls(s,'admin.booking.phone.create')).toHaveLength(0);
 });

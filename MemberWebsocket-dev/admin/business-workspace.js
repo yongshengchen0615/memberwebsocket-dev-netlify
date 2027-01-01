@@ -340,6 +340,8 @@
   // A different merchant can have exactly the same permissions. Discard the
   // prior identity and roster before rendering even in that case.
   if(latest?.business?.slug&&latest.business.slug!==data.business?.slug){
+   // The profile owns the lookup even before a registration form exists.
+   document.getElementById('memberRecordsModal')?.dispatchEvent(new CustomEvent('business-access-revoked'));
    const modal=document.getElementById('bookingAdminCrudModal');
    if(modal?.querySelector('[data-phone-booking-form]'))
     modal.dispatchEvent(new CustomEvent('business-access-revoked',{bubbles:true}));

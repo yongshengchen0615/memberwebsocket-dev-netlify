@@ -327,6 +327,12 @@
     window.addEventListener('member-admin-ready',showMemberUsage);
     window.addEventListener('member-admin-session-cleared',resetMemberUsage);
     window.addEventListener('member-admin-session-cleared',closeMemberRecordsModal);
+    els.memberRecordsModal.addEventListener('business-access-revoked',()=>{
+      closeMemberRecordsModal();
+      els.memberRecordsIdentity.textContent='';
+      els.memberRecordsOverview.replaceChildren();
+      hideMessage(els.memberRecordsModalMessage);
+    });
     window.addEventListener('member-admin:proxy-booking-ready',()=>{
       if(state.memberRecords.bookingProfile && !els.memberRecordsModal.classList.contains('hidden'))renderMemberRecordsOverview();
     });
@@ -1992,6 +1998,8 @@
         },
         finish(message,success){
           if(!current())return;
+          // The profile was hidden when an operator's permissions changed.
+          if(!booking.allowed())renderMemberRecordsOverview();
           els.memberRecordsModal.classList.remove('hidden');
           const opener=document.getElementById('memberRecordsBook');
           if(opener){opener.disabled=false;opener.textContent='代約';}
