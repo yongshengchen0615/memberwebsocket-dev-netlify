@@ -5,7 +5,7 @@
   const businessPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
   const states = { pending:'待審核', approved:'已核准', rejected:'已拒絕', suspended:'已停用' };
   const accessErrors = new Set(['AUTH_REQUIRED','AUTH_INVALID','BUSINESS_FORBIDDEN','FEATURE_DISABLED',
-    'MERCHANT_SETTING_FORBIDDEN','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED',
+    'MERCHANT_SETTING_FORBIDDEN','TENANT_REAUTH_REQUIRED','TENANT_NOT_STARTED','TENANT_EXPIRED','TENANT_SUSPENDED',
     'PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_QUALIFICATION_SUSPENDED','TECHNICIAN_MANAGE_FORBIDDEN']);
   const el = (tag,text='',cls='') => {
     const node = document.createElement(tag);

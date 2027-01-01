@@ -24,7 +24,7 @@ async function setup(page,{denied=false,empty=false,stored,blockedStorage=false}
   :input.action==='platform.root.default-frontdesk.get'?{enabled:false}
   :input.action==='platform.root.frontdesk-shared.get'?{enabled:false,merchants:[],operators:[]}
   :input.action==='platform.bootstrap'?{features,profile:{displayName:'Root'},applications:[],tenants:empty?[]:[{
-   id:'tenant-1',version:1,name:'測試商家・總管理員亮暗色驗收',slug:'theme-fixture',status:'active',ownerLineUserId:'synthetic-owner',features:{membership:true,booking:true},createdAt:'2026-01-01T00:00:00Z',expiresAt:'2026-01-02T00:00:00Z',expired:true,onboarding:{adminReady:true}
+   id:'tenant-1',version:1,name:'測試商家・總管理員亮暗色驗收',slug:'theme-fixture',status:'active',ownerLineUserId:'synthetic-owner',features:{membership:true,booking:true},createdAt:'2026-01-01T00:00:00Z',expiresAt:'2026-01-02T00:00:36.125Z',expired:true,onboarding:{adminReady:true}
   }]}:{qualifications:[{id:'qualification-1',version:1,status:'pending',displayName:'待審管理員',applicantLineUserId:'synthetic-applicant'}]};
   return route.fulfill({json:{ok:true,data}});
  });
@@ -138,6 +138,10 @@ for(const width of [360,768,1280])test('AC-493-04 adjustable start, preview, can
  const start=page.locator('#expiryStartedAt'),end=page.locator('#expiryAt');
  await open.click();
  await expect(start).toHaveValue('2026-01-01T08:00');
+ await page.locator('input[name="expiryMode"][value="exact"]').check();
+ await start.fill('2026-01-02T08:00');
+ await expect(page.locator('#expiryComputedAt')).toContainText('請填寫有效期限');
+ await page.locator('input[name="expiryMode"][value="term"]').check();
  await start.fill('2027-01-01T09:00');
  await page.locator('#expiryDays').fill('30');
  await expect(page.locator('#expiryComputedAt')).toContainText('2027/01/31 09:00');

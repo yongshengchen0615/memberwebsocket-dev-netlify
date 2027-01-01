@@ -139,7 +139,7 @@ export async function deliverMembershipReward(
     const failure = error as { status?: number; code?: string } | null;
     if (
       failure?.status === 401 || failure?.status === 403 ||
-      ["BUSINESS_FORBIDDEN", "TENANT_EXPIRED", "FEATURE_DISABLED", "PLATFORM_FEATURE_DISABLED"].includes(
+      ["BUSINESS_FORBIDDEN", "TENANT_NOT_STARTED", "TENANT_EXPIRED", "FEATURE_DISABLED", "PLATFORM_FEATURE_DISABLED"].includes(
         failure?.code || "",
       )
     ) {

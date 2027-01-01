@@ -71,7 +71,7 @@
     || (nativeFeaturePreparation() && Array.isArray(current?.configurableLineFeatures)
       && current.configurableLineFeatures.includes(feature));
   let ownerFeatureFence = null, personalNotice = null, observedBooking = null, merchantNameView = null;
-  const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
+  const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_NOT_STARTED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
   const find = id => adapter?.root.querySelector('#' + id) || (!adapter ? document.getElementById(id) : null);
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
   const contentNode = () => adapter ? adapter.root.querySelector('[data-line-feature-content]') : find('businessLineFeatureContent');
@@ -601,7 +601,7 @@
         shared.status.append(document.createTextNode(' '),next,document.createTextNode('；'),old);
       }
       if(!error.uncertain&&!needsRecovery)shared.pending=null;
-      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)&&!needsRecovery)clear();
+      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_NOT_STARTED','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)&&!needsRecovery)clear();
       if(error.code==='PLATFORM_CONFLICT' && shared)
         shared.status.textContent+=' 請載入最新共用設定再重試。';
     }finally{if(epoch===generation){saving=false;lock();}}
@@ -638,7 +638,7 @@
       view.status.textContent = error.message;
       if(shared)shared.status.textContent=error.message;
       if (!error.uncertain) view.pending = null;
-      if (['FEATURE_DISABLED','TENANT_SUSPENDED','PLATFORM_APPLICATION_NOT_APPROVED','BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)) {
+      if (['FEATURE_DISABLED','TENANT_SUSPENDED','PLATFORM_APPLICATION_NOT_APPROVED','BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_NOT_STARTED','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)) {
         clear();
       }
       if (error.code === 'PLATFORM_CONFLICT') view.status.textContent += ' 請先載入最新設定，再確認本區塊內容後儲存。';
@@ -665,7 +665,7 @@
       route.status.textContent = error.message;
       if (!error.uncertain) route.pending = null;
       if (error.code === 'PLATFORM_CONFLICT') route.status.textContent += ' 請載入最新設定後重試。';
-      if (['FEATURE_DISABLED','TENANT_SUSPENDED','BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)) {
+      if (['FEATURE_DISABLED','TENANT_SUSPENDED','BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_NOT_STARTED','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)) {
         clear();
       }
     } finally { if(epoch===generation){saving = false; lock();} }

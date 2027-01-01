@@ -191,6 +191,14 @@ begin
     end if;
    end if;
   end if;
+  if routine.proname='platform_read_membership_reward_notice' then
+   -- Recheck the live shop after a wait on the credited ledger.
+   if position('shop.status=''active''' in patched)=0 then
+    raise exception 'TENANT_WINDOW_REWARD_CONTRACT_CHANGED';
+   end if;
+   patched:=replace(patched,'shop.status=''active''',
+    'shop.status=''active'' and (shop.starts_at is null or shop.starts_at<=statement_timestamp())');
+  end if;
   if routine.proname='platform_root_merchant_entry' then
    patched:=replace(patched,'''expiresAt'',t.expires_at','''startsAt'',coalesce(t.starts_at,t.created_at),''expiresAt'',t.expires_at');
   end if;

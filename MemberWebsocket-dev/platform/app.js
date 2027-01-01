@@ -3845,6 +3845,7 @@
   function selectedExpiry(){
     const start=selectedStart();
     if(expiryMode()==='unlimited')return null;
+    if(expiryMode()==='exact'&&el('expiryAt').value<=el('expiryStartedAt').value)throw new RangeError('INVALID_EXPIRY');
     const end=expiryMode()==='term'?expiryTerm.termExpiry(start,el('expiryDays').valueAsNumber)
       :expiryTerm.fromTaipeiInput(el('expiryAt').value,exactReference);
     if(Date.parse(end)<=Date.parse(start))throw new RangeError('INVALID_EXPIRY');
@@ -3867,7 +3868,9 @@
   for(const [id,direction] of [['expiryAdd',1],['expirySubtract',-1]])el(id)?.addEventListener('click',()=>{
     if(expiryBusy||expiryPending||expiryMode()!=='exact')return;
     try{
-      exactReference=expiryTerm.adjustEnd(selectedStart(),expiryTerm.fromTaipeiInput(el('expiryAt').value,exactReference),el('expiryDelta').valueAsNumber,direction);
+      const adjusted=expiryTerm.adjustEnd(selectedStart(),expiryTerm.fromTaipeiInput(el('expiryAt').value,exactReference),el('expiryDelta').valueAsNumber,direction);
+      if(expiryTerm.toTaipeiInput(adjusted)<=el('expiryStartedAt').value)throw new RangeError('INVALID_EXPIRY');
+      exactReference=adjusted;
       el('expiryAt').value=expiryTerm.toTaipeiInput(exactReference);
       el('expiryDelta').value='';el('expiryMessage').textContent='已更新預覽，請儲存以套用。';
       updateExpiryPreview();

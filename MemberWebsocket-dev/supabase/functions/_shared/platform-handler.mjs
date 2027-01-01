@@ -1953,6 +1953,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
         scopedMerchantId=business.id;scopedBusiness=business;scopedIdlePolicy=context.data.portal_idle_policy??null;
+        if (business.notStarted) throw new PlatformError(403,'TENANT_NOT_STARTED','此商家尚未到使用開始時間。');
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
         // A forged request body cannot select a Channel or grant an owner ID.
