@@ -1,5 +1,5 @@
 import { businessHandler,createClient,withBusinessModule } from './business-runtime.ts';
-import { businessEnv,businessFetch } from './business-scope.ts';
+import { businessEnv,businessFetch,scope } from './business-scope.ts';
 import { sealCredentials } from './platform-crypto.mjs';
 const assert=(condition:unknown,message='assertion failed')=>{if(!condition)throw Error(message);};
 const ownerA='U'+'a'.repeat(32),ownerB='U'+'b'.repeat(32);
@@ -787,4 +787,46 @@ Deno.test('AC449-WORKER private batches use the live membership route and never 
     Deno.env.get = oldEnv;
     globalThis.fetch = oldFetch;
   }
+});
+
+Deno.test('AC513-RETRY-BIND: a retry cannot follow an admin to a replacement OA recipient',async()=>{
+ const oldEnv=Deno.env.get,oldFetch=globalThis.fetch;
+ const first='2026-12-30T10:00:00.000000Z',channelId='2010123456';
+ let verifiedAt='2026-12-30T09:59:59.123456Z',bound=true,channel=channelId,checks=0;
+ const notices={admin:{mode:'custom',channelId}};
+ const tenant={...a,module_line:{booking:{notifications:notices}}};
+ Deno.env.get=(k:string)=>k==='SUPABASE_URL'?'https://runtime-fixture.supabase.co':k==='SUPABASE_SERVICE_ROLE_KEY'?'fixture':undefined;
+ globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=new URL(input instanceof Request?input.url:String(input));
+  assert(url.hostname==='runtime-fixture.supabase.co');
+  const params=JSON.parse(String(init?.body||'{}'));
+  assert(params.p_tenant_id===a.id&&params.p_actor===ownerA,'original actor and tenant only');
+  if(url.pathname.endsWith('/platform_notification_delivery_recipient')){
+   assert(params.p_messaging_channel_id===channelId,'custom route only');
+   return Response.json({recipientId:ownerB,bookingCopyAllowed:false});
+  }
+  assert(url.pathname.endsWith('/platform_notification_recipient_status')&&params.p_issued_at===first,'original lease time only');
+  checks++;
+  return Response.json({verifiedAt,bound,messagingChannelId:channel});
+ }) as typeof fetch;
+ try{
+  await scope.run(tenant,async()=>{
+   const db=createClient('https://runtime-fixture.supabase.co','fixture');
+   const resolve=async(extra:Record<string,string>)=>db.rpc('platform_notification_delivery_recipient',
+    {p_actor:ownerA,p_tenant_id:b.id,p_messaging_channel_id:'2099999999',...extra});
+   assert((await resolve({})).data?.recipientId===ownerB&&Number(checks)===0,'no extra lookup for normal delivery');
+   const retry=()=>resolve({p_first_attempt_at:first});
+   assert((await retry()).data?.recipientId===ownerB&&Number(checks)===1,'check original binding before retry');
+   verifiedAt='2026-12-30T10:00:00.000001Z';
+   assert(!(await retry()).data,'same millisecond rebind must not receive prior message');
+   verifiedAt='2026-12-30T10:00:01Z';
+   assert(!(await retry()).data,'later rebind denied');
+   verifiedAt='2026-12-30T09:59:00Z';bound=false;
+   assert(!(await retry()).data,'revoked binding denied');
+   bound=true;channel='2099999999';
+   assert(!(await retry()).data,'wrong OA denied');
+   channel=channelId;
+   assert(!(await resolve({p_first_attempt_at:''})).data,'missing original time denied');
+  });
+ }finally{Deno.env.get=oldEnv;globalThis.fetch=oldFetch;}
 });

@@ -5,6 +5,7 @@
   const TYPE_PREFIX = '__TYPE__:';
   const DEFAULT_STORE_SERVICE_MINUTES = 10;
   const state = {
+    hideMemberEdit: document.documentElement?.dataset?.hideMemberEdit === 'true',
     config: null,
     idToken: '',
     data: { today: '', settings: {}, services: [], bookings: [] },
@@ -46,6 +47,7 @@
     restrictionExpiryTimer: 0,
     nativePractice: null,
   };
+  const practiceActions = state.hideMemberEdit ? '新增或取消' : '新增、修改或取消';
   const els = {};
   // Native practice owns a clean draft and never enters the write pipeline.
   // Enabled only after the complete original-page practice journey is wired.
@@ -190,7 +192,7 @@
       const currentCancellation=p.cancelResultDate===state.historyDate&&visible('#bookingManagementStatus');
       const recordActions=els.bookingList.querySelector('button:not([disabled])');
       target=currentCancellation?els.bookingManagementStatus:recordActions?els.bookingList:(visible('#startDayBookingButton')||els.bookingList);
-      text=currentCancellation?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇新增、修改或取消預約；只操作畫面上可用的按鈕。';
+      text=currentCancellation?'教學完成：已模擬取消，真實預約未變更。可結束教學或繼續練習。':'第1步：從當天紀錄選擇' + practiceActions + '預約；只操作畫面上可用的按鈕。';
     }else if(p.path==='tier'){
       target=find('[data-member-monthly-tier-widget]');
       allow('summary,button[data-tier-key],[data-member-monthly-tier-reload]',target);
@@ -309,7 +311,7 @@
     const group=window.BookingGroupUI?.capturePracticeDraft?.(),calendar=window.BookingCalendarPractice?.capture?.();
     if(!group||!calendar)return false;
     const notice=document.createElement('aside');notice.id='nativeBookingPracticeNotice';notice.className='service-info';notice.setAttribute('role','status');
-    const label=document.createElement('span');label.textContent='使用教學・可以在原頁面練習新增、修改或取消符合條件的預約，不會建立真實預約或變更已有資料。';
+    const label=document.createElement('span');label.textContent='使用教學・可以在原頁面練習' + practiceActions + '符合條件的預約，不會建立真實預約或變更已有資料。';
     const exit=document.createElement('button');exit.type='button';exit.className='button button-light';exit.textContent='結束教學';exit.addEventListener('click',()=>stopNativePractice());notice.append(label,exit);
     // Keep the exit visible in both original booking modes.
     els.bookingView.prepend(notice);
@@ -710,7 +712,7 @@
   function bookingPracticeCapabilities(){
     const settings=state.data.settings;
     return {groupBooking:Number(settings?.maxPartySize)>1,cancelBooking:state.data.cancellationMode==='direct',
-      modifyBooking:window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
+      modifyBooking:!state.hideMemberEdit && window.MemberPractice?.canPracticeOnlineEdit?.({settings,today:state.data.today,now:currentServerTimeMs(),canModifyOnline:window.BookingOnsiteEditPolicy?.canModifyOnline})===true,
       ...(window.MemberPractice?.bookingTechnicianCapabilities?.(settings)??{
         primaryRequired:Boolean(settings?.primaryTechnicianId&&settings?.requirePrimaryTechnician!==false&&settings?.memberPrimaryOptional!==true)
       }),
@@ -1541,8 +1543,17 @@
     const unavailable = Number.isFinite(start) && options.length === 1;
     if (unavailable) desired = state.reminderWanted = 'none';
     const clock = select.closest?.('.booking-reminder-clock');
-    if (clock) clock.hidden = unavailable;
-    if (els.bookingReminderUnavailable) els.bookingReminderUnavailable.hidden = !unavailable;
+    // Keep the initial opt-out accessible. A time cleared after review
+    // (e.g. a rejected price quote) must be reselected before another choice.
+    const needsSlot = !Number.isFinite(start);
+    const awaitingReselection = needsSlot && state.reminderReviewedPreference != null;
+    if (clock) clock.hidden = awaitingReselection || unavailable;
+    if (els.bookingReminderUnavailable) {
+      const hint = els.bookingReminderUnavailable;
+      hint.hidden = !needsSlot && !unavailable;
+      const message = needsSlot ? '請先選擇預約時段，再設定 LINE 提醒。' : '本次預約無可用的提醒時間。';
+      if (hint.textContent !== message) hint.textContent = message;
+    }
     if (!options.some(([value]) => value === desired)) {
       // When another usable reminder exists, require an explicit replacement or opt-out.
       options.unshift(['', Number.isFinite(start) ? '提醒時間已過，請重新選擇' : '選擇預約時段後確認提醒']);
@@ -1555,7 +1566,7 @@
         return option;
       }));
     }
-    select.value=value;
+    if (select.value !== value) select.value=value;
     // timer-policy: deadline; reason=remove the next elapsed reminder option without polling; cleanup=refresh or pagehide; test=booking-benefit-review.spec.cjs
     if (boundaries.length) state.reminderBoundaryTimer=setTimeout(()=>refreshReminderOptions(),
       Math.min(2147483647, Math.max(1, Math.min(...boundaries)-currentServerTimeMs()+10)));
@@ -2283,7 +2294,7 @@
         });
         const startsAt = Date.parse(booking.startAt || `${booking.bookingDate}T${booking.startTime}:00+08:00`);
         const mayOfferEdit = Number.isFinite(startsAt) && startsAt > currentServerTimeMs();
-        if (mayOfferEdit) actions.append(editButton);
+        if (mayOfferEdit && (!onlineEditAllowed || !state.hideMemberEdit)) actions.append(editButton);
         actions.append(cancelButton);
         item.appendChild(actions);
         if (mayOfferEdit && !onlineEditAllowed) {
