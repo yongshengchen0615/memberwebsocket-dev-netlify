@@ -5254,6 +5254,8 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101205000_test_line_booking_reader_v2.sql'),'utf8'));
   const v2=await instruction(round);
   await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101223000_test_line_booking_reader_codes.sql'),'utf8'));
+  const v3=await instruction(round);
+  await db.exec(readFileSync(resolve(__dirname,'../../supabase/migrations/20270101231500_test_line_booking_distinct_codes.sql'),'utf8'));
   evidence.readerStartedAt=await query("select to_jsonb(now()-interval '3 minutes') v");
   evidence.readerFinishedAt=await query("select to_jsonb(now()-interval '1 minute') v");
   for(const role of ['anon','authenticated','service_role']){
@@ -5285,13 +5287,17 @@ test('AC-005 TEST scheduling ticket checks ownership, revocation, version, dupli
   assert.notEqual(task,previous);
   assert.equal(v2.split('。')[0],previous.split('。')[0].replace('v1','v2'));
   assert.match(v2,/^LINE 唯讀查驗 v2，範圍 [0-9a-f]{64}。/);
-  assert.equal(task.split('。')[0],previous.split('。')[0].replace('v1','v3'));
-  assert.match(task,/^LINE 唯讀查驗 v3，範圍 [0-9a-f]{64}。/);
+  assert.equal(v3.split('。')[0],previous.split('。')[0].replace('v1','v3'));
+  assert.equal(task.split('。')[0],previous.split('。')[0].replace('v1','v4'));
+  for(const token of ['codes、replies、excluded','兩句回覆','每碼一筆','未滿就繼續','position','targets','一句一列']){
+    assert.ok(task.includes(token),token);
+  }
+  assert.match(task,/^LINE 唯讀查驗 v4，範圍 [0-9a-f]{64}。/);
   assert.match(task,/只擷取「預約識別碼」後完整十碼/);
   assert.doesNotMatch(task,/originalAt|replyAt|latestAt|\bstart\b|YYYY-MM-DD/);
   for(const rule of ['每屏一次','70%～80%','可辨識的重疊','不為整理報告回捲','跨日','不限時間',
     '十碼','分界前最近五筆','引用只涵蓋','取消','不補第六筆','禁止猜碼','不抄原單']){
-    assert.ok(v2.includes(rule)&&task.includes(rule),rule);
+    assert.ok(v2.includes(rule)&&v3.includes(rule)&&task.includes(rule),rule);
   }
   assert.equal(await instruction(round),task);
   await assert.rejects(instruction(null),/SCHEDULE_INVALID_ROUND/);
