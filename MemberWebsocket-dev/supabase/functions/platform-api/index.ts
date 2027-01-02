@@ -1,3 +1,4 @@
+import { productionForwarding } from '../_shared/production-forwarding.mjs';
 import { readScopedSyncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminBookingBadgeCounts, loadTodayPointGrants } from '../_shared/admin-overview-stats.mjs';
 import { editableBenefitContext, validateAdminBenefitChoices } from '../_shared/admin-booking-benefits.ts';
@@ -44,6 +45,7 @@ function taipeiDay() {
 }
 
 export const handler = createPlatformHandler({
+  forwardingReady:productionForwarding((name:string)=>Deno.env.get(name))!==null,
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,

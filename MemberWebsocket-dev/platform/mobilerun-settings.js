@@ -41,7 +41,8 @@
     const header=node('div');header.className='dialog-heading';
     header.append(heading);
     const close=button(header,'關閉');
-    const introduction=node('p','僅測試站。儲存後會向這些聊天室轉傳符合條件的預約通知（含姓名與電話）。請只填可接收資料的聊天室；不影響原 LINE 通知，不補送舊預約。');
+    const warning='儲存後會向這些聊天室轉傳符合條件的預約通知（含姓名與電話）。請只填可接收資料的聊天室；不影響原 LINE 通知，不補送舊預約。';
+    const introduction=node('p',warning);
     introduction.className='mobilerun-introduction hint';
     const dispatchStatus=node('p');dispatchStatus.className='mobilerun-dispatch-status';
     dispatchStatus.append(node('strong','轉傳狀態：'));
@@ -141,7 +142,7 @@
     }
     add.addEventListener('click',()=>{
       if(add.disabled)return;
-      if(!rooms.children.length&&!state.switchTouched&&state.current?.configured===false)enabled.checked=true;
+      if(!rooms.children.length&&!state.switchTouched&&state.current?.configured===false&&state.current.productionForwarding!==true)enabled.checked=true;
       const field=addRoom('',true);
       updateRoomControls();changed();field.focus();
     });
@@ -266,8 +267,7 @@
     }
     function apply(data,keepDraft=false) {
       state.current=data;state.switchTouched=false;applyQuota(data.quota);applyForce(data.forceAllRooms);state.forceUnconfirmed=false;
-      enabled.checked=!(data.configured===true&&data.mode==='off')&&
-        (typeof data.activation?.enabled==='boolean'?data.activation.enabled:data.mode==='dedicated'&&!!data.names?.length);
+      enabled.checked=routeEnabled(data);
       rooms.replaceChildren();
       for(const name of data.names||[])addRoom(name);
       dispatchValue.textContent=data.testDispatchAvailable===false?'尚未開放'
@@ -309,6 +309,7 @@
       try {
         const data=await request(prefix+'settings.read',{tenantId,includeQuota:true});
         if(current(seq)){
+          introduction.textContent=(data.productionForwarding===true?'正式站。':'僅測試站。')+warning;
           if(preserve&&!hasRouteVersion(data))throw Error('無法確認目前轉傳設定，已保留輸入；請重新讀取。');
           apply(data);
           if(preserve){

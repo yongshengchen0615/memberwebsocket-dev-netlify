@@ -7,7 +7,7 @@ test('AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batc
  const bookingId='01234567-89ab-4def-8123-123456789abd';
  let enabled=true,settingsOnly=false,revoked=false,relayRevision='r1';
  const calls=[];
- const create=(projectUrl)=>createPlatformHandler({allowedOrigins:new Set([origin]),publicSupabaseUrl:projectUrl,
+ const create=(projectUrl,forwardingReady=false)=>createPlatformHandler({forwardingReady,allowedOrigins:new Set([origin]),publicSupabaseUrl:projectUrl,
   verifyIdentity:async()=>({sub:'U'+'3'.repeat(32)}),
   readNativeSyncRevision:async()=> 'native',
   db:{async rpc(name,args){
@@ -51,4 +51,10 @@ test('AC-RELAY-ROOT-ROOMS-002: Edge authorizes native admin session, bounds batc
  let production=await send(action,{bookingIds:[bookingId]}, {},create('https://dbuquirnaskrwcamdxki.supabase.co'));
  assert.deepEqual((await production.json()).data,{revision:null,rooms:{}});
  assert.deepEqual(calls,[[bookingId],[]]);
+ const live=create('https://dbuquirnaskrwcamdxki.supabase.co',true);
+ const liveHistory=await send(action,{bookingIds:[bookingId]},{},live);
+ assert.deepEqual((await liveHistory.json()).data.receipts[bookingId].created,[{name:'A',sentAt:'2026-12-23T01:02:15Z'}]);
+ revoked=true;
+ assert.equal((await send(action,{bookingIds:[bookingId]},{},live)).status,401);
+ assert.deepEqual(calls,[[bookingId],[],[bookingId]]);
 });

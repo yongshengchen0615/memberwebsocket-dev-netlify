@@ -1,6 +1,7 @@
 import { membershipRewardsEnabled, membershipRewardInput, membershipRewardResult } from './membership-reward-settings.mjs';
 import { readMerchantForwardingUsage } from './merchant-forwarding-usage.mjs';
 import { directFrontdeskCancellationEnabled } from './frontdesk-cancellation-mode.mjs';
+import {productionProject} from './production-forwarding.mjs';
 import { validRelayDestination } from './mobilerun-route-input.mjs';
 import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
 import { businessResponse } from './business-policy.mjs';
@@ -254,7 +255,9 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = /** @type {ReadonlySet<string> | null} */ (null), registerNativeSnapshot = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, args:Record<string,unknown>, review:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptOptions = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, receiptId:string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptUrl = /** @type {((tenant: {tenantId:string}, input:Record<string,string>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptList = /** @type {((tenant: {tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingBenefitCatalog = /** @type {((tenant:{tenantId:string,features:Record<string,boolean>,entitlements:Record<string,unknown>},input:{bookingId:string,expectedUpdatedAt:string,benefits?:Array<{kind:'points'|'event',id:string}>})=>Promise<{booking:Record<string,unknown>,catalog:Record<string,unknown>}>) | null} */ (null), readNativeBookingRecordDetail = /** @type {((tenant:{tenantId:string},input:{bookingId:string,expectedUpdatedAt:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingStatusRecords = /** @type {((tenant:{tenantId:string},view:'confirmed'|'completed'|'no_show'|'all')=>Promise<unknown[]>) | null} */ (null), readNativeCancellationRecords = /** @type {((tenant:{tenantId:string},view:'requests'|'history')=>Promise<unknown[]>) | null} */ (null), readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeGrantNoticePresets = /** @type {((tenant:{tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), sendNativeGrantNotice = /** @type {typeof import('../api/index.ts').default.sendNativeGrantNotice | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), readNativeBookingSummary = /** @type {((tenant:{tenantId:string}, includeSnapshots:boolean)=>Promise<{pendingCount:number,accessibleReceiptPendingCount:number,confirmedCount:number}>) | null} */ (null), readNativeSyncRevision = /** @type {((tenant:{tenantId:string, features:Record<string,boolean>, entitlements?:Record<string,unknown>, settingsOnly?:boolean})=>Promise<string>) | null} */ (null), readNativeTodayPoints = /** @type {((tenant:{tenantId:string})=>Promise<number>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+export function createPlatformHandler({ db, forwardingReady=false, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = /** @type {ReadonlySet<string> | null} */ (null), registerNativeSnapshot = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, args:Record<string,unknown>, review:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptOptions = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>, entitlements:Record<string,unknown>}, receiptId:string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptUrl = /** @type {((tenant: {tenantId:string}, input:Record<string,string>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeReceiptList = /** @type {((tenant: {tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingBenefitCatalog = /** @type {((tenant:{tenantId:string,features:Record<string,boolean>,entitlements:Record<string,unknown>},input:{bookingId:string,expectedUpdatedAt:string,benefits?:Array<{kind:'points'|'event',id:string}>})=>Promise<{booking:Record<string,unknown>,catalog:Record<string,unknown>}>) | null} */ (null), readNativeBookingRecordDetail = /** @type {((tenant:{tenantId:string},input:{bookingId:string,expectedUpdatedAt:string})=>Promise<Record<string,unknown>>) | null} */ (null), readNativeBookingStatusRecords = /** @type {((tenant:{tenantId:string},view:'confirmed'|'completed'|'no_show'|'all')=>Promise<unknown[]>) | null} */ (null), readNativeCancellationRecords = /** @type {((tenant:{tenantId:string},view:'requests'|'history')=>Promise<unknown[]>) | null} */ (null), readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativePhoneSlots = /** @type {((tenant: {tenantId:string}, input: Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), registerNativePhoneBooking = /** @type {((args:Record<string,unknown>, quote:Record<string,unknown>)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeGrantNoticePresets = /** @type {((tenant:{tenantId:string})=>Promise<Record<string,unknown>>) | null} */ (null), sendNativeGrantNotice = /** @type {typeof import('../api/index.ts').default.sendNativeGrantNotice | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), readNativeBookingSummary = /** @type {((tenant:{tenantId:string}, includeSnapshots:boolean)=>Promise<{pendingCount:number,accessibleReceiptPendingCount:number,confirmedCount:number}>) | null} */ (null), readNativeSyncRevision = /** @type {((tenant:{tenantId:string, features:Record<string,boolean>, entitlements?:Record<string,unknown>, settingsOnly?:boolean})=>Promise<string>) | null} */ (null), readNativeTodayPoints = /** @type {((tenant:{tenantId:string})=>Promise<number>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+  const liveForwarding=publicSupabaseUrl===productionProject&&forwardingReady===true;
+  const relayAvailable=liveForwarding||publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co';
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -478,10 +481,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         });
         if(limit.error)throw databaseError(limit.error);
         if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
-        // A TEST-only root session, not an ordinary admin DTO. The RPC also
+        // Only the native root workbench can access sent-room history. The RPC also
         // revalidates the selected merchant workbench before reading room names.
         const rootSentRooms=async(ids=[])=>{
-          if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co'||tenant.settingsOnly===true||tenant.features?.booking!==true)
+          if(!relayAvailable||tenant.settingsOnly===true||tenant.features?.booking!==true)
             return {revision:null,rooms:{}};
           const result=await db.rpc('platform_root_mobilerun_sent_rooms',{
             p_slug:tenant.business,p_session_hash:digest,p_bookings:ids,
@@ -506,7 +509,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const [revision,relayDeliveryRevision,merchantUsage]=await Promise.all([
             readNativeSyncRevision(tenant),
             rootRelayMarker(),
-            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}),
+            readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,liveForwarding,expiresAt:tenant.expiresAt}),
           ]);
           return json({ok:true,data:{revision,...(relayDeliveryRevision?{relayDeliveryRevision}:{}),...(merchantUsage===null?{}:{merchantUsage})}});
         }
@@ -1746,7 +1749,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               f?.points===true?points('admin.pointcards.list',{}).then(nativePointsDto):{},
               f?.events===true?offers('admin.event-tickets.list'):{},
               f?.calendar===true?offers('admin.calendar-items.list'):{},
-              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
+              readMerchantForwardingUsage({db,verified:true,tenantId:tenant.tenantId,projectUrl:publicSupabaseUrl,liveForwarding,expiresAt:tenant.expiresAt}).then(merchantUsage=>({merchantUsage})),
             ]);
             if(mayReadPoints||mayReadBooking){
               const confirmed=await db.rpc('platform_root_merchant_workbench_session',{
@@ -3515,8 +3518,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         'platform.root.mobilerun.reports','platform.root.mobilerun.settings.activation',
         'platform.root.mobilerun.settings.saveEnabled','platform.root.mobilerun.settings.forceAllRooms',
         'platform.root.mobilerun.quota'].includes(body.action)) {
-        if(publicSupabaseUrl!=='https://bmwhojszsnxliekkhrka.supabase.co')
-          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定僅在測試環境開放。');
+        if(!relayAvailable)
+          throw new PlatformError(404,'ACTION_NOT_FOUND','LINE 轉傳設定未開放。');
+        if(liveForwarding&&(!validId(body.tenantId)||
+          !['platform.root.mobilerun.settings.read','platform.root.mobilerun.settings.saveEnabled',
+            'platform.root.mobilerun.settings.forceAllRooms','platform.root.mobilerun.quota'].includes(body.action)||
+          (body.action==='platform.root.mobilerun.settings.saveEnabled'&&typeof body.enabled!=='boolean')))
+          throw new PlatformError(400,'RELAY_ROUTE_INVALID','請使用商家專用聊天室設定及明確的轉傳開關。');
         const invalid=()=>new PlatformError(400,'RELAY_ROUTE_INVALID','請確認商家、聊天室及轉傳設定。');
         const tenantId=body.tenantId??null;
         if(tenantId!==null&&!validId(tenantId))throw invalid();
@@ -3617,7 +3625,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_actor:actor,p_tenant:tenantId,p_action:save?'save':'read',p_mode:mode,p_epoch:epoch,p_revision:revision,p_names:names
         });
         if(r.error)throw databaseError(r.error);
-        return json({ok:true,data:await withQuota(r.data)});
+        const settings=await withQuota(r.data);
+        return json({ok:true,data:liveForwarding?{...settings,productionForwarding:true}:settings});
       }
       if (body.action === 'platform.root.merchant-name.save') return await renameMerchant(true,body.tenantId);
       if (sharedFrontdeskRootAction(body.action))
@@ -3808,7 +3817,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{profile:{displayName:identity.displayName},
           canManageSharedFrontdesk:!sharedFrontdeskAccess?.error && typeof sharedFrontdeskAccess?.data==='boolean'
             ? sharedFrontdeskAccess.data : null,
-          canManageMobilerunRelay:publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co' &&
+          canManageMobilerunRelay:relayAvailable &&
             !sharedFrontdeskAccess?.error && sharedFrontdeskAccess?.data===true,
           features:FEATURES,tenants:(tenants.data || []).map(publicTenant),
           applications:(applications.data || []).map(application => ({...merchantResponse(application),

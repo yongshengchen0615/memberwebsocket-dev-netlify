@@ -273,3 +273,26 @@ for(const legacy of [false,true]){
   expect(await page.evaluate(()=>window.relayCalls.map(c=>c.action))).toEqual(['platform.root.mobilerun.settings.read']);
  });
 }
+
+test('T528 production labels the recipient warning and never preselects a first activation',async({page})=>{
+ await page.setViewportSize({width:320,height:740});
+ await page.setContent('<dialog id="relay"></dialog>');
+ await page.addScriptTag({content:fs.readFileSync(path.join(root,'platform/mobilerun-settings.js'),'utf8')});
+ await page.evaluate(()=>{
+  window.actions=[];
+  window.RootMobilerunSettings.open(document.querySelector('#relay'),async(action,body)=>{
+   window.actions.push(action);
+   return {productionForwarding:true,mode:'off',configured:false,names:[],epoch:null,revision:null,
+    testDispatchAvailable:false,activation:{state:'route_required',enabled:false}};
+  },{id:'synthetic-shop',name:'合成商家'});
+ });
+ await expect(page.locator('.mobilerun-introduction')).toContainText('正式站。');
+ await expect(page.locator('.mobilerun-introduction')).toContainText('含姓名與電話');
+ await page.getByRole('button',{name:'新增聊天室'}).click();
+ await page.getByRole('textbox',{name:'聊天室 1',exact:true}).fill('合成櫃檯');
+ const toggle=page.getByRole('checkbox',{name:'啟用 LINE 預約轉傳'});
+ await expect(toggle).not.toBeChecked();
+ await toggle.check();
+ await expect(toggle).toBeChecked();
+ expect(await page.evaluate(()=>window.actions)).toEqual(['platform.root.mobilerun.settings.read']);
+});
