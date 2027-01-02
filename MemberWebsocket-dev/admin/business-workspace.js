@@ -564,6 +564,21 @@
  const integrationObserver=new MutationObserver(applyIntegrations);
  integrationObserver.observe(document.body,{childList:true,subtree:true});
  let memberLineScope='',memberLineAllowed=false;
+ window.addEventListener('member:access-ended',({detail})=>{
+  if(detail?.code!=='ADMIN_ACCESS_REVOKED'||window.NativeAdminWorkbench)return;
+  // The page is terminal. Do not let late panels remount the old merchant
+  // after the dashboard clears, or fall back to permissive legacy defaults.
+  observer.disconnect();integrationObserver.disconnect();
+  latest={features:{membership:false},operatorCapabilities:{
+   memberRecords:false,technicianReview:false,serviceCatalog:false,
+   membershipSettings:{tiers:false,terms:false},pointsActions:{manage:false,grant:false},
+   bookingSettings:{shared:false,messages:false,risk:false},
+  }};
+  reviewBadgeSession=null;sharedTerms=null;
+  memberLineScope='';memberLineAllowed=false;technicianAllowed=false;
+  revokeTechnicianScope();
+  window.BusinessLineSettings?.clear();
+ });
  function setLineSettingsAccess(scope,allowed) {
   if(!scope || scope!==latest?.business?.slug)return;
   if(memberLineScope===scope&&memberLineAllowed===allowed)return;

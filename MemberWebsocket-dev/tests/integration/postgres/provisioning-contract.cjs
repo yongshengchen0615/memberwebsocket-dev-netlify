@@ -1523,3 +1523,336 @@ test('PG17 AC499-01/05: append, reorder, conflict, retry and live authority on t
       from pg_proc where proname=$1`,[name]),{a:false,u:false,r:name!=='apply_technician_order'});
   }
 });
+
+test('PG17 AC417: confirmed qualification removal transfers only owned merchants and retires pending reviews atomically',async t=>{
+  const {loadReleasePlan,migrationSQL}=await import('../../../../scripts/supabase-release.mjs');
+  const {migrations}=loadReleasePlan(root,'testing');
+  const h=await fixture({...await database(),beforeVisibility:true});
+  const {db,root:reviewer}=h;
+  t.after(()=>db.close());
+  const identity=n=>'U'+String(n).repeat(32);
+  const owner=identity(2),other=identity(3),operator=identity(4),delegate=identity(5),applicant=identity(6);
+  const a=await h.approve(owner,'ac417-first'),d=await h.approve(other,'ac417-elsewhere');
+  await prepareHistory(db);
+  await db.exec(migrationSQL({migrations},'a'.repeat(40)));
+  const one=async(text,args)=>(await db.query(text,args)).rows[0];
+  const first=await db.connect(),second=await db.connect();
+  for(const session of [first,second])await session.query('set role service_role');
+  const call=async(text,args,session=second)=>(await session.query(text,args)).rows[0].result;
+  const qualification=user=>call('select public.platform_my_admin_qualification($1) result',[user]);
+  const claim=(user,session)=>call('select public.platform_submit_admin_qualification($1,$2,$3) result',
+    [user,'Synthetic applicant',randomUUID()],session);
+  const qualify=q=>call("select public.platform_review_admin_qualification($1,$2,$3,'approved','',$4) result",
+    [reviewer,q.id,q.version,randomUUID()]);
+  const submit=(user,slug,session,key=randomUUID())=>call('select public.platform_submit_merchant_application($1,$2,$3,$4,null,null) result',
+    [user,'Synthetic '+slug,slug,key],session);
+  const flags=Object.fromEntries(['membership','points','events','calendar','integrations','booking','testing','usage']
+    .map(key=>[key,['membership','booking','calendar'].includes(key)]));
+  const review=(app,decision,session)=>call('select public.platform_review_merchant_application($1,$2,$3,$4,$5,$6,$7) result',
+    [reviewer,app.id,app.version,decision,decision==='approved'?'':'Synthetic rejection',decision==='approved'?flags:null,randomUUID()],session);
+  const preview=(q,actor=reviewer)=>call('select public.platform_admin_qualification_removal_preview($1,$2,$3) result',
+    [actor,q.id,q.version]);
+  const reason='Synthetic handover';
+  const legacy=q=>call('select public.platform_remove_admin_qualification($1,$2,$3,$4,$5) result',
+    [reviewer,q.id,q.version,reason,randomUUID()]);
+  const remove=(q,scope,{actor=reviewer,request=randomUUID(),note=reason,session}={})=>
+    call('select public.platform_remove_admin_qualification($1,$2,$3,$4,$5,$6) result',
+      [actor,q.id,q.version,note,request,scope.scopeHash],session);
+  const context=(user,shop,issued=null)=>call('select public.platform_my_merchant_context($1,$2,coalesce($3,clock_timestamp())) result',
+    [user,shop.slug,issued]);
+  const settings=(user,shop,issued=null)=>call('select public.platform_merchant_setting_context($1,$2,coalesce($3,clock_timestamp())) result',
+    [user,shop.id,issued]);
+  const applications=async()=>(await second.query('select public.platform_list_applications($1) result',[reviewer])).rows.map(row=>row.result);
+
+  // Observe the actual row/request lock before committing the winning transaction.
+  const race=async(write,wait)=>{
+    await first.query('begin');
+    let waiting;
+    try{
+      const result=await write();
+      waiting=wait();
+      waiting.catch(()=>{});
+      const deadline=performance.now()+8000;
+      let blocked;
+      do{
+        blocked=(await one('select $1=any(pg_blocking_pids($2)) blocked',[first.processID,second.processID])).blocked;
+      }while(!blocked&&performance.now()<deadline);
+      assert.ok(blocked,'the second RPC must wait for the first transaction');
+      await first.query('commit');
+      return {result,waiting};
+    }catch(error){
+      await first.query('rollback');
+      await waiting?.catch(()=>{});
+      throw error;
+    }
+  };
+
+  // AC417-01/02. No root qualification exists in this legacy installation.
+  const q=await qualification(owner);
+  assert.equal(await qualification(reviewer),null);
+  const initial=await preview(q);
+  assert.deepEqual(initial,{merchants:[{name:a.name,slug:a.slug}],pendingCount:0,ownerName:'root',
+    createsOwnerQualification:true,scopeHash:initial.scopeHash});
+  assert.match(initial.scopeHash,/^[a-f0-9]{64}$/);
+  for(const routine of ['platform_admin_qualification_removal_preview(text,uuid,integer)',
+    'platform_remove_admin_qualification(text,uuid,integer,text,uuid)',
+    'platform_remove_admin_qualification(text,uuid,integer,text,uuid,text)']){
+    assert.deepEqual(await one(`select has_function_privilege('anon',$1,'execute') a,
+      has_function_privilege('authenticated',$1,'execute') u,has_function_privilege('service_role',$1,'execute') s`,
+    ['public.'+routine]),{a:false,u:false,s:true});
+  }
+  const protectedAccount=await qualify(await claim(delegate));
+  await db.query("insert into platform_private.super_admins(line_user_id,enabled) values($1,true)",[delegate]);
+  for(const actor of [owner,delegate]){
+    await assert.rejects(preview(q,actor),/PLATFORM_ROOT_REQUIRED/);
+    await assert.rejects(remove(q,initial,{actor}),/PLATFORM_ROOT_REQUIRED/);
+  }
+  await assert.rejects(preview(protectedAccount),/PLATFORM_QUALIFICATION_PROTECTED/);
+  await assert.rejects(remove(protectedAccount,initial),/PLATFORM_QUALIFICATION_PROTECTED/);
+  const stale={...q,version:q.version+1};
+  await assert.rejects(preview(stale),/PLATFORM_CONFLICT/);
+  await assert.rejects(remove(stale,initial),/PLATFORM_CONFLICT/);
+  await assert.rejects(remove(q,initial,{note:'  '}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(legacy(q),/PLATFORM_CONFLICT/);
+  await first.query('begin');
+  try{
+    assert.equal((await claim(reviewer,first)).status,'pending');
+    await assert.rejects(remove(q,initial,{session:first}),/PLATFORM_TAKEOVER_QUALIFICATION_REQUIRED/);
+  }finally{await first.query('rollback');}
+
+  // AC417-05. A submitted application or an approval committed during the wait
+  // invalidates the preview even though the qualification version is unchanged.
+  const submission=await race(()=>submit(owner,'ac417-second',first),()=>remove(q,initial));
+  await assert.rejects(submission.waiting,/PLATFORM_CONFLICT/);
+  const pending=await preview(q);
+  assert.equal(pending.pendingCount,1);
+  const approval=await race(()=>review(submission.result,'approved',first),()=>remove(q,pending));
+  await assert.rejects(approval.waiting,/PLATFORM_CONFLICT/);
+  const b=approval.result.tenant;
+  assert.deepEqual(await qualification(owner),q);
+  const old=await submit(owner,'ac417-history');
+  const prior=await preview(q);
+  await review(old,'rejected');
+  const c=await submit(owner,'ac417-pending');
+  const unrelated=await qualify(await claim(applicant));
+  const untouched=await submit(applicant,'ac417-unrelated');
+  assert.equal((await preview(unrelated)).createsOwnerQualification,false);
+  assert.equal(await qualification(reviewer),null);
+  await assert.rejects(remove(q,prior),/PLATFORM_CONFLICT/,'same count but a different pending application');
+  for(const asReviewer of [false,true]){
+    await assert.rejects(call('select public.platform_remove_merchant_application($1,$2,$3,$4,$5,$6,clock_timestamp()) result',
+      [asReviewer?reviewer:owner,c.id,c.slug,c.version,randomUUID(),asReviewer]),/PLATFORM_APPLICATION_NOT_REJECTED/);
+  }
+
+  // AC417-03. Preserve another administrator's independent grants on A and
+  // the former owner's independent grants on D. Limit the original owner only.
+  const s=a.runtime_schema;
+  for(const [shop,actor] of [[a,operator],[d,owner]]){
+    await db.query(`insert into platform_private.merchant_admin_grants
+      (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+      values($1,$2,'operator_admin','active','{"booking":true}','["booking.edit"]')`,[shop.id,actor]);
+    await db.query(`insert into ${shop.runtime_schema}.admins(line_user_id,display_name,status,role)
+      values($1,'Synthetic operator','active','admin')`,[actor]);
+  }
+  const ownerAccess=(actor,shop,issued,version)=>call('select public.platform_recheck_owner_admin_revision($1,$2,$3,$4) result',
+    [actor,shop.id,issued,version]);
+  const revision=await call(`select public.platform_root_save_merchant_owner_permissions($1,$2,$3,0,
+    '{"booking":true}','["booking.edit"]') result`,[reviewer,a.id,owner]);
+  await call('select public.platform_root_set_merchant_settings($1,$2,$3,0,false,false,0) result',[reviewer,a.id,owner]);
+  const {issued}=await one('select clock_timestamp() issued');
+  assert.equal(await ownerAccess(owner,a,issued,revision.version),true);
+  assert.equal((await settings(owner,a,issued)).permissions.memberLineSettings,false);
+  const delegated=await settings(owner,d,issued);
+  assert.equal(delegated.owner,false);
+  const independent=await settings(operator,a,issued);
+  assert.equal(independent.owner,false);
+
+  // Seed actual operational rows, including an existing booking and balances.
+  await db.query(`update platform_private.tenants set line_config='{"displayName":"Synthetic"}',
+    module_line='{"booking":{"enabled":true}}' where id=$1`,[a.id]);
+  const {id:member}=await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
+    values($1,'AC417','active','active',true) returning id`,[identity(7)]);
+  const {id:card}=await one(`insert into ${s}.point_cards(card_id,title,status,created_by,updated_by)
+    values('AC417','Fixture','active',$1,$1) returning id`,[owner]);
+  await db.query(`insert into ${s}.point_balances(member_id,point_card_id,stamps) values($1,$2,9)`,[member,card]);
+  await db.query(`insert into ${s}.point_tickets(ticket_id,member_id,point_card_id,threshold_stamps,ticket_type,ticket_title)
+    values('AC417',$1,$2,2,'coupon','Fixture')`,[member,card]);
+  await db.query(`insert into ${s}.booking_service_types(name) values('AC417')`);
+  const {id:service}=await one(`insert into ${s}.booking_services(title,created_by,service_type,duration_minutes,price_amount)
+    values('AC417',$1,'AC417',20,100) returning id`,[owner]);
+  await db.query(`with booked as (
+      insert into ${s}.bookings(request_id,service_id,member_id,status,booking_date,start_time,end_time,technician_id)
+      values('AC417-booked',$1,$2,'confirmed',current_date+1,'09:00','09:30',null) returning id
+    ) insert into ${s}.booking_items(booking_id,service_id,service_title,unit_duration_minutes)
+    select b.id,i.id,i.title,i.duration_minutes from booked b cross join ${s}.booking_services i
+    where i.id in ($1,'00000000-0000-4000-8000-000000000010')`,[service,member]);
+  const price=()=>call(`select ${s}.booking_price_resolve($1) result`,[service]);
+  const publish=async(amount,when)=>call(`select ${s}.booking_price_publish($1,$2,$3,$4,$5,$6) result`,
+    [service,amount,when,randomUUID(),owner,(await price()).priceVersion]);
+  const dates=await one(`select date_trunc('minute',now())+interval '1 hour' personal,
+    date_trunc('minute',now())+interval '2 hours' central`);
+  const live=await publish(110,null);
+  const personal=await publish(120,dates.personal);
+  const central=await call(`select public.platform_root_merchant_booking_prices($1,$2,clock_timestamp(),'publish',
+    $3,null,$4,130,$5,null,$6,$7) result`,[reviewer,a.slug,service,live.id,dates.central,randomUUID(),'a'.repeat(64)]);
+  const publication=id=>one(`select * from ${s}.booking_service_price_publications where id=$1`,[id]);
+  const scheduled=await publication(central.publicationId);
+  assert.equal(scheduled.cancelled_at,null);
+  assert.equal((await publication(personal.id)).cancelled_at,null);
+
+  const snapshot=async tables=>(await one('select jsonb_build_array('+tables.map(name=>
+    `(select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from ${name} x)`).join(',')+') data')).data;
+  const unchanged=()=>snapshot(['members','bookings','booking_items','point_balances','point_tickets','booking_audit_events']
+    .map(name=>s+'.'+name).concat('platform_private.merchant_admin_grants',d.runtime_schema+'.admins'));
+  const state=()=>snapshot(['admin_qualifications','applications','tenants','merchant_owner_permissions','merchant_setting_grants',
+    'audit_events','requests'].map(name=>'platform_private.'+name).concat(s+'.booking_service_price_publications',
+    s+'.admins',b.runtime_schema+'.admins',s+'.realtime_events',b.runtime_schema+'.realtime_events'));
+  const operating=()=>db.query(`select id,name,slug,status,runtime_schema,features,starts_at,expires_at,line_config,module_line,
+    credentials_configured,entitlements from platform_private.tenants order by id`).then(result=>result.rows);
+  const operations=await operating(),data=await unchanged(),before=await state();
+  const scope=await preview(q);
+  assert.deepEqual(scope.merchants.slice().sort((x,y)=>x.slug.localeCompare(y.slug)),
+    [a,b].map(({name,slug})=>({name,slug})));
+  assert.equal(scope.pendingCount,1);
+  assert.equal(scope.createsOwnerQualification,true);
+  const pendingRows=async()=>(await applications()).filter(row=>row.status==='pending').map(row=>row.id).sort();
+  assert.deepEqual(await pendingRows(),[c.id,untouched.id].sort());
+  assert.deepEqual(await preview(q),scope);
+  assert.deepEqual(await state(),before,'preview and cancellation must not change any row');
+
+  // Fail the transaction at the receipt, after its business writes and audit.
+  const request=randomUUID();
+  await db.exec(`create function public.fail_ac417_receipt() returns trigger language plpgsql as $$
+    begin raise exception 'AC417_RECEIPT_FAILURE'; end $$;
+    create trigger fail_ac417 before insert on platform_private.requests for each row
+    when (new.operation='qualification_remove') execute function public.fail_ac417_receipt()`);
+  await assert.rejects(remove(q,scope,{request}),/AC417_RECEIPT_FAILURE/);
+  await db.exec('drop trigger fail_ac417 on platform_private.requests');
+  assert.deepEqual(await state(),before);
+  assert.deepEqual(await unchanged(),data);
+
+  // Re-enter the same removal from a second physical session before commit.
+  const committed=await race(()=>remove(q,scope,{request,session:first}),()=>remove(q,scope,{request}));
+  const removed=committed.result;
+  assert.deepEqual(await committed.waiting,removed);
+  assert.equal(removed.status,'rejected');
+  assert.ok(removed.removedAt&&removed.accessRevokedBefore);
+  assert.equal(removed.version,q.version+1);
+  assert.equal(removed.reviewReason,reason);
+  assert.deepEqual(await qualification(owner),removed);
+  await assert.rejects(remove(q,scope,{request,note:'Different reason'}),/PLATFORM_REQUEST_CONFLICT/);
+  await assert.rejects(remove(q,scope),/PLATFORM_CONFLICT/);
+  assert.deepEqual(await operating(),operations);
+  assert.deepEqual(await unchanged(),data);
+  assert.equal((await price()).priceVersion,live.id);
+  assert.equal((await publication(personal.id)).cancellation_reason,'authority_revoked');
+  assert.deepEqual(await publication(central.publicationId),scheduled);
+  await assert.rejects(publish(140,null),/ADMIN_REQUIRED/);
+  const audit=await db.query(`select detail->>'requestId' request,detail->'transferredCount' moved,
+    detail->'removedApplicationIds' retired from platform_private.audit_events
+    where actor=$1 and action='ADMIN_QUALIFICATION_REMOVED' and detail->>'qualificationId'=$2`,[reviewer,q.id]);
+  assert.deepEqual(audit.rows,[{request,moved:2,retired:[c.id]}]);
+  const successor=await qualification(reviewer);
+  assert.equal(successor.status,'approved');
+  const transfers=await db.query(`select tenant_id from platform_private.audit_events where actor=$1
+    and action='MERCHANT_OWNERSHIP_TRANSFERRED' and detail->>'requestId'=$2
+    and detail->>'fromQualificationId'=$3 and detail->>'toQualificationId'=$4`,[reviewer,request,q.id,successor.id]);
+  assert.deepEqual(transfers.rows.map(row=>row.tenant_id).sort(),[a.id,b.id].sort());
+  for(const shop of [a,b,d]){
+    const changes=await one(`select count(*)::int n from ${shop.runtime_schema}.realtime_events
+      where scope='admin' and event_type='merchant.owner.changed'`);
+    assert.equal(changes.n,shop===d?0:1,'only moved shops refresh administrative privileges once');
+  }
+  await assert.rejects(preview(successor),/PLATFORM_QUALIFICATION_PROTECTED/);
+  await assert.rejects(remove(successor,scope),/PLATFORM_QUALIFICATION_PROTECTED/);
+  for(const shop of [a,b]){
+    const current=await context(reviewer,shop);
+    assert.equal(current.qualificationId,successor.id);
+    assert.equal(current.tenant.id,shop.id);
+    assert.equal(current.tenant.owner_line_user_id,reviewer);
+    const control=await settings(reviewer,shop);
+    assert.equal(control.owner,true);
+    assert.equal(control.permissions.memberLineSettings,true);
+    const permissions=await call('select public.platform_root_merchant_owner_permissions($1,$2) result',[reviewer,shop.id]);
+    assert.equal(permissions.ownerLineUserId,reviewer);
+    assert.equal(permissions.featureGrants,null);
+    assert.equal(permissions.actionGrants,null);
+    const active=async actor=>(await one(`select count(*)::int n from ${shop.runtime_schema}.admins
+      where line_user_id=$1 and role='admin' and status='active'`,[actor])).n;
+    assert.equal(await active(reviewer),1);
+    assert.equal(await active(owner),0);
+    await assert.rejects(context(owner,shop,issued),/PLATFORM_QUALIFICATION_REQUIRED/);
+    await assert.rejects(settings(owner,shop,issued),/BUSINESS_FORBIDDEN/);
+    await assert.rejects(context(owner,shop),/PLATFORM_QUALIFICATION_REQUIRED/);
+  }
+  await assert.rejects(ownerAccess(owner,a,issued,revision.version),/PLATFORM_QUALIFICATION_REQUIRED/);
+  assert.deepEqual(await settings(owner,d,issued),delegated);
+  assert.deepEqual((await settings(operator,a)).permissions,independent.permissions);
+  assert.equal((await context(other,d)).tenant.owner_line_user_id,other);
+
+  // AC417-04. Only the targeted pending row exits active lists. Historical
+  // rejections stay visible. The pre-removal review cannot approve or reject.
+  const visible=await applications();
+  assert.deepEqual(await pendingRows(),[untouched.id]);
+  assert.equal(visible.some(row=>row.id===c.id),false);
+  assert.equal(visible.find(row=>row.id===old.id).status,'rejected');
+  assert.deepEqual(await one(`select status,removed_at is not null retired,tenant_id,version,reviewed_by
+    from platform_private.applications where id=$1`,[c.id]),{
+    status:'rejected',retired:true,tenant_id:null,version:c.version+1,reviewed_by:reviewer});
+  await assert.rejects(review(c,'approved'),/PLATFORM_QUALIFICATION_REQUIRED|PLATFORM_APPLICATION_NOT_FOUND/);
+  await assert.rejects(submit(owner,'ac417-late'),/PLATFORM_QUALIFICATION_REQUIRED/);
+
+  const reapplied=await claim(owner);
+  assert.equal(reapplied.status,'pending');
+  assert.deepEqual(await remove(q,scope,{request}),reapplied);
+  const reapproved=await qualify(reapplied);
+  assert.equal(reapproved.accessRevokedBefore,removed.accessRevokedBefore);
+  for(const shop of [a,b]){
+    await assert.rejects(context(owner,shop),/PLATFORM_APPLICATION_NOT_FOUND/);
+    await assert.rejects(settings(owner,shop),/BUSINESS_FORBIDDEN/);
+    assert.equal((await context(reviewer,shop)).tenant.id,shop.id);
+  }
+  for(const decision of ['approved','rejected'])await assert.rejects(review(c,decision),/PLATFORM_APPLICATION_NOT_FOUND/);
+  assert.deepEqual(await settings(owner,d,issued),delegated);
+
+  // AC417-01. Pending-only, no links and existing-only paths. Removing first
+  // must also reject a real application review already waiting on the lock.
+  const pendingOnly=await preview(unrelated);
+  assert.deepEqual(pendingOnly.merchants,[]);
+  assert.equal(pendingOnly.pendingCount,1);
+  await assert.rejects(legacy(unrelated),/PLATFORM_CONFLICT/);
+  const raceReview=await race(()=>remove(unrelated,pendingOnly,{session:first}),()=>review(untouched,'approved'));
+  await assert.rejects(raceReview.waiting,/PLATFORM_QUALIFICATION_REQUIRED|PLATFORM_APPLICATION_NOT_FOUND/);
+  assert.equal((await applications()).some(row=>row.id===untouched.id),false);
+  const empty=await qualify(await claim(identity(8)));
+  assert.equal((await preview(empty)).pendingCount,0);
+  assert.ok((await legacy(empty)).removedAt);
+
+  // A historical approval whose tenant changed hands is not evidence of
+  // ownership. A transfer during confirmation invalidates the prior scope.
+  const historicalRequest=randomUUID();
+  const originalSubmission=()=>submit(other,'ac417-historical',second,historicalRequest);
+  const e=await review(await originalSubmission(),'approved');
+  const qOther=await qualification(other),both=await preview(qOther);
+  assert.equal(both.merchants.length,2);
+  const transfer=await race(()=>first.query('update platform_private.tenants set owner_line_user_id=$1 where id=$2',
+    [reviewer,e.tenant.id]),()=>remove(qOther,both));
+  await assert.rejects(transfer.waiting,/PLATFORM_CONFLICT/);
+  await assert.rejects(originalSubmission(),/PLATFORM_APPLICATION_NOT_FOUND/);
+  assert.deepEqual((await second.query('select public.platform_my_merchant_applications($1) result',[other])).rows
+    .map(row=>row.result.slug),[d.slug]);
+  assert.equal((await call('select public.platform_my_application($1) result',[other])).slug,d.slug);
+  const suspended=await call("select public.platform_review_admin_qualification($1,$2,$3,'suspended','Synthetic stop',$4) result",
+    [reviewer,qOther.id,qOther.version,randomUUID()]);
+  const historical=()=>one('select * from platform_private.applications where id=$1',[e.id]);
+  const existing=await historical(),ownedOnly=await preview(suspended);
+  assert.deepEqual(ownedOnly.merchants,[{name:d.name,slug:d.slug}]);
+  assert.equal(ownedOnly.pendingCount,0);
+  assert.equal(ownedOnly.createsOwnerQualification,false);
+  assert.ok((await remove(suspended,ownedOnly)).removedAt);
+  assert.deepEqual(await historical(),existing);
+  assert.equal((await context(reviewer,d)).tenant.id,d.id);
+  assert.deepEqual(await qualification(reviewer),successor);
+  await db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[reviewer]);
+  await assert.rejects(remove(q,scope,{request}),/PLATFORM_ROOT_REQUIRED/);
+});

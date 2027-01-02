@@ -48,6 +48,7 @@ function entry({merchantEntry, inClient=false, returned=false, rejected=false, l
     clearLoginGate:()=>calls.push(['authorized-ui']),
     openRootMerchantEntry:async()=>{calls.push(['root-single-merchant']);},
     openNativeMerchant:async(surface,shop,options)=>{calls.push(['native-handoff',surface,shop,options.replace,options.prepareTechnicians,options.prepareFeatures]);},
+    startQualificationSync:()=>calls.push(['qualification-sync']),
     refresh:async()=>{calls.push(['refresh-root']);return {profile:{displayName:'測試總管理員'},features:{}};},
     refreshMerchantOperatorReview:async()=>{calls.push(['refresh-operators']);},
     loadRootDesk:async()=>{calls.push(['load-root-desk']);},

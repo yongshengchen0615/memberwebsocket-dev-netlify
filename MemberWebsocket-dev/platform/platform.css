@@ -429,3 +429,37 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 #rootMerchantTechnicianSchedule .root-settings-vacation-days button {
   justify-self: stretch;
 }
+#v2RemovalImpact {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--platform-surface-muted, #e9eee7);
+  overflow-wrap: anywhere;
+}
+#v2RemovalSummary { margin: 0; color: inherit; font-weight: 600; }
+#v2RemovalMerchants {
+  max-height: min(24vh, 14rem);
+  overflow: auto;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+#v2RemovalMerchants li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  border-top: 1px solid var(--platform-border-strong, #bfcdbf);
+  padding: 6px 0;
+}
+#v2RemovalMerchants small { color: var(--platform-text-muted, #4e5e53); }
+#v2RemovalMerchants:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#retryV2Removal { margin-top: 8px; border: 1px solid currentColor; }
+#v2ReviewTitle:focus-visible { outline: 2px solid var(--platform-warning-text, #705b20); outline-offset: 4px; }
+@media (max-width: 600px) {
+  #v2ReviewDialog { padding: 16px; }
+  #v2ReviewDescription, #reviewReasonHint { margin: 10px 0; }
+  #v2ReviewForm .form-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #v2ReviewForm .form-actions button { padding-inline: 8px; }
+}

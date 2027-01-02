@@ -10,7 +10,7 @@ const online={member:'user.member.presence.online',points:'user.pointcard.presen
 function gate(){
  let done;const wait=new Promise(resolve=>{done=resolve;});return {wait,open:done};
 }
-async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false,modernIdle=false,includeSubviews=false}={}){
+async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false,holdMerchantContext=false,modernIdle=false,includeSubviews=false,adminAccess}={}){
  const calls=[],requestScopes=[],settings=gate(),presence=gate(),sdk=gate(),sdkRequests=[],merchantContext=gate(),merchantContextRequests=[];
  await page.route(base+'/**',async route=>{
   const req=new URL(route.request().url());
@@ -39,6 +39,11 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   if(action==='member.settings.get'&&pauseSettings)await settings.wait;
   if(action==='member.settings.get'&&denySettings)return route.fulfill({status:403,json:{ok:false,error:{code:'CONFIG_ERROR',message:'測試票券設定無法讀取'}}});
   let data={};
+  if(surface==='admin'&&adminAccess){
+   const denial=await adminAccess(action);
+   if(denial)return route.fulfill({status:denial.status,json:{ok:false,error:{code:denial.code,message:'測試權限回應'}}});
+   if(action==='admin.sync.status')data={revision:'admin-1'};
+  }
   if(surface==='admin'&&action==='platform.admin-login.public')data={adminLiffId:lif.adminLiffId,version:1};
   if(surface==='admin'&&action==='admin.bootstrap')data={
    profile:{displayName:'Fixture Admin'},role:'Admin',business:{slug:'synthetic-shop',name:'Fixture'},
@@ -423,4 +428,80 @@ test('AC442 admin: cached return while offline leaves the expired page locked un
  await expect(view).toBeVisible();
  expect(bootCount()).toBe(before+1);
  expect(attempts).toEqual([]);
+});
+
+test('AC417-05 admin: only a confirmed whole-shop denial clears the open page and its pending data',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const pending=gate(),started=gate(),errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ let fault,hold=false;
+ const h=await open(page,'admin',{pausePresence:false,adminAccess:async action=>{
+  if(action==='admin.bootstrap'&&hold){started.open();await pending.wait;}
+  if(action==='admin.sync.status')return fault;
+ }});
+ const status=()=>page.evaluate(()=>MemberSystem.getRealtimeStatus('admin'));
+ const resume=()=>page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(page.locator('#adminView')).toBeVisible();
+ await expect.poll(status).toBe('SUBSCRIBED');
+ await page.locator('#cardsTab').click();
+ await page.locator('#newCardButton').click();
+ await page.locator('#cardTitle').fill('測試未存草稿');
+ for(const denial of [{status:403,code:'OPERATOR_ACTION_FORBIDDEN'},{status:503,code:'BUSINESS_ACCESS_UNAVAILABLE'}]){
+  fault=denial;
+  await resume();
+  await expect.poll(status).toBe('CHANNEL_ERROR');
+  await expect(page.locator('#cardTitle')).toHaveValue('測試未存草稿');
+  fault=null;
+  await resume();
+  await expect.poll(status).toBe('SUBSCRIBED');
+ }
+ try{
+  hold=true;
+  await page.evaluate(()=>{window.pendingAdmin=MemberAdminDataSync.refresh().then(()=>true,()=>false);});
+  await started.wait;
+  fault={status:403,code:'BUSINESS_ADMIN_REQUIRED'};
+  await resume();
+  await expect(page.locator('#errorView')).toContainText('管理權限已變更');
+  pending.open();
+  expect(await page.evaluate(()=>window.pendingAdmin)).toBe(false);
+  await expect(page.locator('#adminView')).toBeHidden();
+  await expect(page.locator('#adminView > *, #cardTitle')).toHaveCount(0);
+  expect(await page.evaluate(()=>[BusinessWorkspace.allows('membership'),BusinessWorkspace.canUseMemberAction('status'),
+    BusinessWorkspace.canUseBookingSetting('shared'),BusinessWorkspace.hasTechnicianMerchantScope()])).toEqual([false,false,false,false]);
+  await expect(page.locator('#retryButton')).toBeVisible();
+  expect(await page.evaluate(()=>[MemberAdminSession.get(),MemberSystem.getSession('admin'),
+    document.documentElement.dataset.memberAdminReady||'',window.fixtureLineLogout||0])).toEqual([null,null,'',0]);
+  expect(await status()).toBe('');
+  const calls=h.calls.length;
+  await resume();
+  expect(await page.evaluate(()=>MemberAdminDataSync.refresh().then(()=>true,()=>false))).toBe(false);
+  expect(h.calls).toHaveLength(calls);
+  expect(errors).toEqual([]);
+ }finally{pending.open();}
+});
+
+test('AC417-05 admin: a cross-window removal hint rechecks access and preserves independent grants',async({page,context})=>{
+ let denied=false;
+ const h=await open(page,'admin',{pausePresence:false,adminAccess:action=>
+  denied&&action==='admin.sync.status'?{status:403,code:'BUSINESS_ADMIN_REQUIRED'}:null});
+ await expect(page.locator('#adminView')).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>MemberSystem.getRealtimeStatus('admin'))).toBe('SUBSCRIBED');
+ const sender=await context.newPage();
+ await sender.route(base+'/notice',route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
+ await sender.goto(base+'/notice');
+ const notify=()=>sender.evaluate(()=>{
+  const channel=new BroadcastChannel('platform-admin-access-v1');
+  channel.postMessage('qualification-removed');
+  channel.close();
+ });
+ const probes=()=>h.calls.filter(action=>action==='admin.sync.status').length;
+ const before=probes();
+ await notify();
+ await expect.poll(probes).toBe(before+1);
+ await expect(page.locator('#adminView')).toBeVisible();
+ expect(await page.evaluate(()=>MemberAdminSession.isReady())).toBe(true);
+ denied=true;
+ await notify();
+ await expect(page.locator('#errorView')).toContainText('管理權限已變更');
+ expect(probes()).toBe(before+2);
 });
