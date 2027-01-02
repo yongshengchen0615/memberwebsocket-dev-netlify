@@ -1,4 +1,5 @@
 {
+  "line528ForwardingReview": "2027-01-02 #528 總管沿用已審核商家設定與逐房紀錄。伺服器回傳正式環境標示。首次新增房間需明確勾選啟用。mobilerun-legacy-contact.spec.cjs T528、AC-895 與 AC-952 覆核開關、額度與儲存。管理端原有操作未增加入口。",
   "nativeSpotlight961Review": "2026-12-30 #961 第四輪覆核原行事曆換月、今日、日期卡及詳情教學。calendar/index.html 調整共用教學資源版號與載入順序，教學期間只有當前操作與引導可點擊。calendar/app.js 關閉詳情後還焦至原日期，若日曆剛刷新則還給同日新按鈕，該日仍受遮罩限制。calendar-date-offer-groups.spec.cjs 驗證原頁觸控、焦點、捲動及退出，保留既有管理端功能、日曆編輯和權限旅程。",
   "line513ForwardOnlyReview": "12/31 #513：轉傳設定移除定時、第二機和一次性後端確認；舊設定不顯示，舊請求拒絕。保留人工跨入口搜尋和送出。覆核 mobilerun-legacy-contact.spec.cjs AC513-OFF、frontdesk-booking.spec.cjs AC513-ENTRIES 與 AC519。",
   "line513PendingReview": "2026-12-31 #513 櫃檯搜尋顯示未命中，送出後區分已確認、未確認和結果未明。frontdesk-booking.spec.cjs 的 AC513-SIGNAL 與 AC519 核對部分及零筆、單鍵確認、窄螢幕與同店櫃檯重驗。未新增管理員操作或變更授權。",
@@ -271,9 +272,9 @@
     "business-context.js": "0cbdd3170ffad82586aab04cba5f152145228a15a39466f03aeb51806bf91ba5",
     "admin/business-line-settings.js": "649be1195aed12b572222e727c20c7cb1615c7fc256d9fa80144140b512588ba",
     "admin/booking-risk.js": "e38f40ce79efcdda2b67a93e7be135257b6ee036022c70ff318278b663f30741",
-    "platform/index.html": "cec92319056e338ce7025557dc854f4fb4c348c8f2e16793a499c34263f9e3f3",
+    "platform/index.html": "72f027ad20508ebb667039269eaaff5150c6d702fde40116983e027b06367a11",
     "admin/productized-workspace.js": "ecb3c62e9b40e0bcaec13e71f4a4cf27eb58173a7a3dd8ce3835789d19d5c750",
-    "platform/mobilerun-settings.js": "86002d1a0d1f5d5052aede2772c152691675ca6d05a6bda2715fa6345b3d4e57",
+    "platform/mobilerun-settings.js": "d39bedb8fea460c3ba5f4e5cc07aaba959beecace66e6446dceb593295f5de95",
     "platform/platform.css": "1f149de2518c4545050f85f0bed7f3d1f9b15023213c2c0e62b8f2602901e22b",
     "admin/business-line-settings.css": "5b900edfb451b64e4bc712ddde86abf2cb7a735e52335f0a996d8c40c946c249",
     "booking/common.js": "2127a7f44dbd94c06a01733b3b9c4caf5ecf30ce43bd64f688dd8ada229a5ad4",

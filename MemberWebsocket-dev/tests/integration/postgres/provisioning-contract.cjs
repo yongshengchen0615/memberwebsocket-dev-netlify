@@ -620,7 +620,8 @@ test('PG17 AC511: upgrade the 449 production entries in place, preserve the shop
   const plan = loadReleasePlan(root, 'production');
   const prior = plan.migrations.filter(m => m.version <= '20261229163000');
   assert.equal(prior.length, 449);
-  assert.equal(plan.migrations.length, 467);
+  assert.equal(plan.migrations.length, 468);
+  assert.equal(plan.migrations[467].filename, "20270102031000_production_booking_forwarding.sql");
   const h = await fixture({...await database(), beforeVisibility:true});
   const {db} = h;
   t.after(() => db.close());
@@ -695,6 +696,12 @@ test('PG17 AC511: upgrade the 449 production entries in place, preserve the shop
   for (let pass=0;pass<2;pass++) {
     for (const request of requests) await db.exec(request);
     assert.deepEqual(await ledger(db), plan.migrations.map(expected));
+    assert.deepEqual((await db.query(`select
+      (select count(*)::int from platform_private.line_forward_booking_relay_lanes) as lanes,
+      (select count(*)::int from platform_private.line_forward_destination_bindings) as recipients,
+      (select count(*)::int from platform_private.line_forward_booking_relay_jobs) as jobs,
+      (select count(*)::int from pg_trigger where tgname='line_forward_relay_member_creation') as triggers`)).rows,
+      [{lanes:0,recipients:0,jobs:0,triggers:0}]);
     assert.equal(await queue(),0);
     assert.deepEqual(await portal(),originalPortal);
     assert.deepEqual(await events(),[], 'do not backfill membership events before the release');

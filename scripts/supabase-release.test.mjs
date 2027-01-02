@@ -21,7 +21,7 @@ function fixture(t) {
   return { root, dir, baseline, add: (name, sql) => writeFileSync(path.join(dir, 'migrations', name), sql) };
 }
 
-test('511 production request byte cap covers JSON escaping and all 467 migrations use one application transaction', () => {
+test('511 production request byte cap covers JSON escaping and all 468 migrations use one application transaction', () => {
   const plan = loadReleasePlan(path.resolve(import.meta.dirname, '..'));
   const queries = productionQueries(plan, sha);
   assert.ok(queries.length > 2);
@@ -452,7 +452,8 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
   assert.equal(pinned(production, 449), 'bdfd6c85d9e7fecc7b1e501483eb46df2d921ec7cdc159a3f888a68936965b03');
   assert.equal(pinned(testing), '335fae898ad64a2705a635d56926be328e36abddf2fc952cd154c38da8926b87');
   assert.equal(pinned(production, 466), '144cfdc64632e9bd8daecd3379fe2cf3a93413d9f44c73c01ff3248fb701530e');
-  assert.equal(pinned(production), '08d0b1393b5d64d86c71e8c33e83d382cc5b80767f753e7bb900bde39ed4fdd2');
+  assert.equal(pinned(production, 467), '08d0b1393b5d64d86c71e8c33e83d382cc5b80767f753e7bb900bde39ed4fdd2');
+  assert.equal(pinned(production, 468), 'd6276462d5251cf5b28253a91dbb784d00dd8d4ce6e258fb30487cf16a678c7b');
   const promoted = [
     '20261229150500_friend_ticket_transfer_policy.sql',
     '20261229163000_booking_activity_exclusive_merchant_correction.sql',
@@ -475,7 +476,7 @@ test('511 reviewed merchant operations occur exactly once with identical checksu
     '20261230094500_platinum_exchange.sql',
   ];
   const defaults = '20261231053845_production_restore_runtime_defaults.sql';
-  assert.deepEqual(production.migrations.slice(447).map(m => m.filename), [...promoted, defaults]);
+  assert.deepEqual(production.migrations.slice(447,467).map(m => m.filename), [...promoted, defaults]);
   assert.ok(!testing.migrations.some(m => m.filename === defaults));
   for (const filename of [
     ...promoted,
@@ -533,9 +534,9 @@ test('511 rehearsal matches the candidate, fails on missing prerequisites and ch
   const rehearsal = loadIsolatedRehearsal(root);
   const production = loadReleasePlan(root, 'production');
   const testing = loadReleasePlan(root, 'testing');
-  assert.equal(production.migrations.length, 467);
+  assert.equal(production.migrations.length, 468);
   assert.equal(testing.migrations.length, 556);
-  assert.equal(production.functions.length, 31);
+  assert.equal(production.functions.length, 32);
   assert.deepEqual(rehearsal, production);
   assert.ok(rehearsal.migrations.every(m => !/_(mobilerun|line513|line519)_|supervised_llm_reply/.test(m.filename)));
   assert.equal(testing.migrations.filter(m => m.filename.endsWith('_platform_default_admin_login.sql')).length, 1);
@@ -577,4 +578,22 @@ test('511 prevent cross-environment seed or TEST relay leakage even on an incorr
     f.add(name, 'select 1;');
     assert.throws(() => loadReleasePlan(f.root, environment), expected);
   }
+});
+
+test('528 production forwarding is isolated from TEST device, scans, recipients and historical replay', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const production = loadReleasePlan(root,"production");
+  const testing = loadReleasePlan(root, 'testing');
+  const migration='20270102031000_production_booking_forwarding.sql';
+  const device='line-booking-forwarder';
+  assert.deepEqual(production.functions.filter(n=>n===device),[device]);
+  assert.ok(!testing.functions.includes(device));
+  assert.ok(!testing.migrations.some(m=>m.filename===migration));
+  const sql=production.migrations.find(m=>m.filename===migration)?.sql;
+  assert.ok(sql);
+  assert.doesNotMatch(sql,/bmwhojszsnxliekkhrka|relay_test_tenant|mobilerun-booking-relay|reply_scans|reply_verified|desk_worker|llm_|native_diagnostic|cron\.schedule\s*\(/i);
+  assert.match(sql,/mobilerun_relay_claim_warm/);
+  assert.match(sql,/platform_root_mobilerun_sent_rooms/);
+  assert.match(sql,/enable row level security/i);
+  assert.match(sql,/dbuquirnaskrwcamdxki\.supabase\.co\/functions\/v1\/line-booking-forwarder/);
 });

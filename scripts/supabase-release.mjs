@@ -68,6 +68,9 @@ export function loadReleasePlan(root = process.cwd(), environment = 'production'
   }
   const testingMigrations = baseline.testingOnlyMigrations ?? [];
   const testingFunctions = baseline.testingOnlyFunctions ?? [];
+  const productionFunctions = baseline.productionOnlyFunctions ?? [];
+  if (!Array.isArray(productionFunctions) || productionFunctions.some(name => name !== 'line-booking-forwarder'))
+    fail('INVALID_PRODUCTION_FUNCTION_MANIFEST');
   const productionMigrations = baseline.productionOnlyMigrations ?? [];
   if (!Array.isArray(productionMigrations) || new Set(productionMigrations).size !== productionMigrations.length
     || productionMigrations.some(name => !files.includes(name) || Object.hasOwn(baseline.historical, name)
@@ -99,13 +102,18 @@ export function loadReleasePlan(root = process.cwd(), environment = 'production'
   }
   const retired = new Set(['test-mode-api', 'test-control-api', 'user-test-api', 'e2e-artifact-api', 'e2e-artifact-retention']);
   if (!Array.isArray(baseline.functions) || !baseline.functions.length) fail('INVALID_FUNCTION_MANIFEST');
-  const allFunctions = [...baseline.functions, ...testingFunctions];
+  const allFunctions = [...baseline.functions, ...testingFunctions, ...productionFunctions];
+  if (baseline.functions.includes('line-booking-forwarder') || testingFunctions.includes('line-booking-forwarder')
+    || baseline.functions.includes('mobilerun-booking-relay')) fail('CROSS_ENVIRONMENT_DEVICE_FUNCTION');
+  const relayFile = '20270102031000_production_booking_forwarding.sql';
+  if (files.includes(relayFile) !== productionMigrations.includes(relayFile)
+    || files.includes(relayFile) !== productionFunctions.includes('line-booking-forwarder')) fail('INCOMPLETE_FORWARDING_MANIFEST');
   if (new Set(allFunctions).size !== allFunctions.length) fail('INVALID_FUNCTION_MANIFEST');
   for (const name of allFunctions) {
     if (!/^[a-z][a-z0-9-]*$/.test(name) || name.endsWith('-preview') || name === 'sql-full-reset-worker' || retired.has(name)
       || !existsSync(path.join(base, 'functions', name, 'index.ts'))) fail('UNSAFE_OR_MISSING_FUNCTION');
   }
-  return { migrations, functions: environment === 'testing' ? allFunctions : baseline.functions, through: baseline.through };
+  return { migrations, functions: [...baseline.functions, ...(environment === 'testing' ? testingFunctions : productionFunctions)], through: baseline.through };
 }
 
 // A dry-run can examine missing dependencies, but the release job must stop

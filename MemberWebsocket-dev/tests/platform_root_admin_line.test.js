@@ -169,13 +169,13 @@ test('AC-002: canonical LIFF Endpoints use only pinned test/production deploymen
  assert.throws(()=>canonicalMerchantAdminEndpoint('https://bmwhojszsnxliekkhrka.supabase.co','../other?business=x'),{code:'CANONICAL_ENDPOINT_UNAVAILABLE'});
 });
 
-test('AC-885-008 relay settings RPCs are TEST-only and require the current platform root',async()=>{
+test('AC-885-008 relay settings require the current platform root and a permitted environment',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const tenant='00000000-0000-4000-8000-000000000111', actor='U'+'1'.repeat(32);
  const testUrl='https://bmwhojszsnxliekkhrka.supabase.co';
  const calls=[];
- const run=async (url,root,action,input={})=>{
-  const handler=createPlatformHandler({publicSupabaseUrl:url,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
+ const run=async (url,root,action,input={},forwardingReady=false)=>{
+  const handler=createPlatformHandler({forwardingReady,publicSupabaseUrl:url,allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:actor,issuedAtMs:Date.now()-1000}),
    db:{rpc:async(name,args)=>{
     calls.push({name,args});
     if(name==='consume_api_rate_limit')return {data:true};
@@ -284,6 +284,21 @@ test('AC-885-008 relay settings RPCs are TEST-only and require the current platf
  assert.deepEqual(calls.findLast(x=>x.name==='platform_mobilerun_activate_confirmed_shop').args,
   {p_actor:actor,p_tenant:tenant,p_expected_epoch:tenant,p_expected_revision:tenant,p_confirm_recipients:true});
  assert.equal(calls.at(-1).args?.p_action,'read','read confirmed settings after toggling');
+ const live='https://dbuquirnaskrwcamdxki.supabase.co';
+ const enable={...singleSave,enabled:true};
+ const readProduction=await run(live,true,'platform.root.mobilerun.settings.read',{tenantId:tenant,includeQuota:true},true);
+ assert.equal((await readProduction.json()).data.productionForwarding,true);
+ const count=calls.filter(x=>x.name==='platform_mobilerun_save_route_switch').length;
+ assert.equal((await run(live,true,saveEnabled,enable)).status,404);
+ assert.equal((await run(live,false,saveEnabled,enable,true)).status,403);
+ assert.equal((await run(live,true,saveEnabled,singleSave,true)).status,400);
+ assert.equal((await run(live,true,activate,params,true)).status,400);
+ assert.equal((await run(live,true,'platform.root.mobilerun.settings.read',{},true)).status,400);
+ assert.equal((await run(live,true,'platform.root.mobilerun.settings.hourly',{tenantId:tenant},true)).status,404);
+ assert.equal(calls.filter(x=>x.name==='platform_mobilerun_save_route_switch').length,count);
+ assert.equal((await run(live,true,saveEnabled,enable,true)).status,200);
+ assert.deepEqual(calls.at(-1),{name:'platform_mobilerun_save_route_switch',args:{p_actor:actor,p_tenant:tenant,p_epoch:null,p_revision:null,p_names:['驗收櫃檯'],p_enabled:true}});
+ assert.equal((await run(live,true,quota,topup,true)).status,200);
 });
 
 test('AC-IDLE-FLP-ADMIN-002: platform ordinary merchant role marker requires real authority; verified root API remains exempt',async()=>{

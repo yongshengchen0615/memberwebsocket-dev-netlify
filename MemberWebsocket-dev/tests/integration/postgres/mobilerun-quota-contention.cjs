@@ -1968,3 +1968,183 @@ test('PostgreSQL 17 AC-513-SUPERVISED exact operator grant, scoped sent source, 
  assert.equal(await q(a,"select has_function_privilege('anon','public.platform_mobilerun_llm_supervised_confirm(uuid,text)','execute') v"),false);
  assert.equal(await q(a,"select has_function_privilege('authenticated','public.platform_mobilerun_llm_supervised_authorize(text,text,uuid,text,text[])','execute') v"),false);
 });
+
+// T528 standalone install without any TEST migrations.
+async function productionForwardingFixture(t,rooms){
+ const {db}=await database();t.after(()=>db.close());
+ await db.exec(`create schema platform_private;create schema ${schema};
+  create table platform_private.tenants(id uuid primary key,runtime_schema text,slug text,status text,name text,expires_at timestamptz);
+  create table public.admins(id uuid primary key,line_user_id text,role text,status text);
+  create table platform_private.super_admins(admin_id uuid,line_user_id text,singleton boolean,enabled boolean);
+  create table ${schema}.booking_audit_events(actor_role text,result text,target_type text,action text,target_id text);
+  create schema vault;create table vault.decrypted_secrets(name text,decrypted_secret text);
+  create schema net;create table net.calls(body jsonb);
+  create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int)
+  returns bigint language sql as $$ insert into net.calls values($2);select 1::bigint $$;`);
+ await db.exec(migrate('20270102031000_production_booking_forwarding.sql'));
+ const a=await db.connect(),b=await db.connect();
+ assert.notEqual((await a.query('select pg_backend_pid() pid')).rows[0].pid,(await b.query('select pg_backend_pid() pid')).rows[0].pid);
+ const q=(c,sql,args=[])=>(c.query(sql,args)).then(r=>r.rows[0]?.v);
+ assert.equal(await q(a,'select count(*)::int v from platform_private.line_forward_booking_relay_lanes'),0);
+ assert.equal(await q(a,`select count(*)::int v from pg_proc p where proname like '%mobilerun%'
+  and (has_function_privilege('anon',p.oid,'execute') or has_function_privilege('authenticated',p.oid,'execute'))`),0);
+ assert.equal(await q(a,`select count(*)::int v from pg_class where relnamespace='platform_private'::regnamespace
+   and relkind='r' and relname like 'line_forward_%' and relrowsecurity`),12);
+ await a.query("insert into platform_private.tenants values($1,$2,'synthetic','active','合成商家',null)",[tenant,schema]);
+ await a.query("insert into public.admins values($1,$2,'admin','active')",[admin,root]);
+ await a.query('insert into platform_private.super_admins values($1,$2,true,true)',[admin,root]);
+ await q(a,'select public.platform_mobilerun_save_enabled_route($1,$2,null,null,$3) v',[root,tenant,rooms]);
+ const quota=(c,action='read',value=null,revision=null)=>q(c,'select public.platform_mobilerun_quota_settings($1,$2,$3,$4,$5) v',[root,tenant,action,value,revision]);
+ const worker=(c,action,lease=null,id=null,value=null)=>q(c,'select public.mobilerun_relay_worker($1,$2,$3,$4,$5) v',[tenant,action,lease,id,value]);
+ await db.exec(`create table ${schema}.bookings(id uuid primary key,updated_at timestamptz,contact_source text,status text,start_at timestamp,
+    party_size int,technician_id uuid,member_id uuid,service_recipient_member_id uuid,contact_salutation text,contact_surname text,contact_phone text);
+  create table ${schema}.booking_technicians(id uuid,name text);
+  create table ${schema}.booking_participants(id uuid,booking_id uuid,position int,gender text,technician_id uuid);
+  create table ${schema}.booking_participant_items(id uuid,participant_id uuid,created_at timestamptz,service_title text,quantity int,service_id uuid);
+  create table ${schema}.booking_items(id uuid,booking_id uuid,created_at timestamptz,service_title text,quantity int,service_id uuid);
+  create table ${schema}.booking_services(id uuid,female_requires_female_technician boolean);
+  create table ${schema}.members(id uuid,salutation text,surname text,phone text);`);
+
+ const balance=async(remaining,reserved)=>{
+  const current=await quota(b);
+  assert.deepEqual([current.remaining,current.reserved,current.available],[remaining,reserved,remaining-reserved]);
+ };
+ const audit=(c,id,action)=>c.query(`insert into ${schema}.booking_audit_events values('member','success','booking',$2,$1)`,[id,action]);
+ const book=async(c=a)=>{
+  const id=crypto.randomUUID();
+  await c.query(`insert into ${schema}.bookings values($1,now(),'member','pending','2099-01-01 09:30',1,null,null,null,null,'合成','0000000000')`,[id]);
+  await c.query(`insert into ${schema}.booking_items values(gen_random_uuid(),$1,now(),'合成腳底',1,null)`,[id]);
+  await audit(c,id,'BOOKING_REQUESTED');
+  return id;
+ };
+ const jobs=async()=>(await b.query(`select id,booking_id,event_kind,chat_name,status,quota_state,paired_original_id,failure_reason,updated_at from platform_private.line_forward_booking_relay_jobs
+  where tenant_id=$1`,[tenant])).rows;
+ const cancel=async(c,id)=>{
+  await c.query('begin');
+  try{
+   const updated=await c.query(`update ${schema}.bookings set status='cancelled',updated_at=now() where id=$1 and status='pending'`,[id]);
+   await audit(c,id,'BOOKING_CANCELLED_DIRECT');
+   await c.query('commit');
+   return updated.rowCount;
+  }catch(error){await c.query('rollback');throw error;}
+ };
+ return {db,a,b,q,quota,worker,balance,book,jobs,cancel};
+}
+
+for(const scenario of ['off','single','paired','expired'])test('T528 AC-895-R4-13 one credit, concurrent cancellation and repeated receipts: '+scenario,async t=>{
+ const rooms=scenario==='single'?['Z先設定']:['Z先設定','A後設定'];
+ const {db,a,b,q,quota,worker,balance,book,jobs,cancel}=await productionForwardingFixture(t,rooms);
+ const limited=await quota(a,'unlimited-off',0);
+ await quota(a,'increase',1,limited.revision);
+ if(scenario!=='off')await q(a,'select public.platform_mobilerun_force_all_rooms($1,$2,true,null) v',[root,tenant]);
+ const id=await book();
+ const before=(await jobs()).filter(j=>j.status==='queued');
+ assert.deepEqual(before.map(j=>[j.booking_id,j.event_kind,j.chat_name,j.quota_state]),[[id,'created',rooms[0],'reserved']]);
+ await balance(1,1);
+ // Two clients race the same direct cancellation. The losing writer replays
+ // the audit event without changing the original cancellation timestamp.
+ assert.deepEqual((await Promise.all([cancel(a,id),cancel(b,id)])).toSorted(),[0,1]);
+ assert.equal(await q(b,`select status v from ${schema}.bookings where id=$1`,[id]),'cancelled');
+ assert.equal(await q(b,"select count(*)::int v from platform_private.line_forward_dispatch_events where tenant_id=$1 and booking_id=$2 and event_kind='cancelled'",[tenant,id]),1);
+ if(scenario==='off'||scenario==='single'){
+  await balance(1,0);
+  assert.ok((await jobs()).every(j=>j.status==='cancelled'));
+  assert.equal((await jobs()).find(j=>j.id===before[0].id).quota_state,'released');
+  return;
+ }
+ await balance(1,1);
+ const lease=await worker(a,'acquire');assert.ok(lease);
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile',lease,null,'ready'),true);
+ const send=async(c,job,kind)=>{
+  assert.ok(job,kind);
+  assert.deepEqual([job.bookingId,job.eventKind,job.destination],[id,kind,rooms[0]]);
+  const payload=await q(c,'select public.mobilerun_relay_claimed_payload($1,$2,$3) v',[tenant,lease,job.id]);
+  assert.equal(payload?.frontdeskContact,true);
+  assert.match(payload.replyReference,/^[a-f0-9-]{36}$/);
+  assert.equal(await q(c,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[tenant,lease,job.id,job.destination]),true);
+  assert.equal(await worker(c,'record_task',lease,job.id,'synthetic-'+kind),true);
+  const finish=client=>q(client,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,job.id]);
+  assert.deepEqual((await Promise.all([finish(c),finish(b)])).toSorted(),[false,true]);
+  await balance(0,0);
+  return job.id;
+ };
+ const original=await send(a,await worker(a,'claim',lease),'created');
+ assert.equal(original,before[0].id);
+ assert.equal(await q(a,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,lease,original]),false);
+ const other=await book();
+ assert.ok((await jobs()).some(j=>j.booking_id===other&&j.status==='cancelled'),'another booking cannot use the pair at zero credit');
+ const fresh=await db.connect();
+ assert.notEqual(await q(fresh,'select pg_backend_pid() v'),await q(a,'select pg_backend_pid() v'));
+ if(scenario==='expired'){
+  const expired=await b.query(`update platform_private.line_forward_contact_grants set granted_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute'
+   where tenant_id=$1 and destination_id=(select destination_id from platform_private.line_forward_booking_relay_jobs where id=$2)`,[tenant,original]);
+  assert.equal(expired.rowCount,1);
+ }
+ const next=await q(fresh,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[tenant,lease,original]);
+ if(scenario==='expired')assert.equal(next,null);
+ else await send(fresh,next,'cancelled');
+ assert.equal(await worker(fresh,'claim',lease),null);
+ const final=await jobs();
+ assert.deepEqual(final.filter(j=>j.status==='sent').map(j=>j.event_kind).sort(),scenario==='expired'?['created']:['cancelled','created']);
+ assert.deepEqual(final.filter(j=>j.quota_state==='charged').map(j=>j.id),[original]);
+ assert.ok(final.filter(j=>j.booking_id!==id||j.chat_name!==rooms[0]).every(j=>j.status==='cancelled'));
+ assert.equal(await q(fresh,`select status v from ${schema}.bookings where id=$1`,[id]),'cancelled');
+ assert.equal(await q(fresh,'select count(*)::int v from net.calls'),0);
+ await balance(0,0);
+});
+
+for (const n of [10,30]) for (const force of [false,true]) test('T528 mixed batch '+n+' force='+force,async t=>{
+ const rooms=['合成甲','合成乙'];
+ const {db,a,b,q,book,worker,cancel,jobs}=await productionForwardingFixture(t,rooms);
+ const config=await q(a,'select public.platform_mobilerun_force_all_rooms($1,$2,$3,null) v',[root,tenant,force]);
+ assert.equal(config.eligibleRooms,2);assert.equal(config.enabled,force);
+ const burst=count=>Promise.all(Array.from({length:count},()=>db.transaction(book)));
+ const ids=await burst(n),extra=n===10?1:5;
+ assert.equal((await jobs()).length,n*2);
+ let lease=await worker(a,'acquire');
+ assert.equal(await worker(a,'resume',lease),true);
+ assert.equal(await worker(a,'reconcile_start',lease,null,'ready'),'owned');
+ let current=await worker(a,'claim',lease);
+ const first=current.bookingId;
+ assert.equal(current.destination,rooms[0]);
+ const byRoom=rooms.map(()=>new Map());
+ const seen=new Set();
+ const expected=2*(n+extra)+(force?2:0);
+ for(let pos=0;pos<expected;pos++){
+  assert.ok(current,'unexpected empty claim at '+pos);
+  const j=current,which=rooms.indexOf(j.destination);
+  assert.ok(which>=0&&ids.includes(j.bookingId));
+  assert.ok(!seen.has(j.id));seen.add(j.id);
+  const log=byRoom[which], seq=log.get(j.bookingId)||[];
+  if(j.eventKind==='created')assert.equal(seq.length,0);
+  else {assert.equal(j.eventKind,'cancelled');assert.equal(j.bookingId,first);assert.deepEqual(seq,['created']);}
+  assert.equal(await q(a,'select public.mobilerun_relay_authorize_dispatch($1,$2,$3,$4,true) v',[tenant,lease,j.id,j.destination]),true);
+  assert.equal(await worker(a,'record_task',lease,j.id,'mock-'+j.id),true);
+  if(pos===1){
+    assert.equal(which,0);
+    assert.equal(await cancel(b,first),1);assert.equal(await cancel(b,first),0);
+    ids.push(...await burst(extra));
+    assert.equal(await worker(b,'claim',lease),null);
+    assert.equal(await worker(a,'release',lease),true);
+    lease=await worker(b,'acquire');assert.ok(lease);
+    assert.equal((await worker(b,'snapshot',lease)).active.id,j.id);
+  }
+  const receipt=c=>q(c,"select public.mobilerun_relay_record_outcome($1,$2,$3,'sent',null) v",[tenant,lease,j.id]);
+  assert.equal(await receipt(a),true);assert.equal(await receipt(b),false);
+  log.set(j.bookingId,seq.concat(j.eventKind));
+  if(pos===1||pos===expected-1)assert.equal(await q(a,'select public.mobilerun_relay_stop_after_receipt($1,$2,$3) v',[tenant,lease,j.id]),pos===expected-1);
+  if(pos<expected-1)current=await q(b,'select public.mobilerun_relay_claim_warm($1,$2,$3) v',[tenant,lease,j.id]);
+ }
+ for(const [i,log] of byRoom.entries())for(const id of ids)assert.deepEqual(log.get(id)||[],id===first?(force||i===0?['created','cancelled']:[]):['created']);
+ if(n===10&&!force){
+  // Exercise the private queue and receipt rows in a disposable database.
+  const {client}=await db.backupRestore();
+  assert.equal(await q(client,"select count(*)::int v from platform_private.line_forward_booking_relay_jobs where status='sent'"),expected);
+  assert.equal(await q(client,"select count(*)::int v from net.calls"),0);
+ }
+ const end=await jobs();assert.equal(end.filter(x=>x.status==='sent').length,expected);
+ assert.equal(end.filter(x=>!['sent','cancelled'].includes(x.status)).length,0);
+ assert.equal(await q(a,'select count(*)::int v from net.calls'),0);
+ t.diagnostic(JSON.stringify({n,extra,force,receipts:byRoom.map(m=>Array.from(m.values()).flat().length),duplicatesRejected:seen.size}));
+});
