@@ -1123,3 +1123,48 @@ test('AC448-COMPANION-UI-01 only selected accepted companions contribute once to
   assert.ok(summary.classList.contains('hidden'));
  }finally{f.dom.window.close();}
 });
+
+test('AC518: preferred choices follow date, service, gender and manual selection without restricting the roster',async()=>{
+  const serviceId='20000000-0000-4000-8000-000000000001';
+  const f=await setup(1,3,[],{
+    settings:{requirePrimaryTechnician:false,primaryTechnicianIds:[],allowMemberOnsiteGeneral:true},
+    technicians:[
+      {technicianId:'a',name:'50',isActive:true,gender:'female'},
+      {technicianId:'b',name:'10',isActive:true,gender:'female',preferred:true},
+      {technicianId:'c',name:'37',isActive:true,gender:'male',preferred:true},
+      {technicianId:'d',name:'99',isActive:true,gender:'female',preferred:true,allowedServiceIds:['other']},
+      {technicianId:'x',name:'88',isActive:false,gender:'male',preferred:true}],
+    services:[{serviceId,title:'指定項目',durationMinutes:30,isActive:true,serviceType:'restricted'},
+      {serviceId:'other',title:'一般項目',durationMinutes:30,isActive:true,serviceType:'ordinary'}],
+    serviceTypeRules:[{serviceType:'restricted',femaleRequiresFemaleTechnician:true}],
+  });
+  try {
+    const {w}=f,date='2099-05-03';
+    const field=()=>f.card(0).querySelector('.participant-technician-field select');
+    const preferred=()=>[...field().querySelectorAll('optgroup[label="常預約技師"] option')].map(o=>o.value);
+    assert.deepEqual(preferred(),[],'do not promote until the date roster confirms availability');
+    const roster=ids=>w.dispatchEvent(new w.CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds:ids}}));
+    w.document.getElementById('bookingDate').value=date;
+    const gender=f.card(0).querySelector('.participant-gender-field select');
+    gender.value='female';
+    gender.dispatchEvent(new w.Event('change',{bubbles:true}));
+    roster(['a','b','c']);
+    assert.deepEqual(preferred(),['b','c']);
+    assert.equal(field().value,'','preference must not assign an appointment');
+    assert.ok(field().querySelector('option[value="onsite"]'));
+    field().value='a';
+    field().dispatchEvent(new w.Event('change',{bubbles:true}));
+    roster(['a','b','d']);
+    assert.equal(field().value,'a');
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[{serviceId,quantity:1}]}}));
+    roster(['a','b','c','d']);
+    assert.deepEqual(preferred(),['b']);
+    assert.equal(field().value,'a');
+    roster(['a','c','d']);
+    assert.deepEqual(preferred(),[]);
+    assert.equal(field().querySelector('optgroup'),null);
+    assert.equal(field().value,'a');
+    roster(null);
+    assert.equal(field().querySelector('option[value="b"]'),null);
+  } finally { f.dom.window.close(); }
+});

@@ -176,6 +176,7 @@ export function operatorActionRequirements(endpoint,action,body={}){
  if(action==='admin.ticket-visibility.save')return ['points.manage','events.manage'];
  if(action==='admin.service-grants.add')return ['membership.grant','points.grant'];
  if(platinumActions.has(action)&&endpoint==='api')return platinumGrants;
+ if(endpoint==='api'&&(action==='admin.member-join-technicians.get'||action==='admin.member-join-technicians.save'))return ['membership.manage'];
  if(action==='admin.membership-rewards.get')return ['membership.manage'];
  if(action==='admin.membership-rewards.save'){
   const setting=body?.setting;

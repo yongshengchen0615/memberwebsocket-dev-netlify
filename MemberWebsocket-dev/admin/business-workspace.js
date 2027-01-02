@@ -347,6 +347,7 @@
   latest=data;
   if(fresh)window.AdminPlatinumExchange?.apply(data);
   if(fresh)window.MemberWorkspaceTabs?.applyRewards?.(data);
+  if(fresh)window.MemberWorkspaceTabs?.applyJoinTechnicians?.(data);
   syncReviewBadgeSession(data);
   if(fresh&&native){
    if(reviewBadgeSession)observeTechnicianReviewCount(data.pendingTechnicianReviewCount,technicianObservedAt);

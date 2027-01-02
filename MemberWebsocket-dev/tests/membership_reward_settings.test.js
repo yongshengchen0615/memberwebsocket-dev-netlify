@@ -135,3 +135,45 @@ test('AC449-REWARD acknowledge the submitted source at the committed version, or
  assert.equal(result({...first,enabled:false},false,pause).settings[0].enabled,false);
  assert.throws(()=>result(first,true,{}),{code:'PLATFORM_DATABASE_UNAVAILABLE'});
 });
+
+test('AC518: membership management and both features gate the merchant and native settings workbench',async()=>{
+ const {assertOperatorAction}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const {actionFeatures,businessBootstrap}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const get='admin.member-join-technicians.get',save='admin.member-join-technicians.save';
+ const enabled={membership:true,booking:true},scope={...shop,features:enabled};
+ for(const action of [get,save]){
+  assert.deepEqual(actionFeatures(action),['membership','booking']);
+  assertOperatorAction(['membership.manage'],'api',action,{});
+  for(const role of [[],['membership.terms'],['booking.settings'],['membership.grant']])
+    assert.throws(()=>assertOperatorAction(role,'api',action,{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ }
+ const access=ctx=>businessBootstrap({},ctx).operatorCapabilities.membershipSettings.joinTechnicians===true;
+ assert.ok(access(scope));
+ assert.equal(access({...scope,operatorActionGrants:[]}),false);
+ assert.equal(access(shop),false);
+ const origin='https://fixture.test',business=shop.slug,calls=[],writes=[];
+ const tenant={tenantId,actor:'fixture-root',business,features:enabled};
+ const result={enabled:true,version:1,alreadyApplied:false,technicians:[]};
+ const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail(),db:{rpc:async(name,args)=>{
+   if(name==='platform_root_merchant_workbench_session')return args.p_slug===business?{data:tenant}:{error:{message:'WORKBENCH_SESSION_INVALID'}};
+   if(name==='consume_api_rate_limit'){writes.push(args.p_is_write);return {data:true};}
+   if(name==='platform_business_context_v2')return {data:{...scope,version:1,isolation_verified_at:'2025-01-01',isolation_version:'business-v1-20261019'}};
+   assert.equal(name,'platform_root_native_member_join_technicians');
+   assert.equal(args.p_slug,business);assert.deepEqual(Object.keys(args).sort(),['p_input','p_session_hash','p_slug']);
+   calls.push(args.p_input);return {data:result};
+ }}});
+ const send=(patch={})=>handler(new Request(origin+'/functions/v1/platform-api',{method:'POST',headers:{Origin:origin},
+  body:JSON.stringify({action:get,surface:'admin',workbenchSession:'a'.repeat(64),business,...patch})}));
+ const payload={setting:{enabled:true,visibleTechnicianIds:[]},requestId:crypto.randomUUID(),expectedVersion:0};
+ assert.equal((await send({business:'other-shop'})).status,401);
+ assert.equal((await send({surface:'frontdesk'})).status,403);
+ tenant.settingsOnly=true;assert.equal((await send()).status,403);tenant.settingsOnly=false;
+ tenant.features={membership:true};assert.equal((await send()).status,403);tenant.features=enabled;
+ assert.equal((await send({action:save,...payload,actor:'other'})).status,400);
+ assert.equal(calls.length,0);
+ assert.deepEqual((await (await send()).json()).data,result);
+ assert.deepEqual((await (await send({action:save,...payload})).json()).data,result);
+ assert.deepEqual(writes.slice(-2),[false,true]);
+ assert.deepEqual(calls,[{},payload]);
+});

@@ -87,7 +87,26 @@
       state.config.grantedFeatures?.[joinDestinations[saved.entry]] === false) return null;
     return saved;
   }
+  // Keep any original LIFF return pending until the member sees what was
+  // saved. A successful enrollment must never require submitting it again.
+  let joinNotice;
+  async function acknowledgeJoinChange() {
+    const dialog = document.getElementById('joinTechniciansAdjustedDialog');
+    if (!dialog?.showModal || signupScopeExpired) return;
+    const dismiss = () => dialog.close();
+    joinNotice = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    window.addEventListener('member:access-ended', dismiss, { once: true });
+    try {
+      dialog.showModal();
+      await joinNotice;
+    } finally {
+      window.removeEventListener('member:access-ended', dismiss);
+      joinNotice = null;
+    }
+  }
   async function returnAfterJoin(profile) {
+    if (joinNotice) await joinNotice;
+    if (signupScopeExpired) return false;
     const isComplete = value => value?.profileComplete === true &&
       value.membershipRequired === false && value.status === 'active';
     if (!isComplete(profile)) return false;
@@ -174,6 +193,7 @@
         return;
       }
       if (!state.profile.profileComplete || state.profile.membershipRequired) {
+        window.MemberTechnicianPreferences?.render('joinPreferredTechnicians', result.technicianChoices, state.profile);
         await completeLoginProgress('會員資料已準備完成');
         showStartupView('profileSetup');
         announceTourReady(state.profile);
@@ -226,7 +246,9 @@
       if (signupScopeExpired) return;
       const current = grant;
       if (!current.allowed || (current.pending && !canRestore())) throw Error('會員功能尚未開放。');
-      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap');
+      const setupNeeded = current.pending || !els.memberView.classList.contains('hidden');
+      const latest = await window.MemberSystem.request(config, 'member', idToken, 'user.member.bootstrap',
+        setupNeeded && !state.profile?.profileComplete ? { view: 'first-screen' } : {});
       if (current !== grant || signupScopeExpired) return;
       const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
       if (current.pending && (!canRestore() || profile?.status !== 'active' ||
@@ -252,6 +274,7 @@
       }
       if (!profile.profileComplete || profile.membershipRequired) {
         if (current.pending || !els.memberView.classList.contains('hidden')) {
+          window.MemberTechnicianPreferences?.render('joinPreferredTechnicians', latest.technicianChoices, profile);
           setView('profileSetup');
           announceTourReady(profile);
         }
@@ -769,9 +792,17 @@
       }
       // The terms preflight can also change the SMS requirements for this number.
       if (signupScopeExpired || !validJoinVerification(phone)) return;
-      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
+      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname, salutation, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true,
+        ...window.MemberTechnicianPreferences?.changes('joinPreferredTechnicians', state.profile),
+        ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
-      if (await returnAfterJoin(state.profile)) return;
+      if (result.joinTechniciansAdjusted === true) {
+        // Feedback captures clicks and makes every other control inert. The
+        // write has completed, so release it before waiting for an answer.
+        finishFeedback?.();
+        await acknowledgeJoinChange();
+      }
+      if (signupScopeExpired || await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');
       announceTourReady(state.profile);

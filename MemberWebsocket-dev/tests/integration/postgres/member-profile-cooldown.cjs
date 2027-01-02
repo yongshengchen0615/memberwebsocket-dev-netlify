@@ -135,3 +135,105 @@ test('AC-007: two simultaneous confirmed edits serialize to one commit and one a
     assert.equal(audit, 1);
   } finally { await h.db.close(); }
 });
+
+test('AC518: scoped optional choices participate in initial consent, verified join and locked profile confirmation', async () => {
+  const {db, approve} = await fixture(await database());
+  const one = async (sql, args=[]) => (await db.query(sql,args)).rows[0];
+  const sql = name => fs.readFileSync(path.join(migrations,name),'utf8');
+  try {
+    await db.exec(verifiedPhone);
+    await db.exec(migration);
+    await db.exec(sql('20261229173047_optional_member_birthday.sql'));
+    const a = await approve(owner,'preference-older');
+    const installRoster = await require('../fixtures/member-preference-migrations.cjs')(db,[a.runtime_schema]);
+    const b = await approve('U'+'9'.repeat(32),'preference-newer');
+    await installRoster(b.runtime_schema);
+    const user = 'U'+'4'.repeat(32);
+    const staff = async (s,name,order) => (await one(`insert into ${s}.booking_technicians(name,sort_order) values ($1,$2) returning id`,[name,order])).id;
+    const foreign = await staff(b.runtime_schema,'B only',17);
+    for (const tenant of [a,b]) {
+      const s=tenant.runtime_schema;
+      const primary=await staff(s,'10',1), other=await staff(s,'37',2), inactive=await staff(s,'closed',3);
+      const removed=await staff(s,'removed',4), disabled=await staff(s,'suspended',5), denied=await staff(s,'hidden',6);
+      const empty=await staff(s,'no services',7);
+      await db.query(`update ${s}.booking_settings set primary_technician_ids=array[$1::uuid] where id=1`,[primary]);
+      await db.query(`insert into ${s}.booking_service_types(name) values ('技師項目')`);
+      await db.query(`insert into ${s}.booking_services(title,created_by,service_type) values ('QA',$1,'技師項目')`,[owner]);
+      await db.query(`update ${s}.booking_technicians set is_active=false where id=$1`,[inactive]);
+      await db.query(`update ${s}.booking_technicians set removed_at=now() where id=$1`,[removed]);
+      await db.query(`update ${s}.booking_technicians set allowed_service_ids='{}' where id=$1`,[empty]);
+      await db.query("insert into platform_private.technician_applications values ($1,$2,'suspended',false)",[tenant.id,disabled]);
+      const terms=(await one(`insert into ${s}.membership_terms(version,title,body,status,required,effective_at,activated_at,created_by,updated_by)
+        values ('v1','QA','QA','active',true,now()-interval '1 day',now(),'QA','QA') returning id`)).id;
+      const allowed=[primary,other,inactive,removed,disabled,empty];
+      await db.query(`insert into ${s}.members(line_user_id,member_code,status,membership_status,booking_allowed_technician_ids)
+        values ($1,'QA518','active','pending',$2::uuid[])`,[user,'{'+allowed.join(',')+'}']);
+      const roster=async actor=>(await db.query(`select * from ${s}.member_technician_choices($1)`,[actor])).rows;
+      await db.exec('set role service_role');
+      assert.deepEqual(await roster('unknown'),[]);
+      assert.deepEqual(await roster(user),[],'shops without an explicit opt-in expose no join list');
+      await db.exec('reset role');
+      await db.query(`insert into platform_private.member_join_technician_settings(tenant_id,enabled,visible_ids,version)
+        values ($1,true,array[$2::uuid,$3::uuid],1)`,[tenant.id,primary,other]);
+      await db.exec('set role service_role');
+      assert.deepEqual(await roster(user),[
+        {technicianId:primary,name:'10',exclusive:true,preferred:false},
+        {technicianId:other,name:'37',exclusive:false,preferred:false}
+      ]);
+      const payload={lineUserId:user,termsId:terms,termsVersion:'v1',accepted:true,phone:'+886912345678',surname:'林',
+        salutation:'ms',birthday:'',preferredTechnicianIds:[other,primary,inactive,removed,denied,disabled,empty,foreign]};
+      const join=patch=>one(`select ${s}.accept_membership_terms_api($1) joined`,[JSON.stringify({...payload,...patch})]);
+      const member=()=>one(`select * from ${s}.members where line_user_id=$1`,[user]);
+      await assert.rejects(join({termsVersion:'obsolete'}),/TERMS_VERSION_STALE/);
+      await assert.rejects(join({preferredTechnicianIds:[other,other]}),/INVALID_PROFILE_FIELDS/);
+      assert.equal((await member()).membership_status,'pending');
+      await db.exec('reset role');
+      await db.query("update platform_private.member_join_technician_settings set visible_ids=array[$1::uuid] where tenant_id=$2",[primary,tenant.id]);
+      await db.exec('set role service_role');
+      assert.deepEqual((await roster(user)).map(t=>t.technicianId),[primary]);
+      if (tenant===a) {
+        const {saved}=await one(`select ${s}.member_commit_verified_phone($1,$2,null,$3::jsonb) saved`,[user,payload.phone,JSON.stringify(payload)]);
+        assert.equal(saved.phone_verified_e164,payload.phone);
+      } else assert.equal((await join({})).joined,true);
+      assert.equal((await join({preferredTechnicianIds:[]})).joined,false);
+      assert.deepEqual((await member()).preferred_technician_ids,[primary],'only still-visible preferences survive a stale signup');
+      assert.deepEqual((await member()).booking_allowed_technician_ids,allowed);
+      assert.deepEqual((await roster(user)).map(t=>[t.technicianId,t.preferred]),[[primary,true],[other,false]],'active profile edits ignore the join-only visibility');
+      await db.exec('reset role');
+      await db.query('update platform_private.member_join_technician_settings set enabled=false where tenant_id=$1',[tenant.id]);
+      assert.deepEqual((await member()).preferred_technician_ids,[primary]);
+      await db.exec('set role service_role');
+      const edit=async (ids,reason='調整常預約技師')=>one(`select ${s}.member_save_confirmed_profile($1,$2,$3,$4,false) saved`,
+        [user,(await member()).updated_at,JSON.stringify({preferredTechnicianIds:ids}),reason]);
+      assert.equal((await edit([primary],'')).saved.profile_confirmed_at,null);
+      await assert.rejects(edit([]),/MEMBER_PROFILE_COOLDOWN/);
+      await db.exec('reset role');
+      await db.query(`update ${s}.members set joined_at=now()-interval '15 days' where line_user_id=$1`,[user]);
+      await assert.rejects(edit([denied]),/INVALID_PROFILE_FIELDS/);
+      await assert.rejects(edit([other],'x'),/PROFILE_REASON_REQUIRED/);
+      const disablePrimary=()=>db.query(`update ${s}.booking_technicians set is_active=false where id=$1`,[primary]);
+      await assert.rejects(disablePrimary(),/BOOKING_PRIMARY_TECHNICIAN_DISABLED/);
+      await db.query(`update ${s}.booking_settings set primary_technician_ids='{}' where id=1`);
+      assert.ok((await roster(user)).every(t=>!t.exclusive));
+      await disablePrimary();
+      assert.deepEqual((await roster(user)).map(t=>t.technicianId),[other]);
+      assert.deepEqual((await edit([])).saved.preferred_technician_ids,[]);
+      assert.ok((await member()).profile_confirmed_at);
+      const audit=await one(`select detail from ${s}.audit_logs where action='MEMBER_PROFILE_UPDATED'`);
+      assert.deepEqual(audit.detail.profileFields,['preferredTechnicianIds']);
+      const grants=await one(`select has_function_privilege('anon',$1,'EXECUTE') anon,has_function_privilege('authenticated',$1,'EXECUTE') auth,has_function_privilege('service_role',$1,'EXECUTE') service`,[s+'.member_technician_choices(text,boolean)']);
+      assert.deepEqual(grants,{anon:false,auth:false,service:true});
+      // #493 may ship before or after this migration. The first tenant
+      // already exercised the absent-column path above.
+      await db.exec('alter table platform_private.tenants add column if not exists starts_at timestamptz');
+      await db.query(`update platform_private.tenants set starts_at=now()+interval '1 hour' where id=$1`,[tenant.id]);
+      assert.deepEqual(await roster(user),[]);
+      await assert.rejects(edit([]),/INVALID_PROFILE_FIELDS/);
+      await db.query(`update platform_private.tenants set starts_at=now()-interval '1 hour' where id=$1`,[tenant.id]);
+      assert.deepEqual((await roster(user)).map(t=>t.technicianId),[other]);
+      await db.query(`update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1`,[tenant.id]);
+      assert.deepEqual(await roster(user),[]);
+      await assert.rejects(edit([]),/INVALID_PROFILE_FIELDS/);
+    }
+  } finally { await db.close(); }
+});

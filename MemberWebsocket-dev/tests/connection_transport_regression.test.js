@@ -561,20 +561,25 @@ test('member cancellation records never turn legacy applications into completed 
   assert.equal(data.bookings[1].status,'confirmed');
 });
 
-test('#449 reward settings share in-flight reads and never resend an ambiguous save', async () => {
-  const h = harness('member');
-  const request = (action, payload) => h.system.request(config, 'admin', 'qa-admin', action, payload);
-  const a = request('admin.membership-rewards.get');
-  const b = request('admin.membership-rewards.get');
-  h.calls.forEach(succeed);
-  await Promise.all([a, b]);
-  assert.equal(h.calls.length, 1);
-  const save = request('admin.membership-rewards.save', { requestId: 'synthetic-request' });
-  h.calls[1].reject(new Error('Synthetic response lost'));
-  await assert.rejects(save, { code: 'API_RESPONSE_UNCERTAIN' });
-  assert.equal(h.calls.length, 2);
-  assert.equal(h.timers.size, 0);
-});
+for (const [action, label, ticket] of [
+  ['admin.membership-rewards', '會員獎勵', '#449'],
+  ['admin.member-join-technicians', '入會設定', 'AC518'],
+]) {
+  test(ticket + ' ' + label + ' settings share in-flight reads and never resend an ambiguous save', async () => {
+    const h = harness('member');
+    const request = (name, payload) => h.system.request(config, 'admin', 'qa-admin', name, payload);
+    const a = request(action + '.get');
+    const b = request(action + '.get');
+    h.calls.forEach(succeed);
+    await Promise.all([a, b]);
+    assert.equal(h.calls.length, 1);
+    const save = request(action + '.save', { requestId: 'synthetic-request' });
+    h.calls[1].reject(new Error('Synthetic response lost'));
+    await assert.rejects(save, { code: 'API_RESPONSE_UNCERTAIN' });
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.timers.size, 0);
+  });
+}
 
 test('AC489-03 a newly authorized usage view cannot join a prior page request; Member 360 still shares its own reads', async () => {
   const h = harness('member');

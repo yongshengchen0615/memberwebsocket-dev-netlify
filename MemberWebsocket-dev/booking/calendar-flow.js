@@ -468,7 +468,15 @@
           Array.isArray(workingIds) && workingIds.includes(tech.technicianId)).map(tech => tech.name)
       : state.technicianLeaveMonth === state.month
         ? (workNames || state.bookableTechniciansByDate).get(button.dataset.date) || [] : [];
-    const label = shown.join('、');
+    // Preferences affect the badge only. Explicit filters require the same
+    // working day, so auto-checking favorites would hide legal alternatives.
+    const selectable = state.technicianLeaveMonth === state.month
+      ? state.selectableTechniciansByDate?.[button.dataset.date] : null;
+    const favorites = !selectedNames.length && Array.isArray(selectable)
+      ? state.dateFilterRoster.filter(tech => tech.preferred === true && selectable.includes(tech.technicianId)
+          && (!state.dateFilterRequiredIds || state.dateFilterRequiredIds.includes(tech.technicianId)))
+      : [];
+    const label = favorites.length ? '常約 ' + favorites.map(tech => tech.name).join('、') : shown.join('、');
     let badge = button.querySelector('.booking-date-technician-available');
     if (!label) badge?.remove();
     else {
@@ -794,6 +802,7 @@
     const existing = [...choices.querySelectorAll('input')];
     const sameRoster = choices.dataset.activityGroups===String(grouped)&&existing.length === roster.length && existing.every((input,i) =>
       input.value === roster[i].technicianId && input.dataset.label === roster[i].name&&
+      input.dataset.preferred===String(roster[i].preferred===true)&&
       input.dataset.primary===String(isDesignated(input.value))&&input.dataset.displayOnly===String(Boolean(roster[i].displayOnly)));
     if (!sameRoster) {
       choices.dataset.activityGroups=String(grouped);
@@ -805,6 +814,7 @@
         input.value = tech.technicianId;
         input.dataset.label = tech.name;
         input.dataset.primary=String(isDesignated(input.value));
+        input.dataset.preferred=String(tech.preferred===true);
         input.dataset.displayOnly=String(Boolean(tech.displayOnly));
         input.addEventListener('change', () => {
           if(input.dataset.displayOnly==='true'){input.checked=false;return;}
@@ -814,7 +824,7 @@
           renderCalendar();
         });
         const name = document.createElement('span');
-        name.textContent = tech.name+(!grouped&&isDesignated(input.value)?'（活動專屬技師）':'')+(tech.displayOnly?'・目前未開放':'');
+        name.textContent = tech.name+(!grouped&&isDesignated(input.value)?'（活動專屬技師）':'')+(tech.displayOnly?'・目前未開放':tech.preferred===true?'・常約':'');
         label.append(input, name);
         return label;
       };

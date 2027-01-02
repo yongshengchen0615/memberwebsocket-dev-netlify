@@ -18,7 +18,7 @@ const change=(source,reward,expectedVersion=0,enabled=true)=>({
  requestId:uuid(),expectedVersion,setting:{source,enabled,...reward},
 });
 
-async function prepare(h){
+async function prepare(h,modules=active){
  const {db}=h;
  // Load the original control-plane checks. Avoid unrelated frontdesk and
  // notification migrations, with no mocks for authorization or tenant data.
@@ -34,8 +34,8 @@ async function prepare(h){
  await db.exec(sql('20261205164210_root_native_workbench_authority'));
  await db.exec(sql('20261205164220_root_native_workbench_handoff'));
  await h.qualify(owner);
- const a=(await h.review(await h.submit(owner,'reward-a','Reward A'),'approved',active)).tenant;
- const b=(await h.review(await h.submit(owner,'reward-b','Reward B'),'approved',active)).tenant;
+ const a=(await h.review(await h.submit(owner,'reward-a','Reward A'),'approved',modules)).tenant;
+ const b=(await h.review(await h.submit(owner,'reward-b','Reward B'),'approved',modules)).tenant;
  await h.call('platform_root_merchant_workbench_handoff',[root,a.slug,issued,new Date(Date.now()+600000).toISOString(),'admin','b'.repeat(64)]);
  await h.call('platform_root_merchant_workbench_exchange',[a.slug,'admin','b'.repeat(64),session]);
  return {a,b};
@@ -359,5 +359,93 @@ test('AC449 PG17 membership reward settings, no fulfillment or dispatch',async t
    }
    assert.deepEqual(await admin({},owner,7),outside);
   });
+ }finally{await db.close();}
+});
+
+
+test('AC518 merchant opt-in isolates shops, preserves hidden choices, checks live operation grants and workbench sessions',async()=>{
+ const h=await setup({database:await database()});
+ const {db}=h;
+ try{
+  const {a,b}=await prepare(h,features(['membership','booking']));
+  for (const name of ['20261104160600_member_verified_phone_binding','20261201180500_member_profile_14_day_confirmation','20261229173047_optional_member_birthday'])
+    await db.exec(sql(name));
+  await require('../fixtures/member-preference-migrations.cjs')(db,[a.runtime_schema,b.runtime_schema]);
+  await db.exec(sql('20270101161301_member_join_technician_settings'));
+  const rpc='platform_admin_member_join_technicians';
+  const admin=(input={},actor=owner,rev=null,shop=a.id,role='service_role')=>h.call(rpc,[shop,actor,issued,rev,input],role);
+  const native=(input={},slug=a.slug)=>h.call('platform_root_native_member_join_technicians',[slug,session,input]);
+  const save=(expectedVersion,visibleTechnicianIds)=>({expectedVersion,requestId:uuid(),setting:
+    visibleTechnicianIds?{enabled:true,visibleTechnicianIds}:{enabled:false}});
+  const staff=async(s,name)=>(await db.query(`insert into ${s}.booking_technicians(name) values($1) returning id`,[name])).rows[0].id;
+  const shown=data=>data.technicians.filter(row=>row.visible).map(row=>row.technicianId).sort();
+  const s=a.runtime_schema;
+  const t1=await staff(s,'10 號'),t2=await staff(s,'37 號'),hidden=await staff(s,'50 號'),foreign=await staff(b.runtime_schema,'乙店');
+  await db.query(`insert into ${s}.booking_service_types(name) values ('QA')`);
+  await db.query(`insert into ${s}.booking_services(title,created_by,service_type) values ('QA',$1,'QA')`,[owner]);
+  await db.query(`update ${s}.booking_settings set primary_technician_ids=array[$1::uuid] where id=1`,[hidden]);
+  const first=await admin();
+  assert.equal(first.enabled,false);
+  assert.equal(first.version,0);
+  assert.deepEqual(first,await native());
+  assert.equal(first.technicians.length,3);
+  assert.deepEqual(shown(first),[]);
+  assert.equal(first.technicians.find(t=>t.technicianId===hidden).exclusive,true);
+  assert.equal((await db.query('select count(*)::int n from platform_private.member_join_technician_settings')).rows[0].n,0);
+  for(const role of ['anon','authenticated'])await assert.rejects(admin({},owner,null,a.id,role),/permission denied/);
+  await assert.rejects(native({},b.slug),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(admin(save(0,[foreign])),/INVALID_JOIN_TECHNICIANS/);
+  await assert.rejects(admin(save(0,[t1,t1])),/INVALID_JOIN_TECHNICIANS/);
+  const terms=(await db.query(`insert into ${s}.membership_terms(version,title,body,status,required,effective_at,activated_at,created_by,updated_by)
+    values ('v1','QA','QA','active',true,now()-interval '1 day',now(),'QA','QA') returning id`)).rows[0].id;
+  const enroll=async(n,ids)=>{
+    const actor='U'+String(n).repeat(32);
+    await db.query(`insert into ${s}.members(line_user_id,member_code,status,membership_status)
+       values ($1,$2,'active','pending')`,[actor,'QA518-'+n]);
+    const before=(await db.query(`select * from ${s}.member_technician_choices($1,true)`,[actor])).rows;
+    const payload={lineUserId:actor,termsId:terms,termsVersion:'v1',accepted:true,phone:'+88691234567'+n,surname:'林',
+      salutation:'ms',birthday:'',preferredTechnicianIds:ids};
+    const enrolled=await db.query(`select ${s}.accept_membership_terms_api($1) as joined`,[JSON.stringify(payload)]);
+    assert.equal(enrolled.rows[0].joined,true);
+    const saved=async()=>(await db.query(`select preferred_technician_ids from ${s}.members where line_user_id=$1`,[actor])).rows[0].preferred_technician_ids;
+    return {actor,before,saved};
+  };
+  const choice=save(0,[t1,t2]);
+  assert.deepEqual(shown(await admin(choice)),[t1,t2].sort());
+  assert.equal((await admin(choice)).alreadyApplied,true);
+  await assert.rejects(native(save(0,[t2])),/PLATFORM_CONFLICT/);
+  const firstJoin=await enroll(4,[t1,t2,hidden,foreign]);
+  assert.deepEqual(firstJoin.before.map(t=>t.technicianId).sort(),[t1,t2].sort());
+  assert.deepEqual(await firstJoin.saved(),[t1,t2].sort());
+  const paused=await native(save(1));
+  assert.equal(paused.enabled,false);
+  assert.deepEqual(shown(paused),[t1,t2].sort());
+  const pausedJoin=await enroll(5,[t2]);
+  assert.deepEqual(pausedJoin.before,[]);
+  assert.deepEqual(await pausedJoin.saved(),[]);
+  assert.deepEqual(await firstJoin.saved(),[t1,t2].sort());
+  const editable=(await db.query(`select * from ${s}.member_technician_choices($1,false)`,[firstJoin.actor])).rows;
+  assert.ok(editable.some(t=>t.exclusive && t.technicianId===hidden),'hidden for joining only');
+  const t3=await staff(s,'新技師');
+  const resumed=await admin(save(2,shown(await admin())));
+  assert.equal(resumed.enabled,true);
+  assert.deepEqual(shown(resumed),[t1,t2].sort());
+  assert.equal(resumed.technicians.find(t=>t.technicianId===t3).visible,false);
+  assert.equal((await admin({},owner,null,b.id)).enabled,false);
+  await db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,role,state,feature_grants,action_grants)
+    values($1,$2,'operator_admin','active',$3,$4)`,[a.id,other,{membership:true,booking:true},['membership.manage']]);
+  await db.query(`insert into ${s}.admins(line_user_id,display_name,role,status) values($1,'Test','admin','active')`,[other]);
+  const clear=await admin(save(3,[]),other,1);
+  assert.deepEqual(shown(clear),[]);
+  const hiddenJoin=await enroll(6,[hidden]);
+  assert.deepEqual(hiddenJoin.before,[]);
+  assert.deepEqual(await hiddenJoin.saved(),[]);
+  assert.deepEqual(await firstJoin.saved(),[t1,t2].sort());
+  await db.query(`update platform_private.merchant_admin_grants set action_grants=$1 where tenant_id=$2`,[['membership.terms'],a.id]);
+  await assert.rejects(admin({},other,1),/OPERATOR_ACTION_FORBIDDEN/);
+  await assert.rejects(admin(save(4,[t1]),other,1),/OPERATOR_ACTION_FORBIDDEN/);
+  assert.equal((await native()).version,4);
+  assert.equal((await db.query("select count(*)::int n from platform_private.audit_events where action='MEMBER_JOIN_TECHNICIANS_SAVED'")).rows[0].n,4);
  }finally{await db.close();}
 });

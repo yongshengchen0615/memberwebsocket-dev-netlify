@@ -36,6 +36,9 @@ async function start(page, info, setup = () => {}) {
   await page.route(/https?:\/\/(?!127\.0\.0\.1)/, route => route.abort());
   await page.route(host.base + '/functions/v1/api', async route => {
     const { action, ...payload } = route.request().postDataJSON();
+    if (s.joinSettings && action.startsWith('admin.member-join-technicians.')) {
+      return route.fulfill(await s.joinSettings(action,payload));
+    }
     if (action === get || action === save) {
       s.rewards.push({ action, ...payload });
       const override = await s.onRequest?.(action, payload);
@@ -279,6 +282,9 @@ test('#449 malformed read stays closed until retry, service-only mobile view fit
     data.onRequest = () => response({ settings: [empty(join), empty(join)] });
   });
   await tab(page).click();
+  // Wait for the lazy editor's actual malformed response before removing
+  // the override. The form count is also zero while the script is loading.
+  await expect(page.locator('#memberRewardsPanel')).toContainText('無法讀取獎勵設定');
   await expect(page.locator('#memberRewardsPanel form')).toHaveCount(0);
   s.onRequest = null;
   await page.getByRole('button', { name: '重新載入', exact: true }).click();
@@ -373,4 +379,138 @@ test('#449 admin revision refreshes clean rows, retains drafts and defers hidden
   await expect(control(b, 'serviceMinutes')).toHaveValue('30');
   await expect(control(a, 'serviceMinutes')).toHaveValue('45');
   await expect(status(a)).toContainText('設定已變更');
+});
+
+function withJoinSettings(s) {
+  s.features.booking=true;
+  s.operatorCapabilities.membershipSettings={joinTechnicians:true};
+  s.joinCalls=[];
+  const data={enabled:false,version:0,alreadyApplied:false,technicians:['10 號','37 號','50 號'].map((name,index)=>({
+    name,technicianId:'10000000-0000-4000-8000-00000000000'+index,exclusive:index===0,visible:false,
+  }))};
+  s.joinSettings=async(action,payload)=>{
+    s.joinCalls.push({action,...payload});
+    if(action.endsWith('.save')){
+      if(data.version!==payload.expectedVersion)return reject(409,'PLATFORM_CONFLICT');
+      data.enabled=payload.setting.enabled;
+      if(data.enabled)for(const row of data.technicians)row.visible=payload.setting.visibleTechnicianIds.includes(row.technicianId);
+      data.version++;
+    }
+    return response(data);
+  };
+}
+for(const [width,mode,native] of [[320,'dark',false],[1280,'light',true],[320,'light',true],[1280,'dark',false]]) {
+  test('AC518 merchant opt-in and pause retain visible staff '+width+' '+mode, async({page},info)=>{
+    await page.setViewportSize({width,height:800});
+    const s=await start(page,info,withJoinSettings);
+    if(native)await apply(page,scope(s,{authorization:'platform-root'}));
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,mode);
+    await page.locator('#membersTab').click();
+    const tab=page.getByRole('tab',{name:/入會設定/}),panel=page.locator('#memberJoinSettingsPanel');
+    expect(s.joinCalls).toEqual([]);
+    await tab.click();
+    const master=panel.getByLabel('加入會員時，讓會員選擇常預約技師');
+    const rows=panel.locator('[data-join-technicians] label');
+    await expect(master).not.toBeChecked();
+    await expect(rows.first()).toBeHidden();
+    await master.check();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText('10 號');
+    await expect(rows.first()).toContainText('會員專屬技師');
+    await expect(rows.last()).not.toContainText('會員專屬技師');
+    await expect(rows.last()).toContainText('顯示於入會名單');
+    expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await rows.nth(0).locator('input').check();
+    await rows.nth(1).locator('input').check();
+    const submit=panel.getByRole('button',{name:'儲存入會設定'});
+    await submit.click();
+    await expect(panel.getByRole('status')).toContainText('已儲存');
+    expect(s.joinCalls.at(-1).setting.visibleTechnicianIds).toHaveLength(2);
+    await master.uncheck();
+    await submit.click();
+    await expect(panel.getByRole('status')).toContainText('已儲存');
+    expect(s.joinCalls.at(-1).setting).toEqual({enabled:false});
+    await page.locator('#memberDirectoryTab').click();
+    await tab.click();
+    await expect.poll(()=>s.joinCalls.at(-1).action).toBe('admin.member-join-technicians.get');
+    await master.check();
+    await expect(rows.nth(0).locator('input')).toBeChecked();
+    await expect(rows.nth(1).locator('input')).toBeChecked();
+    await expect(rows.nth(2).locator('input')).not.toBeChecked();
+    await rows.nth(0).locator('input').uncheck();
+    await rows.nth(1).locator('input').uncheck();
+    await submit.click();
+    await expect(panel.getByRole('status')).toContainText('已儲存');
+    expect(s.joinCalls.at(-1).setting).toEqual({enabled:true,visibleTechnicianIds:[]});
+  });
+}
+
+test('AC518 disabled grants, shop changes and revoked authority discard drafts and late replies',async({page},info)=>{
+  const s=await start(page,info,data=>{withJoinSettings(data);delete data.operatorCapabilities.membershipSettings.joinTechnicians;});
+  const tab=page.locator('#memberJoinSettingsTab'),panel=page.locator('#memberJoinSettingsPanel');
+  await expect(tab).toBeHidden();
+  await page.locator('#membersTab').click();
+  s.operatorCapabilities.membershipSettings.joinTechnicians=true;
+  await apply(page,scope(s,{features:{membership:true,booking:false}}));
+  await expect(tab).toBeHidden();
+  await apply(page,scope(s));
+  await tab.click();
+  await panel.getByLabel('加入會員時，讓會員選擇常預約技師').check();
+  await apply(page,scope(s,{business:{slug:'other-merchant',name:'乙店'}}));
+  await expect(tab).toBeHidden();
+  await expect(panel.locator('input')).toHaveCount(0);
+  let resume;
+  s.joinSettings=()=>new Promise(resolve=>{resume=resolve;});
+  await apply(page,scope(s));
+  await tab.click();
+  await expect.poll(()=>Boolean(resume)).toBe(true);
+  s.operatorCapabilities.membershipSettings.joinTechnicians=false;
+  await apply(page,scope(s));
+  resume(response({enabled:true,version:1,alreadyApplied:false,technicians:[]}));
+  await expect(tab).toBeHidden();
+  await expect(panel.locator('input')).toHaveCount(0);
+  s.operatorCapabilities.membershipSettings.joinTechnicians=true;
+  s.joinSettings=async()=>reject(403,'OPERATOR_ACTION_FORBIDDEN');
+  await apply(page,scope(s));
+  await tab.click();
+  await expect(tab).toBeHidden();
+  await expect(panel.locator('input')).toHaveCount(0);
+});
+
+
+test('AC518 failed or stale settings require an explicit re-read before saving again',async({page},info)=>{
+  const s=await start(page,info,withJoinSettings);
+  const panel=page.locator('#memberJoinSettingsPanel');
+  const unchanged=s.joinSettings;
+  s.joinSettings=async()=>reject(503,'PLATFORM_DATABASE_UNAVAILABLE');
+  await page.locator('#membersTab').click();
+  await page.locator('#memberJoinSettingsTab').click();
+  await expect(status(panel)).toContainText('無法讀取入會設定');
+  await expect(enabled(panel)).toBeDisabled();
+  await expect(submit(panel)).toBeDisabled();
+  s.joinSettings=async(...args)=>{
+    const data=await unchanged(...args);
+    const rows=data.json.data.technicians;
+    rows[1].name=rows[2].name='阿明';
+    return data;
+  };
+  const reload=panel.getByRole('button',{name:'重新載入'});
+  await reload.click();
+  await enabled(panel).check();
+  const rows=panel.locator('[data-join-technicians] label');
+  await expect(rows.nth(1)).toContainText('阿明 · 000001');
+  await expect(rows.nth(2)).toContainText('阿明 · 000002');
+  await expect(panel).not.toContainText('10000000-0000-4000');
+  await rows.nth(1).locator('input').check();
+  let writes=0;
+  s.joinSettings=async()=>{writes++;return reject(409,'PLATFORM_CONFLICT');};
+  await submit(panel).click();
+  await expect(status(panel)).toContainText('請重新載入');
+  await expect(submit(panel)).toBeDisabled();
+  expect(writes).toBe(1);
+  s.joinSettings=unchanged;
+  await reload.click();
+  await expect(enabled(panel)).toBeEnabled();
+  await expect(enabled(panel)).not.toBeChecked();
+  await expect(submit(panel)).toBeDisabled();
 });

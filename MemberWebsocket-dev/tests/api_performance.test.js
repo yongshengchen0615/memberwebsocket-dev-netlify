@@ -1221,3 +1221,31 @@ test('AC450 admin scope strips caller identity and separates payment, configurat
  db.rpc=async()=>({data:snapshot});
  await assert.rejects(confirm({...input,payment}),{code:'API_RESPONSE_UNCERTAIN'});
 });
+
+test('AC518: shop administrator cannot submit an actor, an extra grant or an invalid preference list',async()=>{
+ const {PlatformError}=require('../supabase/functions/_shared/platform-policy.mjs');
+ const policy=require('../supabase/functions/_shared/member-join-settings.mjs');
+ const h=api({features:{membership:true,booking:true}});Object.assign(h,policy,{PlatformError});
+ const id=crypto.randomUUID(),input={requestId:crypto.randomUUID(),expectedVersion:0,setting:{enabled:true,visibleTechnicianIds:[id]}};
+ const result={enabled:true,version:1,alreadyApplied:false,technicians:[{technicianId:id,name:'10 號',visible:true,exclusive:true}]};
+ const db=database(),calls=[];
+ let response={data:result};
+ db.rpc=async(name,args)=>{calls.push([name,args]);return response;};
+ const read='admin.member-join-technicians.get',save='admin.member-join-technicians.save';
+ await assert.rejects(h.handleAction(db,{lineUserId:'other'},read,{}),{status:403});
+ for(const setting of [{enabled:'false'},{enabled:true,visibleTechnicianIds:[id,id]},{enabled:false,visibleTechnicianIds:[]},
+     {enabled:true,visibleTechnicianIds:[],membership:true},{enabled:true,visibleTechnicianIds:['bad']}]){
+  await assert.rejects(h.handleAction(db,identity,save,{...input,setting}),{status:400});
+ }
+ assert.equal(calls.length,0);
+ assert.deepEqual(await h.handleAction(db,identity,read,{}),result);
+ assert.deepEqual(await h.handleAction(db,identity,save,{...input,actor:'other',p_tenant_id:'other'}),result);
+ await h.emitRealtime({from:()=>assert.fail('published by SQL')},save);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{},input].map(p_input=>[
+   'platform_admin_member_join_technicians',{p_actor:identity.lineUserId,p_input}
+ ]));
+ response={error:{message:'PLATFORM_CONFLICT'}};
+ await assert.rejects(h.handleAction(db,identity,save,input),{status:409,code:'PLATFORM_CONFLICT'});
+ response={data:{...result,technicians:[]}};
+ await assert.rejects(h.handleAction(db,identity,save,input),{status:503,code:'API_RESPONSE_UNCERTAIN'});
+});

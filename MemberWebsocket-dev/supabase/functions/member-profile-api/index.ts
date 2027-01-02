@@ -197,6 +197,52 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     },
   };
 }
+function preferencesAvailable(): boolean {
+  const tenant = businessContext();
+  return !tenant || (tenant.features?.booking === true && tenant.features?.membership === true);
+}
+
+// Only setup and the existing profile editor need names. Missing roster
+// support during a staged release must not block consent or erase a draft.
+async function preferenceChoices(s: SupabaseClient, member: any, view: unknown) {
+  if (member.status !== "active" ||
+      !(view === "first-screen" && !memberProfileComplete(member) ||
+        view === "profile-edit" && member.membership_status === "active")) return undefined;
+  if (!preferencesAvailable()) return undefined;
+  try {
+    const { data, error } = await s.rpc("member_technician_choices", { p_actor: member.line_user_id, p_joining: view === "first-screen" });
+    return !error && Array.isArray(data) ? data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Return a notice only. A hidden, inactive or foreign ID never leaves the
+// service, and a stale selection cannot require resubmitting enrollment.
+async function joinedProfile(s: SupabaseClient, member: any, requested: unknown) {
+  const saved = new Set(member.preferred_technician_ids || []);
+  const adjusted = Array.isArray(requested) && requested.some(id => !saved.has(String(id).toLowerCase()));
+  return { profile: await profileFor(s, member), ...(adjusted ? { joinTechniciansAdjusted: true } : {}) };
+}
+
+function preferenceInput(body: Json, joining: boolean): string[] | undefined {
+  if (!Object.hasOwn(body, "preferredTechnicianIds")) return undefined;
+  if (!preferencesAvailable()) {
+    if (joining) return undefined;
+    throw new ApiError(403, "BOOKING_DISABLED", "目前無法修改常預約技師。");
+  }
+  const ids = body.preferredTechnicianIds;
+  if (!Array.isArray(ids) || ids.length > 500 || ids.some(id =>
+      typeof id !== "string" || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))) {
+    throw new ApiError(400, "INVALID_PROFILE_FIELDS", "請重新選擇常預約技師。");
+  }
+  const normalized = ids.map(id => id.toLowerCase()).sort();
+  if (new Set(normalized).size !== ids.length) {
+    throw new ApiError(400, "INVALID_PROFILE_FIELDS", "請勿重複選擇同一位技師。");
+  }
+  return normalized;
+}
+
 async function termsForMember(supabase: SupabaseClient, member: any, includeContent = true): Promise<{ terms: any; consentRequired: boolean }> {
   const scopes = member?.is_test_account === true ? ["e2e", "production"] : ["production"];
   let terms: any = null;
@@ -657,9 +703,10 @@ serveBusiness('member-profile-api',async (request: Request) => {
       // not the title, summary or potentially large terms body. Both reads
       // still use the same verified member and run concurrently.
       const compactCandidate=body.view === "first-screen" && member.status === "active" && memberProfileComplete(member);
-      const [profile, initialConsent] = await Promise.all([
+      const [profile, initialConsent, technicianChoices] = await Promise.all([
         profileFor(supabase, member),
         termsForMember(supabase, member, !compactCandidate),
+        preferenceChoices(supabase, member, body.view),
       ]);
       // A required consent or any unexpected non-compact profile must get a
       // fresh full terms/consent snapshot; never show a metadata-only contract
@@ -670,6 +717,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
       const base = { profile, phoneVerificationRequired: requirePhoneOtp(), consentRequired: consent.consentRequired };
       const result = response(origin, { ok: true, status: 200, data: firstScreen ? base : {
         ...base, terms: consent.terms,
+        technicianChoices: member.membership_status !== "active" || !consent.consentRequired ? technicianChoices : undefined,
         memberOa: memberOaGuidance({ tenant: businessContext(), expectedChannelId: env("LINE_MEMBER_CHANNEL_ID") || "2010787602",
           member, verifiedBindingsJson: env("MEMBER_OA_VERIFIED_LINKS_JSON") }),
       } });
@@ -706,7 +754,9 @@ serveBusiness('member-profile-api',async (request: Request) => {
     const hasPhone = Object.prototype.hasOwnProperty.call(body, "phone");
     const hasSurname = Object.prototype.hasOwnProperty.call(body, "surname");
     const hasSalutation = Object.prototype.hasOwnProperty.call(body, "salutation");
-    if (!hasBirthday && !hasPhone && !hasSurname && !hasSalutation) {
+    const preferences = preferenceInput(body, member.membership_status !== "active");
+    const preferenceFields = preferences ? { preferredTechnicianIds: preferences } : {};
+    if (!hasBirthday && !hasPhone && !hasSurname && !hasSalutation && !preferences) {
       throw new ApiError(400, "PROFILE_FIELDS_REQUIRED", "請提供要修改的會員資料。");
     }
 
@@ -753,7 +803,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
           p_join_payload: {
             lineUserId: identity.lineUserId, termsId: body.termsId,
             termsVersion: body.termsVersion, accepted: true,
-            birthday, phone, surname, salutation,
+            birthday, phone, surname, salutation, ...preferenceFields,
           },
         });
         if (committed.error) {
@@ -762,7 +812,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
           }
           await throwTermsOperationError(supabase, member, committed.error);
         }
-        return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, committed.data) } });
+        return response(origin, { ok: true, status: 200, data: await joinedProfile(supabase, committed.data, body.preferredTechnicianIds) });
       }
       // Temporary rollback to the pre-OA enforcement join flow (2026-10-22).
       // LINE ID token, current terms consent and the atomic membership RPC remain mandatory.
@@ -776,19 +826,21 @@ serveBusiness('member-profile-api',async (request: Request) => {
           phone,
           surname,
           salutation,
+          ...preferenceFields,
         }
       });
       if (joined.error) await throwTermsOperationError(supabase, member, joined.error);
       const refreshed = await supabase.from("members").select("*").eq("id", member.id).single();
       if (refreshed.error) throw new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法讀取。");
-      return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, refreshed.data) } });
+      return response(origin, { ok: true, status: 200, data: await joinedProfile(supabase, refreshed.data, body.preferredTechnicianIds) });
     }
-    // Active profile modifications are one confirmation: all four fields share
+    // Active profile modifications are one confirmation: all fields share
     // one cooldown, one reason and one DB transaction. Validate eligibility
     // before consuming an SMS code; recheck under the database row lock.
     const sameBirthday = birthday === currentBirthday
       || (birthday.length === 5 && birthday === currentBirthday.slice(-5));
-    const changed = (hasBirthday && !sameBirthday)
+    const changed = (preferences !== undefined && JSON.stringify(preferences) !== JSON.stringify(member.preferred_technician_ids ?? []))
+      || (hasBirthday && !sameBirthday)
       || (hasPhone && phoneChanged)
       || (hasSurname && surname !== asText(member.surname, 40))
       || (hasSalutation && salutation !== asText(member.salutation, 10).toLowerCase());
@@ -801,12 +853,22 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (member.status !== "active" || member.is_test_account === true) {
         throw new ApiError(403, "PHONE_VERIFY_NOT_ALLOWED", "此會員目前無法修改電話。");
       }
+      // A stale draft must not consume a code just to fail a known roster
+      // check. The locked profile transaction still rechecks after verification.
+      if (preferences !== undefined) {
+        const choices = await preferenceChoices(supabase, member, "profile-edit");
+        if (!choices) throw new ApiError(503, "TECHNICIAN_CHOICES_UNAVAILABLE", "暫時無法確認常預約技師，請稍後再試。");
+        const permitted = new Set(choices.map((row: Json) => row?.technicianId).filter(Boolean));
+        if (!permitted.size || preferences.some(id => !permitted.has(id))) {
+          throw new ApiError(400, "INVALID_PROFILE_FIELDS", "可選技師已變更，請重新開啟會員資料並選擇。");
+        }
+      }
       await verifyPhoneOtp(phone, asText(body.otpCode, 20));
     }
     const updated = await supabase.rpc("member_save_confirmed_profile", {
       p_actor: identity.lineUserId,
       p_expected_updated_at: member.updated_at,
-      p_fields: Object.fromEntries(profileFields.map(field => [field, patch[field]])),
+      p_fields: { ...Object.fromEntries(profileFields.map(field => [field, patch[field]])), ...preferenceFields },
       p_reason: reason,
       p_phone_verified: phoneChanged && requirePhoneOtp(),
     });

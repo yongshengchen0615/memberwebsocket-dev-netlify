@@ -249,6 +249,35 @@ html[data-theme="dark"] .member-workspace-tab[aria-selected="true"] {
 .member-reward-actions { justify-content: flex-end; }
 #memberRewardsPanel .member-reward-actions button { min-height: 44px; }
 
+@media (min-width: 761px) {
+  .member-workspace-nav:has(#memberJoinSettingsTab:not([hidden])) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .member-workspace-nav:has(#memberJoinSettingsTab:not([hidden])):has(#memberRewardsTab:not([hidden])) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+#memberJoinSettingsTab[hidden], #memberJoinSettingsPanel [hidden] { display: none; }
+#memberJoinSettingsPanel :is(h3, h4) { margin: 0; color: var(--theme-text, var(--ink)); }
+#memberJoinSettingsPanel p { margin: 6px 0 15px; color: var(--theme-text-muted, var(--muted)); line-height: 1.6; }
+.member-join-form { max-width: 840px; }
+.member-join-form fieldset {
+  min-width: 0; border: 1px solid var(--line); border-radius: 14px; padding: clamp(12px, 3vw, 22px); margin: 0;
+}
+.member-join-form legend { padding: 0 6px; font-weight: 800; }
+.member-join-form label {
+  display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px;
+  overflow-wrap: anywhere; cursor: pointer; font-weight: 650; color: var(--theme-text, var(--ink));
+}
+.member-join-form input[type="checkbox"] {
+  flex: 0 0 20px; width: 20px; min-height: 20px; height: 20px; margin: 0; padding: 0; cursor: pointer; appearance: auto;
+}
+.member-join-form [data-join-technicians] label {
+  flex-wrap: wrap; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line);
+}
+.member-join-form [data-join-technicians] label > span:last-child { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
+.member-join-form label:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.member-join-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.member-join-actions .button { min-height: 44px; }
+
 .member-usage-selection,.member-usage-more {
   display:flex; flex-wrap:wrap; align-items:center; gap:12px;
 }

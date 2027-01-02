@@ -1,3 +1,4 @@
+import { memberJoinSettingsInput, memberJoinSettingsResult } from '../_shared/member-join-settings.mjs';
 import { membershipRewardInput, membershipRewardResult } from '../_shared/membership-reward-settings.mjs';
 import { usableDatesEnabled, offerDateWritesEnabled, validOfferDates, adminOfferDates, calendarOfferPeriods, calendarTicketCode, calendarOfferSource, calendarOfferTickets, applyCalendarDisplayRules } from '../_shared/offer-usable-dates.mjs';
 import { isMemberBirthdayInput, memberBirthdayValue } from '../_shared/member-birthday.ts';
@@ -82,6 +83,7 @@ const WRITE_ACTIONS = new Set([
   "admin.member-grants.add",
   "admin.service-grants.add",
   "admin.platinum.save", "admin.platinum.confirm", "user.pointcard.platinum.exchange",
+  "admin.member-join-technicians.save",
   "admin.membership-rewards.save",
   "admin.grant-message-presets.save",
   "user.pointcard.ticket.redeem",
@@ -1831,7 +1833,7 @@ async function summaryStats(supabase: SupabaseClient): Promise<Json> {
 async function emitRealtime(supabase: SupabaseClient, action: string): Promise<void> {
   // These RPCs already publish their own scope changes in the transaction.
   if (action === 'user.pointcard.platinum.exchange' || action === 'admin.platinum.save' || action === 'admin.platinum.confirm') return;
-  if (!WRITE_ACTIONS.has(action) || action === "admin.membership-rewards.save") return;
+  if (!WRITE_ACTIONS.has(action) || action === "admin.membership-rewards.save" || action === "admin.member-join-technicians.save") return;
   const presence = presenceActionInfo(action);
   if (presence) {
     if (presence.event === "heartbeat") return;
@@ -3020,6 +3022,18 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
           ||(!data.alreadyApplied&&data.enabled!==(body.setting as Json)?.enabled))))
       throw platinumFailure({});
     return data;
+  }
+  if(action==='admin.member-join-technicians.get'||action==='admin.member-join-technicians.save'){
+    try {
+      const p_input=memberJoinSettingsInput({...body,action},businessContext()?.features);
+      const result=await supabase.rpc('platform_admin_member_join_technicians',{p_actor:identity.lineUserId,p_input});
+      const settings=memberJoinSettingsResult(result,p_input);
+      if(!settings)throw mapDatabaseError(result.error);
+      return settings;
+    }catch(error){
+      if(error instanceof PlatformError)throw new ApiError(error.status,error.code,error.message);
+      throw error;
+    }
   }
   if(action==='admin.membership-rewards.get'||action==='admin.membership-rewards.save'){
     try{
