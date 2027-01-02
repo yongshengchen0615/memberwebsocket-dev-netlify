@@ -23,13 +23,13 @@ async function harness({overrides={},granted=true,active=false,kind='created',re
  const calls=[],posts=[],logs=[],config={...env,...overrides};
  const fetchImpl=async(url,init)=>{
   const host='https://api.mobilerun.ai/v1';
-  if(url===host+'/devices/'+deviceId&&init.method==='GET')return Response.json({id:deviceId,platform:'android',state:'ready',activeTaskId:null});
+  if(url===host+'/devices/'+config.LINE_FORWARD_DEVICE_ID&&init.method==='GET')return Response.json({id:config.LINE_FORWARD_DEVICE_ID,platform:'android',state:'ready',activeTaskId:null});
   if(url===host+'/tasks'&&init.method==='POST'){
    posts.push(JSON.parse(init.body));
    if(lost)throw Error('lost response');
    return Response.json({id:'mock-1'});
   }
-  if(url===host+'/tasks/mock-1'&&init.method==='GET')return Response.json({task:{id:'mock-1',deviceId,ownerId,source:'api',
+  if(url===host+'/tasks/mock-1'&&init.method==='GET')return Response.json({task:{id:'mock-1',deviceId:config.LINE_FORWARD_DEVICE_ID,ownerId,source:'api',
    status:'completed',terminal:true,creditsUsed:0.25,output:{outcome:'sent_observed',chat:destination,reference},...receipt}});
   throw Error('unexpected request');
  };
@@ -93,4 +93,52 @@ test('T528 credits are measured separately and a conflicting owner cannot confir
   assert.equal(metrics.taskCredits,0.25);
   assert.doesNotMatch(h.logs.join(''),/合成|0000000000|mock-1/);
  }
+});
+
+test('T528 production handover is opt-in, Phone 1 only, with no fallback',async()=>{
+ const {MOBILERUN_TEST_DEVICE_ID:phone1}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+ const transfer={LINE_FORWARD_DEVICE_HANDOVER:'phone-1',LINE_FORWARD_DEVICE_ID:phone1};
+ for(const kind of ['created','cancelled']){
+  const h=await harness({kind,overrides:transfer});
+  assert.equal((await h.run()).status,204);
+  assert.deepEqual(h.posts.map(post=>post.deviceId),[phone1]);
+  assert.equal(h.calls.at(-1)[0],'release');
+ }
+ for(const patch of [
+   {SUPABASE_URL:'https://bmwhojszsnxliekkhrka.supabase.co'},
+   {LINE_FORWARD_ENABLED:'false'}, {LINE_FORWARD_DEVICE_HANDOVER:undefined},
+   {LINE_FORWARD_DEVICE_HANDOVER:'phone-2'}, {LINE_FORWARD_DEVICE_HANDOVER:''},
+   {LINE_FORWARD_DEVICE_ID:'5866182a-5645-41e3-b7c8-2f00391cfc25'},
+   {LINE_FORWARD_DEVICE_ID:deviceId}, {LINE_FORWARD_DEVICE_ID:undefined},
+   {LINE_FORWARD_DEVICE_ID:deviceId,LINE_FORWARD_DEVICE_HANDOVER:'typo'},
+   {LINE_FORWARD_WORKER_SECRET:''},{LINE_FORWARD_OWNER_ID:''},
+   {LINE_FORWARD_WEBHOOK_SECRET:env.LINE_FORWARD_WORKER_SECRET},
+ ]){
+  const h=await harness({overrides:{...transfer,...patch}});
+  assert.equal((await h.run()).status,404);
+  assert.equal(h.calls.length+h.posts.length,0);
+ }
+ const h=await harness({overrides:transfer,granted:false});
+ assert.equal((await h.run()).status,204);
+ assert.equal(h.posts.length,0);
+ assert.deepEqual(h.calls.at(-2),['record_outcome','cancelled','route_revoked']);
+});
+
+test('T528 transferred phone checks its own binding again at the provider boundary',async()=>{
+ const {mobilerunPhone}=await import('../supabase/functions/line-booking-forwarder/device.mjs');
+ const {MOBILERUN_TEST_DEVICE_ID:phone1}=await import('../supabase/functions/_shared/mobilerun-route-input.mjs');
+ const opts={sourceOwnerId:ownerId,key:env.LINE_FORWARD_PROVIDER_KEY,authorizeDestination:async()=>true};
+ assert.throws(()=>mobilerunPhone({...opts,deviceId:phone1}));
+ assert.throws(()=>mobilerunPhone({...opts,deviceId,handover:'phone-1'}));
+ assert.throws(()=>mobilerunPhone({...opts,deviceId:phone1,handover:'phone-2'}));
+ const overrides={LINE_FORWARD_DEVICE_HANDOVER:'phone-1',LINE_FORWARD_DEVICE_ID:phone1};
+ const ok=await harness({overrides,active:true});
+ assert.equal((await ok.run()).status,204);
+ assert.ok(ok.calls.some(c=>c[0]==='record_outcome'&&c[1]==='sent'));
+ const h=await harness({overrides,active:true,receipt:{deviceId}});
+ // A mismatched hardware receipt stops the worker and releases its lease.
+ assert.equal((await h.run()).status,503);
+ assert.equal(h.calls.at(-1)[0],'release');
+ assert.equal(h.posts.length,0);
+ assert.ok(!h.calls.some(c=>c[0]==='record_outcome'&&c[1]==='sent'));
 });

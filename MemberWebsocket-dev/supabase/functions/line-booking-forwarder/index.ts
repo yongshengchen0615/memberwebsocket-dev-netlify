@@ -19,7 +19,7 @@ Deno.serve(async request => {
   const config=productionForwarding((name:string)=>Deno.env.get(name));
   const key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if(!config||!key)return respond(404);
-  const {url,deviceId,ownerId,providerKey,workerSecret,webhookSecret}=config;
+  const {url,deviceId,handover,ownerId,providerKey,workerSecret,webhookSecret}=config;
   if (request.method !== 'POST') return respond(405);
   const workerHeader = request.headers.get('x-relay-worker');
   if(request.headers.has('x-relay-native-proof')||request.headers.has('x-oa-trial-permit'))return respond(404);
@@ -113,7 +113,7 @@ Deno.serve(async request => {
     };
     // Phone 1 only. Keep exact receipt validation for in-flight relay tasks;
     // neither old database hints nor environment flags can start a reader.
-    const phone=mobilerunPhone({key:providerKey,deviceId,
+    const phone=mobilerunPhone({key:providerKey,deviceId,handover,
       sourceOwnerId:ownerId,
       authorizeDestination: async entry=>await authorizeDispatch(entry)===true,
       onObservation: ({stage,elapsedMs,outcome})=>console.info(JSON.stringify({event:'mobilerun_relay_api_timing',stage,elapsedMs,outcome}))});

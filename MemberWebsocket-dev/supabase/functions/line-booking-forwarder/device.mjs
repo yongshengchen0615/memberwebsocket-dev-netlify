@@ -36,10 +36,10 @@ function terminalMetrics(task) {
 }
 
 
-/** @param {{key:string,deviceId:string,sourceOwnerId:string,fetchImpl?:typeof fetch,
+/** @param {{key:string,deviceId:string,handover?:string,sourceOwnerId:string,fetchImpl?:typeof fetch,
  * authorizeDestination:(entry:any)=>Promise<boolean>,onObservation?:(data:any)=>void}} options */
-export function mobilerunPhone({key,deviceId,sourceOwnerId,authorizeDestination,fetchImpl=fetch,onObservation}){
-  if(!allowedProductionDevice(deviceId)||!key||!sourceOwnerId||typeof authorizeDestination!=='function')
+export function mobilerunPhone({key,deviceId,handover,sourceOwnerId,authorizeDestination,fetchImpl=fetch,onObservation}){
+  if(!allowedProductionDevice(deviceId,handover)||!key||!sourceOwnerId||typeof authorizeDestination!=='function')
     throw Error('RELAY_PROVIDER_NOT_CONFIGURED');
   const now=()=>performance.now();
   async function call(path,method='GET',payload=undefined,timeoutMs=providerPostTimeoutMs){
