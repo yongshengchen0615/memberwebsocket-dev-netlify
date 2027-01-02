@@ -1,4 +1,6 @@
 import bookingApi from "../booking-api/index.ts";
+import memberApi from "../api/index.ts";
+import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 // Synthetic LINE verification plus local responses at the PostgREST boundary.
 // Exercise the actual booking API, trusted admin context and group slot reader.
@@ -6,6 +8,7 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
   const actor = "U" + "a".repeat(32);
   const tenantId = "10000000-0000-4000-8000-000000000001";
   const memberId = "20000000-0000-4000-8000-000000000002";
+  const lineUserId = "U" + "b".repeat(32);
   const technicianId = "30000000-0000-4000-8000-000000000003";
   const serviceId = "40000000-0000-4000-8000-000000000004";
   const bookingId = "50000000-0000-4000-8000-000000000005";
@@ -19,7 +22,8 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
   const requestId = "PROXY-" + crypto.randomUUID();
   const expectedPrices = [{serviceId,priceVersion:crypto.randomUUID(),priceAmount:100}];
   const paths:string[] = [], violations:string[] = [], commands:string[] = [];
-  let writes = 0, dispatches = 0;
+  let writes = 0, dispatches = 0, recordsOnly = false, lookups = 0;
+  let operatorGrants: string[] | null = null;
   const oldEnv = Deno.env.get, oldFetch = globalThis.fetch;
   const check = (ok:unknown, message:string) => { if (!ok) throw new Error(message); };
   const oldUrl = "https://runtime-fixture.supabase.co";
@@ -40,12 +44,21 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
       return Response.json({sub:actor,aud:form.get("client_id"),iss:"https://access.line.me",
         iat:Math.floor(Date.now()/1000)-5,exp:Math.floor(Date.now()/1000)+300});
     }
-    if (route==="platform_operator_authorization") return Response.json(null);
+    if (route==="platform_operator_authorization") return Response.json(operatorGrants && {
+      membership:true,booking:true,_grantVersion:4,_actionGrants:operatorGrants,
+    });
     if (route==="platform_business_context_v2") return Response.json({
       id:tenantId,slug:business,name:"Shop",status:"active",runtime_schema:schema,
-      owner_line_user_id:actor,owner_qualification_status:"approved",admin_access_revoked_before:null,
+      owner_line_user_id:operatorGrants?"U"+"d".repeat(32):actor,owner_qualification_status:"approved",admin_access_revoked_before:null,
+      owner_admin_permissions:recordsOnly?{version:3,featureGrants:{membership:true,booking:true},
+        actionGrants:["membership.records-scoped","membership.records"]}:null,
       features:{membership:true,booking:true},line_config:{},credentials_configured:false,
     });
+    if(route==="members"&&url.searchParams.get("line_user_id")==="eq."+lineUserId){
+      lookups++;
+      if (headers.get("accept-profile")!==schema) violations.push("wrong 360 merchant");
+      return Response.json([{id:memberId,line_user_id:lineUserId,member_code:"AB00025",display_name:"陳小姐",is_test_account:false}]);
+    }
     if(["members","member_removal_jobs","test_mode_settings"].includes(route))return Response.json([]);
     if(route==="consume_api_rate_limit") return Response.json(true);
     if(route==="admins") return Response.json([{line_user_id:actor,role:"admin",status:"active"}]);
@@ -92,7 +105,8 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
       {id:serviceId,is_active:true,duration_minutes:30,price_amount:100},
       {id:"00000000-0000-4000-8000-000000000010",is_active:true,duration_minutes:10,price_amount:0},
     ]);
-    if(["bookings","calendar_items","booking_participant_reservations"].includes(route))return Response.json([]);
+    if(["bookings","calendar_items","booking_participant_reservations","booking_completion_settlements",
+      "point_entries","point_tickets","event_ticket_claims","automation_test_cases","audit_logs"].includes(route))return Response.json([]);
     violations.push("unexpected path "+route);
     throw Error("unexpected route");
   }) as typeof fetch;
@@ -103,6 +117,41 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
     return await response.json();
   };
   try {
+    // AC429 round 2. Both workspaces already read the same single member
+    // in 360. Their identifier must be usable without loading a directory.
+    const records = async () => (await memberApi.fetch(new Request(oldUrl+"/functions/v1/api",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"admin.member-records.list",
+        business,clientType:"admin",idToken:token,lineUserId})}))).json();
+    const selected=(await records()).data?.member;
+    check(selected?.memberId===memberId&&selected.lineUserId===lineUserId&&selected.memberCode==="AB00025",
+      "360 member identity missing or wrong: "+paths.join(","));
+    const nativeDb=createClient(oldUrl,"fixture",{auth:{persistSession:false,autoRefreshToken:false}}).schema(schema);
+    const read=memberApi.readNativeAdminMemberWorkspace;
+    const native=await read(nativeDb as unknown as Parameters<typeof read>[0],"admin.member-records.list",
+      {lineUserId},{membership:true,booking:true});
+    const row=("member" in native?native.member:null) as Record<string,unknown>|null;
+    check(row?.memberId===memberId&&row.memberCode===selected.memberCode,"native 360 identity mismatch");
+    check(lookups===2&&commands.length===0,"360 must not load an additional directory");
+    recordsOnly=true;
+    const restricted=await records();
+    check(restricted.ok&&restricted.data.member.memberCode===selected.memberCode&&!("memberId" in restricted.data.member),
+      "records-only access must retain the display identity without a booking identifier");
+    for (const [operation,data] of [["members",{memberId}],["slots",proposal],["create",{...proposal,startTime:"10:00",requestId}]] as const){
+      const response=await send(operation,data);
+      check(response.error?.code==="OPERATOR_ACTION_FORBIDDEN","records-only actor reached "+operation);
+    }
+    check(commands.length===0,"records-only actor reached a booking RPC");
+    recordsOnly=false;
+    operatorGrants=["booking.edit","membership.records-scoped"];
+    check((await records()).error?.code==="OPERATOR_ACTION_FORBIDDEN","booking permission alone exposed 360");
+    check((await send("members",{memberId})).error?.code==="OPERATOR_ACTION_FORBIDDEN"&&commands.length===0,
+      "operator missing 360 access reached a booking RPC");
+    operatorGrants.push("membership.records");
+    check((await records()).data?.member.memberId===memberId,"authorized operator could not open 360");
+    const exact=await send("members",{memberId:selected.memberId});
+    check(exact.data?.members.length===1&&exact.data.members[0].memberId===memberId&&
+      exact.data.members[0].memberCode===selected.memberCode&&commands.join(",")==="members","360 exact lookup failed");
+    operatorGrants=null;
     const found = await send("members",{query:"Synthetic"});
     check(found.data?.members[0].memberId===memberId,JSON.stringify({found,paths}));
     const page = await send("members",{page:true,after:"AB00020"});
@@ -118,7 +167,7 @@ Deno.test("AC429 verify proxy actor, member-only slot selection, current prices 
       && quote.data.storeServiceMinutes===10&&quote.data.totalDurationMinutes===40,JSON.stringify({quote,paths}));
     const created = await send("create",{...proposal,startTime:"10:00",requestId,expectedPrices});
     check(created.data?.bookingId===bookingId&&created.data.status==="pending",JSON.stringify({created,paths}));
-    check(commands.join(",")==="members,members,members,profile,profile,inspect,create"&&writes===1&&dispatches===1,JSON.stringify({commands,writes,dispatches}));
+    check(commands.join(",")==="members,members,members,members,profile,profile,inspect,create"&&writes===1&&dispatches===1,JSON.stringify({commands,writes,dispatches}));
     check(!violations.length,violations.join(","));
   } finally {
     Deno.env.get = oldEnv;

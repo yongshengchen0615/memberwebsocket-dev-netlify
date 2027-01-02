@@ -83,3 +83,11 @@ test('member 360 renders contact values as text and does not change activity met
   assert.match(app, /\['累積服務時間',/);
   assert.match(app, /if\(mayChangeStatus\)actions\.append\(statusAction\);\s*if\(canOpenMemberGrant\(\)\)actions\.append\(grantAction\);\s*if\(mayRemove\)actions\.append\(removeAction\)/);
 });
+
+test('AC429-R2 only member 360 starts a proxy booking and the guest path has no directory picker',()=>{
+  const booking=fs.readFileSync(path.join(root,'admin','booking-panel-core.js'),'utf8');
+  assert.ok(app.includes('memberRecordsBook'),'member profile opens the existing booking form');
+  assert.ok(booking.includes("admin.booking.proxy.members"),'one verified profile read');
+  assert.ok(!/data-booking-identity|data-reselect-member|data-member-picker|data-guest-select|data-proxy-select/.test(booking));
+  assert.ok(booking.includes('data-phone-surname')&&booking.includes('確認登記'));
+});

@@ -326,6 +326,16 @@
     });
     window.addEventListener('member-admin-ready',showMemberUsage);
     window.addEventListener('member-admin-session-cleared',resetMemberUsage);
+    window.addEventListener('member-admin-session-cleared',closeMemberRecordsModal);
+    els.memberRecordsModal.addEventListener('business-access-revoked',()=>{
+      closeMemberRecordsModal();
+      els.memberRecordsIdentity.textContent='';
+      els.memberRecordsOverview.replaceChildren();
+      hideMessage(els.memberRecordsModalMessage);
+    });
+    window.addEventListener('member-admin:proxy-booking-ready',()=>{
+      if(state.memberRecords.bookingProfile && !els.memberRecordsModal.classList.contains('hidden'))renderMemberRecordsOverview();
+    });
     window.addEventListener('business:features-changed',syncUsageAccess);
     window.addEventListener('member-admin:features-updated', () => {
       syncUsageAccess();
@@ -1606,6 +1616,7 @@
     if (!showModal) return startMemberUsage(member);
     // The profile may be opened and dismissed without changing the history filter.
     closeDirectEventAward();
+    clearMemberBooking();
     state.memberRecords.lineUserId = String(member.lineUserId || '');
     state.memberRecords.member = member;
     state.memberRecords.overviewCounts = null;
@@ -1630,8 +1641,18 @@
     try {
       const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-records.list', { lineUserId });
       if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
+      const profile=result?.member;
+      const selected=state.memberRecords.member;
+      // A directory label is never a booking identity. Only the authorized
+      // detail for this exact row may supply the shop-local member key.
+      const verified=profile?.lineUserId===lineUserId && profile.memberCode &&
+        profile.memberCode===selected?.memberCode && typeof profile.memberId==='string' && profile.memberId;
+      if(state.memberRecords.bookingProfile?.memberId!==verified)clearMemberBooking();
+      if(verified)state.memberRecords.bookingProfile=profile;
       state.memberRecords.overviewCounts = memberRecordCounts(result || {});
+      const bookingFocused=document.activeElement?.id==='memberRecordsBook';
       renderMemberRecordsOverview();
+      if(bookingFocused)document.getElementById('memberRecordsBook')?.focus({preventScroll:true});
     } catch (error) {
       if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
       if (initial) els.memberRecordsOverview.replaceChildren();
@@ -1941,7 +1962,58 @@
     }
   }
 
+  function clearMemberBooking() {
+    state.memberRecords.bookingProfile=null;
+    window.MemberAdminProxyBooking?.cancel();
+  }
+
+  function appendMemberBooking(actions,member) {
+    const booking=window.MemberAdminProxyBooking;
+    const profile=state.memberRecords.bookingProfile;
+    if(!profile || !booking?.allowed() || member.status!=='active' || member.membershipStatus!=='active' ||
+       member.isTestAccount===true || !memberUsageAccess())return;
+    const button=document.createElement('button');
+    button.type='button';
+    button.id='memberRecordsBook';
+    button.className='button button-outline';
+    button.textContent='代約';
+    button.disabled=booking.pending();
+    const current=()=>state.memberRecords.member===member &&
+      state.memberRecords.bookingProfile?.memberId===profile.memberId && memberUsageAccess();
+    button.addEventListener('click',()=>{
+      if(!current() || !booking.allowed() || booking.pending() || els.memberRecordsModal.classList.contains('hidden')
+        || requireRefreshBeforeWrite(els.memberRecordsModalMessage))return;
+      closeDirectEventAward();
+      hideMessage(els.memberRecordsModalMessage);
+      booking.open(profile,{
+        current,
+        loading(){
+          button.disabled=true;
+          button.textContent='確認中…';
+        },
+        show(){
+          if(state.memberRecords.childOpener || els.memberRecordsModal.classList.contains('hidden'))return false;
+          els.memberRecordsModal.classList.add('hidden');
+          return true;
+        },
+        finish(message,success){
+          if(!current())return;
+          // The profile was hidden when an operator's permissions changed.
+          if(!booking.allowed())renderMemberRecordsOverview();
+          els.memberRecordsModal.classList.remove('hidden');
+          const opener=document.getElementById('memberRecordsBook');
+          if(opener){opener.disabled=false;opener.textContent='代約';}
+          if(message)showMessage(els.memberRecordsModalMessage,message,success);
+          (opener || els.closeMemberRecordsModal).focus({preventScroll:true});
+          if(success)void loadMemberRecordsOverview();
+        },
+      });
+    });
+    actions.append(button);
+  }
+
   function closeMemberRecordsModal() {
+    clearMemberBooking();
     state.memberRecords.requestVersion++;
     state.memberRecords.lineUserId = '';
     state.memberRecords.member = null;
@@ -2509,6 +2581,7 @@
         actions.append(eventAwardAction);
       }
     };
+    appendMemberBooking(actions,member);
     const technicianEditor=memberTechnicianEditor(member,actions);
     if(window.NativeAdminWorkbench){
       if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);

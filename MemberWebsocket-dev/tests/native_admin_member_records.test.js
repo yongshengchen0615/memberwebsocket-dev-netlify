@@ -5,7 +5,7 @@ test('native membership reads use the bound admin workbench, not caller scope or
  const {payloadHash}=await import('../supabase/functions/_shared/platform-crypto.mjs');
  const origin='https://fixture.test',business='same-merchant',tenantId='01234567-89ab-4def-8123-123456789abc',key='a'.repeat(64),member='U'+'2'.repeat(32);
  const body={business,surface:'admin',workbenchSession:key};
- let membership=true,revoked=false,afterRead=null,expectWrite=false;
+ let membership=true,booking=false,settingsOnly=false,revoked=false,afterRead=null,expectWrite=false;
  const reads=[];
  const handler=createPlatformHandler({
   allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('native workbench cannot impersonate merchant login'),
@@ -16,7 +16,7 @@ test('native membership reads use the bound admin workbench, not caller scope or
     assert.equal(args.p_session_hash,await payloadHash(['workbench-session',origin,key]));
     if(revoked)return {error:{message:'PLATFORM_ADMIN_REQUIRED'}};
     if(args.p_slug!==business)return {error:{message:'WORKBENCH_SESSION_INVALID'}};
-    return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{membership,booking:false}}};
+    return {data:{business,tenantId,actor:'U'+'1'.repeat(32),settingsOnly,features:{membership,booking}}};
    }
    assert.fail('unexpected RPC '+name);
   }},
@@ -24,7 +24,8 @@ test('native membership reads use the bound admin workbench, not caller scope or
    reads.push([tenant.tenantId,action,input]);afterRead?.();
    if(action==='admin.members.list')return {members:[],memberPage:{page:1}};
    if(action==='admin.members.presence.list')return {members:[{lineUserId:member,isOnline:true,onlineSurfaces:['member']}]};
-   return {member:{lineUserId:member},records:{bookings:[{title:'disabled module'}],presence:[]},counts:{bookings:1}};
+   return {member:{lineUserId:member,...(tenant.features.booking?{memberId:'fixture-360'}:{})},
+    records:{bookings:[{title:'disabled module'}],presence:[]},counts:{bookings:1}};
   }
  });
  const send=payload=>handler(new Request('https://fixture.supabase.co/functions/v1/platform-api',
@@ -53,6 +54,17 @@ test('native membership reads use the bound admin workbench, not caller scope or
  assert.equal((await send({action:'admin.members.list',memberPage:1,memberPageSize:20})).status,403);
  assert.equal(reads.length,3);
  membership=true;
+ const detail=async()=> (await (await send({action:'admin.member-records.list',lineUserId:member})).json()).data;
+ booking=true;
+ assert.deepEqual((await detail()).member,{lineUserId:member,memberId:'fixture-360'});
+ afterRead=()=>{booking=false;};
+ const changed=await detail();
+ assert.deepEqual(changed.records.bookings,[]);
+ assert.deepEqual(changed.member,{lineUserId:member},'AC429: recheck booking access before returning the 360 identifier');
+ booking=true;
+ afterRead=()=>{settingsOnly=true;};
+ assert.deepEqual((await detail()).member,{lineUserId:member});
+ settingsOnly=false;
  afterRead=()=>{revoked=true;};
  const denied=await send({action:'admin.members.presence.list',lineUserIds:[member]});
  assert.equal(denied.status,403);
@@ -90,6 +102,7 @@ test('native member read uses the actual records projection without fetching clo
  }};
  const read=context.memberApi.readNativeAdminMemberWorkspace;
  const result=await read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true});
+ assert.equal(Object.hasOwn(result.member,'memberId'),false,'a closed booking module does not expose the proxy identifier');
  assert.deepEqual(queries.map(x=>x.table),['members','audit_logs']);
  assert.deepEqual(queries[0].filters,[['line_user_id',member.line_user_id],['is_test_account',false]]);
  assert.equal(result.counts.presence,1);
@@ -123,6 +136,8 @@ test('native member read uses the actual records projection without fetching clo
  assert.equal(presenceQueries[1].columns,'member_id,surface,last_seen_at');
  queries.length=0;includeBooking=true;
  const noPoints=await read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true,booking:true,points:false});
+ assert.equal(noPoints.member.memberId,member.id,'AC429: use the 360 detail row to open the existing exact-member proxy');
+ assert.equal(queries.filter(q=>q.table==='members').length,1);
  const settlementQuery=queries.find(q=>q.table==='booking_completion_settlements');
  assert.equal(settlementQuery.projection,'booking_id,service_minutes,created_at');
  assert.equal(noPoints.records.bookings[0].settlement.serviceMinutes,60);

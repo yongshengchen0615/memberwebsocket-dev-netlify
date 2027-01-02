@@ -1119,8 +1119,15 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
     };
   });
 
+  // Only the authorized 360 detail needs this already-scoped key. The
+  // booking RPC still checks the exact member, operator and tenant afresh.
+  const scope = nativeFeatures ? null : businessContext();
+  const grants = scope?.operatorActionGrants;
+  const canBook = nativeFeatures?.booking === true || (scope?.verifiedAdmin && scope.features?.booking === true
+    && (grants == null || (Array.isArray(grants) && grants.includes("booking.edit"))));
   return {
     member:{
+      ...(canBook && !member.is_test_account ? { memberId:member.id } : {}),
       lineUserId:member.line_user_id,
       displayName:member.display_name,
       memberCode:member.member_code,

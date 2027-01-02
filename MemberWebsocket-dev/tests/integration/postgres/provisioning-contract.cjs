@@ -847,6 +847,8 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   await assert.rejects(op(select),/OPERATOR_ACTION_FORBIDDEN/);
   await changeGrant(actions.slice(1));
   await assert.rejects(op(search),/BUSINESS_FORBIDDEN|OPERATOR_ACTION_FORBIDDEN/);
+  await assert.rejects(op(select),/BUSINESS_FORBIDDEN|OPERATOR_ACTION_FORBIDDEN/);
+  await assert.rejects(op({operation:'profile',memberId}),/BUSINESS_FORBIDDEN|OPERATOR_ACTION_FORBIDDEN/);
   await changeGrant(actions,{booking:true});
   await assert.rejects(op(search),/BUSINESS_FORBIDDEN/);
   await changeGrant(actions);
@@ -861,6 +863,20 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   const {day}=await one("select ((clock_timestamp() at time zone 'Asia/Taipei')::date+5)::text as day");
   const participants=[{technicianId,gender:'female',items:[{serviceId,quantity:1}]}];
   const create={operation:'create',memberId,requestId:'PROXY-'+randomUUID(),bookingDate:day,startTime:'10:00',participants,adminNote:'測試'};
+  // AC429 round 2. Open B's 360 record with A's same display name and
+  // an available coupon. Only the exact tenant/member identity may be used.
+  const twin=all[1];
+  await db.query(`update ${s}.members set display_name=$2 where id=$1`,[twin.memberId,list.members[0].displayName]);
+  const namesake=(await admin({operation:'members',memberId:twin.memberId})).members[0];
+  assert.equal(namesake.displayName,list.members[0].displayName);
+  assert.notEqual(namesake.memberCode,list.members[0].memberCode);
+  assert.deepEqual(await native(select),list);
+  assert.deepEqual(await admin(select),list);
+  await assert.rejects(admin(create,secondOwner,elsewhere.id),/PROXY_MEMBER_UNAVAILABLE/);
+  const {id:card}=await one(`insert into ${s}.point_cards(card_id,title,status,created_by,updated_by)
+    values('AC429','Proxy coupon','active',$1,$1) returning id`,[owner]);
+  const coupon=await one(`insert into ${s}.point_tickets(ticket_id,member_id,point_card_id,threshold_stamps,ticket_type,ticket_title)
+    values('AC429',$1,$2,2,'coupon','Fixture') returning *`,[memberId,card]);
   await assert.rejects(admin({...create,memberId:pick.memberId}),/PROXY_MEMBER_UNAVAILABLE/);
   await assert.rejects(admin({...create,participants:[{...participants[0],technicianId:otherTech}]}),/TECHNICIAN/);
   await assert.rejects(admin({...create,participants:[{...participants[0],gender:'male'}]}),/GENDER/);
@@ -899,6 +915,7 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   assert.equal(results[0].status,'pending');
   assert.deepEqual(results.map(x=>x.replayed).sort(),[false,true]);
   await assert.rejects(admin({...create,startTime:'11:00'}),/REQUEST_ID_CONFLICT/);
+  await assert.rejects(admin({...create,memberId:twin.memberId}),/REQUEST_ID_CONFLICT/);
   await assert.rejects(native(create),/REQUEST_ID_CONFLICT/);
   assert.deepEqual(await one(`select b.member_id,b.status,b.admin_note,b.service_recipient_member_id,p.technician_id,
     r.is_active from ${s}.bookings b join ${s}.booking_participants p on p.booking_id=b.id
@@ -916,6 +933,10 @@ test('PG17 AC429-01/02: authenticated proxy, tenant-only search, member booking,
   assert.equal((await native(next)).bookingId,rootResult.bookingId);
   assert.deepEqual(await notices(rootResult.bookingId),[]);
   assert.equal((await one(`select count(*)::int n from ${s}.bookings where member_id=$1`,[memberId])).n,2);
+  assert.equal((await one(`select count(*)::int n from ${s}.bookings where member_id=$1`,[twin.memberId])).n,0);
+  assert.equal((await one(`select count(*)::int n from ${s}.booking_benefit_selections where booking_id in ($1,$2)`,
+    [booking,rootResult.bookingId])).n,0);
+  assert.deepEqual(await one(`select * from ${s}.point_tickets where ticket_id='AC429'`),coupon);
   assert.equal((await one(`select count(*)::int n from ${elsewhere.runtime_schema}.bookings`)).n,0);
   // Only this technician's own assignments can enter the existing date
   // projection. No access to a general member's pending request.

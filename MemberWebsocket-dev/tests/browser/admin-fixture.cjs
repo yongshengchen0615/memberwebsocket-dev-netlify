@@ -33,7 +33,13 @@ function transport(s, action, p={}, slug='api',record=true) {
   const stamp=()=>new Date(Date.parse(version)+(++s.seq)*1000).toISOString();
   const save=(table,key,value)=>{const row={...value,[key]:value[key]||'qa-'+(++s.seq),updatedAt:stamp()};const i=s[table].findIndex(x=>x[key]===row[key]);if(i<0)s[table].push(row);else s[table][i]=row;return structuredClone(row);};
   const del=(table,key,id)=>{s[table]=s[table].filter(x=>x[key]!==id);return {deleted:true};};
-  const page=()=>{const members=s.members.filter(m=>!p.memberQuery||JSON.stringify(m).toLowerCase().includes(p.memberQuery.toLowerCase()));const n=p.memberPage||1;return {members:members.slice((n-1)*2,n*2),memberPage:{page:n,pageSize:2,total:members.length,totalPages:Math.max(1,Math.ceil(members.length/2)),query:p.memberQuery||''}};};
+  const page=()=>{
+    const members=s.members.filter(m=>!p.memberQuery||JSON.stringify(m).toLowerCase().includes(p.memberQuery.toLowerCase()));
+    const n=p.memberPage||1,rows=members.slice((n-1)*2,n*2);
+    // The booking subject must come from the current 360 response, never the directory.
+    return {members:s.proxyMembers?rows.map(({memberId,...row})=>row):rows,
+      memberPage:{page:n,pageSize:2,total:members.length,totalPages:Math.max(1,Math.ceil(members.length/2)),query:p.memberQuery||''}};
+  };
   if(action==='platform.mobilerun.reply.read'||action==='platform.mobilerun.reply.save'){
     if(!s.replySettings||p.business!=='fixture-merchant'||p.idToken!=='local-fixture'||s.operatorCapabilities?.bookingSettings?.shared===false)throw Object.assign(new Error('QA denied'),{code:'BUSINESS_FORBIDDEN'});
     if(action.endsWith('save')){
@@ -263,6 +269,8 @@ function transport(s, action, p={}, slug='api',record=true) {
     (sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0)));
   if(action==='admin.booking.proxy.members'){
     const members=s.proxyMembers??s.members;
+    if(s.proxyMembers&&(!p.memberId||['page','after','query','lineUserId'].some(key=>Object.hasOwn(p,key))))
+      throw new Error('Member 360 may only recheck one member by ID');
     if(p.page===true){
       const start=p.after===undefined?0:members.findIndex(m=>m.memberId===p.after)+1;
       if(p.after!==undefined&&!start)throw new Error('Unexpected member cursor');
